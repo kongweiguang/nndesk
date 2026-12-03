@@ -152,6 +152,7 @@ fn render_pane_header(
 
     let row = div()
         .h(px(44.0))
+        .flex_shrink_0()
         .px(px(12.0))
         .border_b_1()
         .border_color(theme.border)
@@ -205,6 +206,7 @@ fn render_pane_toolbar(
 
     div()
         .h(px(38.0))
+        .flex_shrink_0()
         .px(px(10.0))
         .border_b_1()
         .border_color(theme.border)
@@ -273,9 +275,9 @@ fn render_pane_toolbar(
                         .justify_between()
                         .gap(px(6.0))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |view, _, _, cx| {
+                        .on_click(cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
-                            view.toggle_quick_jump(side, cx);
+                            view.toggle_quick_jump(side, window, cx);
                         }))
                         .child(
                             div()
@@ -379,11 +381,16 @@ fn render_quick_jump_menu(
         .pt(px(4.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(surface)
+        .child(
+            surface
+                .id(SharedString::from(format!("ft-{prefix}-quick-jump-list")))
+                .max_h(px(280.0))
+                .overflow_y_scroll(),
+        )
         .into_any_element()
 }
 
-/// 渲染行内紧凑新建文件夹输入条（名称输入框 + 确认/取消按钮）。
+/// 渲染行内紧凑新建文件夹输入条（名称输入框 + 确认/取消按钮，创建在途时自动禁用防重提交）。
 fn render_new_folder_bar(
     view: &FileTransferView,
     side: FilePaneSide,
@@ -391,13 +398,20 @@ fn render_new_folder_bar(
     cx: &mut Context<FileTransferView>,
 ) -> AnyElement {
     let prefix = side.id_prefix();
-    let input_entity = match side {
-        FilePaneSide::Local => &view.local_new_folder_input,
-        FilePaneSide::Remote => &view.remote_new_folder_input,
+    let (input_entity, busy) = match side {
+        FilePaneSide::Local => (
+            &view.local_new_folder_input,
+            view.local_pane.creating_folder_busy,
+        ),
+        FilePaneSide::Remote => (
+            &view.remote_new_folder_input,
+            view.remote_pane.creating_folder_busy,
+        ),
     };
 
     div()
         .id(SharedString::from(format!("ft-{prefix}-new-folder-bar")))
+        .flex_shrink_0()
         .px(px(10.0))
         .py(px(6.0))
         .border_b_1()
@@ -416,7 +430,8 @@ fn render_new_folder_bar(
             Button::new(SharedString::from(format!("ft-{prefix}-mkdir-confirm")))
                 .primary()
                 .xsmall()
-                .label("创建")
+                .disabled(busy)
+                .label(if busy { "创建中…" } else { "创建" })
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.submit_new_folder(side, cx);
                 })),
@@ -425,9 +440,10 @@ fn render_new_folder_bar(
             Button::new(SharedString::from(format!("ft-{prefix}-mkdir-cancel")))
                 .ghost()
                 .xsmall()
+                .disabled(busy)
                 .label("取消")
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.cancel_new_folder(side, cx);
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.cancel_new_folder(side, window, cx);
                 })),
         )
         .into_any_element()

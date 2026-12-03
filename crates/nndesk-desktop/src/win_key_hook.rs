@@ -262,6 +262,108 @@ fn is_local_reserved_ctrl_alt_vk(vk_code: u32) -> bool {
     )
 }
 
+/// 物理修饰键瞬时采样状态，由 Windows 低级键盘钩子通过 `GetAsyncKeyState` 采集后传入纯决策逻辑。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HookPhysicalModifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub lwin: bool,
+    pub rwin: bool,
+}
+
+/// 纯函数构造与当前拦截按键同步的 `ModifierFlags` 位图：
+/// 除实时物理采样外，额外核对 `intercepted_down` 中已拦截的 `LWin`/`RWin`，
+/// 避免 `Win` 被低级钩子吞掉后 `GetAsyncKeyState` 报告失真导致远端缺少 `META` 修饰位。
+pub fn build_hook_modifiers(
+    vk_code: u32,
+    is_key_down: bool,
+    phys: HookPhysicalModifiers,
+    intercepted_down: &HashMap<u32, u16>,
+) -> ModifierFlags {
+    let mut flags = ModifierFlags::default();
+    if phys.shift {
+        flags = flags.with(ModifierFlags::SHIFT);
+    }
+    if phys.ctrl {
+        flags = flags.with(ModifierFlags::CTRL);
+    }
+    if phys.alt {
+        flags = flags.with(ModifierFlags::ALT);
+    }
+    let meta_down = match vk_code {
+        0x5B => is_key_down || phys.rwin || intercepted_down.contains_key(&0x5C),
+        0x5C => is_key_down || phys.lwin || intercepted_down.contains_key(&0x5B),
+        _ => {
+            phys.lwin
+                || phys.rwin
+                || intercepted_down.contains_key(&0x5B)
+                || intercepted_down.contains_key(&0x5C)
+        }
+    };
+    if meta_down {
+        flags = flags.with(ModifierFlags::META);
+    }
+    flags
+}
+
+/// 纯函数执行单次低级键盘钩子拦截判定并生成待发送的 FIFO 可靠输入事件序列：
+/// - `KeyDown`：命中系统组合键时记录至 `intercepted_down`；若为依赖 `Alt`/`Ctrl` 的组合键
+///   （`Alt+Tab`/`Alt+F4`/`Alt+Esc`/`Ctrl+Esc`），在目标键之前同步前置幂等 `LCtrl(0xE0)`/`LAlt(0xE2)` 按下事件，
+///   确保即使 GPUI UI 线程滞后半帧，远端也严格先看到修饰键再看到目标键；
+/// - `KeyUp`：严格仅当 `intercepted_down` 中存在成对记录时才拦截并移除，绝不吞掉外部切入或未拦截按键的 `KeyUp`。
+pub fn resolve_intercepted_hook_events(
+    intercepted_down: &mut HashMap<u32, u16>,
+    vk_code: u32,
+    scancode: u32,
+    is_key_down: bool,
+    phys: HookPhysicalModifiers,
+) -> Option<Vec<ReliableInputEvent>> {
+    let hid_usage = if is_key_down {
+        let hid = classify_system_hook_key(vk_code, phys.ctrl, phys.alt, phys.shift)?;
+        intercepted_down.insert(vk_code, hid);
+        hid
+    } else {
+        intercepted_down.remove(&vk_code)?
+    };
+
+    let modifiers = build_hook_modifiers(vk_code, is_key_down, phys, intercepted_down);
+    let mut events = Vec::with_capacity(3);
+
+    if is_key_down {
+        let requires_ctrl = vk_code == 0x1B && phys.ctrl;
+        let requires_alt = matches!(vk_code, 0x09 | 0x73 | 0x1B) && phys.alt;
+        if requires_ctrl {
+            events.push(ReliableInputEvent::Key {
+                scancode: 0x1D,
+                hid_usage: Some(0xE0),
+                state: KeyState::Pressed,
+                modifiers,
+            });
+        }
+        if requires_alt {
+            events.push(ReliableInputEvent::Key {
+                scancode: 0x38,
+                hid_usage: Some(0xE2),
+                state: KeyState::Pressed,
+                modifiers,
+            });
+        }
+    }
+
+    events.push(ReliableInputEvent::Key {
+        scancode,
+        hid_usage: Some(hid_usage),
+        state: if is_key_down {
+            KeyState::Pressed
+        } else {
+            KeyState::Released
+        },
+        modifiers,
+    });
+    Some(events)
+}
+
 #[cfg(windows)]
 mod win_impl {
     use std::sync::{Once, atomic::Ordering};
@@ -283,8 +385,8 @@ mod win_impl {
     };
 
     use super::{
-        ANY_ACTIVE_CAPTURE, InputSender, KeyState, ModifierFlags, ReliableInputEvent,
-        classify_system_hook_key, registry,
+        ANY_ACTIVE_CAPTURE, HookPhysicalModifiers, InputSender, ReliableInputEvent,
+        classify_system_hook_key, registry, resolve_intercepted_hook_events,
     };
 
     static HOOK_THREAD_ONCE: Once = Once::new();
@@ -339,45 +441,24 @@ mod win_impl {
         unsafe { (GetAsyncKeyState(i32::from(vk)) as u16 & 0x8000) != 0 }
     }
 
-    /// 构造与当前键事件同步的 `ModifierFlags` 位图，保证远端修饰上下文准确。
-    fn build_modifiers(
-        vk_code: u32,
-        is_key_down: bool,
-        ctrl: bool,
-        alt: bool,
-        shift: bool,
-    ) -> ModifierFlags {
-        let mut flags = ModifierFlags::default();
-        if shift {
-            flags = flags.with(ModifierFlags::SHIFT);
-        }
-        if ctrl {
-            flags = flags.with(ModifierFlags::CTRL);
-        }
-        if alt {
-            flags = flags.with(ModifierFlags::ALT);
-        }
-        let meta_down = match vk_code {
-            0x5B => is_key_down || is_vk_down(VK_RWIN),
-            0x5C => is_key_down || is_vk_down(VK_LWIN),
-            _ => is_vk_down(VK_LWIN) || is_vk_down(VK_RWIN),
-        };
-        if meta_down {
-            flags = flags.with(ModifierFlags::META);
-        }
-        flags
-    }
-
-    /// 原子查表并决定是否拦截当前按键：严格在释放全局锁后再返回待触发回调，杜绝钩子线程持锁阻塞。
-    fn try_claim_intercepted_event(
+    /// 原子查表并决定是否拦截当前按键：严格在释放全局锁后再返回待触发事件序列，杜绝钩子线程持锁阻塞。
+    fn try_claim_intercepted_events(
         vk_code: u32,
         scancode: u32,
         is_key_down: bool,
-    ) -> Option<(InputSender, ReliableInputEvent)> {
-        let ctrl = is_vk_down(VK_CONTROL);
-        let alt = is_vk_down(VK_MENU);
-        let shift = is_vk_down(VK_SHIFT);
-        let classified = classify_system_hook_key(vk_code, ctrl, alt, shift);
+    ) -> Option<(InputSender, Vec<ReliableInputEvent>)> {
+        let phys = HookPhysicalModifiers {
+            ctrl: is_vk_down(VK_CONTROL),
+            alt: is_vk_down(VK_MENU),
+            shift: is_vk_down(VK_SHIFT),
+            lwin: is_vk_down(VK_LWIN),
+            rwin: is_vk_down(VK_RWIN),
+        };
+        if is_key_down
+            && classify_system_hook_key(vk_code, phys.ctrl, phys.alt, phys.shift).is_none()
+        {
+            return None;
+        }
 
         let mut reg = registry().try_lock().ok()?;
         let sender = reg
@@ -386,26 +467,14 @@ mod win_impl {
             .find(|entry| entry.canvas_active && entry.capture_system_combos)
             .map(|entry| std::sync::Arc::clone(&entry.send_input))?;
 
-        let hid_usage = if is_key_down {
-            let hid = classified?;
-            reg.intercepted_down.insert(vk_code, hid);
-            hid
-        } else {
-            reg.intercepted_down.remove(&vk_code).or(classified)?
-        };
-
-        let modifiers = build_modifiers(vk_code, is_key_down, ctrl, alt, shift);
-        let event = ReliableInputEvent::Key {
+        let events = resolve_intercepted_hook_events(
+            &mut reg.intercepted_down,
+            vk_code,
             scancode,
-            hid_usage: Some(hid_usage),
-            state: if is_key_down {
-                KeyState::Pressed
-            } else {
-                KeyState::Released
-            },
-            modifiers,
-        };
-        Some((sender, event))
+            is_key_down,
+            phys,
+        )?;
+        Some((sender, events))
     }
 
     /// Windows `WH_KEYBOARD_LL` 低级键盘钩子回调：
@@ -433,10 +502,12 @@ mod win_impl {
             return unsafe { CallNextHookEx(std::ptr::null_mut(), ncode, wparam, lparam) };
         }
 
-        if let Some((sender, event)) =
-            try_claim_intercepted_event(kb.vkCode, kb.scanCode, is_key_down)
+        if let Some((sender, events)) =
+            try_claim_intercepted_events(kb.vkCode, kb.scanCode, is_key_down)
         {
-            sender(event);
+            for event in events {
+                sender(event);
+            }
             return 1;
         }
 

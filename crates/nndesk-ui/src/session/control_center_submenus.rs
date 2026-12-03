@@ -43,10 +43,11 @@ const OPACITY_STEPS: [u8; 4] = [100, 90, 80, 70];
 /// 音量视觉条可点击分段（10%、20% … 100%）。
 const VOLUME_BAR_SEGMENTS: [u8; 10] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 
-/// 根据选中的主菜单条目渲染对应的左侧二级级联子菜单。
+/// 根据选中的主菜单条目渲染对应的左侧二级级联子菜单，并按视口剩余高度施加动态最大高度与纵向滚动。
 pub fn render_submenu(
     view: &RemoteSessionView,
     entry: ControlCenterEntry,
+    max_height: gpui_kit::Pixels,
     theme: ThemeTokens,
     cx: &mut Context<RemoteSessionView>,
 ) -> AnyElement {
@@ -54,6 +55,19 @@ pub fn render_submenu(
         ControlCenterEntry::Quality | ControlCenterEntry::Security => px(276.0),
         ControlCenterEntry::VirtualDisplay | ControlCenterEntry::Peripherals => px(264.0),
         _ => theme.metrics.cc_submenu_width,
+    };
+    let submenu_id = match entry {
+        ControlCenterEntry::VirtualDisplay => "cc-submenu-display",
+        ControlCenterEntry::Quality => "cc-submenu-quality",
+        ControlCenterEntry::Window => "cc-submenu-window",
+        ControlCenterEntry::Audio => "cc-submenu-audio",
+        ControlCenterEntry::Security => "cc-submenu-security",
+        ControlCenterEntry::Peripherals => "cc-submenu-peripherals",
+        ControlCenterEntry::Tools => "cc-submenu-tools",
+        ControlCenterEntry::More => "cc-submenu-more",
+        ControlCenterEntry::NextDisplay
+        | ControlCenterEntry::Fullscreen
+        | ControlCenterEntry::Disconnect => "cc-submenu-empty",
     };
     let mut panel = popup_surface(theme, width).p(px(8.0));
     let profile = &view.snapshot.profile;
@@ -88,7 +102,11 @@ pub fn render_submenu(
         | ControlCenterEntry::Disconnect => {}
     }
 
-    panel.into_any_element()
+    panel
+        .id(submenu_id)
+        .max_h(max_height)
+        .overflow_y_scroll()
+        .into_any_element()
 }
 
 /// 渲染`窗口`二级子菜单：画面缩放、小窗模式、窗口置顶与窗口不透明度。
@@ -104,6 +122,7 @@ fn render_window_submenu(
     );
     let current_opacity_pct = (view.window_opacity * 100.0).round() as u8;
     let mut opacity_row = div()
+        .flex_shrink_0()
         .px(px(6.0))
         .pb(px(4.0))
         .flex()
@@ -232,6 +251,7 @@ fn render_audio_submenu(
     }
 
     let volume_bar = div()
+        .flex_shrink_0()
         .px(px(6.0))
         .py(px(4.0))
         .flex()
@@ -515,6 +535,7 @@ pub(crate) fn submenu_switch_row(
     on_toggle: impl Fn(&bool, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> AnyElement {
     div()
+        .flex_shrink_0()
         .px(px(8.0))
         .py(px(6.0))
         .rounded(px(6.0))

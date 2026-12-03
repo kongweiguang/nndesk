@@ -16,11 +16,11 @@ use nndesk_application::ports::system::{
 };
 use nndesk_domain::PrivacyScreenMode;
 use nndesk_infrastructure::{
-    DisplayModeCandidate, InfraError, MAX_DISCOVERED_APPS, SystemControlAdapter,
-    SystemControlBackend, compute_relative_dpi_scale, discover_apps_from_dirs,
-    filter_and_sort_display_modes, infer_app_icon_key, linux_host_capabilities,
-    mac_host_capabilities, select_closest_physical_mode, validate_launch_path,
-    windows_host_capabilities,
+    DisplayModeCandidate, DisplayRestoreTracker, InfraError, MAX_DISCOVERED_APPS,
+    SystemControlAdapter, SystemControlBackend, compute_relative_dpi_scale,
+    discover_apps_from_dirs, filter_and_sort_display_modes, infer_app_icon_key,
+    linux_host_capabilities, mac_host_capabilities, select_closest_physical_mode,
+    validate_launch_path, windows_host_capabilities,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -356,4 +356,82 @@ fn installed_app_discovery_filters_noise_dedupes_and_caps_at_80() -> TestResult 
         "C:\\Windows\\notepad.exe"
     );
     Ok(())
+}
+
+/// 验证 `DisplayRestoreTracker` 核心不变量：
+/// 1. 底层系统修改失败时绝不污染恢复表；
+/// 2. 同一设备多次修改仅保留首次修改前的原始快照；
+/// 3. `restore_with` 仅移除成功恢复的条目并保留失败条目，重试成功后清空恢复表。
+#[test]
+fn display_restore_tracker_records_only_after_success_and_retains_failed_entries() {
+    let mut tracker: DisplayRestoreTracker<(u32, u32), i32> = DisplayRestoreTracker::new();
+    assert!(tracker.is_empty());
+
+    // Win32 切换失败时，不得将原始快照写入恢复表。
+    let fail_res: Result<(), &str> =
+        tracker.apply_and_record_resolution("\\\\.\\DISPLAY1", (2560, 1440), || Err("bad mode"));
+    assert!(fail_res.is_err());
+    assert!(tracker.is_empty());
+
+    let fail_dpi: Result<(), &str> =
+        tracker.apply_and_record_dpi_scale("\\\\.\\DISPLAY1", 0, || Err("ccd failed"));
+    assert!(fail_dpi.is_err());
+    assert!(tracker.is_empty());
+
+    // 首次修改成功记录原始快照；二次修改成功不得覆盖首次快照。
+    assert!(
+        tracker
+            .apply_and_record_resolution("\\\\.\\DISPLAY1", (2560, 1440), || Ok::<(), &str>(()))
+            .is_ok()
+    );
+    assert!(
+        tracker
+            .apply_and_record_resolution("\\\\.\\DISPLAY1", (1920, 1080), || Ok::<(), &str>(()))
+            .is_ok()
+    );
+    assert!(
+        tracker
+            .apply_and_record_resolution("\\\\.\\DISPLAY2", (3840, 2160), || Ok::<(), &str>(()))
+            .is_ok()
+    );
+    assert!(
+        tracker
+            .apply_and_record_dpi_scale("\\\\.\\DISPLAY1", -2, || Ok::<(), &str>(()))
+            .is_ok()
+    );
+    assert!(
+        tracker
+            .apply_and_record_dpi_scale("\\\\.\\DISPLAY1", 1, || Ok::<(), &str>(()))
+            .is_ok()
+    );
+    assert_eq!(tracker.resolution("\\\\.\\DISPLAY1"), Some(&(2560, 1440)));
+    assert_eq!(tracker.resolution("\\\\.\\DISPLAY2"), Some(&(3840, 2160)));
+    assert_eq!(tracker.dpi_scale("\\\\.\\DISPLAY1"), Some(&-2));
+
+    // 首轮恢复：DISPLAY2 分辨率成功移除，DISPLAY1 分辨率与 DPI 失败必须保留供重试。
+    let failures = tracker.restore_with(
+        |dev, _| {
+            if dev == "\\\\.\\DISPLAY2" {
+                Ok(())
+            } else {
+                Err(format!("transient failure on {dev}"))
+            }
+        },
+        |dev, _| Err(format!("dpi retry needed on {dev}")),
+    );
+    assert_eq!(failures.len(), 2);
+    assert_eq!(tracker.resolution("\\\\.\\DISPLAY2"), None);
+    assert_eq!(tracker.resolution("\\\\.\\DISPLAY1"), Some(&(2560, 1440)));
+    assert_eq!(tracker.dpi_scale("\\\\.\\DISPLAY1"), Some(&-2));
+    assert!(!tracker.is_empty());
+
+    // 二次重试全部成功后，恢复表彻底清空且后续恢复幂等。
+    let retry_failures = tracker.restore_with(|_, _| Ok(()), |_, _| Ok(()));
+    assert!(retry_failures.is_empty());
+    assert!(tracker.is_empty());
+    assert!(
+        tracker
+            .restore_with(|_, _| Ok(()), |_, _| Ok(()))
+            .is_empty()
+    );
 }

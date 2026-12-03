@@ -9,7 +9,7 @@
 //!
 //! @author kongweiguang
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use nndesk_application::ports::system::DisplayModeDescriptor;
 
@@ -22,6 +22,159 @@ const MIN_EXPOSED_DISPLAY_HEIGHT: u32 = 600;
 /// Windows 系统标准 DPI 缩放百分比阶梯表（与 CCD 相对缩放索引一一对应）。
 pub const WINDOWS_DPI_SCALE_TABLE: [u16; 12] =
     [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
+
+/// 单个显示设备与其待恢复原始配置的配对条目 `(device_name, saved_setting)`。
+pub type DeviceSettingEntry<T> = (String, T);
+
+/// 恢复表对外导出的只读快照：`(pending_resolutions, pending_dpi_scales)`。
+pub type DisplayRestoreSnapshot<R, D> = (Vec<DeviceSettingEntry<R>>, Vec<DeviceSettingEntry<D>>);
+
+/// 会话期间显示器原始分辨率与 DPI 缩放恢复注册表（平台无关核心状态机）。
+///
+/// 设计原因与约束：
+/// - 首次修改成功前绝不污染恢复表，防止 Win32 调用失败后把未改动设备误留在恢复表中；
+/// - 同一设备多次修改仅保留首次修改前的原始快照，确保会话结束能无损回到会前状态；
+/// - 恢复时绝不提前 `take` 清空整表，而是仅移除本次真实恢复成功的条目，保留失败条目以便下次重试。
+#[derive(Clone, Debug)]
+pub struct DisplayRestoreTracker<R, D> {
+    resolutions: HashMap<String, R>,
+    dpi_scales: HashMap<String, D>,
+}
+
+impl<R, D> Default for DisplayRestoreTracker<R, D> {
+    /// 构造空的显示器原始配置恢复表。
+    fn default() -> Self {
+        Self {
+            resolutions: HashMap::new(),
+            dpi_scales: HashMap::new(),
+        }
+    }
+}
+
+impl<R, D> DisplayRestoreTracker<R, D> {
+    /// 构造空的显示器原始配置恢复表。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 仅在该设备尚无记录时保存其首次修改前的原始分辨率快照。
+    pub fn record_resolution_if_absent(&mut self, device_name: String, original: R) {
+        self.resolutions.entry(device_name).or_insert(original);
+    }
+
+    /// 仅在该设备尚无记录时保存其首次修改前的原始 DPI 缩放快照。
+    pub fn record_dpi_scale_if_absent(&mut self, device_name: String, original: D) {
+        self.dpi_scales.entry(device_name).or_insert(original);
+    }
+
+    /// 先执行分辨率修改闭包 `apply`，仅在其返回 `Ok(())` 后记录首次修改前快照，避免失败污染恢复表。
+    pub fn apply_and_record_resolution<E, F>(
+        &mut self,
+        device_name: &str,
+        original: R,
+        apply: F,
+    ) -> Result<(), E>
+    where
+        F: FnOnce() -> Result<(), E>,
+    {
+        apply()?;
+        self.record_resolution_if_absent(device_name.to_owned(), original);
+        Ok(())
+    }
+
+    /// 先执行 DPI 缩放修改闭包 `apply`，仅在其返回 `Ok(())` 后记录首次修改前快照，避免失败污染恢复表。
+    pub fn apply_and_record_dpi_scale<E, F>(
+        &mut self,
+        device_name: &str,
+        original: D,
+        apply: F,
+    ) -> Result<(), E>
+    where
+        F: FnOnce() -> Result<(), E>,
+    {
+        apply()?;
+        self.record_dpi_scale_if_absent(device_name.to_owned(), original);
+        Ok(())
+    }
+
+    /// 复制当前待恢复的分辨率与 DPI 条目快照，供调用方在释放互斥锁后执行外部系统调用。
+    pub fn snapshot_entries(&self) -> DisplayRestoreSnapshot<R, D>
+    where
+        R: Clone,
+        D: Clone,
+    {
+        let resolutions = self
+            .resolutions
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let dpi_scales = self
+            .dpi_scales
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        (resolutions, dpi_scales)
+    }
+
+    /// 仅移除本次已成功恢复的设备条目，自动保留失败条目以供后续重试。
+    pub fn remove_restored(&mut self, restored_resolutions: &[String], restored_dpi: &[String]) {
+        for device in restored_resolutions {
+            self.resolutions.remove(device);
+        }
+        for device in restored_dpi {
+            self.dpi_scales.remove(device);
+        }
+    }
+
+    /// 使用外部恢复回调逐项恢复全部待复原条目；仅剔除成功条目并保留失败条目，返回全部失败原因列表。
+    pub fn restore_with<FR, FD>(
+        &mut self,
+        mut restore_resolution: FR,
+        mut restore_dpi: FD,
+    ) -> Vec<String>
+    where
+        R: Clone,
+        D: Clone,
+        FR: FnMut(&str, &R) -> Result<(), String>,
+        FD: FnMut(&str, &D) -> Result<(), String>,
+    {
+        let (resolutions, dpi_scales) = self.snapshot_entries();
+        let mut succeeded_resolutions = Vec::new();
+        let mut succeeded_dpi = Vec::new();
+        let mut failures = Vec::new();
+
+        for (device_name, saved) in resolutions {
+            match restore_resolution(&device_name, &saved) {
+                Ok(()) => succeeded_resolutions.push(device_name),
+                Err(reason) => failures.push(reason),
+            }
+        }
+        for (device_name, saved) in dpi_scales {
+            match restore_dpi(&device_name, &saved) {
+                Ok(()) => succeeded_dpi.push(device_name),
+                Err(reason) => failures.push(reason),
+            }
+        }
+
+        self.remove_restored(&succeeded_resolutions, &succeeded_dpi);
+        failures
+    }
+
+    /// 查询指定设备当前留存的待恢复原始分辨率快照。
+    pub fn resolution(&self, device_name: &str) -> Option<&R> {
+        self.resolutions.get(device_name)
+    }
+
+    /// 查询指定设备当前留存的待恢复原始 DPI 缩放快照。
+    pub fn dpi_scale(&self, device_name: &str) -> Option<&D> {
+        self.dpi_scales.get(device_name)
+    }
+
+    /// 判断恢复表是否已全部清空。
+    pub fn is_empty(&self) -> bool {
+        self.resolutions.is_empty() && self.dpi_scales.is_empty()
+    }
+}
 
 /// 对枚举出的原始显示模式去重、过滤低于 800x600 的档位，并按像素面积与刷新率降序排列。
 pub fn filter_and_sort_display_modes(
@@ -218,7 +371,6 @@ pub fn restore_windows_display_settings() -> Result<(), InfraError> {
 #[cfg(windows)]
 mod win_mode_impl {
     use std::{
-        collections::HashMap,
         mem::size_of,
         sync::{Mutex, OnceLock},
     };
@@ -233,17 +385,17 @@ mod win_mode_impl {
                 DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS,
                 QueryDisplayConfig,
             },
-            Foundation::{ERROR_SUCCESS, LUID},
+            Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, LUID},
             Graphics::{
                 Dxgi::{
                     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND,
                     IDXGIAdapter1, IDXGIFactory1, IDXGIOutput,
                 },
                 Gdi::{
-                    CDS_NORESET, CDS_TYPE, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW,
-                    DEVMODE_FIELD_FLAGS, DEVMODEW, DISP_CHANGE_SUCCESSFUL, DM_BITSPERPEL,
-                    DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
-                    ENUM_DISPLAY_SETTINGS_FLAGS, EnumDisplaySettingsExW,
+                    CDS_TYPE, ChangeDisplaySettingsExW, DEVMODE_FIELD_FLAGS, DEVMODEW,
+                    DISP_CHANGE_SUCCESSFUL, DM_BITSPERPEL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT,
+                    DM_PELSWIDTH, ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_FLAGS,
+                    EnumDisplaySettingsExW,
                 },
             },
         },
@@ -251,16 +403,14 @@ mod win_mode_impl {
     };
 
     use super::{
-        compute_relative_dpi_scale, filter_and_sort_display_modes, select_closest_physical_mode,
+        DisplayRestoreTracker, compute_relative_dpi_scale, filter_and_sort_display_modes,
+        select_closest_physical_mode,
     };
     use crate::{
         error::InfraError,
         platform::{
             virtual_display::format_disp_change_error,
-            virtual_display_win::{
-                commit_display_settings_change, enumerate_host_display_adapters,
-                enumerate_supported_modes,
-            },
+            virtual_display_win::{enumerate_host_display_adapters, enumerate_supported_modes},
         },
     };
 
@@ -303,14 +453,10 @@ mod win_mode_impl {
         scale_rel: i32,
     }
 
-    /// 全局会话内显示器原始设置备份表，保证仅记录“首次修改前的原态”，并在断开时完整还原。
-    #[derive(Default)]
-    struct DisplayRestoreRegistry {
-        resolutions: HashMap<String, SavedResolution>,
-        dpi_scales: HashMap<String, SavedDpiScale>,
-    }
-
-    static RESTORE_REGISTRY: OnceLock<Mutex<DisplayRestoreRegistry>> = OnceLock::new();
+    /// 全局会话内显示器原始设置备份表，保证仅记录“首次修改成功前的原态”，并在断开时按成功与否增量还原。
+    static RESTORE_REGISTRY: OnceLock<
+        Mutex<DisplayRestoreTracker<SavedResolution, SavedDpiScale>>,
+    > = OnceLock::new();
 
     /// 通过 DXGI 按与采集端 `win_dxgi_enum` 完全一致的顺序枚举所有附着桌面的硬件显示输出设备名。
     ///
@@ -466,7 +612,13 @@ mod win_mode_impl {
         Ok(filter_and_sort_display_modes(&raw_modes))
     }
 
-    /// 切换指定显示器的分辨率与刷新率，首次改动前记录原分辨率以便断开自动恢复。
+    /// 切换指定显示器的分辨率与刷新率，首次修改前采集原分辨率并在 Win32 切换成功后写入恢复表。
+    ///
+    /// 设计约束与取舍：
+    /// - 使用易失性标志 `CDS_TYPE(0)` 而非 `CDS_UPDATEREGISTRY`，避免宿主机异常掉电或崩溃后
+    ///   把临时远控分辨率永久写入 Windows 注册表；
+    /// - 必须先采集原始 `DEVMODEW`、再调用 Win32 生效，仅在 `DISP_CHANGE_SUCCESSFUL` 后才写入
+    ///   `RESTORE_REGISTRY`，防止失败的切换污染恢复表。
     pub(super) fn set_mode(
         display_id: u16,
         width: u32,
@@ -489,18 +641,8 @@ mod win_mode_impl {
             });
         };
 
+        // 在执行切换前读取原分辨率，但仅在 Win32 切换真正成功后才写入全局恢复表。
         let original = read_current_saved_resolution(&device_name)?;
-        {
-            let registry = RESTORE_REGISTRY.get_or_init(|| Mutex::new(Default::default()));
-            let mut guard = registry.lock().map_err(|_| InfraError::SystemControl {
-                action: "set_display_mode",
-                reason: "显示器恢复表锁已中毒".to_owned(),
-            })?;
-            guard
-                .resolutions
-                .entry(device_name.clone())
-                .or_insert(original);
-        }
 
         let wide_name = to_wide_null(&device_name);
         let dm = DEVMODEW {
@@ -519,13 +661,13 @@ mod win_mode_impl {
             ..Default::default()
         };
 
-        // SAFETY: `wide_name` 以 NUL 结尾，`dm` 已按驱动支持模式精确构造，立即更新目标显示器模式。
+        // SAFETY: `wide_name` 以 NUL 结尾，`dm` 已按驱动支持模式精确构造，使用易失性 `CDS_TYPE(0)` 动态切换。
         let rc = unsafe {
             ChangeDisplaySettingsExW(
                 PCWSTR(wide_name.as_ptr()),
                 Some(&dm),
                 None,
-                CDS_UPDATEREGISTRY,
+                CDS_TYPE(0),
                 None,
             )
         };
@@ -541,47 +683,74 @@ mod win_mode_impl {
                 ),
             });
         }
+
+        let registry = RESTORE_REGISTRY.get_or_init(|| Mutex::new(DisplayRestoreTracker::new()));
+        let mut guard = registry.lock().map_err(|_| InfraError::SystemControl {
+            action: "set_display_mode",
+            reason: "显示器恢复表锁已中毒".to_owned(),
+        })?;
+        guard.record_resolution_if_absent(device_name, original);
         Ok(())
     }
 
-    /// 通过 Windows CCD 查询目标 GDI 设备名对应的 `(adapter_id, source_id)`。
-    fn find_ccd_source_for_device(device_name: &str) -> Result<(LUID, u32), InfraError> {
-        let mut path_count = 0u32;
-        let mut mode_count = 0u32;
-        // SAFETY: 只读查询活跃显示路径缓冲区大小。
-        let size_err = unsafe {
-            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
-        };
-        if size_err != ERROR_SUCCESS {
-            return Err(InfraError::SystemControl {
-                action: "set_display_scale",
-                reason: format!(
-                    "GetDisplayConfigBufferSizes 失败（Win32 错误码 {}）",
-                    size_err.0
-                ),
-            });
-        }
+    /// 通过 `GetDisplayConfigBufferSizes` + `QueryDisplayConfig` 查询活跃 CCD 路径，
+    /// 遇到并发显示拓扑变化触发 `ERROR_INSUFFICIENT_BUFFER (122)` 时执行最多 3 次有界重试。
+    fn query_active_ccd_paths() -> Result<Vec<DISPLAYCONFIG_PATH_INFO>, InfraError> {
+        const MAX_CCD_QUERY_ATTEMPTS: usize = 3;
+        for attempt in 0..MAX_CCD_QUERY_ATTEMPTS {
+            let mut path_count = 0u32;
+            let mut mode_count = 0u32;
+            // SAFETY: 只读查询活跃显示路径缓冲区大小。
+            let size_err = unsafe {
+                GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+            };
+            if size_err != ERROR_SUCCESS {
+                return Err(InfraError::SystemControl {
+                    action: "set_display_scale",
+                    reason: format!(
+                        "GetDisplayConfigBufferSizes 失败（Win32 错误码 {}）",
+                        size_err.0
+                    ),
+                });
+            }
 
-        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
-        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
-        // SAFETY: `paths` 与 `modes` 长度与刚查询到的大小严格匹配。
-        let query_err = unsafe {
-            QueryDisplayConfig(
-                QDC_ONLY_ACTIVE_PATHS,
-                &mut path_count,
-                paths.as_mut_ptr(),
-                &mut mode_count,
-                modes.as_mut_ptr(),
-                None,
-            )
-        };
-        if query_err != ERROR_SUCCESS {
+            let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+            // SAFETY: `paths` 与 `modes` 长度与刚查询到的大小严格匹配。
+            let query_err = unsafe {
+                QueryDisplayConfig(
+                    QDC_ONLY_ACTIVE_PATHS,
+                    &mut path_count,
+                    paths.as_mut_ptr(),
+                    &mut mode_count,
+                    modes.as_mut_ptr(),
+                    None,
+                )
+            };
+            if query_err == ERROR_SUCCESS {
+                paths.truncate(path_count as usize);
+                return Ok(paths);
+            }
+            if query_err == ERROR_INSUFFICIENT_BUFFER && attempt + 1 < MAX_CCD_QUERY_ATTEMPTS {
+                continue;
+            }
             return Err(InfraError::SystemControl {
                 action: "set_display_scale",
                 reason: format!("QueryDisplayConfig 失败（Win32 错误码 {}）", query_err.0),
             });
         }
-        paths.truncate(path_count as usize);
+        Err(InfraError::SystemControl {
+            action: "set_display_scale",
+            reason: format!(
+                "QueryDisplayConfig 在 {MAX_CCD_QUERY_ATTEMPTS} 次重试后缓冲区仍不足（Win32 错误码 {}）",
+                ERROR_INSUFFICIENT_BUFFER.0
+            ),
+        })
+    }
+
+    /// 通过 Windows CCD 查询目标 GDI 设备名对应的 `(adapter_id, source_id)`。
+    fn find_ccd_source_for_device(device_name: &str) -> Result<(LUID, u32), InfraError> {
+        let paths = query_active_ccd_paths()?;
 
         for path in paths {
             let mut src_name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
@@ -610,7 +779,7 @@ mod win_mode_impl {
         })
     }
 
-    /// 切换指定显示器的系统 DPI 缩放比例，首次改动前记录原相对索引以便断开自动恢复。
+    /// 切换指定显示器的系统 DPI 缩放比例，首次改动前采集原相对索引并在 Win32 写入成功后记录恢复表。
     pub(super) fn set_scale(display_id: u16, scale_percent: u16) -> Result<(), InfraError> {
         let device_name = resolve_active_device_name(display_id)?;
         let (adapter_id, source_id) = find_ccd_source_for_device(&device_name)?;
@@ -642,24 +811,22 @@ mod win_mode_impl {
             dpi_get.min_scale_rel,
             dpi_get.max_scale_rel,
         )?;
+        let original_dpi = SavedDpiScale {
+            adapter_id,
+            source_id,
+            scale_rel: dpi_get.cur_scale_rel,
+        };
 
-        {
-            let registry = RESTORE_REGISTRY.get_or_init(|| Mutex::new(Default::default()));
-            let mut guard = registry.lock().map_err(|_| InfraError::SystemControl {
-                action: "set_display_scale",
-                reason: "显示器恢复表锁已中毒".to_owned(),
-            })?;
-            guard
-                .dpi_scales
-                .entry(device_name.clone())
-                .or_insert(SavedDpiScale {
-                    adapter_id,
-                    source_id,
-                    scale_rel: dpi_get.cur_scale_rel,
-                });
-        }
+        // 仅在 CCD 写入真正成功后记录首次修改前的原始 DPI 偏移。
+        apply_ccd_dpi_scale(&device_name, adapter_id, source_id, target_rel)?;
 
-        apply_ccd_dpi_scale(&device_name, adapter_id, source_id, target_rel)
+        let registry = RESTORE_REGISTRY.get_or_init(|| Mutex::new(DisplayRestoreTracker::new()));
+        let mut guard = registry.lock().map_err(|_| InfraError::SystemControl {
+            action: "set_display_scale",
+            reason: "显示器恢复表锁已中毒".to_owned(),
+        })?;
+        guard.record_dpi_scale_if_absent(device_name, original_dpi);
+        Ok(())
     }
 
     /// 调用 `DisplayConfigSetDeviceInfo(-4)` 将目标源显示器的相对 DPI 偏移写入系统。
@@ -691,27 +858,29 @@ mod win_mode_impl {
         Ok(())
     }
 
-    /// 恢复全部在本次会话内修改过的显示器原始分辨率与系统 DPI 缩放，单项失败不阻断其余恢复。
+    /// 恢复全部在本次会话内修改过的显示器原始分辨率与系统 DPI 缩放。
+    ///
+    /// 设计约束与取舍：
+    /// - 绝不提前 `std::mem::take` 清空整表，而是在锁外逐项执行易失性恢复（`CDS_TYPE(0)` 与 CCD 写回），
+    ///   最后仅从 `RESTORE_REGISTRY` 移除成功条目，保留失败条目以便后续重试；
+    /// - 单项失败不阻断其余显示器恢复。
     pub(super) fn restore_all() -> Result<(), InfraError> {
         let Some(registry) = RESTORE_REGISTRY.get() else {
             return Ok(());
         };
         let (resolutions, dpi_scales) = {
-            let mut guard = registry.lock().map_err(|_| InfraError::SystemControl {
+            let guard = registry.lock().map_err(|_| InfraError::SystemControl {
                 action: "restore_display_settings",
                 reason: "显示器恢复表锁已中毒".to_owned(),
             })?;
-            (
-                std::mem::take(&mut guard.resolutions),
-                std::mem::take(&mut guard.dpi_scales),
-            )
+            guard.snapshot_entries()
         };
         if resolutions.is_empty() && dpi_scales.is_empty() {
             return Ok(());
         }
 
         let mut failures = Vec::new();
-        let mut staged_any_mode = false;
+        let mut succeeded_resolutions = Vec::new();
         for (device_name, saved) in resolutions {
             let wide_name = to_wide_null(&device_name);
             let dm = DEVMODEW {
@@ -725,18 +894,18 @@ mod win_mode_impl {
                 ),
                 ..Default::default()
             };
-            // SAFETY: 逐块暂存原始分辨率，随后统一提交。
+            // SAFETY: 使用易失性 `CDS_TYPE(0)` 立即恢复原始分辨率，不改写系统注册表并可精确判定单设备成败。
             let rc = unsafe {
                 ChangeDisplaySettingsExW(
                     PCWSTR(wide_name.as_ptr()),
                     Some(&dm),
                     None,
-                    CDS_TYPE(CDS_UPDATEREGISTRY.0 | CDS_NORESET.0),
+                    CDS_TYPE(0),
                     None,
                 )
             };
             if rc == DISP_CHANGE_SUCCESSFUL {
-                staged_any_mode = true;
+                succeeded_resolutions.push(device_name);
             } else {
                 failures.push(format!(
                     "恢复 {device_name} 分辨率失败：{}",
@@ -744,19 +913,26 @@ mod win_mode_impl {
                 ));
             }
         }
-        if staged_any_mode && let Err(err) = commit_display_settings_change() {
-            failures.push(format!("提交分辨率恢复失败：{err}"));
-        }
 
+        let mut succeeded_dpi = Vec::new();
         for (device_name, saved) in dpi_scales {
-            if let Err(err) = apply_ccd_dpi_scale(
+            match apply_ccd_dpi_scale(
                 &device_name,
                 saved.adapter_id,
                 saved.source_id,
                 saved.scale_rel,
             ) {
-                failures.push(err.to_string());
+                Ok(()) => succeeded_dpi.push(device_name),
+                Err(err) => failures.push(err.to_string()),
             }
+        }
+
+        if !succeeded_resolutions.is_empty() || !succeeded_dpi.is_empty() {
+            let mut guard = registry.lock().map_err(|_| InfraError::SystemControl {
+                action: "restore_display_settings",
+                reason: "显示器恢复表锁已中毒".to_owned(),
+            })?;
+            guard.remove_restored(&succeeded_resolutions, &succeeded_dpi);
         }
 
         if failures.is_empty() {

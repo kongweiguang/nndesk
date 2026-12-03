@@ -96,6 +96,7 @@ pub fn render_transfer_queue(
         .child(
             div()
                 .h(px(36.0))
+                .flex_shrink_0()
                 .px(px(14.0))
                 .border_b_1()
                 .border_color(theme.border)
@@ -189,6 +190,7 @@ pub fn render_transfer_queue(
 fn render_queue_table_header(theme: ThemeTokens) -> AnyElement {
     div()
         .h(px(28.0))
+        .flex_shrink_0()
         .px(px(14.0))
         .border_b_1()
         .border_color(theme.border)
@@ -277,6 +279,7 @@ fn render_transfer_row(
     div()
         .id(SharedString::from(format!("ft-queue-row-{transfer_id}")))
         .h(px(38.0))
+        .flex_shrink_0()
         .px(px(14.0))
         .border_b_1()
         .border_color(theme.border)

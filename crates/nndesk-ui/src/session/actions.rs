@@ -429,10 +429,12 @@ impl RemoteSessionView {
     }
 
     /// 处理系统修饰键状态变化，差分同步远端修饰键避免漏释（含 macOS Cmd 吞键补偿）。
+    ///
+    /// 当画布聚焦且处于可控制推流态时阻止本地默认行为，防止裸按 `Alt` 激活本地 Windows `SC_KEYMENU`。
     pub(crate) fn handle_modifiers_changed(
         &mut self,
         event: &ModifiersChangedEvent,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
         if !self.is_streaming() {
@@ -443,6 +445,9 @@ impl RemoteSessionView {
             .on_modifiers_changed(event.modifiers, self.snapshot.access_mode);
         for item in events {
             let _ = self.bridge.send_reliable_input(item);
+        }
+        if self.is_canvas_input_active(window) {
+            window.prevent_default();
         }
     }
 

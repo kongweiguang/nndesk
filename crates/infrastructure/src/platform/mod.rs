@@ -62,17 +62,17 @@ pub use virtual_display::{
     VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION, VirtualDisplayDriverBackend, VirtualDisplayDriverKind,
     VirtualDisplayProbeReport, WindowsDisplayBackend, classify_virtual_driver,
     compute_primary_switch_shifts, device_name_from_token, format_disp_change_error,
-    probe_from_adapters, rank_usable_virtual_adapters, select_best_display_mode,
-    virtual_display_state_path,
+    is_device_currently_attached, plan_primary_detach_promotion, probe_from_adapters,
+    rank_usable_virtual_adapters, select_best_display_mode, virtual_display_state_path,
 };
 pub use win_apps::{
     MAX_DISCOVERED_APPS, discover_apps_from_dirs, infer_app_icon_key, launch_windows_remote_app,
     list_windows_installed_apps, validate_launch_path,
 };
 pub use win_display_mode::{
-    WINDOWS_DPI_SCALE_TABLE, compute_relative_dpi_scale, filter_and_sort_display_modes,
-    list_windows_display_modes, restore_windows_display_settings, select_closest_physical_mode,
-    set_windows_display_mode, set_windows_display_scale,
+    DisplayRestoreTracker, WINDOWS_DPI_SCALE_TABLE, compute_relative_dpi_scale,
+    filter_and_sort_display_modes, list_windows_display_modes, restore_windows_display_settings,
+    select_closest_physical_mode, set_windows_display_mode, set_windows_display_scale,
 };
 pub use win_power::{
     InputLockGuard, SessionSystemControlGuard, SystemControlAdapter, SystemControlBackend,

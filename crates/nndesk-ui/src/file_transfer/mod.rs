@@ -7,8 +7,8 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, Context, Entity, FontWeight, IntoElement, KeyDownEvent, Render, Subscription,
-    Window, WindowControlArea,
+    AnyElement, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseButton,
+    Render, Subscription, Window, WindowControlArea,
     component::input::{InputEvent, InputState},
     div,
     prelude::*,
@@ -57,12 +57,14 @@ pub struct FileTransferView {
     pub(crate) seen_completed_transfers: HashSet<TransferId>,
     pub(crate) notice: Option<(u64, NoticeKind, String)>,
     pub(crate) notice_generation: u64,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) pending_root_focus: bool,
     _appearance_sub: Subscription,
     _input_subs: Vec<Subscription>,
 }
 
 impl FileTransferView {
-    /// 创建独立双栏文件传输窗口，应用主控制台同步的主题偏好并立即加载本机与远端「此电脑」根视图。
+    /// 创建独立双栏文件传输窗口，应用主控制台同步的主题偏好、聚焦根焦点句柄并立即加载本机与远端「此电脑」根视图。
     pub fn new(
         device_id: DeviceId,
         device_name: String,
@@ -71,6 +73,8 @@ impl FileTransferView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus_handle = cx.focus_handle().tab_stop(true);
+        window.focus(&focus_handle, cx);
         apply_theme_preference(
             theme_prefs.preference,
             theme_prefs.reduce_motion,
@@ -140,6 +144,8 @@ impl FileTransferView {
             seen_completed_transfers,
             notice: None,
             notice_generation: 0,
+            focus_handle,
+            pending_root_focus: false,
             _appearance_sub: appearance_sub,
             _input_subs: vec![local_mkdir_sub, remote_mkdir_sub],
         };
@@ -291,12 +297,18 @@ fn render_titlebar(view: &FileTransferView, theme: ThemeTokens, window: &Window)
 }
 
 impl Render for FileTransferView {
-    /// 组装无框标题栏、左右等分双栏文件浏览器、底部 `220px` 传输列表与底部轻提示条。
+    /// 组装无框标题栏、左右等分双栏文件浏览器、底部 `220px` 传输列表、快捷跳转点击遮罩与底部轻提示条。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_root_focus {
+            self.pending_root_focus = false;
+            window.focus(&self.focus_handle, cx);
+        }
         let theme = ThemeTokens::current(window, cx);
+        let quick_jump_open = self.local_quick_jump_open || self.remote_quick_jump_open;
 
         div()
             .id("nndesk-file-transfer-window")
+            .track_focus(&self.focus_handle)
             .relative()
             .size_full()
             .flex()
@@ -307,17 +319,28 @@ impl Render for FileTransferView {
             .on_click(cx.listener(|view, _, _, cx| {
                 view.close_quick_jump(cx);
             }))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.to_ascii_lowercase();
                 if matches!(key.as_str(), "escape" | "esc") {
-                    view.close_quick_jump(cx);
-                    if view.local_pane.creating_folder {
+                    let mut handled = false;
+                    if view.local_quick_jump_open || view.remote_quick_jump_open {
+                        view.close_quick_jump(cx);
+                        handled = true;
+                    }
+                    if view.local_pane.creating_folder && !view.local_pane.creating_folder_busy {
                         view.local_pane.creating_folder = false;
                         cx.notify();
+                        handled = true;
                     }
-                    if view.remote_pane.creating_folder {
+                    if view.remote_pane.creating_folder && !view.remote_pane.creating_folder_busy {
                         view.remote_pane.creating_folder = false;
                         cx.notify();
+                        handled = true;
+                    }
+                    if handled {
+                        window.focus(&view.focus_handle, cx);
+                        cx.stop_propagation();
+                        window.prevent_default();
                     }
                 }
             }))
@@ -338,6 +361,28 @@ impl Render for FileTransferView {
                     )),
             )
             .child(queue::render_transfer_queue(self, theme, cx))
+            .when(quick_jump_open, |root| {
+                root.child(
+                    div()
+                        .id("ft-quick-jump-dismiss-backdrop")
+                        .occlude()
+                        .absolute()
+                        .inset_0()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, window, cx| {
+                                view.close_quick_jump(cx);
+                                window.focus(&view.focus_handle, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.close_quick_jump(cx);
+                            window.focus(&view.focus_handle, cx);
+                            cx.stop_propagation();
+                        })),
+                )
+            })
             .when_some(self.notice.clone(), |root, (_, kind, text)| {
                 let border_color = match kind {
                     NoticeKind::Info => theme.border_strong,

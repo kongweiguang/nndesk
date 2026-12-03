@@ -69,7 +69,14 @@ pub fn render(
     let security_protected = view.control_ack.privacy_screen_enabled || view.lock_on_disconnect;
     let view_only = view.snapshot.access_mode == AccessMode::ViewOnly;
 
-    let mut tabs_row = div().flex().items_end().h_full().gap(px(4.0)).pt(px(5.0));
+    let mut tabs_row = div()
+        .flex()
+        .items_end()
+        .h_full()
+        .min_w_0()
+        .flex_shrink(1.0)
+        .gap(px(4.0))
+        .pt(px(5.0));
 
     for display in displays {
         let is_active = display.id == active_display_id;
@@ -92,13 +99,13 @@ pub fn render(
         tabs_row = tabs_row.child(
             div()
                 .id(stable_id)
-                .min_w(px(120.0))
+                .min_w(px(64.0))
                 .h(px(30.0))
-                .px(px(12.0))
+                .px(px(10.0))
                 .rounded_t(px(7.0))
                 .flex()
                 .items_center()
-                .gap(px(7.0))
+                .gap(px(6.0))
                 .cursor_pointer()
                 .text_size(theme.text_xs)
                 .when(is_active, |tab| {
@@ -119,12 +126,14 @@ pub fn render(
                     view.display_picker_open = false;
                     view.select_display(display_id, cx);
                 }))
-                .child(Icon::new(tab_icon).size(px(13.0)).text_color(if is_active {
-                    theme.accent
-                } else {
-                    theme.muted
-                }))
-                .child(label)
+                .child(div().flex_shrink_0().child(
+                    Icon::new(tab_icon).size(px(13.0)).text_color(if is_active {
+                        theme.accent
+                    } else {
+                        theme.muted
+                    }),
+                ))
+                .child(div().min_w_0().truncate().child(label))
                 .when(is_virtual, |tab| {
                     tab.child(
                         div()
@@ -132,6 +141,7 @@ pub fn render(
                             .ml(px(2.0))
                             .w(px(16.0))
                             .h(px(16.0))
+                            .flex_shrink_0()
                             .rounded(px(4.0))
                             .flex()
                             .items_center()
@@ -227,16 +237,20 @@ pub fn render(
         .child(
             div()
                 .flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
                 .items_center()
                 .h_full()
                 .gap(px(6.0))
-                .flex_shrink_0()
                 .child(brand_mark(20.0))
                 .child(
                     div()
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
+                        .truncate()
+                        .max_w(px(120.0))
                         .child(view.device_name.clone()),
                 )
                 .child(
@@ -301,6 +315,7 @@ pub fn render(
                     div()
                         .id("session-net-indicator")
                         .ml(px(8.0))
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
                         .gap(px(6.0))
@@ -313,15 +328,15 @@ pub fn render(
                         .child(render_signal_bars(signal_level, signal_color, theme))
                         .child(elapsed_text),
                 )
-                .when(view_only, |left| left.child(soft_tag(theme, "观看模式"))),
-        )
-        .child(
-            div()
-                .id("session-topbar-drag-space")
-                .flex_1()
-                .min_w(px(36.0))
-                .h_full()
-                .window_control_area(WindowControlArea::Drag),
+                .when(view_only, |left| left.child(soft_tag(theme, "观看模式")))
+                .child(
+                    div()
+                        .id("session-topbar-drag-space")
+                        .flex_1()
+                        .min_w(px(16.0))
+                        .h_full()
+                        .window_control_area(WindowControlArea::Drag),
+                ),
         )
         .child(
             div()

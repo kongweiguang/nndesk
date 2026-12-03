@@ -129,6 +129,8 @@ pub fn submenu_top_offset(entry: ControlCenterEntry, theme: ThemeTokens) -> gpui
 }
 
 /// 渲染控制中心主弹出菜单（窗口态右缘贴齐`控制中心`，全屏态水平居中于全屏悬浮栏正下方）及其左侧二级级联子菜单。
+///
+/// 按当前窗口视口高度动态计算主菜单与子菜单最大高度并启用纵向滚动，确保在 `500px` 最小窗、`340px` 小窗或高 DPI 缩放下绝不裁切。
 pub fn render(
     view: &RemoteSessionView,
     theme: ThemeTokens,
@@ -136,7 +138,10 @@ pub fn render(
     cx: &mut Context<RemoteSessionView>,
 ) -> AnyElement {
     let fullscreen = window.is_fullscreen() || view.fullscreen_hud.is_active();
-    let top_offset = if fullscreen { px(44.0) } else { px(40.0) };
+    let top_offset_px = if fullscreen { 44.0 } else { 40.0 };
+    let top_offset = px(top_offset_px);
+    let viewport_h = f32::from(window.viewport_size().height);
+    let max_menu_h = (viewport_h - top_offset_px - 12.0).max(200.0);
     let active_entry = view.control_center.active_entry();
     let submenu_entry = view.control_center.open_submenu;
     let display_entry_label = active_display_menu_label(view);
@@ -157,6 +162,10 @@ pub fn render(
             cx,
         ));
     }
+    let menu = menu
+        .id("session-control-center-main-menu")
+        .max_h(px(max_menu_h))
+        .overflow_y_scroll();
 
     let menu_cluster = div()
         .id("session-control-center-popover")
@@ -166,13 +175,17 @@ pub fn render(
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(menu)
         .when_some(submenu_entry, |host, entry| {
+            let raw_sub_top = f32::from(submenu_top_offset(entry, theme));
+            let max_sub_top = (max_menu_h - 200.0).max(0.0);
+            let clamped_sub_top = raw_sub_top.min(max_sub_top);
+            let max_submenu_h = (max_menu_h - clamped_sub_top).max(200.0);
             host.child(
                 div()
                     .absolute()
-                    .top(submenu_top_offset(entry, theme))
+                    .top(px(clamped_sub_top))
                     .right_full()
                     .pr(px(6.0))
-                    .child(render_submenu(view, entry, theme, cx)),
+                    .child(render_submenu(view, entry, px(max_submenu_h), theme, cx)),
             )
         });
 

@@ -46,6 +46,8 @@ pub struct FilePaneState {
     pub error: Option<String>,
     /// 是否正展开行内新建文件夹输入条。
     pub creating_folder: bool,
+    /// 新建文件夹请求是否正在后台执行中，防止回车或连点「创建」重复提交。
+    pub creating_folder_busy: bool,
     /// 单调递增的目录导航代次，用于识别并丢弃晚到的过期异步目录快照。
     pub nav_generation: u64,
 }
@@ -121,6 +123,7 @@ impl FilePaneState {
         if path_changed {
             self.selected_paths.clear();
             self.creating_folder = false;
+            self.creating_folder_busy = false;
         } else {
             let valid: HashSet<&str> = self.entries.iter().map(|e| e.path.as_str()).collect();
             self.selected_paths

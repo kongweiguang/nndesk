@@ -311,8 +311,10 @@ impl RemoteSessionView {
         if gen_changed {
             self.started_at = Instant::now();
             self.frozen_elapsed_secs = None;
-            self.control_ack.reset_pending();
+            self.control_ack.reset_for_new_session();
             self.pending_virtual_display_preset = None;
+            self.adaptive_window_resolution = false;
+            self.last_adaptive_target = None;
             self.display_modes_requested_for = None;
         } else if next.phase.is_terminal() {
             if self.frozen_elapsed_secs.is_none() {
@@ -609,7 +611,8 @@ impl Render for RemoteSessionView {
         self.cursor_overlay.flush_retired(window);
         let current_scale_factor = window.scale_factor();
         if should_refresh_local_display_spec(self.window_scale_factor, current_scale_factor) {
-            self.window_scale_factor = current_scale_factor;
+            // 不在此处提前覆写 `self.window_scale_factor`，留待 `video_canvas` prepaint
+            // 检测到 `scale_changed` 后统一经 `update_canvas_bounds()` 更新并触发自适应分辨率防抖。
             self.local_display_spec =
                 resolve_window_local_display_spec(self.bridge.as_ref(), window, cx);
             if let Some(bounds) = self.canvas_bounds {
@@ -654,7 +657,7 @@ impl Render for RemoteSessionView {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(video_canvas::render(self, theme, cx))
+                    .child(video_canvas::render(self, current_scale_factor, theme, cx))
                     .when(self.hud_visible, |vp| {
                         vp.child(telemetry_hud::render(
                             elapsed_text,

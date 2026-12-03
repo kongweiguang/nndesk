@@ -224,7 +224,32 @@ impl TransferManager {
         });
     }
 
-    /// 异步将一批本机文件或文件夹递归上传到远端指定目录，立即返回已入队的初始任务列表。
+    /// 判断指定设备当前是否存在尚未进入终态（`Queued` / `InProgress` / `Paused` / `Verifying`）的在途文件传输任务，
+    /// 供独立文件传输窗关闭时决定是否可安全回收缓存传输连接，防止中途强拆在途批量流。
+    pub fn has_active_transfers_for_device(&self, device_id: DeviceId) -> bool {
+        let active_ids: Vec<TransferId> = {
+            let guard = self
+                .streaming_tasks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            guard
+                .values()
+                .filter(|task| !is_terminal_transfer_state(task.state))
+                .map(|task| task.id)
+                .collect()
+        };
+        if active_ids.is_empty() {
+            return false;
+        }
+        let meta_guard = self.meta.lock().unwrap_or_else(|p| p.into_inner());
+        active_ids.into_iter().any(|id| {
+            meta_guard
+                .get(&id)
+                .is_some_and(|meta| meta.device_id == Some(device_id))
+        })
+    }
+
+    /// 异步将一批本机文件或文件夹递归上传到远端指定目录，立即返回已入队的初始任务列表（目录同样预注册占位条目以保证计数准确）。
     pub fn spawn_uploads_to_dir(
         self: &Arc<Self>,
         runtime_handle: &tokio::runtime::Handle,
@@ -270,6 +295,35 @@ impl TransferManager {
                     path_kind,
                 });
                 work_items.push((local_path, Some((tid, ctrl))));
+            } else if p.is_dir()
+                && let Some(dir_name) = p.file_name().and_then(|n| n.to_str())
+                && let Ok(task) = TransferTask::new(
+                    TransferTaskSpec {
+                        direction: TransferDirection::Upload,
+                        file_name: dir_name.to_owned(),
+                        local_path: local_path.clone(),
+                        remote_path: join_remote_path(&remote_dir, dir_name),
+                        total_bytes: 0,
+                        chunk_size: STREAMING_UPLOAD_CHUNK_BYTES as u32,
+                        expected_blake3: None,
+                    },
+                    Utc::now(),
+                )
+            {
+                let tid = task.id;
+                let ctrl = self.register_tracked_task(
+                    task.clone(),
+                    device_id,
+                    endpoint_id.clone(),
+                    Some(remote_dir.clone()),
+                    path_kind,
+                );
+                initial_items.push(TransferProgressItem {
+                    task,
+                    throughput_bytes_per_sec: 0,
+                    path_kind,
+                });
+                work_items.push((local_path, Some((tid, ctrl))));
             } else {
                 work_items.push((local_path, None));
             }
@@ -289,6 +343,12 @@ impl TransferManager {
                     }
                 };
                 if meta.is_dir() {
+                    if let Some((placeholder_id, ctrl)) = pre_reg {
+                        if ctrl.cancel_flag.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        mgr.remove_streaming_task(placeholder_id);
+                    }
                     if let Err(err) = mgr
                         .upload_directory_recursive(
                             Arc::clone(&transport),
@@ -664,6 +724,24 @@ impl TransferManager {
         }
     }
 
+    /// 根据流式传输返回的 `AppError` 兜底收敛仍处于非终态的任务（取消转 `Cancelled`，其余转 `Failed` 并写入错误原因），
+    /// 彻底杜绝握手前失败或远端 `Reject` 未触发 `on_task_update` 导致任务永久卡在 `Queued`。
+    fn finish_streaming_with_error(&self, id: TransferId, err: &AppError) {
+        let mut guard = self
+            .streaming_tasks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(task) = guard.get_mut(&id)
+            && !is_terminal_transfer_state(task.state)
+        {
+            if matches!(err, AppError::Cancelled(_)) {
+                let _ = task.transition_to(TransferState::Cancelled, Utc::now());
+            } else {
+                let _ = task.mark_failed(err.to_string(), Utc::now());
+            }
+        }
+    }
+
     /// 登记一条目录创建失败导致的终态 `Failed` 上传任务，确保界面与日志可观测且不静默吞错。
     fn record_failed_directory_upload(&self, info: FailedDirectoryUpload<'_>) {
         let target_remote = join_remote_path(info.remote_parent_dir, info.dir_name);
@@ -932,12 +1010,20 @@ impl TransferManager {
         )
         .await;
 
+        let ok_bytes = match res {
+            Ok(task) => Some(task.transferred_bytes),
+            Err(err) => {
+                warn!(path = %local_path, "流式文件上传失败：{err}");
+                let target_id = *recorded_id.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(tid) = target_id {
+                    self.finish_streaming_with_error(tid, &err);
+                }
+                None
+            }
+        };
+
         let _ = stream.close().await;
-        self.freeze_throughput(
-            recorded_id,
-            started_at,
-            res.ok().map(|t| t.transferred_bytes),
-        );
+        self.freeze_throughput(recorded_id, started_at, ok_bytes);
     }
 
     /// 执行单个远端文件 64 KiB 流式下载（支持 `.part` 续传、合作式暂停/恢复、增量 BLAKE3 与原子重命名）。
@@ -1014,12 +1100,20 @@ impl TransferManager {
         )
         .await;
 
+        let ok_bytes = match res {
+            Ok(task) => Some(task.transferred_bytes),
+            Err(err) => {
+                warn!(path = %remote_path, "流式文件下载失败：{err}");
+                let target_id = *recorded_id.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(tid) = target_id {
+                    self.finish_streaming_with_error(tid, &err);
+                }
+                None
+            }
+        };
+
         let _ = stream.close().await;
-        self.freeze_throughput(
-            recorded_id,
-            started_at,
-            res.ok().map(|t| t.transferred_bytes),
-        );
+        self.freeze_throughput(recorded_id, started_at, ok_bytes);
     }
 
     /// 传输结束时定格任务最终平均吞吐率，避免终态后速率随时间推移持续衰减。

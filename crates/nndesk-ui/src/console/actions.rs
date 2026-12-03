@@ -227,13 +227,15 @@ impl MainConsoleView {
         self.more_actions_open = false;
         self.file_drawer_device_id = resolved;
         self.file_drawer_open = true;
+        self.pending_root_focus = true;
         self.transfers = self.bridge.transfers();
         cx.notify();
     }
 
-    /// 关闭文件传输抽屉。
+    /// 关闭文件传输抽屉并将键盘焦点安全交还控制台根节点。
     pub(crate) fn close_file_drawer(&mut self, cx: &mut Context<Self>) {
         self.file_drawer_open = false;
+        self.pending_root_focus = true;
         cx.notify();
     }
 
@@ -251,15 +253,17 @@ impl MainConsoleView {
         self.more_actions_open = false;
         self.port_forward_drawer_device_id = resolved;
         self.port_forward_drawer_open = true;
+        self.pending_root_focus = true;
         self.port_forward_error = None;
         self.port_forward_rules = self.bridge.port_forward_rules();
         cx.notify();
     }
 
-    /// 关闭端口映射管理抽屉。
+    /// 关闭端口映射管理抽屉并将键盘焦点安全交还控制台根节点。
     pub(crate) fn close_port_forward_drawer(&mut self, cx: &mut Context<Self>) {
         self.port_forward_drawer_open = false;
         self.port_forward_error = None;
+        self.pending_root_focus = true;
         cx.notify();
     }
 
@@ -274,15 +278,29 @@ impl MainConsoleView {
         }
     }
 
-    /// 重试失败或取消的文件传输任务并刷新任务列表。
+    /// 在后台线程重试失败或取消的文件传输任务并刷新任务列表，避免远端拨号与 RPC 阻塞 GPUI 主渲染线程。
     pub(crate) fn retry_transfer(&mut self, transfer_id: TransferId, cx: &mut Context<Self>) {
-        match self.bridge.retry_transfer(transfer_id) {
-            Ok(_) => {
-                self.transfers = self.bridge.transfers();
-                self.show_notice(NoticeKind::Success, "已重新加入传输队列", cx);
-            }
-            Err(err) => self.show_notice(NoticeKind::Error, err, cx),
-        }
+        self.show_notice(NoticeKind::Info, "正在重试传输…", cx);
+
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    bridge
+                        .retry_transfer(transfer_id)
+                        .map(|_| bridge.transfers())
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| match result {
+                Ok(transfers) => {
+                    view.transfers = transfers;
+                    view.show_notice(NoticeKind::Success, "已重新加入传输队列", cx);
+                }
+                Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+            });
+        })
+        .detach();
     }
 
     /// 修改核心设置草稿后立即触发乐观 revision 自动保存；失败时保留草稿并在固定提示区告警。

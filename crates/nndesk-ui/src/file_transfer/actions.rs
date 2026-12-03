@@ -131,8 +131,19 @@ impl FileTransferView {
         self.navigate_to(side, current, false, cx);
     }
 
-    /// 切换指定侧路径栏快捷跳转下拉显隐，并关闭对侧下拉。
-    pub(crate) fn toggle_quick_jump(&mut self, side: FilePaneSide, cx: &mut Context<Self>) {
+    /// 清除指定侧窗格最近一次目录加载错误，立即恢复显示当前已缓存目录列表。
+    pub(crate) fn clear_pane_error(&mut self, side: FilePaneSide, cx: &mut Context<Self>) {
+        self.pane_mut(side).error = None;
+        cx.notify();
+    }
+
+    /// 切换指定侧路径栏快捷跳转下拉显隐，关闭对侧下拉并确保窗口根焦点就绪以支持 `Esc` 关闭。
+    pub(crate) fn toggle_quick_jump(
+        &mut self,
+        side: FilePaneSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match side {
             FilePaneSide::Local => {
                 self.local_quick_jump_open = !self.local_quick_jump_open;
@@ -143,6 +154,7 @@ impl FileTransferView {
                 self.local_quick_jump_open = false;
             }
         }
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
@@ -155,14 +167,14 @@ impl FileTransferView {
         }
     }
 
-    /// 展开或收起指定侧的行内新建文件夹输入条，展开时立即聚焦输入框。
+    /// 展开或收起指定侧的行内新建文件夹输入条，展开时立即聚焦输入框、收起时将焦点交还根视图。
     pub(crate) fn toggle_new_folder_bar(
         &mut self,
         side: FilePaneSide,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pane(side).is_at_root() {
+        if self.pane(side).is_at_root() || self.pane(side).creating_folder_busy {
             return;
         }
         let next = !self.pane(side).creating_folder;
@@ -177,18 +189,33 @@ impl FileTransferView {
             });
             let focus = input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
         }
         cx.notify();
     }
 
-    /// 取消行内新建文件夹输入状态。
-    pub(crate) fn cancel_new_folder(&mut self, side: FilePaneSide, cx: &mut Context<Self>) {
+    /// 取消行内新建文件夹输入状态并将焦点安全交还窗口根节点。
+    pub(crate) fn cancel_new_folder(
+        &mut self,
+        side: FilePaneSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pane(side).creating_folder_busy {
+            return;
+        }
         self.pane_mut(side).creating_folder = false;
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
-    /// 在后台线程创建指定侧当前目录下的新文件夹，避免远端 RPC 阻塞 GPUI 主线程；成功后自动刷新目录并收起输入条。
+    /// 在后台线程创建指定侧当前目录下的新文件夹，避免远端 RPC 阻塞 GPUI 主线程；
+    /// 通过 `creating_folder_busy` 防止在途重复提交，成功后自动刷新目录并收起输入条。
     pub(crate) fn submit_new_folder(&mut self, side: FilePaneSide, cx: &mut Context<Self>) {
+        if self.pane(side).creating_folder_busy {
+            return;
+        }
         let parent_path = self.pane(side).current_path.clone();
         if parent_path.is_empty() {
             self.show_notice(
@@ -208,6 +235,7 @@ impl FileTransferView {
             return;
         }
 
+        self.pane_mut(side).creating_folder_busy = true;
         let pending_notice = match side {
             FilePaneSide::Local => "正在创建本地目录…",
             FilePaneSide::Remote => "正在创建远端目录…",
@@ -233,19 +261,23 @@ impl FileTransferView {
                     }
                 })
                 .await;
-            let _ = this.update(cx, |view, cx| match result {
-                Ok(_) => {
-                    if view.pane(side).current_path == parent_path {
-                        view.pane_mut(side).creating_folder = false;
-                        view.refresh_pane(side, cx);
+            let _ = this.update(cx, |view, cx| {
+                view.pane_mut(side).creating_folder_busy = false;
+                match result {
+                    Ok(_) => {
+                        if view.pane(side).current_path == parent_path {
+                            view.pane_mut(side).creating_folder = false;
+                            view.pending_root_focus = true;
+                            view.refresh_pane(side, cx);
+                        }
+                        view.show_notice(
+                            NoticeKind::Success,
+                            format!("已创建文件夹「{folder_name}」"),
+                            cx,
+                        );
                     }
-                    view.show_notice(
-                        NoticeKind::Success,
-                        format!("已创建文件夹「{folder_name}」"),
-                        cx,
-                    );
+                    Err(err) => view.show_notice(NoticeKind::Error, err, cx),
                 }
-                Err(err) => view.show_notice(NoticeKind::Error, err, cx),
             });
         })
         .detach();

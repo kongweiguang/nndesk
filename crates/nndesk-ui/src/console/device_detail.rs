@@ -114,6 +114,7 @@ fn render_device_header(
 
     div()
         .relative()
+        .flex_shrink_0()
         .flex()
         .items_center()
         .justify_between()
@@ -157,9 +158,10 @@ fn render_device_header(
                                     style.bg(theme.hover).text_color(theme.foreground)
                                 })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|view, _, _, cx| {
+                                .on_click(cx.listener(|view, _, window, cx| {
                                     view.device_menu_open = !view.device_menu_open;
                                     view.more_actions_open = false;
+                                    window.focus(&view.focus_handle, cx);
                                     cx.stop_propagation();
                                     cx.notify();
                                 }))
@@ -255,7 +257,7 @@ fn render_device_context_menu(
                         !delete_disabled,
                     )
                     .when(delete_disabled, |row| row.opacity(0.45))
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         view.device_menu_open = false;
                         if delete_disabled {
                             view.show_notice(
@@ -268,6 +270,7 @@ fn render_device_context_menu(
                                 device_id,
                                 device_name: device_name.clone(),
                             });
+                            window.focus(&view.focus_handle, cx);
                             cx.notify();
                         }
                     })),
@@ -376,13 +379,14 @@ pub(crate) fn render_more_actions_popover(
                         false,
                         true,
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         view.more_actions_open = false;
                         view.active_modal = Some(ConsoleModal::ConfirmPowerAction {
                             device_id,
                             device_name: restart_name.clone(),
                             action: RemotePowerAction::Restart,
                         });
+                        window.focus(&view.focus_handle, cx);
                         cx.notify();
                     })),
                 )
@@ -396,13 +400,14 @@ pub(crate) fn render_more_actions_popover(
                         false,
                         true,
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         view.more_actions_open = false;
                         view.active_modal = Some(ConsoleModal::ConfirmPowerAction {
                             device_id,
                             device_name: device_name.clone(),
                             action: RemotePowerAction::Shutdown,
                         });
+                        window.focus(&view.focus_handle, cx);
                         cx.notify();
                     })),
                 ),

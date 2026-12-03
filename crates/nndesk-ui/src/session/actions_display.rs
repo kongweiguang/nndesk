@@ -68,6 +68,8 @@ impl RemoteSessionView {
     }
 
     /// 打开「显示屏」子菜单时按需请求当前活跃显示器的真实可选分辨率列表，避免渲染热路径重复发包。
+    ///
+    /// 仅在底层请求返回 `Ok(())` 时登记已请求标记，避免建链早期或瞬态发送失败导致后续无法重试拉取。
     pub(crate) fn request_display_modes_if_needed(&mut self) {
         let active_id = self.snapshot.active_display_id.unwrap_or(0);
         if self.display_modes_requested_for == Some(active_id) {
@@ -79,8 +81,9 @@ impl RemoteSessionView {
         {
             return;
         }
-        self.display_modes_requested_for = Some(active_id);
-        let _ = self.bridge.request_display_modes(active_id);
+        if self.bridge.request_display_modes(active_id).is_ok() {
+            self.display_modes_requested_for = Some(active_id);
+        }
     }
 
     /// 启用「自适应当前窗口」分辨率模式并立即按当前画布物理尺寸向远端下发一次分辨率调整。

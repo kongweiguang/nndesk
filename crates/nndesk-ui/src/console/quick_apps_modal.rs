@@ -5,7 +5,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, SharedString,
+    AnyElement, Context, FontWeight, SharedString, Window,
     assets::IconName,
     component::{
         Disableable as _, Icon, Sizable as _,
@@ -32,12 +32,16 @@ use crate::{
 };
 
 /// 渲染「快速启动应用管理」模态卡片内容：远端枚举精选、手动路径录入与已添加应用移除列表。
+///
+/// 正文滚动区最大高度随窗口视口高度动态钳制在 `200px..=440px`，确保 `520px` 最小高控制台下顶部 `X` 与底部 `完成` 永不裁切。
 pub(crate) fn render_quick_app_manager_modal(
     view: &MainConsoleView,
     device_id: DeviceId,
     theme: ThemeTokens,
+    window: &Window,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
+    let body_max_h = (f32::from(window.viewport_size().height) - 160.0).clamp(200.0, 440.0);
     let quick_apps: Vec<QuickLaunchApp> = view
         .devices
         .iter()
@@ -64,7 +68,7 @@ pub(crate) fn render_quick_app_manager_modal(
         .child(
             div()
                 .id("quick-app-manager-body")
-                .max_h(px(440.0))
+                .max_h(px(body_max_h))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
@@ -82,15 +86,21 @@ pub(crate) fn render_quick_app_manager_modal(
                 .child(render_added_apps_panel(device_id, &quick_apps, theme, cx)),
         )
         .child(
-            div().flex().items_center().justify_end().pt(px(2.0)).child(
-                Button::new("modal-quick-app-done")
-                    .primary()
-                    .small()
-                    .label("完成")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.close_modal(cx);
-                    })),
-            ),
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_end()
+                .pt(px(2.0))
+                .child(
+                    Button::new("modal-quick-app-done")
+                        .primary()
+                        .small()
+                        .label("完成")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.close_modal(cx);
+                        })),
+                ),
         )
         .into_any_element()
 }
@@ -98,6 +108,7 @@ pub(crate) fn render_quick_app_manager_modal(
 /// 渲染快速启动应用管理弹层顶部标题行与右上角 `X` 关闭按钮。
 fn render_manager_header(theme: ThemeTokens, cx: &mut Context<MainConsoleView>) -> AnyElement {
     div()
+        .flex_shrink_0()
         .flex()
         .items_center()
         .justify_between()
@@ -138,35 +149,39 @@ fn render_remote_apps_panel(
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
-    let mut card = panel_card(theme).p(px(12.0)).gap(px(8.0)).child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .text_size(theme.text_sm)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.foreground)
-                    .child("从远端选择常用应用"),
-            )
-            .child(
-                Button::new("quick-app-refresh-remote")
-                    .ghost()
-                    .xsmall()
-                    .disabled(loading)
-                    .icon(IconName::RefreshCw)
-                    .label(if loading {
-                        "刷新中…"
-                    } else {
-                        "刷新列表"
-                    })
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.refresh_remote_installed_apps(device_id, window, cx);
-                    })),
-            ),
-    );
+    let mut card = panel_card(theme)
+        .flex_shrink_0()
+        .p(px(12.0))
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(theme.text_sm)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.foreground)
+                        .child("从远端选择常用应用"),
+                )
+                .child(
+                    Button::new("quick-app-refresh-remote")
+                        .ghost()
+                        .xsmall()
+                        .disabled(loading)
+                        .icon(IconName::RefreshCw)
+                        .label(if loading {
+                            "刷新中…"
+                        } else {
+                            "刷新列表"
+                        })
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.refresh_remote_installed_apps(device_id, window, cx);
+                        })),
+                ),
+        );
 
     if loading {
         card = card.child(
@@ -176,19 +191,38 @@ fn render_remote_apps_panel(
                 .child("正在获取远端已安装应用列表…"),
         );
     } else if remote_apps.is_empty() {
-        card = card.child(
-            div()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child("连接该设备后可自动获取已安装应用，或在下方手动填写路径"),
-        );
-        if let Some(err) = remote_err {
-            card = card.child(
-                div()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.danger)
-                    .child(err),
-            );
+        match remote_err {
+            Some(err) if is_unconnected_session_hint(&err) => {
+                card = card.child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(err),
+                );
+            }
+            Some(err) => {
+                card = card
+                    .child(
+                        div()
+                            .text_size(theme.text_xs)
+                            .text_color(theme.muted)
+                            .child("连接该设备后可自动获取已安装应用，或在下方手动填写路径"),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme.text_xs)
+                            .text_color(theme.danger)
+                            .child(err),
+                    );
+            }
+            None => {
+                card = card.child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child("连接该设备后可自动获取已安装应用，或在下方手动填写路径"),
+                );
+            }
         }
     } else {
         let mut list = div()
@@ -244,6 +278,7 @@ fn render_manual_add_panel(
 ) -> AnyElement {
     let error_text = view.quick_app_error.clone();
     panel_card(theme)
+        .flex_shrink_0()
         .p(px(12.0))
         .gap(px(8.0))
         .child(
@@ -318,25 +353,29 @@ fn render_added_apps_panel(
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
-    let mut card = panel_card(theme).p(px(12.0)).gap(px(8.0)).child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(theme.text_sm)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.foreground)
-                    .child("已添加应用"),
-            )
-            .child(
-                div()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.subtle)
-                    .child(format!("{} 项", quick_apps.len())),
-            ),
-    );
+    let mut card = panel_card(theme)
+        .flex_shrink_0()
+        .p(px(12.0))
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(theme.text_sm)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.foreground)
+                        .child("已添加应用"),
+                )
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.subtle)
+                        .child(format!("{} 项", quick_apps.len())),
+                ),
+        );
 
     if quick_apps.is_empty() {
         card = card.child(
@@ -384,6 +423,7 @@ fn render_app_row(
 ) -> AnyElement {
     div()
         .id(id)
+        .flex_shrink_0()
         .px(px(8.0))
         .py(px(6.0))
         .rounded(theme.radius_ctrl)
@@ -427,4 +467,9 @@ fn render_app_row(
         )
         .child(trailing)
         .into_any_element()
+}
+
+/// 判断远端已安装应用列表错误是否属于正常的「尚未建立远程桌面会话」提示态，以柔和次级灰而非告警红展示。
+fn is_unconnected_session_hint(message: &str) -> bool {
+    message.contains("远程桌面会话") || message.contains("尚未连接")
 }

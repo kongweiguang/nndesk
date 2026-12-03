@@ -51,8 +51,8 @@ const CONSOLE_MIN_WIDTH: f32 = 780.0;
 const CONSOLE_MIN_HEIGHT: f32 = 520.0;
 const SESSION_WIDTH: f32 = 1280.0;
 const SESSION_HEIGHT: f32 = 760.0;
-const SESSION_MIN_WIDTH: f32 = 800.0;
-const SESSION_MIN_HEIGHT: f32 = 500.0;
+const SESSION_MIN_WIDTH: f32 = 520.0;
+const SESSION_MIN_HEIGHT: f32 = 340.0;
 const FILE_TRANSFER_WIDTH: f32 = 1040.0;
 const FILE_TRANSFER_HEIGHT: f32 = 680.0;
 const FILE_TRANSFER_MIN_WIDTH: f32 = 860.0;
@@ -540,7 +540,12 @@ fn open_or_focus_file_transfer_window(
                 .is_some_and(|(handle, _)| *handle == target_handle)
             {
                 guard.file_transfer_windows.remove(&device_id);
-                rt_for_close.evict_file_transport_for_device(device_id);
+                if !rt_for_close
+                    .transfer_manager
+                    .has_active_transfers_for_device(device_id)
+                {
+                    rt_for_close.evict_file_transport_for_device(device_id);
+                }
             }
             true
         });
@@ -556,7 +561,12 @@ fn open_or_focus_file_transfer_window(
                 .is_some_and(|(handle, _)| *handle == target_handle)
             {
                 guard.file_transfer_windows.remove(&device_id);
-                rt_for_release.evict_file_transport_for_device(device_id);
+                if !rt_for_release
+                    .transfer_manager
+                    .has_active_transfers_for_device(device_id)
+                {
+                    rt_for_release.evict_file_transport_for_device(device_id);
+                }
             }
         })
         .detach();

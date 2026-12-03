@@ -22,8 +22,8 @@ use windows::core::PCWSTR;
 #[cfg(windows)]
 use crate::platform::virtual_display::{
     DisplayModeCandidate, DisplayTopologyEntry, classify_virtual_driver,
-    compute_primary_switch_shifts, format_disp_change_error, rank_usable_virtual_adapters,
-    select_best_display_mode,
+    compute_primary_switch_shifts, format_disp_change_error, is_device_currently_attached,
+    plan_primary_detach_promotion, rank_usable_virtual_adapters, select_best_display_mode,
 };
 use crate::{
     error::InfraError,
@@ -232,13 +232,13 @@ pub(crate) fn activate_windows_virtual_adapter(
         ),
         ..Default::default()
     };
-    let pos_x = if make_primary {
-        0
+    let (pos_x, pos_y) = if make_primary {
+        (0, 0)
     } else {
-        snapshot.right_most_active_edge()
+        snapshot.right_most_active_edge_excluding(&adapter.device_name)
     };
     dm.Anonymous1.Anonymous2.dmPosition.x = pos_x;
-    dm.Anonymous1.Anonymous2.dmPosition.y = 0;
+    dm.Anonymous1.Anonymous2.dmPosition.y = pos_y;
 
     let mut flags = CDS_UPDATEREGISTRY.0 | CDS_NORESET.0;
     if make_primary {
@@ -306,8 +306,85 @@ pub(crate) fn activate_windows_virtual_adapter(
 }
 
 /// 分离并停用指定 Windows 虚拟显示器（将其宽高置 0 脱离桌面）。
+///
+/// 设计约束与取舍：
+/// - 若目标虚拟显示器在实时拓扑中已经脱离桌面，直接幂等返回 `Ok(())`，避免重复分离报错；
+/// - 若目标虚拟显示器当前恰好处于主屏态，必须先在同一 `CDS_NORESET` 批次内将物理/备用活跃显示器
+///   暂存晋升为 `(0, 0)` 主屏（`CDS_UPDATEREGISTRY | CDS_NORESET | CDS_SET_PRIMARY`）并同步平移其余活跃屏，
+///   再暂存分离该虚拟显示器，最后仅执行一次 `commit_display_settings_change()` 原子提交，绝不单独提交分离当前主屏。
 #[cfg(windows)]
 pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), InfraError> {
+    let live_snapshot = capture_host_topology_snapshot()?;
+    let currently_attached = live_snapshot
+        .entries
+        .iter()
+        .any(|entry| entry.active && entry.device_name.eq_ignore_ascii_case(device_name));
+    if !currently_attached {
+        return Ok(());
+    }
+
+    if let Some((promote_device, other_shifts)) =
+        plan_primary_detach_promotion(&live_snapshot, device_name)
+    {
+        let wide_promote = to_wide_null(&promote_device);
+        let mut promote_dm = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            dmFields: DEVMODE_FIELD_FLAGS(DM_POSITION.0),
+            ..Default::default()
+        };
+        promote_dm.Anonymous1.Anonymous2.dmPosition.x = 0;
+        promote_dm.Anonymous1.Anonymous2.dmPosition.y = 0;
+
+        // SAFETY: `wide_promote` 以 NUL 结尾，在分离当前主屏前先暂存物理/备用活跃屏晋升为主屏 `(0, 0)`。
+        let promote_rc = unsafe {
+            ChangeDisplaySettingsExW(
+                PCWSTR(wide_promote.as_ptr()),
+                Some(&promote_dm),
+                None,
+                CDS_TYPE(CDS_UPDATEREGISTRY.0 | CDS_NORESET.0 | CDS_SET_PRIMARY.0),
+                None,
+            )
+        };
+        if promote_rc != DISP_CHANGE_SUCCESSFUL {
+            return Err(InfraError::VirtualDisplay {
+                reason: format!(
+                    "分离主虚拟显示器 {device_name} 前暂存恢复主屏 {promote_device} 失败：{}",
+                    format_disp_change_error(promote_rc.0)
+                ),
+            });
+        }
+
+        for (other_device, shifted_x, shifted_y) in other_shifts {
+            let wide_other = to_wide_null(&other_device);
+            let mut other_dm = DEVMODEW {
+                dmSize: size_of::<DEVMODEW>() as u16,
+                dmFields: DEVMODE_FIELD_FLAGS(DM_POSITION.0),
+                ..Default::default()
+            };
+            other_dm.Anonymous1.Anonymous2.dmPosition.x = shifted_x;
+            other_dm.Anonymous1.Anonymous2.dmPosition.y = shifted_y;
+
+            // SAFETY: 仅平移其余活跃屏相对坐标以配合新主屏 `(0, 0)` 无重叠提交。
+            let shift_rc = unsafe {
+                ChangeDisplaySettingsExW(
+                    PCWSTR(wide_other.as_ptr()),
+                    Some(&other_dm),
+                    None,
+                    CDS_TYPE(CDS_UPDATEREGISTRY.0 | CDS_NORESET.0),
+                    None,
+                )
+            };
+            if shift_rc != DISP_CHANGE_SUCCESSFUL {
+                return Err(InfraError::VirtualDisplay {
+                    reason: format!(
+                        "分离主虚拟显示器 {device_name} 前暂存显示器 {other_device} 坐标 ({shifted_x}, {shifted_y}) 失败：{}",
+                        format_disp_change_error(shift_rc.0)
+                    ),
+                });
+            }
+        }
+    }
+
     let wide_name = to_wide_null(device_name);
     let mut dm = DEVMODEW {
         dmSize: size_of::<DEVMODEW>() as u16,
@@ -319,7 +396,7 @@ pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), In
     dm.Anonymous1.Anonymous2.dmPosition.x = 0;
     dm.Anonymous1.Anonymous2.dmPosition.y = 0;
 
-    // SAFETY: `wide_name` 与 `dm` 有效，使用 `CDS_NORESET` 分离后统一提交。
+    // SAFETY: `wide_name` 与 `dm` 有效，与可能的新主屏暂存项合并后由一次 `commit_display_settings_change` 统一提交。
     let rc = unsafe {
         ChangeDisplaySettingsExW(
             PCWSTR(wide_name.as_ptr()),
@@ -341,7 +418,12 @@ pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), In
 }
 
 /// 按之前保存的 `DisplayTopologySnapshot` 恢复所有物理/虚拟显示器的分辨率、坐标与主屏状态。
-/// 先暂存原主屏与其他活跃屏、再分离多余虚拟屏，最后统一提交以防 GDI 拒绝短暂零活跃屏拓扑。
+///
+/// 设计约束与取舍：
+/// - 排序保证先暂存原物理主屏（`CDS_UPDATEREGISTRY | CDS_NORESET | CDS_SET_PRIMARY`）与其他基线活跃屏，
+///   再暂存分离基线外已挂载的虚拟屏（`CDS_UPDATEREGISTRY | CDS_NORESET`），最后仅提交一次；
+/// - 对于基线中 `active == false` 的条目，先查询实时 `enumerate_host_display_adapters()`，
+///   仅对当前正附着于桌面的适配器暂存 `0x0` 分离，跳过未插线的 HDMI/DP 物理空端口（避免 `-2`/`-1` 假失败）。
 #[cfg(windows)]
 pub(crate) fn restore_host_topology_snapshot(
     snapshot: &DisplayTopologySnapshot,
@@ -349,21 +431,29 @@ pub(crate) fn restore_host_topology_snapshot(
     if snapshot.entries.is_empty() {
         return Ok(());
     }
+    let live_adapters = enumerate_host_display_adapters()?;
     let mut ordered: Vec<&DisplayTopologyEntry> = snapshot.entries.iter().collect();
     ordered.sort_by_key(|entry| (!entry.primary, !entry.active));
 
     let mut failures = Vec::new();
+    let mut staged_any = false;
     for entry in ordered {
         if entry.device_name.is_empty() {
             continue;
         }
+        let is_active_restore = entry.active && entry.width > 0 && entry.height > 0;
+        if !is_active_restore && !is_device_currently_attached(&entry.device_name, &live_adapters) {
+            // 跳过本来就未附着桌面的物理空端口或已分离虚拟屏，防止 GDI 返回 BADMODE/FAILED。
+            continue;
+        }
+
         let wide_name = to_wide_null(&entry.device_name);
         let mut dm = DEVMODEW {
             dmSize: size_of::<DEVMODEW>() as u16,
             ..Default::default()
         };
         let mut flags = CDS_UPDATEREGISTRY.0 | CDS_NORESET.0;
-        if entry.active && entry.width > 0 && entry.height > 0 {
+        if is_active_restore {
             dm.dmPelsWidth = entry.width;
             dm.dmPelsHeight = entry.height;
             dm.dmDisplayFrequency = u32::from(entry.refresh_hz.max(30));
@@ -390,17 +480,19 @@ pub(crate) fn restore_host_topology_snapshot(
             dm.dmFields = DEVMODE_FIELD_FLAGS(DM_PELSWIDTH.0 | DM_PELSHEIGHT.0 | DM_POSITION.0);
         }
 
-        // SAFETY: 逐项恢复已记录的显示器配置，单项失败不阻断其余物理主屏恢复。
+        // SAFETY: 逐项暂存原物理主屏恢复与当前已附着虚拟屏分离，单项失败不阻断其余物理主屏恢复。
         let rc = unsafe {
             ChangeDisplaySettingsExW(
                 PCWSTR(wide_name.as_ptr()),
                 Some(&dm),
                 None,
-                windows::Win32::Graphics::Gdi::CDS_TYPE(flags),
+                CDS_TYPE(flags),
                 None,
             )
         };
-        if rc != DISP_CHANGE_SUCCESSFUL {
+        if rc == DISP_CHANGE_SUCCESSFUL {
+            staged_any = true;
+        } else {
             failures.push(format!(
                 "{}({})",
                 entry.device_name,
@@ -409,7 +501,11 @@ pub(crate) fn restore_host_topology_snapshot(
         }
     }
 
-    let commit_res = commit_display_settings_change();
+    let commit_res = if staged_any {
+        commit_display_settings_change()
+    } else {
+        Ok(())
+    };
     match (failures.is_empty(), commit_res) {
         (true, Ok(())) => Ok(()),
         (false, Ok(())) => Err(InfraError::VirtualDisplay {

@@ -7,7 +7,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::{
-    Context, Entity, IntoElement, KeyDownEvent, Render, Subscription, Window,
+    Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Render, Subscription, Window,
     component::input::{InputEvent, InputState},
     div,
     prelude::*,
@@ -140,13 +140,17 @@ pub struct MainConsoleView {
     pub(crate) editing_custom_relay: bool,
     pub(crate) notice: Option<ConsoleNotice>,
     pub(crate) notice_generation: u64,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) pending_root_focus: bool,
     _appearance_sub: Subscription,
     _input_subs: Vec<Subscription>,
 }
 
 impl MainConsoleView {
-    /// 创建主控制台视图并应用初始三态外观偏好，监听系统外观变更与输入框事件。
+    /// 创建主控制台视图并应用初始三态外观偏好，自动聚焦根焦点句柄并监听系统外观变更与输入框事件。
     pub fn new(bridge: Arc<dyn UiAppBridge>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle().tab_stop(true);
+        window.focus(&focus_handle, cx);
         let node_status = bridge.local_node_status();
         let permission_state = bridge.platform_permission_state();
         let share_ticket = bridge.local_share_ticket();
@@ -395,6 +399,8 @@ impl MainConsoleView {
             editing_custom_relay,
             notice: None,
             notice_generation: 0,
+            focus_handle,
+            pending_root_focus: false,
             _appearance_sub: appearance_sub,
             _input_subs: vec![
                 target_sub,
@@ -411,6 +417,10 @@ impl MainConsoleView {
 impl Render for MainConsoleView {
     /// 组装无框极简标题栏、固定侧栏、主内容区、右侧文件传输抽屉、确认弹层与底部轻提示。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_root_focus {
+            self.pending_root_focus = false;
+            window.focus(&self.focus_handle, cx);
+        }
         let theme = ThemeTokens::current(window, cx);
         let main_pane = match self.active_nav {
             ConsoleNav::Device(id) => device_detail::render_device_detail(self, id, theme, cx),
@@ -423,6 +433,7 @@ impl Render for MainConsoleView {
 
         div()
             .id("nndesk-console-window")
+            .track_focus(&self.focus_handle)
             .relative()
             .size_full()
             .flex()
@@ -430,19 +441,29 @@ impl Render for MainConsoleView {
             .overflow_hidden()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.to_ascii_lowercase();
                 if matches!(key.as_str(), "escape" | "esc") {
+                    let mut handled = false;
                     if view.active_modal.is_some() {
                         view.close_modal(cx);
+                        handled = true;
                     } else if view.file_drawer_open {
                         view.close_file_drawer(cx);
+                        handled = true;
                     } else if view.port_forward_drawer_open {
                         view.close_port_forward_drawer(cx);
+                        handled = true;
                     } else if view.device_menu_open || view.more_actions_open {
                         view.device_menu_open = false;
                         view.more_actions_open = false;
                         cx.notify();
+                        handled = true;
+                    }
+                    if handled {
+                        window.focus(&view.focus_handle, cx);
+                        cx.stop_propagation();
+                        window.prevent_default();
                     }
                 }
             }))
@@ -464,7 +485,9 @@ impl Render for MainConsoleView {
                 root.child(port_forward_drawer::render(self, theme, cx))
             })
             .when_some(self.active_modal.clone(), |root, modal| {
-                root.child(modals::render_console_modal(self, &modal, theme, cx))
+                root.child(modals::render_console_modal(
+                    self, &modal, theme, window, cx,
+                ))
             })
             .when_some(self.notice.clone(), |root, notice| {
                 let border_color = match notice.kind {

@@ -141,7 +141,7 @@ pub fn render_display_picker_popover(
                     "topbar-add-vd-local",
                     theme,
                     local_label,
-                    has_virtual,
+                    has_virtual && view.resolution_preset != ResolutionPreset::P2160,
                     false,
                 )
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

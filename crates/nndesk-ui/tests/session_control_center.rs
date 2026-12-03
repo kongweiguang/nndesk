@@ -249,3 +249,69 @@ fn new_platform_capabilities_and_input_capture_forwarding_work() {
     bridge.set_capturing(true);
     assert!(bridge.should_forward_system_shortcuts());
 }
+
+#[test]
+fn ack_tracker_reset_for_new_session_clears_committed_and_pending_states() {
+    let mut tracker = SystemControlAckTracker::default();
+    let t0 = Instant::now();
+
+    // 先将全部主机作用域开关提交为非默认值，并挂起多个在途请求
+    let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::MonitorPowerOff, t0);
+    let _ = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::PrivacyScreen,
+        accepted: true,
+        detail: None,
+    });
+    let _ = tracker.begin_host_mute_at(true, t0);
+    let _ = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::MuteHostAudio,
+        accepted: true,
+        detail: None,
+    });
+    let _ = tracker.begin_lock_remote_input_at(true, t0);
+    let _ = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::LockRemoteInput,
+        accepted: true,
+        detail: None,
+    });
+    let _ = tracker.begin_mic_passthrough_at(true, t0);
+    let _ = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::MicPassthrough,
+        accepted: true,
+        detail: None,
+    });
+    let _ = tracker.begin_hardware_codec_at(false, t0);
+    let _ = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::HardwareCodec,
+        accepted: true,
+        detail: None,
+    });
+    tracker.restore_host_audio = false;
+
+    let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::Off, t0);
+    let _ = tracker.begin_host_mute_at(false, t0);
+    tracker.begin_virtual_display_at(t0);
+    tracker.begin_restore_displays_at(t0);
+    tracker.begin_display_mode_at(t0);
+    tracker.begin_display_scale_at(t0);
+    assert!(tracker.has_any_pending());
+    assert!(tracker.privacy_screen_enabled);
+    assert_eq!(tracker.privacy_mode, PrivacyScreenMode::MonitorPowerOff);
+    assert!(tracker.host_muted);
+    assert!(tracker.remote_input_locked);
+    assert!(tracker.mic_passthrough_enabled);
+    assert!(!tracker.hardware_codec_enabled);
+    assert!(!tracker.restore_host_audio);
+
+    // 模拟重连新会话代次：所有主机作用域已提交开关与全部挂起操作必须归位
+    tracker.reset_for_new_session();
+
+    assert!(!tracker.has_any_pending());
+    assert!(!tracker.privacy_screen_enabled);
+    assert_eq!(tracker.privacy_mode, PrivacyScreenMode::Off);
+    assert!(!tracker.host_muted);
+    assert!(!tracker.remote_input_locked);
+    assert!(!tracker.mic_passthrough_enabled);
+    assert!(tracker.hardware_codec_enabled);
+    assert!(tracker.restore_host_audio);
+}

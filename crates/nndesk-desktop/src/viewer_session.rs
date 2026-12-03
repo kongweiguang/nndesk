@@ -735,7 +735,7 @@ impl LiveViewerSession {
         Ok(final_snapshot)
     }
 
-    /// 断开旧管线后以新代次重新建链并恢复解码与遥测采样。
+    /// 断开旧管线后以新代次重新建链并恢复解码与遥测采样，同时清空跨代次显示器模式与系统控制回执缓存。
     pub async fn reconnect_and_restart(
         self: &Arc<Self>,
         reason: &str,
@@ -746,6 +746,7 @@ impl LiveViewerSession {
         self.mic_requested.store(false, Ordering::Release);
         self.stop_mic_capture_stream();
         self.stop_active_pipelines(deadline).await;
+        self.clear_generation_caches();
         let snapshot = self
             .connect_or_reconnect_with_fallback(true, reason, deadline)
             .await?;
@@ -754,6 +755,18 @@ impl LiveViewerSession {
         }
         self.start_media_and_rx_loops(&snapshot).await?;
         Ok(self.apply_preferred_display_if_needed(snapshot).await)
+    }
+
+    /// 清空旧代次残留的显示器分辨率档位缓存与未消费 `SystemControlAck` 队列，避免重连后串入过期数据。
+    pub fn clear_generation_caches(&self) {
+        self.display_modes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+        self.system_control_acks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
     }
 
     /// 若本次会话携带“建链后立即启动的快速启动应用”，则在进入推流态后立即经 Plane 0 派发 `LaunchRemoteApp`。

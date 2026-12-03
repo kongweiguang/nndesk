@@ -71,15 +71,20 @@ mod win_curtain_impl {
                 SelectObject, SetBkMode, SetTextColor, TRANSPARENT, UpdateWindow,
             },
             System::LibraryLoader::GetModuleHandleW,
-            UI::WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-                GetSystemMetrics, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, MSG, PostMessageW,
-                PostQuitMessage, RegisterClassW, SC_MONITORPOWER, SM_CXVIRTUALSCREEN,
-                SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE,
-                SWP_NOACTIVATE, SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos,
-                ShowWindow, TranslateMessage, WINDOW_DISPLAY_AFFINITY, WM_APP, WM_ERASEBKGND,
-                WM_MOUSEACTIVATE, WM_NCHITTEST, WM_PAINT, WM_SYSCOMMAND, WNDCLASSW, WS_EX_LAYERED,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+            UI::{
+                HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+                WindowsAndMessaging::{
+                    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+                    GetClientRect, GetMessageW, GetSystemMetrics, HWND_TOPMOST, LWA_ALPHA,
+                    MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
+                    RegisterClassW, SC_MONITORPOWER, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+                    SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
+                    TranslateMessage, WINDOW_DISPLAY_AFFINITY, WM_APP, WM_DISPLAYCHANGE,
+                    WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_PAINT, WM_SYSCOMMAND,
+                    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                    WS_EX_TRANSPARENT, WS_POPUP,
+                },
             },
         },
         core::PCWSTR,
@@ -90,6 +95,8 @@ mod win_curtain_impl {
 
     /// 自定义应用消息号：唤醒隐私幕布 GUI 线程消费命令队列。
     const WM_APP_CURTAIN_CMD: u32 = WM_APP + 0x41;
+    /// 自定义应用消息号：显示器分辨率或热插拔拓扑变更时通知 GUI 线程重建活跃黑幕窗口。
+    const WM_APP_CURTAIN_DISPLAY_CHANGE: u32 = WM_APP + 0x42;
     /// `SetWindowDisplayAffinity` 防截屏/防捕获标志（Windows 10 2004+）。
     const WDA_EXCLUDE_FROM_CAPTURE: WINDOW_DISPLAY_AFFINITY = WINDOW_DISPLAY_AFFINITY(0x0000_0011);
     /// `WM_NCHITTEST` 命中穿透返回值，确保物理鼠标点击不截留在黑幕层。
@@ -256,11 +263,22 @@ mod win_curtain_impl {
         }
     }
 
-    /// 专用 Win32 GUI 线程主循环：注册窗口类、创建隐藏命令窗并响应命令队列直至退出。
+    /// 专用 Win32 GUI 线程主循环：启用每监视器 DPI 感知 V2、注册窗口类、创建隐藏命令窗并响应命令与显示拓扑变更直至退出。
+    ///
+    /// 设计原因与约束：
+    /// - 必须在首次调用 `EnumDisplayMonitors` 与 `CreateWindowExW` 前设置 `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`，
+    ///   确保高分屏与混合 DPI 多屏下黑幕覆盖真实物理像素边界而非缩放后的局部区域；
+    /// - 消费 `WM_APP_CURTAIN_DISPLAY_CHANGE` 时合并队列中积压的同类通知，防止多屏热插拔触发高频重复重建。
     fn run_curtain_gui_loop(
         cmd_rx: mpsc::Receiver<CurtainCommand>,
         ready_tx: mpsc::Sender<Result<isize, InfraError>>,
     ) {
+        // SAFETY: 在当前 GUI 线程创建任何窗口前设置线程级 Per-Monitor V2 DPI 感知上下文；
+        // 旧版不支持该上下文的 Windows 版本会自动返回空句柄，不影响后续退化运行。
+        unsafe {
+            let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+
         let init = init_window_classes_and_cmd_hwnd();
         let (hinstance, cmd_hwnd) = match init {
             Ok(pair) => {
@@ -317,6 +335,24 @@ mod win_curtain_impl {
                         PostQuitMessage(0);
                     }
                     break;
+                }
+                continue;
+            }
+            if msg.message == WM_APP_CURTAIN_DISPLAY_CHANGE {
+                let mut pending = MSG::default();
+                // SAFETY: 合并并移除隐藏命令窗队列中积压的重复显示变更重建消息。
+                while unsafe {
+                    PeekMessageW(
+                        &mut pending,
+                        Some(cmd_hwnd),
+                        WM_APP_CURTAIN_DISPLAY_CHANGE,
+                        WM_APP_CURTAIN_DISPLAY_CHANGE,
+                        PM_REMOVE,
+                    )
+                    .as_bool()
+                } {}
+                if active_mode == PrivacyScreenMode::BlackoutCurtain && !curtain_hwnds.is_empty() {
+                    rebuild_curtain_windows_for_display_change(hinstance, &mut curtain_hwnds);
                 }
                 continue;
             }
@@ -390,6 +426,11 @@ mod win_curtain_impl {
     }
 
     /// 在 GUI 线程内同步执行目标防窥模式切换。
+    ///
+    /// 设计原因与约束：
+    /// - 从 `MonitorPowerOff` 切回 `Off`（含 `Shutdown` 路径）时，必须同步调用 `DefWindowProcW` 执行
+    ///   `SC_MONITORPOWER / MONITOR_POWER_ON` 唤醒；若改用 `PostMessageW`，紧随其后的 `DestroyWindow(cmd_hwnd)`
+    ///   会直接丢弃尚未派发的队列消息，导致物理显示器永久黑屏。
     fn apply_mode_on_gui_thread(
         hinstance: HINSTANCE,
         cmd_hwnd: HWND,
@@ -400,12 +441,14 @@ mod win_curtain_impl {
         match target {
             PrivacyScreenMode::Off => {
                 destroy_curtain_windows(curtain_hwnds);
-                if *active_mode == PrivacyScreenMode::MonitorPowerOff {
-                    // 仅向本进程私有隐藏窗投递温和唤醒，绝不使用 HWND_BROADCAST。
-                    // SAFETY: `cmd_hwnd` 由本线程持有。
+                let was_monitor_off = *active_mode == PrivacyScreenMode::MonitorPowerOff;
+                if was_monitor_off {
+                    // 同步交由默认窗口过程唤醒监视器，确保在紧随其后的 `DestroyWindow(cmd_hwnd)` 之前生效，
+                    // 且绝不使用 `HWND_BROADCAST`。
+                    // SAFETY: `cmd_hwnd` 由本线程创建并持有，当前尚未销毁。
                     let _ = unsafe {
-                        PostMessageW(
-                            Some(cmd_hwnd),
+                        DefWindowProcW(
+                            cmd_hwnd,
                             WM_SYSCOMMAND,
                             WPARAM(SC_MONITORPOWER as usize),
                             LPARAM(MONITOR_POWER_ON),
@@ -416,9 +459,22 @@ mod win_curtain_impl {
                 Ok(())
             }
             PrivacyScreenMode::BlackoutCurtain => {
+                let was_monitor_off = *active_mode == PrivacyScreenMode::MonitorPowerOff;
                 destroy_curtain_windows(curtain_hwnds);
                 let created = spawn_curtain_windows_for_all_monitors(hinstance)?;
                 *curtain_hwnds = created;
+                if was_monitor_off {
+                    // 黑幕窗口已就绪后再同步唤醒物理屏，防止从 `MonitorPowerOff` 切到 `BlackoutCurtain` 后丢失唤醒。
+                    // SAFETY: `cmd_hwnd` 由本线程创建并持有，当前尚未销毁。
+                    let _ = unsafe {
+                        DefWindowProcW(
+                            cmd_hwnd,
+                            WM_SYSCOMMAND,
+                            WPARAM(SC_MONITORPOWER as usize),
+                            LPARAM(MONITOR_POWER_ON),
+                        )
+                    };
+                }
                 *active_mode = PrivacyScreenMode::BlackoutCurtain;
                 Ok(())
             }
@@ -583,6 +639,31 @@ mod win_curtain_impl {
         windows::core::BOOL(1)
     }
 
+    /// 在监视器分辨率调整或热插拔后重建当前全部活跃隐私黑幕窗口，确保 100% 覆盖最新活跃监视器。
+    ///
+    /// 设计取舍：先为最新监视器拓扑创建并完成 `WDA_EXCLUDEFROMCAPTURE` 校验的新黑幕窗口，成功后再销毁旧窗口，
+    /// 避免切换瞬间露出物理桌面，同时在瞬态显示拓扑切换失败时保留旧幕布作为保底防护。
+    fn rebuild_curtain_windows_for_display_change(
+        hinstance: HINSTANCE,
+        curtain_hwnds: &mut Vec<HWND>,
+    ) {
+        if curtain_hwnds.is_empty() {
+            return;
+        }
+        match spawn_curtain_windows_for_all_monitors(hinstance) {
+            Ok(new_hwnds) => {
+                destroy_curtain_windows(curtain_hwnds);
+                *curtain_hwnds = new_hwnds;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "显示拓扑变更后重建隐私防窥幕布失败，暂保留现有黑幕窗口"
+                );
+            }
+        }
+    }
+
     /// 销毁当前全部已创建的隐私黑幕窗口并清空句柄表。
     fn destroy_curtain_windows(curtain_hwnds: &mut Vec<HWND>) {
         for hwnd in curtain_hwnds.drain(..) {
@@ -591,13 +672,25 @@ mod win_curtain_impl {
         }
     }
 
-    /// 隐藏命令窗过程：保持默认系统行为（含 `WM_SYSCOMMAND` 处理）。
+    /// 隐藏命令窗过程：保持默认系统行为（含 `WM_SYSCOMMAND` 处理），并在收到 `WM_DISPLAYCHANGE` 时
+    /// 异步向主循环投递 `WM_APP_CURTAIN_DISPLAY_CHANGE`，避免在系统广播回调中同步重建窗口。
     unsafe extern "system" fn cmd_wnd_proc(
         hwnd: HWND,
         msg: u32,
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if msg == WM_DISPLAYCHANGE {
+            // SAFETY: `hwnd` 为当前 GUI 线程持有的隐藏命令窗，仅异步投递自定义重建信号。
+            let _ = unsafe {
+                PostMessageW(
+                    Some(hwnd),
+                    WM_APP_CURTAIN_DISPLAY_CHANGE,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+            };
+        }
         // SAFETY: 标准 Win32 默认消息分派。
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     }
@@ -625,6 +718,9 @@ mod win_curtain_impl {
     }
 
     /// 使用 GDI 绘制深黑幕布（`RGB(10, 12, 16)`）与柔灰居中隐私保护提示文字（`RGB(120, 130, 145)`）。
+    ///
+    /// 设计约束：仅用纯色画刷填充 `ps.rcPaint` 脏矩形，但居中文字排版必须以完整 `GetClientRect` 为参考框，
+    /// 配合 `BeginPaint` 的裁剪区避免局部重绘时居中提示文字发生错位、残影或截断。
     fn paint_curtain_surface(hwnd: HWND) {
         let mut ps = PAINTSTRUCT::default();
         // SAFETY: `BeginPaint` 与 `EndPaint` 在本函数内严格配对调用。
@@ -670,11 +766,12 @@ mod win_curtain_impl {
             let _ = SetTextColor(hdc, text_color);
 
             let mut text_wide: Vec<u16> = PRIVACY_CURTAIN_NOTICE_TEXT.encode_utf16().collect();
-            let mut draw_rect = ps.rcPaint;
+            let mut client_rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut client_rect);
             let _ = DrawTextW(
                 hdc,
                 &mut text_wide,
-                &mut draw_rect,
+                &mut client_rect,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
             );
 

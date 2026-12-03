@@ -7,7 +7,11 @@
 use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, MouseButton, SharedString,
     assets::IconName,
-    component::{Icon, checkbox::Checkbox},
+    component::{
+        Icon, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        checkbox::Checkbox,
+    },
     div,
     prelude::*,
     px,
@@ -37,13 +41,14 @@ pub(super) fn render_table_header(
 
     div()
         .h(px(30.0))
+        .flex_shrink_0()
         .px(px(10.0))
         .border_b_1()
         .border_color(theme.border)
         .bg(theme.surface_subtle)
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .text_size(px(11.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.subtle)
@@ -65,13 +70,13 @@ pub(super) fn render_table_header(
                 }),
         )
         .child(div().flex_1().min_w_0().child("名称"))
-        .child(div().w(px(114.0)).flex_shrink_0().child("修改日期"))
-        .child(div().w(px(72.0)).flex_shrink_0().child("类型"))
-        .child(div().w(px(72.0)).flex_shrink_0().text_right().child("大小"))
+        .child(div().w(px(96.0)).flex_shrink_0().child("修改日期"))
+        .child(div().w(px(56.0)).flex_shrink_0().child("类型"))
+        .child(div().w(px(62.0)).flex_shrink_0().text_right().child("大小"))
         .into_any_element()
 }
 
-/// 渲染可滚动文件条目列表（支持勾选、单击选中、双击进入盘符/目录与错误/加载态）。
+/// 渲染可滚动文件条目列表（支持勾选、单击选中、双击进入盘符/目录、无闪动加载条与一键重试/回退错误态）。
 pub(super) fn render_file_rows(
     side: FilePaneSide,
     pane: &FilePaneState,
@@ -88,24 +93,62 @@ pub(super) fn render_file_rows(
         .flex_col();
 
     if pane.loading && pane.entries.is_empty() {
+        let loading_title = if side == FilePaneSide::Remote && pane.is_at_root() {
+            "正在连接远端设备…"
+        } else {
+            "正在读取目录…"
+        };
         return list
-            .child(empty_state(
-                theme,
-                IconName::RefreshCw,
-                "正在读取目录…",
-                None,
-            ))
+            .child(empty_state(theme, IconName::RefreshCw, loading_title, None))
             .into_any_element();
     }
 
     if let Some(err) = &pane.error {
+        let has_current_dir = !pane.current_path.is_empty();
         return list
-            .child(empty_state(
-                theme,
-                IconName::TriangleAlert,
-                "目录读取失败",
-                Some(SharedString::from(err.clone())),
-            ))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.0))
+                    .pb(px(16.0))
+                    .child(empty_state(
+                        theme,
+                        IconName::TriangleAlert,
+                        "目录读取失败",
+                        Some(SharedString::from(err.clone())),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                Button::new(SharedString::from(format!("ft-{prefix}-error-retry")))
+                                    .primary()
+                                    .small()
+                                    .icon(IconName::RefreshCw)
+                                    .label("重新连接 / 重试")
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.refresh_pane(side, cx);
+                                    })),
+                            )
+                            .when(has_current_dir, |row| {
+                                row.child(
+                                    Button::new(SharedString::from(format!(
+                                        "ft-{prefix}-error-back-current"
+                                    )))
+                                    .small()
+                                    .label("返回当前目录")
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.clear_pane_error(side, cx);
+                                    })),
+                                )
+                            }),
+                    ),
+            )
             .into_any_element();
     }
 
@@ -123,6 +166,10 @@ pub(super) fn render_file_rows(
                 Some(SharedString::from(hint)),
             ))
             .into_any_element();
+    }
+
+    if pane.loading {
+        list = list.child(div().h(px(2.0)).w_full().flex_shrink_0().bg(theme.accent));
     }
 
     for entry in &pane.entries {
@@ -143,6 +190,7 @@ pub(super) fn render_file_rows(
                 div()
                     .id(SharedString::from(format!("ft-{prefix}-row-{path}")))
                     .h(px(32.0))
+                    .flex_shrink_0()
                     .px(px(10.0))
                     .border_b_1()
                     .border_color(theme.border)
@@ -157,7 +205,7 @@ pub(super) fn render_file_rows(
                     .cursor_pointer()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(6.0))
                     .text_size(theme.text_xs)
                     .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
                         if event.click_count() >= 2
@@ -208,7 +256,7 @@ pub(super) fn render_file_rows(
                     )
                     .child(
                         div()
-                            .w(px(114.0))
+                            .w(px(96.0))
                             .flex_shrink_0()
                             .font_family(ThemeTokens::mono_font_family())
                             .text_size(px(11.0))
@@ -218,7 +266,7 @@ pub(super) fn render_file_rows(
                     )
                     .child(
                         div()
-                            .w(px(72.0))
+                            .w(px(56.0))
                             .flex_shrink_0()
                             .text_size(px(11.0))
                             .text_color(theme.subtle)
@@ -227,7 +275,7 @@ pub(super) fn render_file_rows(
                     )
                     .child(
                         div()
-                            .w(px(72.0))
+                            .w(px(62.0))
                             .flex_shrink_0()
                             .font_family(ThemeTokens::mono_font_family())
                             .text_size(px(11.0))

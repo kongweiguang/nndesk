@@ -116,6 +116,7 @@ pub fn render_quality_submenu(
     let custom_mbps = bitrate_choice.display_mbps();
 
     let bitrate_grid_top = div()
+        .flex_shrink_0()
         .px(px(6.0))
         .pb(px(4.0))
         .flex()
@@ -139,6 +140,7 @@ pub fn render_quality_submenu(
         ));
 
     let bitrate_grid_bottom = div()
+        .flex_shrink_0()
         .px(px(6.0))
         .pb(px(4.0))
         .flex()
@@ -162,6 +164,7 @@ pub fn render_quality_submenu(
         ));
 
     let custom_bitrate_row = div()
+        .flex_shrink_0()
         .px(px(6.0))
         .pb(px(4.0))
         .flex()
@@ -234,6 +237,7 @@ pub fn render_quality_submenu(
         );
 
     let fps_row = div()
+        .flex_shrink_0()
         .px(px(6.0))
         .pb(px(4.0))
         .flex()
@@ -273,6 +277,7 @@ pub fn render_quality_submenu(
         ));
 
     let chroma_row = div()
+        .flex_shrink_0()
         .px(px(6.0))
         .pb(px(4.0))
         .flex()
@@ -307,6 +312,7 @@ pub fn render_quality_submenu(
         ));
 
     let codec_row = div()
+        .flex_shrink_0()
         .px(px(6.0))
         .pb(px(4.0))
         .flex()
@@ -473,6 +479,7 @@ fn quality_switch_row(
     on_toggle: impl Fn(&bool, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> AnyElement {
     div()
+        .flex_shrink_0()
         .px(px(8.0))
         .py(px(6.0))
         .rounded(px(6.0))

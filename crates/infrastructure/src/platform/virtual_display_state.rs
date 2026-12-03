@@ -117,6 +117,12 @@ pub(crate) fn remove_persisted_state(path: &Path) -> Result<(), InfraError> {
     }
 }
 
+/// 单个活跃显示器在拓扑重排时的目标平移记录 `(device_name, target_x, target_y)`。
+pub type DisplayPositionShift = (String, i32, i32);
+
+/// 分离当前主屏时的晋升计划：`(new_primary_device, other_active_display_shifts)`。
+pub type PrimaryDetachPromotion = (String, Vec<DisplayPositionShift>);
+
 /// 计算将 `new_primary_device` 设为主屏（原点 `(0, 0)`、宽度 `new_primary_width`）时，
 /// 其余活跃显示器需要同步平移的目标 `(device_name, new_x, new_y)` 列表。
 ///
@@ -128,7 +134,7 @@ pub fn compute_primary_switch_shifts(
     snapshot: &DisplayTopologySnapshot,
     new_primary_device: &str,
     new_primary_width: u32,
-) -> Vec<(String, i32, i32)> {
+) -> Vec<DisplayPositionShift> {
     let others: Vec<_> = snapshot
         .entries
         .iter()
@@ -165,6 +171,91 @@ pub fn compute_primary_switch_shifts(
             )
         })
         .collect()
+}
+
+/// 判断指定设备名在当前实时枚举出的显示适配器列表中是否正附着于桌面（`active == true`）。
+///
+/// 设计原因：恢复物理拓扑快照时，基线里往往包含多个从未插线的物理 HDMI/DP 空端口（`active == false`），
+/// 对这些未附着设备执行 `0x0` 分离会触发 Win32 `DISP_CHANGE_BADMODE (-2)` 或 `DISP_CHANGE_FAILED (-1)`；
+/// 仅对实时仍附着于桌面的非基线活跃设备执行分离，即可彻底消除假失败。
+pub fn is_device_currently_attached(
+    device_name: &str,
+    live_adapters: &[DisplayAdapterInfo],
+) -> bool {
+    if device_name.is_empty() {
+        return false;
+    }
+    live_adapters
+        .iter()
+        .any(|adapter| adapter.active && adapter.device_name.eq_ignore_ascii_case(device_name))
+}
+
+/// 计算在分离当前主屏 `detaching_device` 前应晋升为新主屏 `(0, 0)` 的备用活跃显示器，
+/// 以及其余活跃显示器所需的刚性平移目标 `(device_name, shifted_x, shifted_y)` 列表。
+///
+/// 设计原因与取舍：
+/// - Windows GDI 严禁在不指定新主屏的情况下单独提交分离当前主屏，必须将新主屏的 `CDS_SET_PRIMARY`
+///   与原主屏分离在同一次 `CDS_NORESET` 暂存批次内合并提交；
+/// - 若 `detaching_device` 当前并非主屏或没有其他活跃显示器可晋升，返回 `None`；
+/// - 优先晋升物理显示器（`detected_virtual_driver.is_none()`），其次按最左坐标与设备名确定性挑选，
+///   并将其他剩余活跃屏统一平移 `(-promote_x, -promote_y)` 以保持零重叠相对布局。
+pub fn plan_primary_detach_promotion(
+    snapshot: &DisplayTopologySnapshot,
+    detaching_device: &str,
+) -> Option<PrimaryDetachPromotion> {
+    let is_detaching_primary = snapshot.entries.iter().any(|entry| {
+        entry.active && entry.primary && entry.device_name.eq_ignore_ascii_case(detaching_device)
+    });
+    if !is_detaching_primary {
+        return None;
+    }
+
+    let promote = snapshot
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.active
+                && entry.width > 0
+                && entry.height > 0
+                && !entry.device_name.is_empty()
+                && !entry.device_name.eq_ignore_ascii_case(detaching_device)
+        })
+        .min_by(|a, b| {
+            a.detected_virtual_driver
+                .is_some()
+                .cmp(&b.detected_virtual_driver.is_some())
+                .then_with(|| a.position_x.cmp(&b.position_x))
+                .then_with(|| a.position_y.cmp(&b.position_y))
+                .then_with(|| {
+                    a.device_name
+                        .to_ascii_lowercase()
+                        .cmp(&b.device_name.to_ascii_lowercase())
+                })
+        })?;
+
+    let origin_x = promote.position_x;
+    let origin_y = promote.position_y;
+    let other_shifts = snapshot
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.active
+                && entry.width > 0
+                && entry.height > 0
+                && !entry.device_name.is_empty()
+                && !entry.device_name.eq_ignore_ascii_case(detaching_device)
+                && !entry.device_name.eq_ignore_ascii_case(&promote.device_name)
+        })
+        .map(|entry| {
+            (
+                entry.device_name.clone(),
+                entry.position_x.saturating_sub(origin_x),
+                entry.position_y.saturating_sub(origin_y),
+            )
+        })
+        .collect();
+
+    Some((promote.device_name.clone(), other_shifts))
 }
 
 /// 按显示适配器描述与设备 ID 匹配已知虚拟显示器驱动特征，不误报普通物理 GPU。

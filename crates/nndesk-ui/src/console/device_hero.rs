@@ -51,6 +51,7 @@ pub fn render_hero_card(
 
     div()
         .relative()
+        .flex_shrink_0()
         .rounded(theme.radius_panel)
         .border_1()
         .border_color(theme.border)
@@ -68,6 +69,7 @@ pub fn render_hero_card(
                 div()
                     .id("device-hero-connected-bar")
                     .w_full()
+                    .flex_shrink_0()
                     .px(px(16.0))
                     .py(px(9.0))
                     .rounded_t(px(9.0))
@@ -116,6 +118,7 @@ pub fn render_hero_card(
                 .relative()
                 .h(theme.metrics.hero_preview_height)
                 .w_full()
+                .flex_shrink_0()
                 .when(!connected, |preview| preview.rounded_t(px(9.0)))
                 .overflow_hidden()
                 .bg(if online || connected {
@@ -239,6 +242,7 @@ pub fn render_hero_card(
             div()
                 .w_full()
                 .h(theme.metrics.hero_action_height)
+                .flex_shrink_0()
                 .border_t_1()
                 .border_color(theme.border)
                 .bg(theme.surface)
@@ -290,9 +294,10 @@ pub fn render_hero_card(
                     false,
                     true,
                     theme,
-                    cx.listener(|view, _, _, cx| {
+                    cx.listener(|view, _, window, cx| {
                         view.more_actions_open = !view.more_actions_open;
                         view.device_menu_open = false;
+                        window.focus(&view.focus_handle, cx);
                         cx.stop_propagation();
                         cx.notify();
                     }),

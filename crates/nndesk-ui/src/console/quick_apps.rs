@@ -49,6 +49,7 @@ impl MainConsoleView {
             self.remote_installed_apps_device = Some(device_id);
         }
         self.active_modal = Some(ConsoleModal::QuickAppManager { device_id });
+        window.focus(&self.focus_handle, cx);
         self.refresh_remote_installed_apps(device_id, window, cx);
         cx.notify();
     }
@@ -311,6 +312,7 @@ pub fn render_quick_apps_section(
 
     div()
         .id("device-quick-apps-section")
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap(px(12.0))

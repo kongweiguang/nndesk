@@ -622,8 +622,12 @@ impl VideoFrameStore {
 }
 
 /// 渲染远端桌面视频画布：包含 DPI 校正 `canvas` 图像绘制、0ms 硬件光标叠加、坐标映射、键鼠桥接与文件拖拽。
+///
+/// 由上层传入本帧 `current_scale_factor`，在 prepaint 阶段与 `view.window_scale_factor` 比对，
+/// 确保窗口拖入不同 DPI 显示器时必定走 `update_canvas_bounds()` 触发自适应分辨率同步。
 pub fn render(
     view: &mut RemoteSessionView,
+    current_scale_factor: f32,
     theme: ThemeTokens,
     cx: &mut Context<RemoteSessionView>,
 ) -> AnyElement {
@@ -644,7 +648,11 @@ pub fn render(
 
     let drawing = canvas(
         move |bounds, window, app| {
-            let scale_factor = window.scale_factor();
+            let scale_factor = if current_scale_factor.is_finite() && current_scale_factor > 0.0 {
+                current_scale_factor
+            } else {
+                window.scale_factor()
+            };
             if let Some(entity) = measure_entity.upgrade() {
                 let view_ref = entity.read(app);
                 let bounds_changed = view_ref.canvas_bounds != Some(bounds);
@@ -662,7 +670,11 @@ pub fn render(
             let Some((image, painted_flag)) = current_frame else {
                 return;
             };
-            let scale_factor = window.scale_factor();
+            let scale_factor = if current_scale_factor.is_finite() && current_scale_factor > 0.0 {
+                current_scale_factor
+            } else {
+                window.scale_factor()
+            };
             let geometry = ViewportGeometry::new_with_scale_factor(
                 f32::from(bounds.size.width),
                 f32::from(bounds.size.height),

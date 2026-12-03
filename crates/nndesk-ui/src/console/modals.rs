@@ -46,7 +46,7 @@ pub(crate) enum ConsoleModal {
 }
 
 impl MainConsoleView {
-    /// 打开设备重命名弹层，预填当前设备名称并立即将焦点切入重命名输入框。
+    /// 打开设备重命名弹层，预填当前设备名称并全选文本以便直接键入替换，同时立即将焦点切入重命名输入框。
     pub(crate) fn open_rename_modal(
         &mut self,
         device_id: DeviceId,
@@ -57,6 +57,7 @@ impl MainConsoleView {
         let initial = current_name.to_owned();
         self.rename_device_input.update(cx, |state, cx| {
             state.set_value(initial, window, cx);
+            state.select_all(window, cx);
         });
         let input_focus = self.rename_device_input.read(cx).focus_handle(cx);
         window.focus(&input_focus, cx);
@@ -90,11 +91,12 @@ impl MainConsoleView {
         }
     }
 
-    /// 关闭当前模态确认或输入弹层并清理临时错误文案。
+    /// 关闭当前模态确认或输入弹层、清理临时错误文案并将键盘焦点交还控制台根节点。
     pub(crate) fn close_modal(&mut self, cx: &mut Context<Self>) {
         self.active_modal = None;
         self.rename_error = None;
         self.quick_app_error = None;
+        self.pending_root_focus = true;
         cx.notify();
     }
 }
@@ -144,6 +146,7 @@ pub fn render_console_modal(
     view: &MainConsoleView,
     modal: &ConsoleModal,
     theme: ThemeTokens,
+    window: &Window,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
     let card: AnyElement = match modal {
@@ -367,7 +370,7 @@ pub fn render_console_modal(
                 .into_any_element()
         }
         ConsoleModal::QuickAppManager { device_id } => {
-            quick_apps_modal::render_quick_app_manager_modal(view, *device_id, theme, cx)
+            quick_apps_modal::render_quick_app_manager_modal(view, *device_id, theme, window, cx)
         }
     };
 

@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 pub use crate::platform::virtual_display_state::{
     VIRTUAL_DISPLAY_STATE_FILENAME, VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION, classify_virtual_driver,
     compute_primary_switch_shifts, device_name_from_token, format_disp_change_error,
-    probe_from_adapters, rank_usable_virtual_adapters, select_best_display_mode,
-    virtual_display_state_path,
+    is_device_currently_attached, plan_primary_detach_promotion, probe_from_adapters,
+    rank_usable_virtual_adapters, select_best_display_mode, virtual_display_state_path,
 };
 use crate::{
     error::InfraError,
@@ -134,6 +134,40 @@ impl DisplayTopologySnapshot {
             .map(|entry| entry.position_x.saturating_add(entry.width as i32))
             .max()
             .unwrap_or(1920)
+    }
+
+    /// 计算排除指定设备 `excluded_device` 后其余活跃显示器的最右边缘 `(right_x, top_y)`。
+    ///
+    /// 设计原因与约束：
+    /// - 当已在桌面激活的虚拟显示器切换分辨率并保持 `make_primary == false` 时，若仍将自身纳入最右边界计算，
+    ///   会把虚拟屏推到旧右边界之外，在桌面拓扑中制造出被 GDI 拒绝或鼠标无法跨越的断层空隙；
+    /// - 返回最右侧其他活跃显示器的 `(right_x, position_y)` 可保持紧贴拼接且纵坐标对齐，无其他活跃屏时回退 `(0, 0)`。
+    pub fn right_most_active_edge_excluding(&self, excluded_device: &str) -> (i32, i32) {
+        self.entries
+            .iter()
+            .filter(|entry| {
+                entry.active
+                    && entry.width > 0
+                    && !entry.device_name.eq_ignore_ascii_case(excluded_device)
+            })
+            .max_by(|a, b| {
+                let right_a = a
+                    .position_x
+                    .saturating_add(i32::try_from(a.width).unwrap_or(i32::MAX));
+                let right_b = b
+                    .position_x
+                    .saturating_add(i32::try_from(b.width).unwrap_or(i32::MAX));
+                right_a
+                    .cmp(&right_b)
+                    .then_with(|| b.position_y.cmp(&a.position_y))
+            })
+            .map(|entry| {
+                let right_x = entry
+                    .position_x
+                    .saturating_add(i32::try_from(entry.width).unwrap_or(i32::MAX));
+                (right_x, entry.position_y)
+            })
+            .unwrap_or((0, 0))
     }
 
     /// 返回快照中活跃的物理主屏设备名（若存在）。
@@ -477,13 +511,21 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
         Ok(handle)
     }
 
-    /// 精确还原指定虚拟显示器句柄；当最后一个虚拟屏移除时自动按基线快照恢复原物理主屏拓扑并清理落盘文件。
+    /// 精确还原指定虚拟显示器句柄；当最后一个虚拟屏移除时先原子恢复物理主屏基线再卸载句柄，
+    /// 避免在 Windows 上先单独分离主虚拟屏触发 GDI 拒绝提交。
     fn restore_physical_topology(&self, handle: &VirtualDisplayHandle) -> Result<(), AppError> {
         self.merge_persisted_state_into_memory()?;
 
-        let tracked = {
+        let (tracked, restore_baseline_first) = {
             let guard = self.lock_state()?;
-            guard.active_handles.iter().any(|item| item == handle)
+            let tracked = guard.active_handles.iter().any(|item| item == handle);
+            let is_last = guard.active_handles.len() == 1 && tracked;
+            let baseline = if is_last {
+                guard.baseline_snapshot.clone()
+            } else {
+                None
+            };
+            (tracked, baseline)
         };
         if !tracked {
             return Err(AppError::NotFound(format!(
@@ -492,19 +534,28 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
             )));
         }
 
+        if let Some(ref baseline) = restore_baseline_first {
+            self.backend.restore_topology_snapshot(baseline)?;
+        }
+
         self.backend.destroy_virtual_display(handle)?;
 
-        let maybe_baseline = {
+        let maybe_remaining_baseline = {
             let mut guard = self.lock_state()?;
             guard.active_handles.retain(|item| item != handle);
             if guard.active_handles.is_empty() {
-                guard.baseline_snapshot.clone()
+                if restore_baseline_first.is_some() {
+                    guard.baseline_snapshot = None;
+                    None
+                } else {
+                    guard.baseline_snapshot.clone()
+                }
             } else {
                 None
             }
         };
 
-        if let Some(baseline) = maybe_baseline {
+        if let Some(baseline) = maybe_remaining_baseline {
             self.backend.restore_topology_snapshot(&baseline)?;
             let mut guard = self.lock_state()?;
             if guard.active_handles.is_empty() {
@@ -516,6 +567,9 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
     }
 
     /// 紧急全量还原所有由 NNDesk 创建的虚拟显示器并恢复物理基线快照；优先合并磁盘状态以支持跨进程看门狗。
+    ///
+    /// 设计约束：优先按基线快照一次性暂存“物理主屏归位 + 虚拟屏分离”后提交，再逐个校验并回收句柄，
+    /// 防止先单独分离处于主屏态的虚拟显示器导致 Windows GDI 拒绝提交。
     fn restore_all(&self) -> Result<(), AppError> {
         let mut failures = Vec::new();
         if let Err(err) = self.merge_persisted_state_into_memory() {
@@ -544,20 +598,20 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
             };
         }
 
-        let mut restored = Vec::new();
-        for handle in handles {
-            match self.backend.destroy_virtual_display(&handle) {
-                Ok(()) => restored.push(handle),
-                Err(err) => failures.push(format!("display_id={}: {err}", handle.display_id)),
-            }
-        }
-
-        // 即使个别虚拟屏句柄卸载报错，仍强制尝试按基线快照恢复物理主屏，杜绝物理屏黑屏。
+        // 先尝试按基线快照原子恢复物理主屏并分离虚拟屏，确保不会先单独分离主虚拟屏。
         let mut baseline_restored = false;
         if let Some(ref snapshot) = baseline {
             match self.backend.restore_topology_snapshot(snapshot) {
                 Ok(()) => baseline_restored = true,
                 Err(err) => failures.push(format!("topology_restore: {err}")),
+            }
+        }
+
+        let mut restored = Vec::new();
+        for handle in handles {
+            match self.backend.destroy_virtual_display(&handle) {
+                Ok(()) => restored.push(handle),
+                Err(err) => failures.push(format!("display_id={}: {err}", handle.display_id)),
             }
         }
 

@@ -3,8 +3,9 @@
 //! @author kongweiguang
 
 use nndesk_infrastructure::{
-    DisplayAdapterInfo, VirtualDisplayDriverKind, device_name_from_token, format_disp_change_error,
-    rank_usable_virtual_adapters,
+    DisplayAdapterInfo, DisplayTopologyEntry, DisplayTopologySnapshot, VirtualDisplayDriverKind,
+    device_name_from_token, format_disp_change_error, is_device_currently_attached,
+    plan_primary_detach_promotion, rank_usable_virtual_adapters,
 };
 
 /// 构造测试用虚拟或物理显示适配器元数据。
@@ -148,4 +149,171 @@ fn device_name_from_token_extracts_exact_win32_device_name() {
     );
     assert_eq!(device_name_from_token("   "), None);
     assert_eq!(device_name_from_token("device=   "), None);
+}
+
+/// 验证 `right_most_active_edge_excluding` 在非主屏扩展切换分辨率时排除自身（避免断层空隙）、
+/// 保留最右侧其他活跃屏的 `top_y`，并在无其他活跃屏时回退 `(0, 0)`。
+#[test]
+fn right_most_active_edge_excluding_skips_self_preserves_top_y_and_defaults_to_origin() {
+    let snapshot = DisplayTopologySnapshot {
+        entries: vec![
+            DisplayTopologyEntry {
+                device_name: "\\\\.\\DISPLAY1".to_owned(),
+                device_string: "Primary Physical".to_owned(),
+                device_id: "PCI\\1".to_owned(),
+                active: true,
+                primary: true,
+                position_x: 0,
+                position_y: 0,
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60,
+                bits_per_pel: 32,
+                detected_virtual_driver: None,
+            },
+            DisplayTopologyEntry {
+                device_name: "\\\\.\\DISPLAY2".to_owned(),
+                device_string: "Secondary Physical".to_owned(),
+                device_id: "PCI\\2".to_owned(),
+                active: true,
+                primary: false,
+                position_x: 1920,
+                position_y: 180,
+                width: 2560,
+                height: 1440,
+                refresh_hz: 144,
+                bits_per_pel: 32,
+                detected_virtual_driver: None,
+            },
+            DisplayTopologyEntry {
+                device_name: "\\\\.\\DISPLAY3".to_owned(),
+                device_string: "SudoMaker Virtual Display".to_owned(),
+                device_id: "ROOT\\VDD".to_owned(),
+                active: true,
+                primary: false,
+                position_x: 4480,
+                position_y: 180,
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60,
+                bits_per_pel: 32,
+                detected_virtual_driver: Some(VirtualDisplayDriverKind::IddSampleOrMttVdd),
+            },
+        ],
+    };
+
+    // 重激活已挂载的 DISPLAY3 时必须排除自身（区分大小写不敏感），紧贴 DISPLAY2 右边缘且保持 top_y=180。
+    assert_eq!(
+        snapshot.right_most_active_edge_excluding("\\\\.\\display3"),
+        (4480, 180)
+    );
+
+    // 排除仅有的活跃屏或空快照时默认回退 (0, 0)。
+    let only_self = DisplayTopologySnapshot {
+        entries: vec![snapshot.entries[2].clone()],
+    };
+    assert_eq!(
+        only_self.right_most_active_edge_excluding("\\\\.\\DISPLAY3"),
+        (0, 0)
+    );
+    assert_eq!(
+        DisplayTopologySnapshot::default().right_most_active_edge_excluding("\\\\.\\DISPLAY1"),
+        (0, 0)
+    );
+}
+
+/// 验证实时附着检测跳过未插线物理 GPU 空端口，且分离主虚拟屏时自动规划晋升物理主屏并平移其余活跃屏。
+#[test]
+fn detach_filter_skips_unplugged_ports_and_primary_detach_promotes_physical() {
+    let live_adapters = vec![
+        make_adapter("\\\\.\\DISPLAY1", "RTX 5080", "PCI\\1", true, false, None),
+        make_adapter(
+            "\\\\.\\DISPLAY2",
+            "RTX 5080 HDMI",
+            "PCI\\1",
+            false,
+            false,
+            None,
+        ),
+        make_adapter(
+            "\\\\.\\DISPLAY5",
+            "SudoMaker Virtual Display",
+            "ROOT\\VDD",
+            true,
+            false,
+            Some(VirtualDisplayDriverKind::IddSampleOrMttVdd),
+        ),
+    ];
+    assert!(is_device_currently_attached(
+        "\\\\.\\display5",
+        &live_adapters
+    ));
+    assert!(!is_device_currently_attached(
+        "\\\\.\\DISPLAY2",
+        &live_adapters
+    ));
+    assert!(!is_device_currently_attached("", &live_adapters));
+
+    let virtual_primary_snapshot = DisplayTopologySnapshot {
+        entries: vec![
+            DisplayTopologyEntry {
+                device_name: "\\\\.\\DISPLAY5".to_owned(),
+                device_string: "SudoMaker Virtual Display".to_owned(),
+                device_id: "ROOT\\VDD".to_owned(),
+                active: true,
+                primary: true,
+                position_x: 0,
+                position_y: 0,
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60,
+                bits_per_pel: 32,
+                detected_virtual_driver: Some(VirtualDisplayDriverKind::IddSampleOrMttVdd),
+            },
+            DisplayTopologyEntry {
+                device_name: "\\\\.\\DISPLAY1".to_owned(),
+                device_string: "RTX 5080".to_owned(),
+                device_id: "PCI\\1".to_owned(),
+                active: true,
+                primary: false,
+                position_x: 1920,
+                position_y: 120,
+                width: 2560,
+                height: 1440,
+                refresh_hz: 144,
+                bits_per_pel: 32,
+                detected_virtual_driver: None,
+            },
+            DisplayTopologyEntry {
+                device_name: "\\\\.\\DISPLAY2".to_owned(),
+                device_string: "RTX 5080 Side".to_owned(),
+                device_id: "PCI\\2".to_owned(),
+                active: true,
+                primary: false,
+                position_x: 4480,
+                position_y: 120,
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60,
+                bits_per_pel: 32,
+                detected_virtual_driver: None,
+            },
+        ],
+    };
+
+    // 分离非主屏不需要晋升其他主屏。
+    assert_eq!(
+        plan_primary_detach_promotion(&virtual_primary_snapshot, "\\\\.\\DISPLAY2"),
+        None
+    );
+
+    // 分离当前主虚拟屏 DISPLAY5：晋升物理屏 DISPLAY1 到 (0, 0)，并将 DISPLAY2 刚性平移到 (2560, 0)。
+    let plan = plan_primary_detach_promotion(&virtual_primary_snapshot, "\\\\.\\display5");
+    assert_eq!(
+        plan,
+        Some((
+            "\\\\.\\DISPLAY1".to_owned(),
+            vec![("\\\\.\\DISPLAY2".to_owned(), 2560, 0)],
+        ))
+    );
 }

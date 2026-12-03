@@ -11,10 +11,33 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-#[cfg(windows)]
+/// 迷你窗逻辑尺寸（96 DPI 基准，与 `windowing.rs` 中 `SESSION_MIN_WIDTH` / `SESSION_MIN_HEIGHT` 对齐）。
 const MINI_WINDOW_WIDTH: i32 = 520;
+const MINI_WINDOW_HEIGHT: i32 = 340;
+/// Windows 100% 缩放标准基准 DPI。
+const STANDARD_DPI: f32 = 96.0;
+
+/// 按窗口实际 DPI 计算迷你窗物理像素尺寸（`dpi == 0` 时回退 `1.0` 倍率），
+/// 保证 100%/125%/150%/200% 缩放下迷你窗视觉尺寸一致且不被 `WM_GETMINMAXINFO` 夹死。
+pub fn scale_mini_window_size_for_dpi(dpi: u32) -> (i32, i32) {
+    let scale = if dpi > 0 {
+        dpi as f32 / STANDARD_DPI
+    } else {
+        1.0
+    };
+    let width = ((MINI_WINDOW_WIDTH as f32) * scale).round() as i32;
+    let height = ((MINI_WINDOW_HEIGHT as f32) * scale).round() as i32;
+    (width.max(1), height.max(1))
+}
+
+/// 读取指定窗口当前 DPI 并换算迷你窗物理宽高（查询失败返回 0 时自动回退 `1.0` 倍率）。
 #[cfg(windows)]
-const MINI_WINDOW_HEIGHT: i32 = 320;
+fn mini_window_physical_size(hwnd: windows_sys::Win32::Foundation::HWND) -> (i32, i32) {
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    // SAFETY: `hwnd` 已校验归属本进程，`GetDpiForWindow` 为只读 DPI 查询 API。
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    scale_mini_window_size_for_dpi(dpi)
+}
 
 /// 窗口屏幕坐标矩形四元组 `(left, top, right, bottom)`。
 #[cfg(windows)]
@@ -95,7 +118,7 @@ pub fn set_foreground_window_opacity(opacity: f32) -> Result<(), String> {
     Ok(())
 }
 
-/// 切换当前本进程前台窗口的紧凑迷你窗模式（520×320 + 置顶），并按 `session_id` 记忆和还原原窗口尺寸位置。
+/// 切换当前本进程前台窗口的紧凑迷你窗模式（按当前窗口 DPI 缩放的 520×340 + 置顶），并按 `session_id` 记忆和还原原窗口尺寸位置。
 #[cfg(windows)]
 pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> Result<(), String> {
     use windows_sys::Win32::{
@@ -107,6 +130,7 @@ pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> 
     };
 
     let hwnd = foreground_own_window()?;
+    let (mini_width, mini_height) = mini_window_physical_size(hwnd);
 
     if enabled {
         // SAFETY: `hwnd` 已校验归属本进程，读取当前外框坐标用于退出迷你窗时还原。
@@ -119,15 +143,15 @@ pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> 
                 .entry(session_id)
                 .or_insert((rect.left, rect.top, rect.right, rect.bottom));
         }
-        // SAFETY: 调整窗口为 520×320 紧凑尺寸并置顶，保持左上角锚点不跳动。
+        // SAFETY: 按窗口实际 DPI 缩放后的物理像素尺寸调整窗口并置顶，保持左上角锚点不跳动。
         let ok = unsafe {
             SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
                 rect.left,
                 rect.top,
-                MINI_WINDOW_WIDTH,
-                MINI_WINDOW_HEIGHT,
+                mini_width,
+                mini_height,
                 SWP_NOACTIVATE,
             )
         };
@@ -140,8 +164,8 @@ pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> 
             .ok()
             .and_then(|mut guard| guard.remove(&session_id));
         let ok = if let Some((left, top, right, bottom)) = saved {
-            let width = (right - left).max(MINI_WINDOW_WIDTH);
-            let height = (bottom - top).max(MINI_WINDOW_HEIGHT);
+            let width = (right - left).max(mini_width);
+            let height = (bottom - top).max(mini_height);
             // SAFETY: 还原进入迷你窗前记录的屏幕位置与宽高，并取消置顶。
             unsafe {
                 SetWindowPos(

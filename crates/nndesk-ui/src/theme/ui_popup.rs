@@ -31,14 +31,20 @@ pub fn popup_surface(theme: ThemeTokens, width: Pixels) -> Div {
         .shadow_lg()
 }
 
-/// 构造浮层菜单内细分隔线。
+/// 构造浮层菜单内细分隔线（固定高度防滚压扁）。
 pub fn popup_divider(theme: ThemeTokens) -> Div {
-    div().h(px(1.0)).mx(px(6.0)).my(px(5.0)).bg(theme.border)
+    div()
+        .h(px(1.0))
+        .flex_shrink_0()
+        .mx(px(6.0))
+        .my(px(5.0))
+        .bg(theme.border)
 }
 
-/// 构造二级子菜单分组小标题。
+/// 构造二级子菜单分组小标题（禁止在可滚动菜单中被 Taffy 压缩）。
 pub fn submenu_group_title(theme: ThemeTokens, title: impl Into<SharedString>) -> Div {
     div()
+        .flex_shrink_0()
         .px(px(8.0))
         .py(px(4.0))
         .text_size(px(11.0))
@@ -72,6 +78,7 @@ pub fn menu_item_row(
     div()
         .id(id)
         .h(theme.metrics.cc_item_height)
+        .flex_shrink_0()
         .px(px(10.0))
         .rounded(theme.radius_ctrl)
         .flex()
@@ -115,6 +122,7 @@ pub fn submenu_option_row(
     div()
         .id(id)
         .h(theme.metrics.cc_sub_item_height)
+        .flex_shrink_0()
         .px(px(8.0))
         .rounded(px(5.0))
         .flex()
@@ -149,6 +157,7 @@ pub fn submenu_option_row_disabled(
     div()
         .id(id)
         .h(theme.metrics.cc_sub_item_height)
+        .flex_shrink_0()
         .px(px(8.0))
         .rounded(px(5.0))
         .flex()

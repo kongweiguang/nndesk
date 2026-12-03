@@ -290,7 +290,7 @@ pub(crate) fn spawn_set_display_mode_op(
     });
 }
 
-/// 异步派发 `SetDisplayScale`：有界调整系统 DPI 缩放、标记脏位、刷新拓扑、请求 IDR 并回发 Ack。
+/// 异步派发 `SetDisplayScale`：有界调整系统 DPI 缩放、标记脏位、等待 DWM 传播后刷新拓扑、请求 IDR 并回发 Ack。
 pub(crate) fn spawn_set_display_scale_op(
     ctx: Arc<ControlRxContext>,
     display_id: u16,
@@ -310,6 +310,8 @@ pub(crate) fn spawn_set_display_scale_op(
                     restore_power_guard_bounded(ctx.power_guard.clone()).await;
                     return;
                 }
+                // 给 DWM / 显示子系统留出短暂 DPI 传播窗口，确保重枚举的 `DisplayTopology` 立刻反映新缩放档位。
+                tokio::time::sleep(Duration::from_millis(120)).await;
                 let refreshed = enumerate_displays_blocking().await;
                 switch_runner_and_broadcast_topology(
                     &ctx,

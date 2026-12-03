@@ -573,4 +573,17 @@ impl SystemControlAckTracker {
         self.pending_display_mode = None;
         self.pending_display_scale = None;
     }
+
+    /// 在重连或新会话代次建立时重置全部主机作用域的已提交开关态并清空挂起队列，
+    /// 彻底杜绝旧会话的防窥/静音/锁键鼠/麦克风/硬解状态残留到新会话。
+    pub fn reset_for_new_session(&mut self) {
+        self.privacy_screen_enabled = false;
+        self.privacy_mode = PrivacyScreenMode::Off;
+        self.host_muted = false;
+        self.remote_input_locked = false;
+        self.mic_passthrough_enabled = false;
+        self.hardware_codec_enabled = true;
+        self.restore_host_audio = true;
+        self.reset_pending();
+    }
 }

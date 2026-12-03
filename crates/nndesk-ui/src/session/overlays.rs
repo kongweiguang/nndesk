@@ -388,7 +388,7 @@ fn render_reconnecting_bar(
                         .label("立即重试")
                         .on_click(cx.listener(|view, _, _, cx| {
                             if let Err(err) = view.bridge.reconnect() {
-                                view.show_banner_note(err, cx);
+                                view.show_error_banner(err, cx);
                             }
                         })),
                 )
@@ -479,7 +479,7 @@ fn render_failed_card(
                                 .label("重试连接")
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     if let Err(err) = view.bridge.reconnect() {
-                                        view.show_banner_note(err, cx);
+                                        view.show_error_banner(err, cx);
                                     }
                                 })),
                         ),

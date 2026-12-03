@@ -132,19 +132,32 @@ pub fn render_display_submenu(
             ));
     }
 
-    panel = panel.child(
-        submenu_option_row(
+    if mode_cap.enabled || has_virtual {
+        panel = panel.child(
+            submenu_option_row(
+                "sub-disp-follow-remote",
+                theme,
+                "跟随被控端 (原始)",
+                !view.adaptive_window_resolution && !is_local_matched,
+                false,
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.follow_remote_native_resolution(cx);
+            })),
+        );
+    } else {
+        let reason = mode_cap
+            .disabled_reason
+            .clone()
+            .unwrap_or_else(|| "远端暂不支持动态切换分辨率".to_owned());
+        panel = panel.child(submenu_option_row_disabled(
             "sub-disp-follow-remote",
             theme,
             "跟随被控端 (原始)",
-            !view.adaptive_window_resolution && !is_local_matched,
-            false,
-        )
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.follow_remote_native_resolution(cx);
-        })),
-    );
+            reason,
+        ));
+    }
 
     if mode_cap.enabled {
         let mut modes = view.bridge.available_display_modes(active_id);
@@ -153,13 +166,16 @@ pub fn render_display_submenu(
             let area_a = u64::from(a.width) * u64::from(a.height);
             area_b
                 .cmp(&area_a)
+                .then_with(|| b.width.cmp(&a.width))
+                .then_with(|| b.height.cmp(&a.height))
                 .then_with(|| b.refresh_hz.cmp(&a.refresh_hz))
         });
-        modes.dedup();
+        modes.dedup_by(|a, b| a.width == b.width && a.height == b.height);
         panel = panel.child(submenu_group_title(theme, "其他分辨率"));
         if modes.is_empty() {
             panel = panel.child(
                 div()
+                    .flex_shrink_0()
                     .px(px(8.0))
                     .py(px(4.0))
                     .text_size(px(11.5))
@@ -169,11 +185,12 @@ pub fn render_display_submenu(
         } else {
             let mut mode_list = div()
                 .id("sub-disp-other-modes")
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .max_h(px(136.0))
                 .overflow_y_scroll();
-            for mode in modes.into_iter().take(12) {
+            for mode in modes.into_iter().take(24) {
                 let w = mode.width;
                 let h = mode.height;
                 let hz = mode.refresh_hz;
@@ -199,6 +216,7 @@ pub fn render_display_submenu(
 
     if scale_cap.enabled {
         let mut scale_row = div()
+            .flex_shrink_0()
             .px(px(6.0))
             .pb(px(4.0))
             .flex()
@@ -286,6 +304,7 @@ fn render_disabled_scale_row(reason: String, theme: ThemeTokens) -> AnyElement {
     let tip = SharedString::from(reason);
     div()
         .id("sub-scale-disabled")
+        .flex_shrink_0()
         .mx(px(6.0))
         .mb(px(4.0))
         .h(px(26.0))

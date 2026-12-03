@@ -4,22 +4,31 @@
 //!
 //! @author kongweiguang
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use nndesk_application::{
-    ControlMessage, InstalledAppDescriptor, RemotePowerAction, ShutdownDeadline,
+    AppError, BulkChannelKind, ControlMessage, InstalledAppDescriptor, RemotePowerAction,
+    ShutdownDeadline,
     ports::{
         storage::{AppSettings, DeviceRepository, SecretVault, SettingsStore},
         system::{ClipboardPayload, ClipboardPort, PlatformPermissionState},
         transport::{
-            DiscoveredLanPeer, LanDiscovery, PeerTransport, RelayPolicy, TransportEndpoint,
+            BulkStream, DiscoveredLanPeer, IncomingVideoFrame, LanDiscovery, PeerConnectionStats,
+            PeerTransport, RelayPolicy, TransportEndpoint,
         },
     },
 };
 use nndesk_domain::{
-    AccessMode, Device, DeviceId, PortForwardDirection, PortMappingRule, PortProtocol,
-    QuickLaunchApp, QuickLaunchPreset, TransferDirection, TransferId,
+    AccessMode, Device, DeviceId, EndpointIdentity, PortForwardDirection, PortMappingRule,
+    PortProtocol, QuickLaunchApp, QuickLaunchPreset, TransferDirection, TransferId,
 };
+use nndesk_protocol::{DatagramPacket, VideoFrameHeader};
 use nndesk_transport::{CustomRelayHint, validate_relay_policy};
 use nndesk_ui::{
     AccountSessionSnapshot, FsDirectoryListing, LocalNodeStatus, PortForwardRuleView,
@@ -36,6 +45,116 @@ use crate::{
     runtime::{DesktopRuntime, WindowCommand, map_ui_assist_auth_mode},
     shared_peer::current_device_os,
 };
+
+/// 包装缓存复用的独立文件传输连接：一旦打开 Plane 3 批量流（`FileTransfer` / `FileBrowser`）失败，
+/// 立即向 `DesktopRuntime` 驱逐该失效缓存连接并尝试建立一次新连接重试，避免批量任务持续命中死链。
+struct EvictingFileTransport {
+    inner: RwLock<Arc<dyn PeerTransport>>,
+    runtime: Arc<DesktopRuntime>,
+    device_id: DeviceId,
+    endpoint_id: EndpointIdentity,
+    evicted: AtomicBool,
+}
+
+impl EvictingFileTransport {
+    /// 基于已命中的缓存连接构造自动驱逐包装器并返回 `Arc<dyn PeerTransport>`。
+    fn wrap(
+        inner: Arc<dyn PeerTransport>,
+        runtime: Arc<DesktopRuntime>,
+        device_id: DeviceId,
+        endpoint_id: EndpointIdentity,
+    ) -> Arc<dyn PeerTransport> {
+        Arc::new(Self {
+            inner: RwLock::new(inner),
+            runtime,
+            device_id,
+            endpoint_id,
+            evicted: AtomicBool::new(false),
+        })
+    }
+
+    /// 原子克隆当前底层 `PeerTransport` 句柄，严禁跨 `.await` 持锁。
+    fn current_transport(&self) -> Arc<dyn PeerTransport> {
+        Arc::clone(&self.inner.read().unwrap_or_else(|p| p.into_inner()))
+    }
+}
+
+#[async_trait::async_trait]
+impl PeerTransport for EvictingFileTransport {
+    fn remote_endpoint_id(&self) -> EndpointIdentity {
+        self.current_transport().remote_endpoint_id()
+    }
+
+    fn stats(&self) -> PeerConnectionStats {
+        self.current_transport().stats()
+    }
+
+    async fn send_control(&self, message: &ControlMessage) -> Result<(), AppError> {
+        self.current_transport().send_control(message).await
+    }
+
+    async fn recv_control(&self) -> Result<Option<ControlMessage>, AppError> {
+        self.current_transport().recv_control().await
+    }
+
+    async fn send_datagram(&self, packet: &DatagramPacket) -> Result<(), AppError> {
+        self.current_transport().send_datagram(packet).await
+    }
+
+    async fn recv_datagram(&self) -> Result<Option<DatagramPacket>, AppError> {
+        self.current_transport().recv_datagram().await
+    }
+
+    async fn send_video_frame(
+        &self,
+        header: &VideoFrameHeader,
+        payload: &[u8],
+    ) -> Result<(), AppError> {
+        self.current_transport()
+            .send_video_frame(header, payload)
+            .await
+    }
+
+    async fn recv_video_frame(&self) -> Result<Option<IncomingVideoFrame>, AppError> {
+        self.current_transport().recv_video_frame().await
+    }
+
+    async fn open_bulk_stream(
+        &self,
+        kind: BulkChannelKind,
+    ) -> Result<Box<dyn BulkStream>, AppError> {
+        let current = self.current_transport();
+        match current.open_bulk_stream(kind).await {
+            Ok(stream) => Ok(stream),
+            Err(first_err) => {
+                if !self.evicted.swap(true, Ordering::AcqRel) {
+                    self.runtime.evict_file_transport(&self.endpoint_id);
+                    if let Ok((_, fresh, _)) = self
+                        .runtime
+                        .get_or_connect_file_transport(self.device_id)
+                        .await
+                    {
+                        *self.inner.write().unwrap_or_else(|p| p.into_inner()) = Arc::clone(&fresh);
+                        if let Ok(stream) = fresh.open_bulk_stream(kind).await {
+                            return Ok(stream);
+                        }
+                    }
+                }
+                Err(first_err)
+            }
+        }
+    }
+
+    async fn accept_bulk_stream(
+        &self,
+    ) -> Result<Option<(BulkChannelKind, Box<dyn BulkStream>)>, AppError> {
+        self.current_transport().accept_bulk_stream().await
+    }
+
+    async fn close(&self, reason: &str, deadline: Instant) -> Result<(), AppError> {
+        self.current_transport().close(reason, deadline).await
+    }
+}
 
 /// 注入 `MainConsoleView` 的生产级 `UiAppBridge` 实现，全量对接真实存储、传输、账号与窗口管理。
 pub struct DesktopUiBridge {
@@ -1160,10 +1279,20 @@ impl UiAppBridge for DesktopUiBridge {
             return Err("请先选择待上传的本地文件或文件夹".to_owned());
         }
         let rt = Arc::clone(&self.runtime);
-        let (ep, transport, _) = self
+        let (ep, raw_transport, from_cache) = self
             .runtime
             .runtime_handle
             .block_on(rt.get_or_connect_file_transport(device_id))?;
+        let transport = if from_cache {
+            EvictingFileTransport::wrap(
+                raw_transport,
+                Arc::clone(&self.runtime),
+                device_id,
+                ep.clone(),
+            )
+        } else {
+            raw_transport
+        };
         let items = self.runtime.transfer_manager.spawn_uploads_to_dir(
             &self.runtime.runtime_handle,
             transport,
@@ -1172,11 +1301,7 @@ impl UiAppBridge for DesktopUiBridge {
             local_paths,
             remote_dir,
         );
-        if items.is_empty() {
-            Ok(self.transfers())
-        } else {
-            Ok(items)
-        }
+        Ok(items)
     }
 
     fn start_file_download_to_dir(
@@ -1189,10 +1314,20 @@ impl UiAppBridge for DesktopUiBridge {
             return Err("请先选择待下载的远端文件或文件夹".to_owned());
         }
         let rt = Arc::clone(&self.runtime);
-        let (ep, transport, _) = self
+        let (ep, raw_transport, from_cache) = self
             .runtime
             .runtime_handle
             .block_on(rt.get_or_connect_file_transport(device_id))?;
+        let transport = if from_cache {
+            EvictingFileTransport::wrap(
+                raw_transport,
+                Arc::clone(&self.runtime),
+                device_id,
+                ep.clone(),
+            )
+        } else {
+            raw_transport
+        };
         let items = self.runtime.transfer_manager.spawn_downloads_to_dir(
             &self.runtime.runtime_handle,
             transport,
@@ -1201,11 +1336,7 @@ impl UiAppBridge for DesktopUiBridge {
             remote_paths,
             local_dir,
         );
-        if items.is_empty() {
-            Ok(self.transfers())
-        } else {
-            Ok(items)
-        }
+        Ok(items)
     }
 
     fn pause_all_transfers(&self) -> Result<(), String> {
