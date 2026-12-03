@@ -175,7 +175,10 @@ impl IncomingVideoQueue {
                     if is_keyframe || in_order || buffer_full || grace_expired || state.closed {
                         (min_seq, None)
                     } else {
-                        (min_seq, Some(INCOMING_REORDER_GRACE.saturating_sub(elapsed)))
+                        (
+                            min_seq,
+                            Some(INCOMING_REORDER_GRACE.saturating_sub(elapsed)),
+                        )
                     }
                 });
 

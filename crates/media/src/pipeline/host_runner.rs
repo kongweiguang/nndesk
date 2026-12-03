@@ -284,7 +284,10 @@ impl HostLoopState {
     }
 
     /// 编码单帧并投递至输出通道；当下游通道已断开时返回 `true`。
-    fn encode_and_dispatch(&mut self, frame: &nndesk_application::ports::media::CapturedFrame) -> bool {
+    fn encode_and_dispatch(
+        &mut self,
+        frame: &nndesk_application::ports::media::CapturedFrame,
+    ) -> bool {
         let encode_res = self.encoder.encode(frame, &mut self.encoded_scratch);
         match encode_res {
             Ok(meta) if !self.encoded_scratch.is_empty() => {

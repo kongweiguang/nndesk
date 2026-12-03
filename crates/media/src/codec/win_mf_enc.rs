@@ -223,9 +223,8 @@ impl MfHardwareEncoder {
                             self.apply_pending_keyframe_request();
                             match self.feed_input_sample(&sample) {
                                 Ok(()) => {
-                                    self.next_sample_time_100ns = self
-                                        .next_sample_time_100ns
-                                        .saturating_add(duration_100ns);
+                                    self.next_sample_time_100ns =
+                                        self.next_sample_time_100ns.saturating_add(duration_100ns);
                                     return self.finish_encoded_frame(started, out);
                                 }
                                 Err(err) => {
