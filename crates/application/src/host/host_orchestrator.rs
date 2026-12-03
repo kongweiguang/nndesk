@@ -506,9 +506,14 @@ impl HostSessionOrchestrator {
                 let port = self.virtual_display_port.as_ref().ok_or_else(|| {
                     AppError::InvalidState("当前主机未启用虚拟显示器能力".to_owned())
                 })?;
-                // 先还原该会话此前激活的虚拟显示器，杜绝连续请求导致旧句柄永久泄漏。
-                if let Some(previous) = entry.virtual_display.take() {
-                    port.restore_physical_topology(&previous)?;
+                // 先还原该会话此前激活的虚拟显示器，仅在还原成功或句柄已不存在时才清除引用，防止失败丢失句柄。
+                if let Some(previous) = entry.virtual_display.as_ref() {
+                    match port.restore_physical_topology(previous) {
+                        Ok(()) | Err(AppError::NotFound(_)) => {
+                            entry.virtual_display = None;
+                        }
+                        Err(err) => return Err(err),
+                    }
                 }
                 let handle = port.create_or_activate(VirtualDisplaySpec {
                     width: *width,
@@ -524,9 +529,17 @@ impl HostSessionOrchestrator {
                 require_full_control(entry.record.granted_mode, "还原远端显示器拓扑")?;
                 if let (Some(port), Some(handle)) = (
                     self.virtual_display_port.as_ref(),
-                    entry.virtual_display.take(),
+                    entry.virtual_display.as_ref(),
                 ) {
-                    port.restore_physical_topology(&handle)?;
+                    match port.restore_physical_topology(handle) {
+                        Ok(()) => {
+                            entry.virtual_display = None;
+                        }
+                        Err(AppError::NotFound(_)) => {
+                            entry.virtual_display = None;
+                        }
+                        Err(err) => return Err(err),
+                    }
                 }
                 Ok(())
             }

@@ -58,12 +58,14 @@ pub use mac_service::{
 };
 pub use virtual_display::{
     DisplayAdapterInfo, DisplayModeCandidate, DisplayTopologyEntry, DisplayTopologySnapshot,
-    OsProbeOnlyDisplayBackend, SystemVirtualDisplayPort, VIRTUAL_DISPLAY_STATE_FILENAME,
-    VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION, VirtualDisplayDriverBackend, VirtualDisplayDriverKind,
-    VirtualDisplayProbeReport, WindowsDisplayBackend, classify_virtual_driver,
-    compute_primary_switch_shifts, device_name_from_token, format_disp_change_error,
-    is_device_currently_attached, plan_primary_detach_promotion, probe_from_adapters,
-    rank_usable_virtual_adapters, select_best_display_mode, virtual_display_state_path,
+    OsProbeOnlyDisplayBackend, SystemVirtualDisplayPort, TopologyRestoreOp, TopologyRestorePlan,
+    VIRTUAL_DISPLAY_STATE_FILENAME, VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION,
+    VirtualDisplayDriverBackend, VirtualDisplayDriverKind, VirtualDisplayProbeReport,
+    WindowsDisplayBackend, classify_virtual_driver, compute_primary_switch_shifts,
+    device_name_from_token, format_disp_change_error, is_device_currently_attached,
+    is_virtual_topology_entry, plan_primary_detach_promotion, plan_topology_restore,
+    probe_from_adapters, rank_usable_virtual_adapters, select_best_display_mode,
+    virtual_display_state_path,
 };
 pub use win_apps::{
     MAX_DISCOVERED_APPS, discover_apps_from_dirs, infer_app_icon_key, launch_windows_remote_app,

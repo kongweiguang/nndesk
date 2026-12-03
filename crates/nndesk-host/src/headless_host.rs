@@ -235,9 +235,12 @@ impl HeadlessHostRuntime {
         let seed = identity_store.load_or_create_seed().await?;
 
         let has_virtual_display = config.virtual_display.is_some() || cfg!(target_os = "windows");
-        let virtual_display: Arc<dyn VirtualDisplayPort> = config
-            .virtual_display
-            .unwrap_or_else(|| Arc::new(SystemVirtualDisplayPort::new()));
+        let virtual_display: Arc<dyn VirtualDisplayPort> =
+            config.virtual_display.unwrap_or_else(|| {
+                Arc::new(SystemVirtualDisplayPort::with_state_file(
+                    nndesk_infrastructure::virtual_display_state_path(config.layout.root()),
+                ))
+            });
         let clipboard: Option<Arc<SystemClipboardPort>> = Some(
             config
                 .clipboard

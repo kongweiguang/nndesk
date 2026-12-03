@@ -3,9 +3,10 @@
 //! @author kongweiguang
 
 use nndesk_infrastructure::{
-    DisplayAdapterInfo, DisplayTopologyEntry, DisplayTopologySnapshot, VirtualDisplayDriverKind,
-    device_name_from_token, format_disp_change_error, is_device_currently_attached,
-    plan_primary_detach_promotion, rank_usable_virtual_adapters,
+    DisplayAdapterInfo, DisplayTopologyEntry, DisplayTopologySnapshot, TopologyRestoreOp,
+    VirtualDisplayDriverKind, device_name_from_token, format_disp_change_error,
+    is_device_currently_attached, plan_primary_detach_promotion, plan_topology_restore,
+    rank_usable_virtual_adapters,
 };
 
 /// 构造测试用虚拟或物理显示适配器元数据。
@@ -316,4 +317,367 @@ fn detach_filter_skips_unplugged_ports_and_primary_detach_promotes_physical() {
             vec![("\\\\.\\DISPLAY2".to_owned(), 2560, 0)],
         ))
     );
+}
+
+/// 构造测试用拓扑快照条目。
+#[allow(clippy::too_many_arguments)]
+fn make_topo_entry(
+    device_name: &str,
+    device_string: &str,
+    device_id: &str,
+    active: bool,
+    primary: bool,
+    position_x: i32,
+    position_y: i32,
+    width: u32,
+    height: u32,
+    refresh_hz: u16,
+    detected_virtual_driver: Option<VirtualDisplayDriverKind>,
+) -> DisplayTopologyEntry {
+    DisplayTopologyEntry {
+        device_name: device_name.to_owned(),
+        device_string: device_string.to_owned(),
+        device_id: device_id.to_owned(),
+        active,
+        primary,
+        position_x,
+        position_y,
+        width,
+        height,
+        refresh_hz,
+        bits_per_pel: if active { 32 } else { 0 },
+        detected_virtual_driver,
+    }
+}
+
+/// 真实故障回归：历史基线仅记录已停用的 GameViewer 虚拟屏（物理屏为 inactive），而本机实时为双物理扩展屏时，
+/// 必须判定快照已过期并返回空计划，严禁对任何物理屏生成分离指令。
+#[test]
+fn plan_topology_restore_never_detaches_physical_on_stale_gameviewer_snapshot() {
+    let stale_baseline = DisplayTopologySnapshot {
+        entries: vec![
+            make_topo_entry(
+                "\\\\.\\DISPLAY1",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                false,
+                false,
+                0,
+                0,
+                0,
+                0,
+                0,
+                None,
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY2",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                false,
+                false,
+                0,
+                0,
+                0,
+                0,
+                0,
+                None,
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY10",
+                "GameViewer Virtual Display Adapter",
+                "Root\\GameViewerIddDriver",
+                true,
+                true,
+                0,
+                0,
+                3840,
+                2160,
+                144,
+                Some(VirtualDisplayDriverKind::GameViewerVdd),
+            ),
+        ],
+    };
+    let live_dual_physical = DisplayTopologySnapshot {
+        entries: vec![
+            make_topo_entry(
+                "\\\\.\\DISPLAY1",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                true,
+                true,
+                0,
+                0,
+                2560,
+                1440,
+                144,
+                None,
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY2",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                true,
+                false,
+                2560,
+                0,
+                2560,
+                1440,
+                144,
+                None,
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY10",
+                "GameViewer Virtual Display Adapter",
+                "Root\\GameViewerIddDriver",
+                false,
+                false,
+                0,
+                0,
+                0,
+                0,
+                0,
+                Some(VirtualDisplayDriverKind::GameViewerVdd),
+            ),
+        ],
+    };
+
+    let plan = plan_topology_restore(&stale_baseline, &live_dual_physical);
+    assert!(plan.skipped_stale_snapshot);
+    assert!(
+        plan.ops.is_empty(),
+        "过期虚拟屏快照在物理双屏已在线时绝不能产生任何 Win32 修改指令"
+    );
+}
+
+/// 验证会话期间中途新接入物理副屏时：绝不分离该物理副屏，并在坐标与原主屏重叠时自动无重叠右移，仅分离虚拟屏。
+#[test]
+fn plan_topology_restore_preserves_newly_plugged_physical_monitor_and_shifts_overlap() {
+    let baseline = DisplayTopologySnapshot {
+        entries: vec![
+            make_topo_entry(
+                "\\\\.\\DISPLAY1",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                true,
+                true,
+                0,
+                0,
+                2560,
+                1440,
+                144,
+                None,
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY2",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                false,
+                false,
+                0,
+                0,
+                0,
+                0,
+                0,
+                None,
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY5",
+                "SudoMaker Virtual Display Driver",
+                "ROOT\\MTTVDD",
+                false,
+                false,
+                0,
+                0,
+                0,
+                0,
+                0,
+                Some(VirtualDisplayDriverKind::IddSampleOrMttVdd),
+            ),
+        ],
+    };
+    let live = DisplayTopologySnapshot {
+        entries: vec![
+            make_topo_entry(
+                "\\\\.\\DISPLAY5",
+                "SudoMaker Virtual Display Driver",
+                "ROOT\\MTTVDD",
+                true,
+                true,
+                0,
+                0,
+                1920,
+                1080,
+                60,
+                Some(VirtualDisplayDriverKind::IddSampleOrMttVdd),
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY1",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                true,
+                false,
+                1920,
+                0,
+                2560,
+                1440,
+                144,
+                None,
+            ),
+            // 中途新插上的物理副屏，当前 X=1920 会与恢复到 [0..2560) 的 DISPLAY1 重叠。
+            make_topo_entry(
+                "\\\\.\\DISPLAY2",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                true,
+                false,
+                1920,
+                120,
+                1920,
+                1080,
+                60,
+                None,
+            ),
+        ],
+    };
+
+    let plan = plan_topology_restore(&baseline, &live);
+    assert!(!plan.skipped_stale_snapshot);
+    assert!(
+        !plan.ops.iter().any(|op| matches!(
+            op,
+            TopologyRestoreOp::DetachVirtual { device_name } if device_name == "\\\\.\\DISPLAY2"
+        )),
+        "绝不允许分离任何物理显示器"
+    );
+    assert_eq!(
+        plan.ops,
+        vec![
+            TopologyRestoreOp::RestoreActive {
+                entry: baseline.entries[0].clone(),
+                required_primary: true,
+            },
+            TopologyRestoreOp::ShiftLivePhysical {
+                device_name: "\\\\.\\DISPLAY2".to_owned(),
+                position_x: 2560,
+                position_y: 120,
+            },
+            TopologyRestoreOp::DetachVirtual {
+                device_name: "\\\\.\\DISPLAY5".to_owned(),
+            },
+        ]
+    );
+}
+
+/// 验证正常双物理屏 + 虚拟屏拓扑还原生成完整主/副恢复与虚拟屏分离指令；当桌面已与基线完全一致时返回空计划（零闪烁）。
+#[test]
+fn plan_topology_restore_normal_dual_physical_and_noop_when_already_restored() {
+    let baseline = DisplayTopologySnapshot {
+        entries: vec![
+            make_topo_entry(
+                "\\\\.\\DISPLAY1",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                true,
+                true,
+                0,
+                0,
+                2560,
+                1440,
+                144,
+                None,
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY2",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                true,
+                false,
+                2560,
+                0,
+                2560,
+                1440,
+                144,
+                None,
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY10",
+                "GameViewer Virtual Display Adapter",
+                "Root\\GameViewerIddDriver",
+                false,
+                false,
+                0,
+                0,
+                0,
+                0,
+                0,
+                Some(VirtualDisplayDriverKind::GameViewerVdd),
+            ),
+        ],
+    };
+    let live_with_virtual = DisplayTopologySnapshot {
+        entries: vec![
+            make_topo_entry(
+                "\\\\.\\DISPLAY10",
+                "GameViewer Virtual Display Adapter",
+                "Root\\GameViewerIddDriver",
+                true,
+                true,
+                0,
+                0,
+                1920,
+                1080,
+                60,
+                Some(VirtualDisplayDriverKind::GameViewerVdd),
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY1",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                true,
+                false,
+                1920,
+                0,
+                2560,
+                1440,
+                144,
+                None,
+            ),
+            make_topo_entry(
+                "\\\\.\\DISPLAY2",
+                "NVIDIA GeForce RTX 5080",
+                "PCI\\VEN_10DE",
+                true,
+                false,
+                4480,
+                0,
+                2560,
+                1440,
+                144,
+                None,
+            ),
+        ],
+    };
+
+    let plan = plan_topology_restore(&baseline, &live_with_virtual);
+    assert_eq!(
+        plan.ops,
+        vec![
+            TopologyRestoreOp::RestoreActive {
+                entry: baseline.entries[0].clone(),
+                required_primary: true,
+            },
+            TopologyRestoreOp::RestoreActive {
+                entry: baseline.entries[1].clone(),
+                required_primary: false,
+            },
+            TopologyRestoreOp::DetachVirtual {
+                device_name: "\\\\.\\DISPLAY10".to_owned(),
+            },
+        ]
+    );
+
+    // 桌面已与基线完全一致时返回空计划，避免触发无意义的 GDI 提交和屏幕闪烁。
+    let noop_plan = plan_topology_restore(&baseline, &baseline);
+    assert!(!noop_plan.skipped_stale_snapshot);
+    assert!(noop_plan.ops.is_empty());
 }

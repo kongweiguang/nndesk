@@ -26,6 +26,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 struct MockTopologyDriverBackend {
     next_id: Mutex<u16>,
     fail_on_create: bool,
+    fail_on_restore_topology: bool,
     fail_destroy_ids: Vec<u16>,
     destroyed: Mutex<Vec<u16>>,
     restored_snapshots: Mutex<Vec<DisplayTopologySnapshot>>,
@@ -108,6 +109,11 @@ impl VirtualDisplayDriverBackend for MockTopologyDriverBackend {
                 reason: "锁中毒".to_owned(),
             })?;
         guard.push(snapshot.clone());
+        if self.fail_on_restore_topology {
+            return Err(InfraError::VirtualDisplay {
+                reason: "模拟拓扑快照还原失败（例如历史主屏已拔出）".to_owned(),
+            });
+        }
         Ok(())
     }
 
@@ -534,4 +540,124 @@ fn primary_switch_shifts_existing_active_displays_without_overlap() {
         }],
     };
     assert!(compute_primary_switch_shifts(&already_right, "\\\\.\\DISPLAY2", 1920).is_empty());
+}
+
+/// 真实故障回归：磁盘残留“空 `active_handles` + 孤立过期 `baseline_snapshot`”毒丸文件时，
+/// `restore_all()` 必须零副作用直接清除该过期文件（绝不触碰宿主机显示），`create_or_activate()` 也不得复用该过期基线。
+#[test]
+fn virtual_display_purges_orphaned_baseline_without_touching_host_display() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let state_path = virtual_display_state_path(dir.path());
+
+    let stale_json = r#"{
+  "schema_version": 1,
+  "active_handles": [],
+  "baseline_snapshot": {
+    "entries": [
+      {
+        "device_name": "\\\\.\\DISPLAY10",
+        "device_string": "GameViewer Virtual Display Adapter",
+        "device_id": "Root\\GameViewerIddDriver",
+        "active": true,
+        "primary": true,
+        "position_x": 0,
+        "position_y": 0,
+        "width": 3840,
+        "height": 2160,
+        "refresh_hz": 144,
+        "bits_per_pel": 32,
+        "detected_virtual_driver": "GameViewerVdd"
+      }
+    ]
+  }
+}"#;
+    std::fs::write(&state_path, stale_json)?;
+
+    // 1. 启动/退出触发 restore_all()：不得回放孤立过期快照，并立即删除毒丸文件。
+    let backend = Arc::new(MockTopologyDriverBackend::default());
+    let port = SystemVirtualDisplayPort::with_backend_and_state_file(
+        Arc::clone(&backend) as Arc<dyn VirtualDisplayDriverBackend>,
+        state_path.clone(),
+    );
+    port.restore_all()?;
+    assert!(
+        !state_path.exists(),
+        "孤立无句柄的过期状态文件必须在 restore_all 后立即删除"
+    );
+    assert!(
+        backend
+            .restored_snapshots
+            .lock()
+            .map_err(|_| "mock lock poisoned")?
+            .is_empty(),
+        "无托管虚拟屏句柄时严禁调用 restore_topology_snapshot 覆写用户桌面"
+    );
+
+    // 2. 若在激活新虚拟屏前磁盘存在孤立过期状态文件，不得将其合并为新会话基线，必须采集实时物理基线。
+    std::fs::write(&state_path, stale_json)?;
+    let _handle = port.create_or_activate(VirtualDisplaySpec {
+        width: 1920,
+        height: 1080,
+        refresh_hz: 60,
+        make_primary: false,
+    })?;
+    let saved = port
+        .saved_baseline_snapshot()?
+        .ok_or("激活后应保存实时物理基线")?;
+    assert_eq!(
+        saved,
+        MockTopologyDriverBackend::sample_physical_snapshot(),
+        "绝不能把孤立旧快照污染为新会话的物理基线"
+    );
+    Ok(())
+}
+
+/// 验证当拓扑快照还原失败但全部 `active_handles` 均已回收时，本次向上报错不吞错，
+/// 同时强制清空 `baseline_snapshot` 并删除磁盘文件，杜绝每次启停反复触发死循环。
+#[test]
+fn virtual_display_restore_all_clears_baseline_after_handles_drained_on_topology_error()
+-> TestResult {
+    let dir = tempfile::tempdir()?;
+    let state_path = virtual_display_state_path(dir.path());
+    let backend = Arc::new(MockTopologyDriverBackend {
+        fail_on_restore_topology: true,
+        ..Default::default()
+    });
+    let port = SystemVirtualDisplayPort::with_backend_and_state_file(
+        Arc::clone(&backend) as Arc<dyn VirtualDisplayDriverBackend>,
+        state_path.clone(),
+    );
+
+    let _h1 = port.create_or_activate(VirtualDisplaySpec {
+        width: 1920,
+        height: 1080,
+        refresh_hz: 60,
+        make_primary: true,
+    })?;
+    assert!(state_path.exists());
+
+    // 首次 restore_all：拓扑还原报错但句柄销毁成功 -> 向上报错，同时清除基线与状态文件。
+    let err = port
+        .restore_all()
+        .err()
+        .ok_or("拓扑还原失败时本次调用必须向上暴露错误")?;
+    assert!(matches!(err, AppError::Media(_)));
+    assert!(port.active_handles()?.is_empty());
+    assert!(port.saved_baseline_snapshot()?.is_none());
+    assert!(
+        !state_path.exists(),
+        "所有句柄清空后必须删除持久化文件，禁止残留空句柄+过期快照形成死循环"
+    );
+
+    // 二次 restore_all：严格幂等零操作，不再反复调用拓扑还原。
+    port.restore_all()?;
+    assert_eq!(
+        backend
+            .restored_snapshots
+            .lock()
+            .map_err(|_| "mock lock poisoned")?
+            .len(),
+        1
+    );
+    Ok(())
 }

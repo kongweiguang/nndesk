@@ -21,9 +21,10 @@ use windows::core::PCWSTR;
 
 #[cfg(windows)]
 use crate::platform::virtual_display::{
-    DisplayModeCandidate, DisplayTopologyEntry, classify_virtual_driver,
-    compute_primary_switch_shifts, format_disp_change_error, is_device_currently_attached,
-    plan_primary_detach_promotion, rank_usable_virtual_adapters, select_best_display_mode,
+    DisplayModeCandidate, DisplayTopologyEntry, TopologyRestoreOp, classify_virtual_driver,
+    compute_primary_switch_shifts, format_disp_change_error, is_virtual_topology_entry,
+    plan_primary_detach_promotion, plan_topology_restore, rank_usable_virtual_adapters,
+    select_best_display_mode,
 };
 use crate::{
     error::InfraError,
@@ -240,6 +241,7 @@ pub(crate) fn activate_windows_virtual_adapter(
     dm.Anonymous1.Anonymous2.dmPosition.x = pos_x;
     dm.Anonymous1.Anonymous2.dmPosition.y = pos_y;
 
+    let mut staged_devices = Vec::new();
     let mut flags = CDS_UPDATEREGISTRY.0 | CDS_NORESET.0;
     if make_primary {
         flags |= CDS_SET_PRIMARY.0;
@@ -267,6 +269,7 @@ pub(crate) fn activate_windows_virtual_adapter(
             ),
         });
     }
+    staged_devices.push(adapter.device_name.clone());
 
     // 切换新主屏到 (0, 0) 时，同步暂存原主屏及其他活跃屏的右移坐标，杜绝坐标重叠与 GDI 拒绝提交。
     if make_primary {
@@ -292,6 +295,7 @@ pub(crate) fn activate_windows_virtual_adapter(
                 )
             };
             if shift_rc != DISP_CHANGE_SUCCESSFUL {
+                rollback_staged_registry_entries(snapshot, &staged_devices);
                 return Err(InfraError::VirtualDisplay {
                     reason: format!(
                         "切换主屏前暂存已有显示器 {other_device} 坐标 ({shifted_x}, {shifted_y}) 失败：{}",
@@ -299,30 +303,60 @@ pub(crate) fn activate_windows_virtual_adapter(
                     ),
                 });
             }
+            staged_devices.push(other_device);
         }
     }
 
-    commit_display_settings_change()
+    if let Err(err) = commit_display_settings_change() {
+        rollback_staged_registry_entries(snapshot, &staged_devices);
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// 分离并停用指定 Windows 虚拟显示器（将其宽高置 0 脱离桌面）。
 ///
 /// 设计约束与取舍：
 /// - 若目标虚拟显示器在实时拓扑中已经脱离桌面，直接幂等返回 `Ok(())`，避免重复分离报错；
+/// - 严禁分离物理显示器（若目标在实时拓扑中不属于虚拟驱动，直接拒绝），且严禁分离系统唯一存活显示器；
 /// - 若目标虚拟显示器当前恰好处于主屏态，必须先在同一 `CDS_NORESET` 批次内将物理/备用活跃显示器
 ///   暂存晋升为 `(0, 0)` 主屏（`CDS_UPDATEREGISTRY | CDS_NORESET | CDS_SET_PRIMARY`）并同步平移其余活跃屏，
-///   再暂存分离该虚拟显示器，最后仅执行一次 `commit_display_settings_change()` 原子提交，绝不单独提交分离当前主屏。
+///   再暂存分离该虚拟显示器，最后仅执行一次 `commit_display_settings_change()` 原子提交；任何步骤失败均回滚已暂存注册表项。
 #[cfg(windows)]
 pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), InfraError> {
     let live_snapshot = capture_host_topology_snapshot()?;
-    let currently_attached = live_snapshot
+    let Some(target_entry) = live_snapshot
         .entries
         .iter()
-        .any(|entry| entry.active && entry.device_name.eq_ignore_ascii_case(device_name));
-    if !currently_attached {
+        .find(|entry| entry.device_name.eq_ignore_ascii_case(device_name))
+    else {
+        return Ok(());
+    };
+    if !target_entry.active {
         return Ok(());
     }
+    if !is_virtual_topology_entry(target_entry) {
+        return Err(InfraError::VirtualDisplay {
+            reason: format!(
+                "拒绝分离物理显示器 {}（{}）：仅允许分离虚拟显示器驱动",
+                target_entry.device_name, target_entry.device_string
+            ),
+        });
+    }
+    let other_active_count = live_snapshot
+        .entries
+        .iter()
+        .filter(|entry| entry.active && !entry.device_name.eq_ignore_ascii_case(device_name))
+        .count();
+    if other_active_count == 0 {
+        return Err(InfraError::VirtualDisplay {
+            reason: format!(
+                "拒绝分离当前唯一活跃显示器 {device_name}：分离后宿主机将失去所有可用显示输出"
+            ),
+        });
+    }
 
+    let mut staged_devices = Vec::new();
     if let Some((promote_device, other_shifts)) =
         plan_primary_detach_promotion(&live_snapshot, device_name)
     {
@@ -353,6 +387,7 @@ pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), In
                 ),
             });
         }
+        staged_devices.push(promote_device);
 
         for (other_device, shifted_x, shifted_y) in other_shifts {
             let wide_other = to_wide_null(&other_device);
@@ -375,6 +410,7 @@ pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), In
                 )
             };
             if shift_rc != DISP_CHANGE_SUCCESSFUL {
+                rollback_staged_registry_entries(&live_snapshot, &staged_devices);
                 return Err(InfraError::VirtualDisplay {
                     reason: format!(
                         "分离主虚拟显示器 {device_name} 前暂存显示器 {other_device} 坐标 ({shifted_x}, {shifted_y}) 失败：{}",
@@ -382,6 +418,7 @@ pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), In
                     ),
                 });
             }
+            staged_devices.push(other_device);
         }
     }
 
@@ -407,6 +444,7 @@ pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), In
         )
     };
     if rc != DISP_CHANGE_SUCCESSFUL {
+        rollback_staged_registry_entries(&live_snapshot, &staged_devices);
         return Err(InfraError::VirtualDisplay {
             reason: format!(
                 "分离虚拟显示器 {device_name} 失败：{}",
@@ -414,16 +452,22 @@ pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), In
             ),
         });
     }
-    commit_display_settings_change()
+    staged_devices.push(device_name.to_owned());
+
+    if let Err(err) = commit_display_settings_change() {
+        rollback_staged_registry_entries(&live_snapshot, &staged_devices);
+        return Err(err);
+    }
+    Ok(())
 }
 
-/// 按之前保存的 `DisplayTopologySnapshot` 恢复所有物理/虚拟显示器的分辨率、坐标与主屏状态。
+/// 按之前保存的 `DisplayTopologySnapshot` 安全还原物理/虚拟显示拓扑。
 ///
 /// 设计约束与取舍：
-/// - 排序保证先暂存原物理主屏（`CDS_UPDATEREGISTRY | CDS_NORESET | CDS_SET_PRIMARY`）与其他基线活跃屏，
-///   再暂存分离基线外已挂载的虚拟屏（`CDS_UPDATEREGISTRY | CDS_NORESET`），最后仅提交一次；
-/// - 对于基线中 `active == false` 的条目，先查询实时 `enumerate_host_display_adapters()`，
-///   仅对当前正附着于桌面的适配器暂存 `0x0` 分离，跳过未插线的 HDMI/DP 物理空端口（避免 `-2`/`-1` 假失败）。
+/// - 全部规划决策交由纯函数 `plan_topology_restore(snapshot, &live_snapshot)` 产出：
+///   严禁对任何物理显示器执行 `0x0` 分离，过期第三方虚拟屏快照在物理屏已在线时直接跳过（零 Win32 调用）；
+/// - 必选主屏或无重叠平移暂存失败时，立即中止并回滚本次事务已暂存的注册表项，绝不提交半成品破坏性拓扑；
+/// - 非必选副屏（例如会话期间拔线的历史外接屏）失败不阻断物理主屏归位与虚拟屏分离，但若最终 `commit` 失败则全量回滚注册表。
 #[cfg(windows)]
 pub(crate) fn restore_host_topology_snapshot(
     snapshot: &DisplayTopologySnapshot,
@@ -431,29 +475,205 @@ pub(crate) fn restore_host_topology_snapshot(
     if snapshot.entries.is_empty() {
         return Ok(());
     }
-    let live_adapters = enumerate_host_display_adapters()?;
-    let mut ordered: Vec<&DisplayTopologyEntry> = snapshot.entries.iter().collect();
-    ordered.sort_by_key(|entry| (!entry.primary, !entry.active));
+    let live_snapshot = capture_host_topology_snapshot()?;
+    let plan = plan_topology_restore(snapshot, &live_snapshot);
+    if plan.ops.is_empty() {
+        return Ok(());
+    }
 
-    let mut failures = Vec::new();
-    let mut staged_any = false;
-    for entry in ordered {
-        if entry.device_name.is_empty() {
-            continue;
-        }
-        let is_active_restore = entry.active && entry.width > 0 && entry.height > 0;
-        if !is_active_restore && !is_device_currently_attached(&entry.device_name, &live_adapters) {
-            // 跳过本来就未附着桌面的物理空端口或已分离虚拟屏，防止 GDI 返回 BADMODE/FAILED。
-            continue;
-        }
+    let mut staged_devices = Vec::new();
+    let mut non_critical_failures = Vec::new();
 
+    for op in plan.ops {
+        match op {
+            TopologyRestoreOp::RestoreActive {
+                entry,
+                required_primary,
+            } => {
+                let wide_name = to_wide_null(&entry.device_name);
+                let mut dm = DEVMODEW {
+                    dmSize: size_of::<DEVMODEW>() as u16,
+                    dmPelsWidth: entry.width,
+                    dmPelsHeight: entry.height,
+                    dmDisplayFrequency: u32::from(entry.refresh_hz.max(30)),
+                    dmBitsPerPel: if entry.bits_per_pel >= 16 {
+                        entry.bits_per_pel
+                    } else {
+                        32
+                    },
+                    dmFields: DEVMODE_FIELD_FLAGS(
+                        DM_PELSWIDTH.0
+                            | DM_PELSHEIGHT.0
+                            | DM_DISPLAYFREQUENCY.0
+                            | DM_BITSPERPEL.0
+                            | DM_POSITION.0,
+                    ),
+                    ..Default::default()
+                };
+                dm.Anonymous1.Anonymous2.dmPosition.x = entry.position_x;
+                dm.Anonymous1.Anonymous2.dmPosition.y = entry.position_y;
+
+                let mut flags = CDS_UPDATEREGISTRY.0 | CDS_NORESET.0;
+                if entry.primary {
+                    flags |= CDS_SET_PRIMARY.0;
+                }
+                // SAFETY: `wide_name` 与 `dm` 有效，使用 `CDS_NORESET` 批量暂存，关键项失败立即回滚。
+                let rc = unsafe {
+                    ChangeDisplaySettingsExW(
+                        PCWSTR(wide_name.as_ptr()),
+                        Some(&dm),
+                        None,
+                        CDS_TYPE(flags),
+                        None,
+                    )
+                };
+                if rc == DISP_CHANGE_SUCCESSFUL {
+                    staged_devices.push(entry.device_name);
+                } else if required_primary {
+                    rollback_staged_registry_entries(&live_snapshot, &staged_devices);
+                    return Err(InfraError::VirtualDisplay {
+                        reason: format!(
+                            "恢复原主屏 {} 失败（已中止提交并回滚注册表暂存）：{}",
+                            entry.device_name,
+                            format_disp_change_error(rc.0)
+                        ),
+                    });
+                } else {
+                    non_critical_failures.push(format!(
+                        "{}({})",
+                        entry.device_name,
+                        format_disp_change_error(rc.0)
+                    ));
+                }
+            }
+            TopologyRestoreOp::ShiftLivePhysical {
+                device_name,
+                position_x,
+                position_y,
+            } => {
+                let wide_name = to_wide_null(&device_name);
+                let mut dm = DEVMODEW {
+                    dmSize: size_of::<DEVMODEW>() as u16,
+                    dmFields: DEVMODE_FIELD_FLAGS(DM_POSITION.0),
+                    ..Default::default()
+                };
+                dm.Anonymous1.Anonymous2.dmPosition.x = position_x;
+                dm.Anonymous1.Anonymous2.dmPosition.y = position_y;
+                // SAFETY: 仅更新在线物理副屏 `DM_POSITION` 消除重叠，不改变分辨率或启用状态。
+                let rc = unsafe {
+                    ChangeDisplaySettingsExW(
+                        PCWSTR(wide_name.as_ptr()),
+                        Some(&dm),
+                        None,
+                        CDS_TYPE(CDS_UPDATEREGISTRY.0 | CDS_NORESET.0),
+                        None,
+                    )
+                };
+                if rc == DISP_CHANGE_SUCCESSFUL {
+                    staged_devices.push(device_name);
+                } else {
+                    rollback_staged_registry_entries(&live_snapshot, &staged_devices);
+                    return Err(InfraError::VirtualDisplay {
+                        reason: format!(
+                            "平移在线物理副屏 {device_name} 坐标 ({position_x}, {position_y}) 失败（已中止提交并回滚）：{}",
+                            format_disp_change_error(rc.0)
+                        ),
+                    });
+                }
+            }
+            TopologyRestoreOp::DetachVirtual { device_name } => {
+                let wide_name = to_wide_null(&device_name);
+                let mut dm = DEVMODEW {
+                    dmSize: size_of::<DEVMODEW>() as u16,
+                    dmPelsWidth: 0,
+                    dmPelsHeight: 0,
+                    dmFields: DEVMODE_FIELD_FLAGS(DM_PELSWIDTH.0 | DM_PELSHEIGHT.0 | DM_POSITION.0),
+                    ..Default::default()
+                };
+                dm.Anonymous1.Anonymous2.dmPosition.x = 0;
+                dm.Anonymous1.Anonymous2.dmPosition.y = 0;
+                // SAFETY: `plan_topology_restore` 已严格保证该设备是实时挂载的虚拟驱动而非物理显示器。
+                let rc = unsafe {
+                    ChangeDisplaySettingsExW(
+                        PCWSTR(wide_name.as_ptr()),
+                        Some(&dm),
+                        None,
+                        CDS_TYPE(CDS_UPDATEREGISTRY.0 | CDS_NORESET.0),
+                        None,
+                    )
+                };
+                if rc == DISP_CHANGE_SUCCESSFUL {
+                    staged_devices.push(device_name);
+                } else {
+                    non_critical_failures.push(format!(
+                        "{}({})",
+                        device_name,
+                        format_disp_change_error(rc.0)
+                    ));
+                }
+            }
+        }
+    }
+
+    let commit_res = if !staged_devices.is_empty() {
+        match commit_display_settings_change() {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                rollback_staged_registry_entries(&live_snapshot, &staged_devices);
+                Err(err)
+            }
+        }
+    } else {
+        Ok(())
+    };
+
+    match (non_critical_failures.is_empty(), commit_res) {
+        (true, Ok(())) => Ok(()),
+        (false, Ok(())) => Err(InfraError::VirtualDisplay {
+            reason: format!(
+                "部分非关键显示器拓扑恢复失败：{}",
+                non_critical_failures.join(", ")
+            ),
+        }),
+        (true, Err(err)) => Err(err),
+        (false, Err(err)) => Err(InfraError::VirtualDisplay {
+            reason: format!(
+                "恢复显示器拓扑失败（{}），提交也失败并已回滚：{err}",
+                non_critical_failures.join(", ")
+            ),
+        }),
+    }
+}
+
+/// 将本次失败事务中已通过 `CDS_UPDATEREGISTRY | CDS_NORESET` 改写注册表的设备按调用前 `pre_tx_snapshot` 原样写回，
+/// 防止脏配置残留在 Windows 显示注册表中于后续任意刷新或重启时破坏用户桌面。
+#[cfg(windows)]
+fn rollback_staged_registry_entries(
+    pre_tx_snapshot: &DisplayTopologySnapshot,
+    staged_devices: &[String],
+) {
+    if staged_devices.is_empty() {
+        return;
+    }
+    let mut to_revert: Vec<&DisplayTopologyEntry> = pre_tx_snapshot
+        .entries
+        .iter()
+        .filter(|entry| {
+            staged_devices
+                .iter()
+                .any(|dev| dev.eq_ignore_ascii_case(&entry.device_name))
+        })
+        .collect();
+    to_revert.sort_by_key(|entry| (!entry.primary, !entry.active));
+
+    for entry in to_revert {
         let wide_name = to_wide_null(&entry.device_name);
         let mut dm = DEVMODEW {
             dmSize: size_of::<DEVMODEW>() as u16,
             ..Default::default()
         };
         let mut flags = CDS_UPDATEREGISTRY.0 | CDS_NORESET.0;
-        if is_active_restore {
+        if entry.active && entry.width > 0 && entry.height > 0 {
             dm.dmPelsWidth = entry.width;
             dm.dmPelsHeight = entry.height;
             dm.dmDisplayFrequency = u32::from(entry.refresh_hz.max(30));
@@ -479,9 +699,8 @@ pub(crate) fn restore_host_topology_snapshot(
             dm.dmPelsHeight = 0;
             dm.dmFields = DEVMODE_FIELD_FLAGS(DM_PELSWIDTH.0 | DM_PELSHEIGHT.0 | DM_POSITION.0);
         }
-
-        // SAFETY: 逐项暂存原物理主屏恢复与当前已附着虚拟屏分离，单项失败不阻断其余物理主屏恢复。
-        let rc = unsafe {
+        // SAFETY: 仅按事务前真实状态写回注册表暂存项以撤销脏写入，不触发全局提交。
+        let _ = unsafe {
             ChangeDisplaySettingsExW(
                 PCWSTR(wide_name.as_ptr()),
                 Some(&dm),
@@ -490,34 +709,6 @@ pub(crate) fn restore_host_topology_snapshot(
                 None,
             )
         };
-        if rc == DISP_CHANGE_SUCCESSFUL {
-            staged_any = true;
-        } else {
-            failures.push(format!(
-                "{}({})",
-                entry.device_name,
-                format_disp_change_error(rc.0)
-            ));
-        }
-    }
-
-    let commit_res = if staged_any {
-        commit_display_settings_change()
-    } else {
-        Ok(())
-    };
-    match (failures.is_empty(), commit_res) {
-        (true, Ok(())) => Ok(()),
-        (false, Ok(())) => Err(InfraError::VirtualDisplay {
-            reason: format!("部分显示器拓扑恢复失败：{}", failures.join(", ")),
-        }),
-        (true, Err(err)) => Err(err),
-        (false, Err(err)) => Err(InfraError::VirtualDisplay {
-            reason: format!(
-                "恢复显示器拓扑失败（{}），提交也失败：{err}",
-                failures.join(", ")
-            ),
-        }),
     }
 }
 

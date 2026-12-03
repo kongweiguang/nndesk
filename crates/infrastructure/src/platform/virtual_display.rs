@@ -21,10 +21,12 @@ use nndesk_application::{
 use serde::{Deserialize, Serialize};
 
 pub use crate::platform::virtual_display_state::{
-    VIRTUAL_DISPLAY_STATE_FILENAME, VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION, classify_virtual_driver,
-    compute_primary_switch_shifts, device_name_from_token, format_disp_change_error,
-    is_device_currently_attached, plan_primary_detach_promotion, probe_from_adapters,
-    rank_usable_virtual_adapters, select_best_display_mode, virtual_display_state_path,
+    TopologyRestoreOp, TopologyRestorePlan, VIRTUAL_DISPLAY_STATE_FILENAME,
+    VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION, classify_virtual_driver, compute_primary_switch_shifts,
+    device_name_from_token, format_disp_change_error, is_device_currently_attached,
+    is_virtual_topology_entry, plan_primary_detach_promotion, plan_topology_restore,
+    probe_from_adapters, rank_usable_virtual_adapters, select_best_display_mode,
+    virtual_display_state_path,
 };
 use crate::{
     error::InfraError,
@@ -440,6 +442,9 @@ impl SystemVirtualDisplayPort {
     }
 
     /// 将磁盘上可能存在的跨进程恢复状态并入当前内存态，确保不丢失此前保存的物理基线与活跃句柄。
+    ///
+    /// 安全约束：若磁盘状态中 `active_handles` 为空（仅有孤立的 `baseline_snapshot` 残留），
+    /// 说明并无未回收的托管虚拟屏，绝不复用该过期基线污染新会话或误覆写用户当前桌面，而是直接清理过期文件。
     fn merge_persisted_state_into_memory(&self) -> Result<(), InfraError> {
         let Some(ref path) = self.state_path else {
             return Ok(());
@@ -447,6 +452,10 @@ impl SystemVirtualDisplayPort {
         let Some(disk_state) = load_persisted_state(path)? else {
             return Ok(());
         };
+        if disk_state.active_handles.is_empty() {
+            let _ = remove_persisted_state(path);
+            return Ok(());
+        }
         let mut guard = self.lock_state()?;
         if guard.baseline_snapshot.is_none() {
             guard.baseline_snapshot = disk_state.baseline_snapshot;
@@ -568,8 +577,12 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
 
     /// 紧急全量还原所有由 NNDesk 创建的虚拟显示器并恢复物理基线快照；优先合并磁盘状态以支持跨进程看门狗。
     ///
-    /// 设计约束：优先按基线快照一次性暂存“物理主屏归位 + 虚拟屏分离”后提交，再逐个校验并回收句柄，
-    /// 防止先单独分离处于主屏态的虚拟显示器导致 Windows GDI 拒绝提交。
+    /// 设计约束与状态机闭环：
+    /// - 仅当存在待回收的 `active_handles` 时才执行拓扑恢复；若没有任何托管虚拟屏句柄（包含历史残留的孤立基线），
+    ///   直接清理状态文件并零副作用返回，杜绝用陈旧快照覆写用户当前物理双屏；
+    /// - 优先按基线快照一次性暂存“物理主屏归位 + 虚拟屏分离”后提交，再逐个校验并回收句柄；
+    /// - 一旦全部 `active_handles` 均已成功回收，必须同步清空 `baseline_snapshot` 并删除持久化文件，
+    ///   彻底阻断“空句柄 + 过期基线”在每次启动/退出时反复触发的死循环毒丸。
     fn restore_all(&self) -> Result<(), AppError> {
         let mut failures = Vec::new();
         if let Err(err) = self.merge_persisted_state_into_memory() {
@@ -583,7 +596,11 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
                 guard.baseline_snapshot.clone(),
             )
         };
-        if handles.is_empty() && baseline.is_none() {
+        if handles.is_empty() {
+            {
+                let mut guard = self.lock_state()?;
+                guard.baseline_snapshot = None;
+            }
             if let Some(ref path) = self.state_path
                 && let Err(err) = remove_persisted_state(path)
             {
@@ -599,12 +616,10 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
         }
 
         // 先尝试按基线快照原子恢复物理主屏并分离虚拟屏，确保不会先单独分离主虚拟屏。
-        let mut baseline_restored = false;
-        if let Some(ref snapshot) = baseline {
-            match self.backend.restore_topology_snapshot(snapshot) {
-                Ok(()) => baseline_restored = true,
-                Err(err) => failures.push(format!("topology_restore: {err}")),
-            }
+        if let Some(ref snapshot) = baseline
+            && let Err(err) = self.backend.restore_topology_snapshot(snapshot)
+        {
+            failures.push(format!("topology_restore: {err}"));
         }
 
         let mut restored = Vec::new();
@@ -618,7 +633,8 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
         {
             let mut guard = self.lock_state()?;
             guard.active_handles.retain(|item| !restored.contains(item));
-            if guard.active_handles.is_empty() && (baseline.is_none() || baseline_restored) {
+            // 所有托管虚拟屏句柄已清空后必须同步清理基线快照，避免生成孤立过期快照反复在启停时破坏桌面。
+            if guard.active_handles.is_empty() {
                 guard.baseline_snapshot = None;
             }
         }
