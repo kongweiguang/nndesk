@@ -1,0 +1,96 @@
+<!-- @author kongweiguang -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="470" viewBox="0 0 1200 470" role="img" aria-labelledby="title desc">
+  <title id="title">NNDesk Iroh P2P 寻址与跨网/局域网路由机制</title>
+  <desc id="desc">展示 NNDesk 如何通过局域网 mDNS、默认 N0 公共发现与 UDP 打洞、以及自建私有 iroh-relay 三种模式完成节点发现与 P2P 直连或加密中继路由。</desc>
+
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1200" y2="470" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D121D"/>
+      <stop offset="100%" stop-color="#131B2B"/>
+    </linearGradient>
+    <linearGradient id="blue-accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1E8BFF"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1.5L8.5 5L1 8.5Z" fill="#22C55E"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1.5L8.5 5L1 8.5Z" fill="#38BDF8"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1.5L8.5 5L1 8.5Z" fill="#F59E0B"/>
+    </marker>
+  </defs>
+
+  <!-- Self-contained card background for GitHub light and dark themes -->
+  <rect width="1200" height="470" rx="22" fill="url(#bg-grad)"/>
+  <rect x="1" y="1" width="1198" height="468" rx="21" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <g transform="translate(48 44)">
+    <rect x="0" y="-22" width="10" height="28" rx="5" fill="url(#blue-accent)"/>
+    <text x="22" y="0" fill="#F8FAFC" font-size="28" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">Iroh P2P 寻址与跨网 / 局域网自动路由</text>
+    <text x="22" y="30" fill="#94A3B8" font-size="18" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">Ed25519 公钥寻址 · 全程 TLS 1.3 端到端加密 · 同网段免中继直连，跨网打洞优先并自动加密兜底</text>
+  </g>
+
+  <!-- Row 1: Same LAN -->
+  <g transform="translate(48 106)">
+    <rect width="1104" height="96" rx="14" fill="#162033" stroke="#22C55E" stroke-opacity="0.35" stroke-width="1.5"/>
+    <rect x="18" y="20" width="166" height="56" rx="10" fill="#0F291E" stroke="#22C55E" stroke-opacity="0.55"/>
+    <text x="101" y="45" text-anchor="middle" fill="#4ADE80" font-size="20" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">同局域网</text>
+    <text x="101" y="67" text-anchor="middle" fill="#86EFAC" font-size="16" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">LAN · 零中继</text>
+
+    <line x1="196" y1="48" x2="246" y2="48" stroke="#22C55E" stroke-width="2.5" marker-end="url(#arrow-green)"/>
+
+    <rect x="258" y="18" width="356" height="60" rx="10" fill="#101827" stroke="#334155"/>
+    <text x="278" y="44" fill="#F1F5F9" font-size="20" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">mDNS 组播自动发现 (nndesk)</text>
+    <text x="278" y="67" fill="#94A3B8" font-size="16" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">EndpointId + 局域网 IP:Port</text>
+
+    <line x1="626" y1="48" x2="676" y2="48" stroke="#22C55E" stroke-width="2.5" marker-end="url(#arrow-green)"/>
+
+    <rect x="688" y="18" width="396" height="60" rx="10" fill="#0F291E" stroke="#22C55E" stroke-opacity="0.45"/>
+    <text x="708" y="44" fill="#4ADE80" font-size="20" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">DirectLan 直连 QUIC（~1–4 ms）</text>
+    <text x="708" y="67" fill="#CBD5E1" font-size="17" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">数据完全留在内网，不经任何公网服务器</text>
+  </g>
+
+  <!-- Row 2: Cross-Network DefaultN0 -->
+  <g transform="translate(48 220)">
+    <rect width="1104" height="104" rx="14" fill="#162033" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="1.5"/>
+    <rect x="18" y="22" width="166" height="60" rx="10" fill="#0F243B" stroke="#38BDF8" stroke-opacity="0.55"/>
+    <text x="101" y="48" text-anchor="middle" fill="#38BDF8" font-size="20" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">跨公网默认</text>
+    <text x="101" y="71" text-anchor="middle" fill="#93C5FD" font-size="16" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">DefaultN0</text>
+
+    <line x1="196" y1="52" x2="246" y2="52" stroke="#38BDF8" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+
+    <rect x="258" y="18" width="356" height="68" rx="10" fill="#101827" stroke="#334155"/>
+    <text x="278" y="44" fill="#F1F5F9" font-size="20" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">n0 DNS/Pkarr + Home Relay</text>
+    <text x="278" y="69" fill="#94A3B8" font-size="16" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">交换 NAT 映射地址 · 后台 UDP 打洞</text>
+
+    <line x1="626" y1="52" x2="676" y2="52" stroke="#38BDF8" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+
+    <rect x="688" y="18" width="396" height="68" rx="10" fill="#0F243B" stroke="#38BDF8" stroke-opacity="0.45"/>
+    <text x="708" y="44" fill="#38BDF8" font-size="20" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">优先热切 DirectWan P2P 直连</text>
+    <text x="708" y="69" fill="#CBD5E1" font-size="17" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">对称 NAT 打不通时无缝走加密 Relay 兜底</text>
+  </g>
+
+  <!-- Row 3: Custom Private Relay -->
+  <g transform="translate(48 342)">
+    <rect width="1104" height="96" rx="14" fill="#162033" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="1.5"/>
+    <rect x="18" y="18" width="166" height="60" rx="10" fill="#2A1F0E" stroke="#F59E0B" stroke-opacity="0.55"/>
+    <text x="101" y="44" text-anchor="middle" fill="#FBBF24" font-size="20" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">私有中继</text>
+    <text x="101" y="67" text-anchor="middle" fill="#FDE68A" font-size="16" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Custom</text>
+
+    <line x1="196" y1="48" x2="246" y2="48" stroke="#F59E0B" stroke-width="2.5" marker-end="url(#arrow-amber)"/>
+
+    <rect x="258" y="18" width="356" height="60" rx="10" fill="#101827" stroke="#334155"/>
+    <text x="278" y="44" fill="#F1F5F9" font-size="20" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">nnd1: 票据 / 两端同中继 URL</text>
+    <text x="278" y="67" fill="#94A3B8" font-size="16" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">presets::Minimal · 零公共 N0 外联</text>
+
+    <line x1="626" y1="48" x2="676" y2="48" stroke="#F59E0B" stroke-width="2.5" marker-end="url(#arrow-amber)"/>
+
+    <rect x="688" y="18" width="396" height="60" rx="10" fill="#2A1F0E" stroke="#F59E0B" stroke-opacity="0.45"/>
+    <text x="708" y="44" fill="#FBBF24" font-size="20" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">自建 iroh-relay 协调打洞与加密兜底</text>
+    <text x="708" y="67" fill="#CBD5E1" font-size="17" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">完全自主可控，不依赖任何第三方公共基础设施</text>
+  </g>
+</svg>
