@@ -27,6 +27,7 @@ const TAG_MOUSE_RELATIVE: u8 = 0x02;
 const TAG_OPUS_AUDIO: u8 = 0x03;
 const TAG_TELEMETRY_PING: u8 = 0x04;
 const TAG_TELEMETRY_PONG: u8 = 0x05;
+const TAG_MIC_AUDIO: u8 = 0x06;
 
 /// 视频帧标志位位掩码，支持组合关键帧、HDR10、4:4:4 与访问单元结束标记。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
@@ -252,6 +253,14 @@ pub enum DatagramPacket {
         client_ts_us: u64,
         host_rx_us: u64,
     },
+    /// 控制端采集并推送至被控端的低延迟麦克风音频包（与 `OpusAudio` 共享紧凑帧头布局）。
+    MicAudio {
+        seq: u32,
+        timestamp_us: u64,
+        channels: u8,
+        frame_ms: u8,
+        payload: Vec<u8>,
+    },
 }
 
 impl DatagramPacket {
@@ -333,6 +342,23 @@ impl DatagramPacket {
                 out.extend_from_slice(&seq.to_be_bytes());
                 out.extend_from_slice(&client_ts_us.to_be_bytes());
                 out.extend_from_slice(&host_rx_us.to_be_bytes());
+            }
+            Self::MicAudio {
+                seq,
+                timestamp_us,
+                channels,
+                frame_ms,
+                payload,
+            } => {
+                encode_audio_datagram(
+                    out,
+                    TAG_MIC_AUDIO,
+                    *seq,
+                    *timestamp_us,
+                    *channels,
+                    *frame_ms,
+                    payload,
+                )?;
             }
         }
         Ok(())
@@ -424,12 +450,92 @@ impl DatagramPacket {
                     host_rx_us: u64::from_be_bytes(bytes[17..25].try_into().expect("8 bytes")),
                 })
             }
+            TAG_MIC_AUDIO => {
+                let (seq, timestamp_us, channels, frame_ms, payload) =
+                    decode_audio_datagram(bytes)?;
+                Ok(Self::MicAudio {
+                    seq,
+                    timestamp_us,
+                    channels,
+                    frame_ms,
+                    payload,
+                })
+            }
             unknown => Err(ProtocolError::InvalidTag {
                 kind: "datagram",
                 tag: unknown,
             }),
         }
     }
+}
+
+/// 将系统音频或麦克风音频 Datagram 编码至复用缓冲，共享声道与帧长上限校验。
+fn encode_audio_datagram(
+    out: &mut Vec<u8>,
+    tag: u8,
+    seq: u32,
+    timestamp_us: u64,
+    channels: u8,
+    frame_ms: u8,
+    payload: &[u8],
+) -> Result<(), ProtocolError> {
+    if channels == 0 || channels > 8 {
+        return Err(ProtocolError::InvalidPayload {
+            reason: "音频声道数必须在 1 到 8 之间".to_owned(),
+        });
+    }
+    if !matches!(frame_ms, 5 | 10 | 20 | 40 | 60) {
+        return Err(ProtocolError::InvalidPayload {
+            reason: "音频帧长仅支持 5/10/20/40/60ms".to_owned(),
+        });
+    }
+    let total_len = 17 + payload.len();
+    if total_len > MAX_DATAGRAM_BYTES {
+        return Err(ProtocolError::PayloadTooLarge {
+            max: MAX_DATAGRAM_BYTES,
+            actual: total_len,
+        });
+    }
+    let payload_len = u16::try_from(payload.len()).map_err(|_| ProtocolError::PayloadTooLarge {
+        max: MAX_DATAGRAM_BYTES,
+        actual: total_len,
+    })?;
+    out.reserve(total_len);
+    out.push(tag);
+    out.extend_from_slice(&seq.to_be_bytes());
+    out.extend_from_slice(&timestamp_us.to_be_bytes());
+    out.push(channels);
+    out.push(frame_ms);
+    out.extend_from_slice(&payload_len.to_be_bytes());
+    out.extend_from_slice(payload);
+    Ok(())
+}
+
+/// 解码系统音频或麦克风音频 Datagram，严格校验头长、声道、帧长与载荷精确边界。
+fn decode_audio_datagram(bytes: &[u8]) -> Result<(u32, u64, u8, u8, Vec<u8>), ProtocolError> {
+    if bytes.len() < 17 {
+        return Err(ProtocolError::BufferTooShort {
+            expected: 17,
+            actual: bytes.len(),
+        });
+    }
+    let seq = u32::from_be_bytes(bytes[1..5].try_into().expect("4 bytes"));
+    let timestamp_us = u64::from_be_bytes(bytes[5..13].try_into().expect("8 bytes"));
+    let channels = bytes[13];
+    let frame_ms = bytes[14];
+    let payload_len = u16::from_be_bytes(bytes[15..17].try_into().expect("2 bytes")) as usize;
+    if channels == 0 || channels > 8 {
+        return Err(ProtocolError::InvalidPayload {
+            reason: "音频声道数必须在 1 到 8 之间".to_owned(),
+        });
+    }
+    if !matches!(frame_ms, 5 | 10 | 20 | 40 | 60) {
+        return Err(ProtocolError::InvalidPayload {
+            reason: "音频帧长仅支持 5/10/20/40/60ms".to_owned(),
+        });
+    }
+    require_exact_len(bytes, 17 + payload_len)?;
+    Ok((seq, timestamp_us, channels, frame_ms, bytes[17..].to_vec()))
 }
 
 /// 强制校验定长 Datagram 精确长度，防止尾随垃圾字节隐藏协议错误。

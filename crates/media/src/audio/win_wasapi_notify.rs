@@ -23,8 +23,8 @@ use windows::{
         Foundation::{E_NOINTERFACE, E_POINTER, PROPERTYKEY, S_FALSE, S_OK},
         Media::Audio::{
             AUDCLNT_E_DEVICE_INVALIDATED, DEVICE_STATE, EDataFlow, ERole, IMMDeviceEnumerator,
-            IMMNotificationClient, IMMNotificationClient_Vtbl, MMDeviceEnumerator, eConsole,
-            eMultimedia, eRender,
+            IMMNotificationClient, IMMNotificationClient_Vtbl, MMDeviceEnumerator, eCapture,
+            eConsole, eMultimedia, eRender,
         },
         System::Com::{
             CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -199,6 +199,16 @@ pub struct WasapiDefaultDeviceWatcher {
 impl WasapiDefaultDeviceWatcher {
     /// 启动针对 Windows 默认渲染设备（`eRender`，同时覆盖 Loopback 采集与主控端播放）的变更监听。
     pub fn new_render_watcher() -> Result<Self, AppError> {
+        Self::new_for_flow(eRender, "nndesk-wasapi-watch")
+    }
+
+    /// 启动针对 Windows 默认采集设备（`eCapture`，用于控制端本地麦克风热插拔感知）的变更监听。
+    pub fn new_capture_watcher() -> Result<Self, AppError> {
+        Self::new_for_flow(eCapture, "nndesk-wasapi-mic")
+    }
+
+    /// 在独立 MTA 线程中按指定音频流向注册默认设备热切换监听，保证跨线程安全且不污染调用方套间。
+    fn new_for_flow(target_flow: EDataFlow, thread_name: &str) -> Result<Self, AppError> {
         let change_epoch = Arc::new(AtomicU64::new(0));
         let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
         let (init_tx, init_rx) = bounded::<Result<(), AppError>>(1);
@@ -207,9 +217,9 @@ impl WasapiDefaultDeviceWatcher {
         let stop_for_thread = Arc::clone(&stop_signal);
 
         let worker = thread::Builder::new()
-            .name("nndesk-wasapi-watch".to_owned())
+            .name(thread_name.to_owned())
             .spawn(move || {
-                run_dedicated_mta_watcher(eRender, epoch_for_thread, stop_for_thread, init_tx);
+                run_dedicated_mta_watcher(target_flow, epoch_for_thread, stop_for_thread, init_tx);
             })
             .map_err(|err| AppError::Media(format!("启动 WASAPI 监听线程失败：{err}")))?;
 

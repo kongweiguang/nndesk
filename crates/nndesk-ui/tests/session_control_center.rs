@@ -1,0 +1,251 @@
+//! 远程会话控制中心与安全回执专项回归测试：
+//! 覆盖 8 秒 Ack 超时清理、连点防反转、全量 `SystemControlKind` 分支、`BitrateChoice` 自动高亮保活、
+//! 自适应当前窗口分辨率防抖计算与新平台能力矩阵门控。
+//!
+//! @author kongweiguang
+
+use std::time::{Duration, Instant};
+
+use nndesk_application::{HostPlatformCapabilities, SystemControlKind};
+use nndesk_domain::{
+    ChromaSubsampling, ColorDepth, DeviceOs, PrivacyScreenMode, QualityPreset, StreamProfile,
+};
+use nndesk_ui::{
+    BannerTone, InputBridge, SessionFeature, SystemControlAck, SystemControlAckTracker,
+    evaluate_feature_capability,
+    session::{
+        BitrateChoice,
+        capabilities::{SYSTEM_CONTROL_ACK_TIMEOUT, compute_adaptive_resolution_target},
+    },
+};
+
+#[test]
+fn ack_tracker_expires_stale_pending_after_eight_seconds_without_inverting_state() {
+    assert_eq!(SYSTEM_CONTROL_ACK_TIMEOUT, Duration::from_secs(8));
+
+    let mut tracker = SystemControlAckTracker::default();
+    assert!(tracker.restore_host_audio);
+    assert!(tracker.hardware_codec_enabled);
+    assert_eq!(tracker.privacy_mode, PrivacyScreenMode::Off);
+    assert!(!tracker.has_any_pending());
+
+    let t0 = Instant::now();
+    let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::BlackoutCurtain, t0);
+    let _ = tracker.begin_host_mute_at(true, t0);
+    let _ = tracker.begin_mic_passthrough_at(true, t0);
+    let _ = tracker.begin_hardware_codec_at(false, t0);
+    tracker.begin_display_mode_at(t0);
+    tracker.begin_display_scale_at(t0);
+    assert!(tracker.has_any_pending());
+
+    // 7 秒内绝不提前清理，且已提交状态保持原值不被乐观翻转
+    let before_timeout = tracker.expire_stale_pending(t0 + Duration::from_secs(7));
+    assert!(before_timeout.is_empty());
+    assert!(tracker.pending_privacy_screen.is_some());
+    assert!(tracker.pending_host_mute.is_some());
+    assert!(tracker.pending_mic_passthrough.is_some());
+    assert!(!tracker.privacy_screen_enabled);
+    assert!(!tracker.host_muted);
+    assert!(!tracker.mic_passthrough_enabled);
+    assert!(tracker.hardware_codec_enabled);
+
+    // 到达 8 秒超时：全部挂起态自动清空并返回 Error 告警，绝不永久停留在「正在等待被控端确认…」
+    let expired = tracker.expire_stale_pending(t0 + Duration::from_secs(8));
+    assert_eq!(expired.len(), 6);
+    assert!(expired.iter().all(|o| o.tone == BannerTone::Error));
+    assert!(expired.iter().all(|o| o.message.contains("超时")));
+    assert!(!tracker.has_any_pending());
+    assert!(!tracker.privacy_screen_enabled);
+    assert!(!tracker.host_muted);
+    assert!(!tracker.mic_passthrough_enabled);
+    assert!(tracker.hardware_codec_enabled);
+}
+
+#[test]
+fn ack_tracker_commits_all_extended_control_kinds_and_prevents_in_flight_inversion() {
+    let mut tracker = SystemControlAckTracker::default();
+    let t0 = Instant::now();
+
+    // 1. 隐私防窥三态（BlackoutCurtain -> MonitorPowerOff -> Off）
+    let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::BlackoutCurtain, t0);
+    // 挂起态存在时，UI 与 actions 层据此屏蔽重复点击，确保目标态不会在等待期间被连点反转
+    assert_eq!(
+        tracker.pending_privacy_screen.map(|op| op.target),
+        Some(PrivacyScreenMode::BlackoutCurtain)
+    );
+    let ok_curtain = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::PrivacyScreen,
+        accepted: true,
+        detail: None,
+    });
+    assert_eq!(ok_curtain.tone, BannerTone::Success);
+    assert!(tracker.privacy_screen_enabled);
+    assert_eq!(tracker.privacy_mode, PrivacyScreenMode::BlackoutCurtain);
+    assert!(tracker.pending_privacy_screen.is_none());
+
+    // 2. 切换至 MonitorPowerOff 失败时原状态保持不变
+    let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::MonitorPowerOff, t0);
+    let fail_power = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::PrivacyScreen,
+        accepted: false,
+        detail: Some("显示器不支持 DDC/CI 关闭".to_owned()),
+    });
+    assert_eq!(fail_power.tone, BannerTone::Error);
+    assert_eq!(tracker.privacy_mode, PrivacyScreenMode::BlackoutCurtain);
+    assert!(tracker.pending_privacy_screen.is_none());
+
+    // 3. MicPassthrough 成功与失败回执
+    let _ = tracker.begin_mic_passthrough_at(true, t0);
+    let ok_mic = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::MicPassthrough,
+        accepted: true,
+        detail: None,
+    });
+    assert_eq!(ok_mic.tone, BannerTone::Success);
+    assert!(tracker.mic_passthrough_enabled);
+
+    // 4. HardwareCodec / DisplayMode / DisplayScale / LaunchApp 全部无遗漏处理
+    let _ = tracker.begin_hardware_codec_at(false, t0);
+    let ok_hw = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::HardwareCodec,
+        accepted: true,
+        detail: None,
+    });
+    assert_eq!(ok_hw.tone, BannerTone::Success);
+    assert!(!tracker.hardware_codec_enabled);
+
+    tracker.begin_display_mode_at(t0);
+    let ok_mode = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::DisplayMode,
+        accepted: true,
+        detail: Some("已切换至 1920×1080 @ 60Hz".to_owned()),
+    });
+    assert_eq!(ok_mode.tone, BannerTone::Success);
+    assert!(tracker.pending_display_mode.is_none());
+
+    tracker.begin_display_scale_at(t0);
+    let err_scale = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::DisplayScale,
+        accepted: false,
+        detail: Some("Wayland 暂不支持动态缩放".to_owned()),
+    });
+    assert_eq!(err_scale.tone, BannerTone::Error);
+    assert!(tracker.pending_display_scale.is_none());
+
+    let ok_launch = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::LaunchApp,
+        accepted: true,
+        detail: None,
+    });
+    assert_eq!(ok_launch.tone, BannerTone::Success);
+}
+
+#[test]
+fn bitrate_choice_auto_highlight_survives_fps_and_chroma_changes_and_custom_clamps() {
+    let mut choice = BitrateChoice::default();
+    assert!(choice.is_auto());
+    assert_eq!(choice.max_bitrate_kbps(), 25_000);
+
+    // 模拟在自动码率下调整帧率与开启真彩 4:4:4 / 10-bit HDR：显式 BitrateChoice 保持 Auto 高亮不变
+    let mut profile = StreamProfile::balanced();
+    choice.apply_to_profile(&mut profile);
+    assert_eq!(profile.quality_preset, QualityPreset::Balanced);
+
+    profile.target_fps = 144;
+    profile.chroma = ChromaSubsampling::Yuv444;
+    profile.color_depth = ColorDepth::Bit10;
+    profile.quality_preset = QualityPreset::Custom;
+    assert!(
+        choice.is_auto(),
+        "切换帧率或 4:4:4 绝不能破坏「自动」码率高亮"
+    );
+
+    // 预设档位：原画 30M / 超清 14M / 高清 8M
+    let preset_30m = BitrateChoice::Preset(BitrateChoice::ORIGINAL_KBPS);
+    preset_30m.apply_to_profile(&mut profile);
+    assert_eq!(profile.max_bitrate_kbps, 30_000);
+    assert!(!preset_30m.is_auto());
+
+    // 自定义码率步进与 4M..=120M 钳制
+    choice = BitrateChoice::Custom(4_000).step_custom(-10);
+    assert_eq!(choice, BitrateChoice::Custom(4_000));
+    choice = BitrateChoice::Custom(118_000).step_custom(10);
+    assert_eq!(choice, BitrateChoice::Custom(120_000));
+    assert_eq!(choice.display_mbps(), 120);
+}
+
+#[test]
+fn adaptive_window_resolution_target_clamps_even_min_size_and_hysteresis() {
+    // 1.5x DPI 换算并向下取偶数，最小保底 640×480
+    assert_eq!(
+        compute_adaptive_resolution_target(1281.0, 721.0, 1.5, None),
+        Some((1922, 1082))
+    );
+    assert_eq!(
+        compute_adaptive_resolution_target(300.0, 200.0, 1.0, None),
+        Some((640, 480))
+    );
+    // 宽高变化均小于 16px 时忽略抖动
+    assert_eq!(
+        compute_adaptive_resolution_target(1285.0, 725.0, 1.0, Some((1280, 720))),
+        None
+    );
+    // 变化 >= 16px 时触发新分辨率同步
+    assert_eq!(
+        compute_adaptive_resolution_target(1300.0, 720.0, 1.0, Some((1280, 720))),
+        Some((1300, 720))
+    );
+    // 非法输入安全返回 None
+    assert_eq!(
+        compute_adaptive_resolution_target(f32::NAN, 720.0, 1.0, None),
+        None
+    );
+}
+
+#[test]
+fn new_platform_capabilities_and_input_capture_forwarding_work() {
+    let caps = HostPlatformCapabilities {
+        supports_privacy_screen: true,
+        supports_lock_input: true,
+        supports_host_mute: true,
+        supports_virtual_display: true,
+        supports_ctrl_alt_del: true,
+        supports_system_audio: true,
+        supports_clipboard: true,
+        supports_mic_passthrough: false,
+        supports_display_mode_switch: false,
+        supports_display_scale_switch: false,
+        supports_quick_launch: false,
+        missing_permissions: Vec::new(),
+    };
+
+    assert!(
+        !evaluate_feature_capability(
+            SessionFeature::MicPassthrough,
+            Some(DeviceOs::Windows),
+            Some(&caps)
+        )
+        .enabled
+    );
+    assert!(
+        !evaluate_feature_capability(
+            SessionFeature::DisplayModeSwitch,
+            Some(DeviceOs::Linux),
+            Some(&caps)
+        )
+        .enabled
+    );
+    assert!(
+        !evaluate_feature_capability(
+            SessionFeature::DisplayScaleSwitch,
+            Some(DeviceOs::MacOs),
+            Some(&caps)
+        )
+        .enabled
+    );
+
+    let mut bridge = InputBridge::with_local_os(DeviceOs::Windows);
+    assert!(!bridge.should_forward_system_shortcuts());
+    bridge.set_capturing(true);
+    assert!(bridge.should_forward_system_shortcuts());
+}

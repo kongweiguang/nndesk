@@ -29,7 +29,7 @@ use crate::{
 };
 
 /// 当前设备簿 SQLite schema 版本号；打开高于此版本的库文件必须拒绝写入以防降级破坏。
-pub const CURRENT_DEVICE_DB_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_DEVICE_DB_SCHEMA_VERSION: u32 = 2;
 
 const SCHEMA_V1_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -76,6 +76,21 @@ CREATE INDEX IF NOT EXISTS idx_devices_favorite_group
     ON devices(favorite DESC, group_name, name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_presets_device_order
     ON quick_launch_presets(device_id, sort_order ASC);
+"#;
+
+const SCHEMA_V2_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS device_quick_apps (
+    id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    executable_path TEXT NOT NULL,
+    args_json TEXT NOT NULL,
+    icon_key TEXT,
+    sort_order INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_quick_apps_device_order
+    ON device_quick_apps(device_id, sort_order ASC);
 "#;
 
 /// SQLite 设备簿仓储适配器，内部以互斥连接封装并在 Tokio 阻塞池中执行磁盘事务。
@@ -373,6 +388,41 @@ impl DeviceRepository for SqliteDeviceRepository {
                 }
             }
 
+            tx.execute(
+                "DELETE FROM device_quick_apps WHERE device_id = ?1",
+                params![device_id_str],
+            )
+            .map_err(|err| InfraError::database("清理旧快速启动应用", err.to_string()))?;
+
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "INSERT INTO device_quick_apps (
+                            id, device_id, name, executable_path, args_json, icon_key, sort_order
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    )
+                    .map_err(|err| {
+                        InfraError::database("预编译快速启动应用插入语句", err.to_string())
+                    })?;
+                for (index, app) in device.quick_apps.iter().enumerate() {
+                    let args_json = serde_json::to_string(&app.args).map_err(|err| {
+                        InfraError::database("序列化快速启动应用参数", err.to_string())
+                    })?;
+                    let sort_order = i64::try_from(index)
+                        .map_err(|_| InfraError::invalid_input("quick_apps", "应用序号溢出"))?;
+                    stmt.execute(params![
+                        app.id.to_string(),
+                        device_id_str,
+                        app.name,
+                        app.executable_path,
+                        args_json,
+                        app.icon_key,
+                        sort_order,
+                    ])
+                    .map_err(|err| map_sqlite_write_error("写入快速启动应用", err))?;
+                }
+            }
+
             tx.commit()
                 .map_err(|err| InfraError::database("提交保存设备事务", err.to_string()))?;
             Ok(())
@@ -426,9 +476,9 @@ fn configure_connection(conn: &Connection) -> Result<(), InfraError> {
     Ok(())
 }
 
-/// 检查 `user_version` 并以事务方式应用增量迁移；拒绝高于当前支持上限的未知未来 schema。
+/// 检查 `user_version` 并以事务方式应用增量迁移（v0 -> v1 -> v2）；拒绝高于当前支持上限的未知未来 schema。
 fn migrate_schema(conn: &mut Connection) -> Result<(), InfraError> {
-    let version = read_schema_version(conn)?;
+    let mut version = read_schema_version(conn)?;
     if version > CURRENT_DEVICE_DB_SCHEMA_VERSION {
         return Err(InfraError::UnsupportedSchemaVersion {
             target: "设备簿 SQLite 数据库",
@@ -446,16 +496,38 @@ fn migrate_schema(conn: &mut Connection) -> Result<(), InfraError> {
             "INSERT OR REPLACE INTO schema_migrations (version, description, applied_at)
              VALUES (?1, ?2, ?3)",
             params![
-                i64::from(CURRENT_DEVICE_DB_SCHEMA_VERSION),
+                1i64,
                 "initial devices and quick_launch_presets schema with WAL and FK",
                 Utc::now().to_rfc3339(),
             ],
         )
         .map_err(|err| InfraError::database("记录 schema v1 迁移历史", err.to_string()))?;
-        tx.pragma_update(None, "user_version", CURRENT_DEVICE_DB_SCHEMA_VERSION)
-            .map_err(|err| InfraError::database("更新 user_version", err.to_string()))?;
+        tx.pragma_update(None, "user_version", 1u32)
+            .map_err(|err| InfraError::database("更新 user_version 至 v1", err.to_string()))?;
         tx.commit()
             .map_err(|err| InfraError::database("提交 schema v1 迁移事务", err.to_string()))?;
+        version = 1;
+    }
+    if version == 1 {
+        let tx = conn
+            .transaction()
+            .map_err(|err| InfraError::database("开启 schema v2 迁移事务", err.to_string()))?;
+        tx.execute_batch(SCHEMA_V2_DDL)
+            .map_err(|err| InfraError::database("执行 schema v2 DDL", err.to_string()))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO schema_migrations (version, description, applied_at)
+             VALUES (?1, ?2, ?3)",
+            params![
+                2i64,
+                "add device_quick_apps table for remote quick-launch apps",
+                Utc::now().to_rfc3339(),
+            ],
+        )
+        .map_err(|err| InfraError::database("记录 schema v2 迁移历史", err.to_string()))?;
+        tx.pragma_update(None, "user_version", CURRENT_DEVICE_DB_SCHEMA_VERSION)
+            .map_err(|err| InfraError::database("更新 user_version 至 v2", err.to_string()))?;
+        tx.commit()
+            .map_err(|err| InfraError::database("提交 schema v2 迁移事务", err.to_string()))?;
     }
     validate_schema_tables(conn)?;
     Ok(())
@@ -463,7 +535,12 @@ fn migrate_schema(conn: &mut Connection) -> Result<(), InfraError> {
 
 /// 核验已标记为当前版本的库文件中核心表结构均存在，拒绝残缺或伪造版本号的损坏数据库。
 fn validate_schema_tables(conn: &Connection) -> Result<(), InfraError> {
-    for table in ["schema_migrations", "devices", "quick_launch_presets"] {
+    for table in [
+        "schema_migrations",
+        "devices",
+        "quick_launch_presets",
+        "device_quick_apps",
+    ] {
         let exists: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",

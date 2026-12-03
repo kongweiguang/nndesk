@@ -17,7 +17,10 @@ pub mod mac_service;
 pub mod virtual_display;
 pub(crate) mod virtual_display_state;
 pub(crate) mod virtual_display_win;
+pub mod win_apps;
+pub mod win_display_mode;
 pub mod win_power;
+pub mod win_privacy_curtain;
 pub mod win_service;
 pub mod win_session;
 pub mod wol;
@@ -58,14 +61,27 @@ pub use virtual_display::{
     OsProbeOnlyDisplayBackend, SystemVirtualDisplayPort, VIRTUAL_DISPLAY_STATE_FILENAME,
     VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION, VirtualDisplayDriverBackend, VirtualDisplayDriverKind,
     VirtualDisplayProbeReport, WindowsDisplayBackend, classify_virtual_driver,
-    compute_primary_switch_shifts, probe_from_adapters, select_best_display_mode,
+    compute_primary_switch_shifts, device_name_from_token, format_disp_change_error,
+    probe_from_adapters, rank_usable_virtual_adapters, select_best_display_mode,
     virtual_display_state_path,
+};
+pub use win_apps::{
+    MAX_DISCOVERED_APPS, discover_apps_from_dirs, infer_app_icon_key, launch_windows_remote_app,
+    list_windows_installed_apps, validate_launch_path,
+};
+pub use win_display_mode::{
+    WINDOWS_DPI_SCALE_TABLE, compute_relative_dpi_scale, filter_and_sort_display_modes,
+    list_windows_display_modes, restore_windows_display_settings, select_closest_physical_mode,
+    set_windows_display_mode, set_windows_display_scale,
 };
 pub use win_power::{
     InputLockGuard, SessionSystemControlGuard, SystemControlAdapter, SystemControlBackend,
     WINDOWS_AUTOSTART_VALUE_NAME, WINDOWS_RUN_SUBKEY, WindowsAutoStart, WindowsPermissionChecker,
     WindowsSleepInhibitor, WindowsSystemControlBackend, build_windows_autostart_command,
     evaluate_windows_permissions, windows_host_capabilities,
+};
+pub use win_privacy_curtain::{
+    PRIVACY_CURTAIN_NOTICE_TEXT, set_windows_privacy_mode, shutdown_windows_privacy_curtain,
 };
 pub use win_service::{
     NNDESK_SERVICE_DISPLAY_NAME, NNDESK_SERVICE_NAME, ServiceDispatchHooks, WindowsServiceConfig,

@@ -6,8 +6,8 @@ use chrono::{DateTime, Utc};
 use nndesk_application::AppError;
 use nndesk_domain::{
     AccessMode, Device, DeviceDiscoverySource, DeviceId, DeviceOs, DeviceStatus, EndpointIdentity,
-    MacAddress, QuickLaunchPreset, StreamProfile, WakeOnLanConfig,
-    device::MAX_QUICK_LAUNCH_PRESETS,
+    MacAddress, QuickLaunchApp, QuickLaunchPreset, StreamProfile, WakeOnLanConfig,
+    device::{MAX_QUICK_LAUNCH_APPS, MAX_QUICK_LAUNCH_PRESETS},
 };
 use rusqlite::{Connection, ErrorCode, params};
 use uuid::Uuid;
@@ -52,6 +52,16 @@ pub(crate) fn validate_device_for_persistence(device: &Device) -> Result<(), App
     }
     for preset in &device.presets {
         preset.validate()?;
+    }
+    if device.quick_apps.len() > MAX_QUICK_LAUNCH_APPS {
+        return Err(InfraError::invalid_input(
+            "quick_apps",
+            format!("单台设备最多允许保存 {MAX_QUICK_LAUNCH_APPS} 个快速启动应用"),
+        )
+        .into());
+    }
+    for app in &device.quick_apps {
+        app.validate()?;
     }
     Ok(())
 }
@@ -140,7 +150,7 @@ pub(crate) fn load_device_rows_with_filter(
         .map_err(|err| InfraError::database("读取设备行失败", err.to_string()))
 }
 
-/// 将原始设备行与关联的 `quick_launch_presets` 水合为完整领域 `Device` 聚合列表。
+/// 将原始设备行与关联的 `quick_launch_presets`、`device_quick_apps` 水合为完整领域 `Device` 聚合列表。
 pub(crate) fn hydrate_devices(
     conn: &Connection,
     rows: Vec<RawDeviceRow>,
@@ -153,11 +163,20 @@ pub(crate) fn hydrate_devices(
              ORDER BY sort_order ASC, id ASC",
         )
         .map_err(|err| InfraError::database("预编译预设查询语句", err.to_string()))?;
+    let mut app_stmt = conn
+        .prepare(
+            "SELECT id, name, executable_path, args_json, icon_key
+             FROM device_quick_apps
+             WHERE device_id = ?1
+             ORDER BY sort_order ASC, id ASC",
+        )
+        .map_err(|err| InfraError::database("预编译快速启动应用查询语句", err.to_string()))?;
 
     let mut devices = Vec::with_capacity(rows.len());
     for row in rows {
         let presets = load_presets_for_device(&mut preset_stmt, &row.id)?;
-        devices.push(decode_device_row(row, presets)?);
+        let quick_apps = load_quick_apps_for_device(&mut app_stmt, &row.id)?;
+        devices.push(decode_device_row(row, presets, quick_apps)?);
     }
     Ok(devices)
 }
@@ -207,10 +226,47 @@ fn load_presets_for_device(
     Ok(presets)
 }
 
+/// 读取指定设备对应的有序快速启动远端应用列表。
+fn load_quick_apps_for_device(
+    stmt: &mut rusqlite::Statement<'_>,
+    device_id: &str,
+) -> Result<Vec<QuickLaunchApp>, InfraError> {
+    let raw_rows = stmt
+        .query_map(params![device_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .map_err(|err| InfraError::database("执行快速启动应用查询", err.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| InfraError::database("读取快速启动应用行失败", err.to_string()))?;
+
+    let mut apps = Vec::with_capacity(raw_rows.len());
+    for (id, name, executable_path, args_json, icon_key) in raw_rows {
+        let id = Uuid::parse_str(&id)
+            .map_err(|err| InfraError::database("解析快速启动应用 UUID", err.to_string()))?;
+        let args: Vec<String> = serde_json::from_str(&args_json)
+            .map_err(|err| InfraError::database("反序列化快速启动应用参数", err.to_string()))?;
+        apps.push(QuickLaunchApp {
+            id,
+            name,
+            executable_path,
+            args,
+            icon_key,
+        });
+    }
+    Ok(apps)
+}
+
 /// 将单条数据库行反序列化为领域 `Device`，严格校验 UUID、时间戳、MAC 与枚举值。
 fn decode_device_row(
     row: RawDeviceRow,
     presets: Vec<QuickLaunchPreset>,
+    quick_apps: Vec<QuickLaunchApp>,
 ) -> Result<Device, InfraError> {
     let id = DeviceId(
         Uuid::parse_str(&row.id)
@@ -246,6 +302,7 @@ fn decode_device_row(
         wol,
         default_profile,
         presets,
+        quick_apps,
         notes: row.notes,
     })
 }

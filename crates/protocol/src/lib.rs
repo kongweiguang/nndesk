@@ -12,14 +12,15 @@ pub mod hid;
 pub mod input;
 
 pub use bulk::{
-    BulkChannelKind, BulkFrame, FileTransferFrame, MAX_BULK_FRAME_BYTES, PortForwardFrame,
-    RemoteTerminalFrame, decode_bulk_frame, encode_bulk_frame, try_decode_bulk_frame,
+    BulkChannelKind, BulkFrame, FileBrowserFrame, FileTransferFrame, MAX_BULK_FRAME_BYTES,
+    PortForwardFrame, RemoteFsEntry, RemoteFsEntryKind, RemoteTerminalFrame, decode_bulk_frame,
+    encode_bulk_frame, try_decode_bulk_frame,
 };
 pub use control::{
     AuthMethod, AuthProof, ClipboardPayload, CodecCapabilities, ControlMessage, CursorShapeUpdate,
-    DisplayDescriptor, HandshakeHello, HostPlatformCapabilities, IdrReason,
-    MAX_CONTROL_FRAME_BYTES, RemotePowerAction, StreamNegotiation, SystemControlKind,
-    decode_control_frame, encode_control_frame, try_decode_control_frame,
+    DisplayDescriptor, DisplayModeDescriptor, HandshakeHello, HostPlatformCapabilities, IdrReason,
+    InstalledAppDescriptor, MAX_CONTROL_FRAME_BYTES, RemotePowerAction, StreamNegotiation,
+    SystemControlKind, decode_control_frame, encode_control_frame, try_decode_control_frame,
 };
 pub use error::ProtocolError;
 pub use frame::{

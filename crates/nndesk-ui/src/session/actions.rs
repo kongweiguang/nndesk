@@ -1,28 +1,37 @@
-//! 远程桌面会话窗口的交互命令与键鼠事件派发方法。
+//! 远程桌面会话窗口的交互编排、焦点管理与键鼠事件派发方法。
 //!
-//! 拆离自 `session/mod.rs` 以保持根视图聚焦于状态托管与渲染编排；
-//! 全部安全/虚拟屏/电源操作严格受远端能力门控，并以真实 `SystemControlAck` 为准更新开关状态（零假成功）。
+//! 显示、画质、音频、窗口与安全控制命令拆离在 `session/actions_controls.rs`；
+//! 本文件聚焦控制中心开关与键盘导航、全屏/缩放/观看模式切换、安全电源确认与远端键鼠事件派发。
 //!
 //! @author kongweiguang
 
 use gpui_kit::{
     Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, Window,
 };
-use nndesk_application::{KeyState, RemotePowerAction, ports::media::VirtualDisplaySpec};
-use nndesk_domain::{CursorMode, StreamProfile};
+use nndesk_application::{KeyState, RemotePowerAction};
+use nndesk_domain::{AccessMode, CursorMode};
 
 use crate::session::{
-    RemoteSessionView, ResolutionPreset,
+    RemoteSessionView,
     capabilities::{BannerTone, SessionFeature},
+    control_center::ControlCenterEntry,
     input_bridge::{KeyDispatchOutcome, LocalShortcutAction},
     video_canvas::{ScaleMode, map_window_point},
 };
 
 impl RemoteSessionView {
-    /// 切换控制中心弹出菜单开关并同步通知全屏悬浮栏保活状态与本地光标显隐。
-    pub(crate) fn toggle_control_center(&mut self, cx: &mut Context<Self>) {
+    /// 切换控制中心弹出菜单开关并同步通知全屏悬浮栏保活、本地光标显隐与底层 OS 钩子状态。
+    pub(crate) fn toggle_control_center(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         if self.control_center.open {
-            self.close_control_center(cx);
+            if let Some(window) = window {
+                self.close_control_center_with_focus(window, cx);
+            } else {
+                self.close_control_center(cx);
+            }
         } else {
             self.display_picker_open = false;
             self.security_popover_open = false;
@@ -30,16 +39,30 @@ impl RemoteSessionView {
             self.control_center.open_menu();
             self.fullscreen_hud.set_menu_open(true);
             self.sync_local_cursor_visibility();
+            if let Some(window) = window {
+                self.sync_os_input_hooks(window);
+            }
             cx.notify();
         }
     }
 
-    /// 关闭控制中心菜单及其二级子菜单。
+    /// 关闭控制中心菜单及其二级子菜单（无窗口引用路径）。
     pub(crate) fn close_control_center(&mut self, cx: &mut Context<Self>) {
         self.control_center.close_menu();
         self.fullscreen_hud.set_menu_open(false);
         self.sync_local_cursor_visibility();
         cx.notify();
+    }
+
+    /// 关闭控制中心菜单、将键盘焦点安全归还远程画布并立即恢复底层 OS 键鼠钩子。
+    pub(crate) fn close_control_center_with_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_control_center(cx);
+        window.focus(&self.focus_handle, cx);
+        self.sync_os_input_hooks(window);
     }
 
     /// 切换独占全屏模式并启动携带 `generation` 的 `2500ms` 顶部悬浮栏自动淡出计时器。
@@ -53,74 +76,28 @@ impl RemoteSessionView {
         cx.notify();
     }
 
-    /// 切换画布缩放模式并归零 1:1 滚动偏移。
-    pub(crate) fn set_scale_mode(&mut self, mode: ScaleMode, cx: &mut Context<Self>) {
-        self.scale_mode = mode;
-        self.native_scroll = (0.0, 0.0);
-        self.close_control_center(cx);
-    }
-
-    /// 切换分辨率档位：自适应/原始直接联动缩放，1080P/2K/4K 经虚拟屏能力门控并等待真实 Ack 提交。
-    pub(crate) fn apply_resolution_preset(
+    /// 切换画布缩放模式、归零 1:1 滚动偏移并关闭控制中心归还焦点。
+    pub(crate) fn set_scale_mode(
         &mut self,
-        preset: ResolutionPreset,
+        mode: ScaleMode,
+        window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        match preset {
-            ResolutionPreset::Auto => {
-                self.resolution_preset = preset;
-                self.scale_mode = ScaleMode::Fit;
-                self.native_scroll = (0.0, 0.0);
-                self.show_banner_note("分辨率：自适应窗口", cx);
-            }
-            ResolutionPreset::Native => {
-                self.resolution_preset = preset;
-                self.scale_mode = ScaleMode::NativeOneToOne;
-                self.native_scroll = (0.0, 0.0);
-                self.show_banner_note("分辨率：原始 1:1 物理像素", cx);
-            }
-            ResolutionPreset::P1080 => {
-                self.request_virtual_display(
-                    VirtualDisplaySpec {
-                        width: 1920,
-                        height: 1080,
-                        refresh_hz: self.snapshot.profile.target_fps,
-                        make_primary: true,
-                    },
-                    Some(preset),
-                    cx,
-                );
-            }
-            ResolutionPreset::P1440 => {
-                self.request_virtual_display(
-                    VirtualDisplaySpec {
-                        width: 2560,
-                        height: 1440,
-                        refresh_hz: self.snapshot.profile.target_fps,
-                        make_primary: true,
-                    },
-                    Some(preset),
-                    cx,
-                );
-            }
-            ResolutionPreset::P2160 => {
-                self.request_virtual_display(
-                    VirtualDisplaySpec {
-                        width: 3840,
-                        height: 2160,
-                        refresh_hz: self.snapshot.profile.target_fps.min(120),
-                        make_primary: true,
-                    },
-                    Some(preset),
-                    cx,
-                );
-            }
+        self.scale_mode = mode;
+        self.native_scroll = (0.0, 0.0);
+        if let Some(window) = window {
+            self.close_control_center_with_focus(window, cx);
+        } else {
+            self.close_control_center(cx);
         }
     }
 
     /// 在完全控制模式与观看模式间安全切换；被控端仅授予观看权限时拒绝客户端越权升级。
-    pub(crate) fn toggle_view_only_mode(&mut self, cx: &mut Context<Self>) {
-        use nndesk_domain::AccessMode;
+    pub(crate) fn toggle_view_only_mode(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         if self.granted_access_mode == AccessMode::ViewOnly {
             self.show_error_banner("当前会话由被控端限定为仅观看权限，无法切回控制模式", cx);
             return;
@@ -129,29 +106,42 @@ impl RemoteSessionView {
             self.release_input_guard(cx);
             self.local_view_only_override = true;
             self.snapshot.access_mode = AccessMode::ViewOnly;
+            if let Some(window) = window {
+                self.sync_os_input_hooks(window);
+            }
             self.show_banner_note("已切换至观看模式（屏蔽远端键鼠输入）", cx);
         } else {
             self.local_view_only_override = false;
             self.snapshot.access_mode = self.granted_access_mode;
             self.input_bridge
                 .set_capturing(self.capture_system_combos && self.is_streaming());
+            if let Some(window) = window {
+                self.sync_os_input_hooks(window);
+            }
             self.show_banner_note("已恢复完全控制模式", cx);
         }
     }
 
-    /// 切换捕获系统组合键（`NndeskRemoteCaptured` 作用域）开关。
-    pub(crate) fn toggle_capture_system_combos(&mut self, cx: &mut Context<Self>) {
+    /// 切换「发送系统快捷键到被控端」（`NndeskRemoteCaptured` 作用域与 OS 键盘钩子）开关。
+    pub(crate) fn toggle_capture_system_combos(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.capture_system_combos = !self.capture_system_combos;
         if !self.capture_system_combos {
             self.release_input_guard(cx);
         } else if self.can_control_remote() {
             self.input_bridge.set_capturing(true);
         }
+        if let Some(window) = window {
+            self.sync_os_input_hooks(window);
+        }
         self.show_banner_note(
             if self.capture_system_combos {
-                "已开启捕获系统组合键"
+                "已开启发送系统快捷键到被控端"
             } else {
-                "已关闭捕获系统组合键"
+                "已关闭发送系统快捷键到被控端"
             },
             cx,
         );
@@ -163,212 +153,32 @@ impl RemoteSessionView {
         cx.notify();
     }
 
-    /// 切换至指定显示器并通知底层编排器。
-    pub(crate) fn select_display(&mut self, display_id: u16, cx: &mut Context<Self>) {
-        match self.bridge.switch_display(display_id) {
-            Ok(()) => {
-                self.snapshot.active_display_id = Some(display_id);
-                cx.notify();
-            }
-            Err(err) => self.show_error_banner(err, cx),
-        }
-    }
-
-    /// 轮询切换到上一个可用远端显示器（对应 `Ctrl+Alt+←` / `Ctrl+Alt+[` / `⌃⌥←`）。
-    pub(crate) fn switch_prev_display(&mut self, cx: &mut Context<Self>) {
-        let len = self.snapshot.displays.len();
-        if len <= 1 {
-            self.show_banner_with_tone(BannerTone::Info, "远端当前仅探测到单个显示器", cx);
-            return;
-        }
-        let current = self.snapshot.active_display_id.unwrap_or(0);
-        let idx = self
-            .snapshot
-            .displays
-            .iter()
-            .position(|d| d.id == current)
-            .unwrap_or(0);
-        let prev = self.snapshot.displays[(idx + len - 1) % len].id;
-        self.select_display(prev, cx);
-    }
-
-    /// 轮询切换到下一个可用远端显示器（对应 `Ctrl+Alt+→` / `Ctrl+Alt+]` / `⌃⌥→`）。
-    pub(crate) fn switch_next_display(&mut self, cx: &mut Context<Self>) {
-        if self.snapshot.displays.len() <= 1 {
-            self.show_banner_with_tone(BannerTone::Info, "远端当前仅探测到单个显示器", cx);
-            return;
-        }
-        let current = self.snapshot.active_display_id.unwrap_or(0);
-        let idx = self
-            .snapshot
-            .displays
-            .iter()
-            .position(|d| d.id == current)
-            .unwrap_or(0);
-        let next = self.snapshot.displays[(idx + 1) % self.snapshot.displays.len()].id;
-        self.select_display(next, cx);
-    }
-
-    /// 请求远端创建或激活超级屏虚拟显示器：先核验平台能力，仅登记等待态并由真实 Ack 确认生效。
-    pub(crate) fn request_virtual_display(
+    /// 打开危险电源动作（重启 / 关机）二次确认弹层并立即暂停远端输入钩子。
+    pub(crate) fn open_power_confirm(
         &mut self,
-        spec: VirtualDisplaySpec,
-        pending_preset: Option<ResolutionPreset>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.close_control_center(cx);
-        let decision = self.feature_capability(SessionFeature::VirtualDisplay);
-        if !decision.enabled {
-            self.show_error_banner(
-                decision
-                    .disabled_reason
-                    .unwrap_or_else(|| "远端不支持虚拟超级屏".to_owned()),
-                cx,
-            );
-            return false;
-        }
-        match self.bridge.request_virtual_display(spec) {
-            Ok(()) => {
-                self.control_ack.begin_virtual_display();
-                self.pending_virtual_display_preset = pending_preset;
-                self.show_banner_with_tone(
-                    BannerTone::Info,
-                    format!(
-                        "正在请求虚拟显示器 {}×{} @ {}Hz，等待被控端确认…",
-                        spec.width, spec.height, spec.refresh_hz
-                    ),
-                    cx,
-                );
-                true
-            }
-            Err(err) => {
-                self.show_error_banner(err, cx);
-                false
-            }
-        }
-    }
-
-    /// 请求还原远端物理显示器拓扑，等待真实 Ack 后复位分辨率档位。
-    pub(crate) fn restore_physical_displays(&mut self, cx: &mut Context<Self>) {
-        self.close_control_center(cx);
-        let decision = self.feature_capability(SessionFeature::VirtualDisplay);
-        if !decision.enabled {
-            self.show_error_banner(
-                decision
-                    .disabled_reason
-                    .unwrap_or_else(|| "远端不支持虚拟超级屏管理".to_owned()),
-                cx,
-            );
-            return;
-        }
-        match self.bridge.restore_physical_displays() {
-            Ok(()) => {
-                self.control_ack.begin_restore_displays();
-                self.show_banner_with_tone(
-                    BannerTone::Info,
-                    "正在请求恢复物理显示器拓扑，等待被控端确认…",
-                    cx,
-                );
-            }
-            Err(err) => self.show_error_banner(err, cx),
-        }
-    }
-
-    /// 热更新串流画质、编码器、声音或外设策略并反馈真实结果；切换光标模式时重置相对锁鼠锚点。
-    pub(crate) fn apply_profile(&mut self, profile: StreamProfile, cx: &mut Context<Self>) {
-        self.apply_profile_with_note(profile, "串流配置已热切换生效", cx);
-    }
-
-    /// 热更新串流配置并在成功后展示指定提示文案（用于编码器自动联动或音频快捷开关）。
-    pub(crate) fn apply_profile_with_note(
-        &mut self,
-        profile: StreamProfile,
-        success_note: impl Into<String>,
+        action: RemotePowerAction,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let cursor_changed = self.snapshot.profile.cursor_mode != profile.cursor_mode;
-        match self.bridge.update_profile(profile.clone()) {
-            Ok(()) => {
-                self.snapshot.profile = profile;
-                if cursor_changed {
-                    self.input_bridge.reset_relative_anchor();
-                    self.sync_local_cursor_visibility();
-                }
-                self.show_banner_note(success_note, cx);
-            }
-            Err(err) => self.show_error_banner(err, cx),
-        }
-    }
-
-    /// 开关被控端外放静音：先核验平台能力，发出请求后等待真实 `SystemControlAck` 才提交开关态。
-    pub(crate) fn toggle_host_muted(&mut self, cx: &mut Context<Self>) {
-        let decision = self.feature_capability(SessionFeature::HostMute);
-        if !decision.enabled {
-            self.show_error_banner(
-                decision
-                    .disabled_reason
-                    .unwrap_or_else(|| "远端不支持远程静音".to_owned()),
-                cx,
-            );
-            return;
-        }
-        let next = !self.control_ack.host_muted;
-        match self.bridge.set_host_muted(next) {
-            Ok(()) => {
-                let note = self.control_ack.begin_host_mute(next);
-                self.show_banner_with_tone(BannerTone::Info, note, cx);
-            }
-            Err(err) => self.show_error_banner(err, cx),
-        }
-    }
-
-    /// 开关被控端防窥隐私黑屏：先核验平台能力，发出请求后等待真实 `SystemControlAck` 才提交开关态。
-    pub(crate) fn toggle_privacy_screen(&mut self, cx: &mut Context<Self>) {
-        let decision = self.feature_capability(SessionFeature::PrivacyScreen);
-        if !decision.enabled {
-            self.show_error_banner(
-                decision
-                    .disabled_reason
-                    .unwrap_or_else(|| "远端不支持隐私防窥黑屏".to_owned()),
-                cx,
-            );
-            return;
-        }
-        let next = !self.control_ack.privacy_screen_enabled;
-        match self.bridge.set_privacy_screen(next) {
-            Ok(()) => {
-                let note = self.control_ack.begin_privacy_screen(next);
-                self.show_banner_with_tone(BannerTone::Info, note, cx);
-            }
-            Err(err) => self.show_error_banner(err, cx),
-        }
-    }
-
-    /// 开关锁定被控端本地物理键鼠：先核验平台能力，发出请求后等待真实 `SystemControlAck` 才提交开关态。
-    pub(crate) fn toggle_lock_remote_input(&mut self, cx: &mut Context<Self>) {
-        let decision = self.feature_capability(SessionFeature::LockRemoteInput);
-        if !decision.enabled {
-            self.show_error_banner(
-                decision
-                    .disabled_reason
-                    .unwrap_or_else(|| "远端不支持锁定本地键鼠".to_owned()),
-                cx,
-            );
-            return;
-        }
-        let next = !self.control_ack.remote_input_locked;
-        match self.bridge.set_lock_remote_input(next) {
-            Ok(()) => {
-                let note = self.control_ack.begin_lock_remote_input(next);
-                self.show_banner_with_tone(BannerTone::Info, note, cx);
-            }
-            Err(err) => self.show_error_banner(err, cx),
-        }
+        self.close_control_center(cx);
+        self.release_input_guard(cx);
+        self.pending_power_confirm = Some(action);
+        self.sync_local_cursor_visibility();
+        self.sync_os_input_hooks(window);
+        cx.notify();
     }
 
     /// 向远端发送安全组合键 `Ctrl+Alt+Del`（受远端能力门控，以真实 Ack 确认执行结果）。
-    pub(crate) fn send_ctrl_alt_del(&mut self, cx: &mut Context<Self>) {
-        self.close_control_center(cx);
+    pub(crate) fn send_ctrl_alt_del(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(window) = window {
+            self.close_control_center_with_focus(window, cx);
+        } else {
+            self.close_control_center(cx);
+        }
         let decision = self.feature_capability(SessionFeature::CtrlAltDel);
         if !decision.enabled {
             self.show_error_banner(
@@ -392,15 +202,18 @@ impl RemoteSessionView {
         }
     }
 
-    /// 发送已经过二次确认的电源动作，等待被控端 `SystemControlAck` 反馈最终结果。
+    /// 发送已经过二次确认的电源动作，归还画布焦点并等待被控端 `SystemControlAck` 反馈结果。
     pub(crate) fn execute_confirmed_power_action(
         &mut self,
         action: RemotePowerAction,
         pending_msg: &'static str,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.pending_power_confirm = None;
         self.sync_local_cursor_visibility();
+        window.focus(&self.focus_handle, cx);
+        self.sync_os_input_hooks(window);
         match self.bridge.send_power_action(action) {
             Ok(()) => self.show_banner_with_tone(BannerTone::Info, pending_msg, cx),
             Err(err) => self.show_error_banner(err, cx),
@@ -416,10 +229,11 @@ impl RemoteSessionView {
         }
     }
 
-    /// 原子触发断开会话并可选执行断开前自动锁屏，消除前端串行调用竞态。
+    /// 原子触发断开会话并可选执行断开前自动锁屏，同时彻底释放 OS 键鼠钩子与本地光标隐藏状态。
     pub(crate) fn disconnect_session(&mut self, _reason: &str, cx: &mut Context<Self>) {
         self.local_pointer_canvas = None;
         self.sync_local_cursor_visibility();
+        self.reset_os_input_hooks();
         self.release_input_guard(cx);
         let lock_before_disconnect = self.lock_on_disconnect && self.can_control_remote();
         if let Err(err) = self
@@ -526,7 +340,7 @@ impl RemoteSessionView {
         }
     }
 
-    /// 处理键盘按下：危险电源确认弹层或控制中心展开时优先服务本地交互，否则先检保留快捷键再透传远端。
+    /// 处理键盘按下：弹层展开时优先服务本地交互，否则先检保留快捷键再透传远端并阻止本地默认焦点/菜单导航。
     pub(crate) fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -538,9 +352,12 @@ impl RemoteSessionView {
             if matches!(key.as_str(), "escape" | "esc") {
                 self.pending_power_confirm = None;
                 self.sync_local_cursor_visibility();
+                window.focus(&self.focus_handle, cx);
+                self.sync_os_input_hooks(window);
                 cx.notify();
             }
             cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         if (self.display_picker_open || self.security_popover_open)
@@ -552,8 +369,11 @@ impl RemoteSessionView {
             self.display_picker_open = false;
             self.security_popover_open = false;
             self.sync_local_cursor_visibility();
+            window.focus(&self.focus_handle, cx);
+            self.sync_os_input_hooks(window);
             cx.notify();
             cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         if self.control_center.open && self.handle_control_center_key(event, window, cx) {
@@ -581,17 +401,18 @@ impl RemoteSessionView {
                         let _ = self.bridge.send_reliable_input(item);
                     }
                     cx.stop_propagation();
+                    window.prevent_default();
                 }
             }
             KeyDispatchOutcome::Ignored => {}
         }
     }
 
-    /// 处理键盘抬起并透传可靠释放事件。
+    /// 处理键盘抬起并透传可靠释放事件，同时调用 `window.prevent_default()` 防止 `Tab`/`Alt` 触发本地菜单导航。
     pub(crate) fn handle_key_up(
         &mut self,
         event: &KeyUpEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.is_streaming() {
@@ -603,10 +424,11 @@ impl RemoteSessionView {
         {
             let _ = self.bridge.send_reliable_input(released);
             cx.stop_propagation();
+            window.prevent_default();
         }
     }
 
-    /// 处理系统修饰键状态变化，差分同步远端修饰键避免漏释（含 macOS Cmd 吞键补偿与 Windows AltGr 过滤）。
+    /// 处理系统修饰键状态变化，差分同步远端修饰键避免漏释（含 macOS Cmd 吞键补偿）。
     pub(crate) fn handle_modifiers_changed(
         &mut self,
         event: &ModifiersChangedEvent,
@@ -631,21 +453,29 @@ impl RemoteSessionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        use crate::session::control_center::ControlCenterEntry;
         match event.keystroke.key.to_ascii_lowercase().as_str() {
-            "escape" | "esc" => self.close_control_center(cx),
+            "escape" | "esc" => self.close_control_center_with_focus(window, cx),
             "up" | "arrowup" => {
                 self.control_center.move_selection(-1);
+                if self.control_center.open_submenu == Some(ControlCenterEntry::VirtualDisplay) {
+                    self.request_display_modes_if_needed();
+                }
                 cx.notify();
             }
             "down" | "arrowdown" => {
                 self.control_center.move_selection(1);
+                if self.control_center.open_submenu == Some(ControlCenterEntry::VirtualDisplay) {
+                    self.request_display_modes_if_needed();
+                }
                 cx.notify();
             }
             "left" | "arrowleft" => {
                 let entry = self.control_center.active_entry();
                 if entry.has_submenu() {
                     self.control_center.open_submenu = Some(entry);
+                    if entry == ControlCenterEntry::VirtualDisplay {
+                        self.request_display_modes_if_needed();
+                    }
                     cx.notify();
                 }
             }
@@ -656,10 +486,10 @@ impl RemoteSessionView {
             "enter" | "return" => match self.control_center.active_entry() {
                 ControlCenterEntry::NextDisplay => {
                     self.switch_next_display(cx);
-                    self.close_control_center(cx);
+                    self.close_control_center_with_focus(window, cx);
                 }
                 ControlCenterEntry::Fullscreen => {
-                    self.close_control_center(cx);
+                    self.close_control_center_with_focus(window, cx);
                     self.toggle_fullscreen(window, cx);
                 }
                 ControlCenterEntry::Disconnect => {
@@ -668,6 +498,9 @@ impl RemoteSessionView {
                 }
                 other if other.has_submenu() => {
                     self.control_center.open_submenu = Some(other);
+                    if other == ControlCenterEntry::VirtualDisplay {
+                        self.request_display_modes_if_needed();
+                    }
                     cx.notify();
                 }
                 _ => {}
@@ -675,6 +508,7 @@ impl RemoteSessionView {
             _ => return false,
         }
         cx.stop_propagation();
+        window.prevent_default();
         true
     }
 
@@ -689,17 +523,20 @@ impl RemoteSessionView {
             LocalShortcutAction::ToggleFullscreen => self.toggle_fullscreen(window, cx),
             LocalShortcutAction::PrevDisplay => self.switch_prev_display(cx),
             LocalShortcutAction::NextDisplay => self.switch_next_display(cx),
-            LocalShortcutAction::ToggleControlCenter => self.toggle_control_center(cx),
+            LocalShortcutAction::ToggleControlCenter => {
+                self.toggle_control_center(Some(window), cx)
+            }
             LocalShortcutAction::ToggleCursorMode => {
-                let mut next = self.snapshot.profile.clone();
-                next.cursor_mode = match next.cursor_mode {
+                let next_mode = match self.snapshot.profile.cursor_mode {
                     CursorMode::DesktopLocal => CursorMode::GameRelativeLocked,
                     CursorMode::GameRelativeLocked => CursorMode::DesktopLocal,
                 };
-                self.apply_profile(next, cx);
+                self.set_cursor_mode(next_mode, Some(window), cx);
             }
             LocalShortcutAction::ToggleTelemetryHud => self.toggle_telemetry_hud(cx),
-            LocalShortcutAction::SendCtrlAltDel => self.send_ctrl_alt_del(cx),
+            LocalShortcutAction::SendCtrlAltDel => self.send_ctrl_alt_del(Some(window), cx),
+            LocalShortcutAction::ToggleMiniWindow => self.toggle_mini_window_mode(cx),
+            LocalShortcutAction::ToggleGameMode => self.toggle_game_mode(Some(window), cx),
         }
     }
 }

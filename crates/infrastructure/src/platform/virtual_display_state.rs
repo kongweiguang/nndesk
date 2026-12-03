@@ -250,3 +250,91 @@ pub fn probe_from_adapters(adapters: &[DisplayAdapterInfo]) -> VirtualDisplayPro
         virtual_drivers,
     }
 }
+
+/// 筛选当前可用的虚拟显示器候选适配器并按驱动优先级排序，避免误选零可用模式的空壳虚拟适配器。
+///
+/// 排序与筛选规则：
+/// - 仅保留识别到虚拟驱动且非镜像驱动（`!mirroring_driver`）的适配器；
+/// - 必须通过调用方提供的 `is_usable` 可用性探针（例如 `EnumDisplaySettingsExW` 返回非空模式或已挂载桌面）；
+/// - 按 `VirtualDisplayDriverKind::priority_rank` 升序排列（`NndeskIdd` > `IddSampleOrMttVdd` > `ParsecVdd` >
+///   `GameViewerVdd` > `OrayVdd` > `ThirdPartyVirtualDisplay`），同优先级下优先已激活适配器。
+pub fn rank_usable_virtual_adapters<F>(
+    adapters: &[DisplayAdapterInfo],
+    mut is_usable: F,
+) -> Vec<(usize, DisplayAdapterInfo)>
+where
+    F: FnMut(&DisplayAdapterInfo) -> bool,
+{
+    let mut candidates: Vec<(usize, VirtualDisplayDriverKind, DisplayAdapterInfo)> = adapters
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, adapter)| {
+            if adapter.mirroring_driver {
+                return None;
+            }
+            let kind = adapter
+                .detected_virtual_driver
+                .or_else(|| classify_virtual_driver(&adapter.device_string, &adapter.device_id))?;
+            if !is_usable(adapter) {
+                return None;
+            }
+            let mut normalized = adapter.clone();
+            normalized.detected_virtual_driver = Some(kind);
+            Some((idx, kind, normalized))
+        })
+        .collect();
+
+    candidates.sort_by(|(_, kind_a, a), (_, kind_b, b)| {
+        kind_a
+            .priority_rank()
+            .cmp(&kind_b.priority_rank())
+            .then_with(|| (!a.active).cmp(&(!b.active)))
+            .then_with(|| {
+                a.device_name
+                    .to_ascii_lowercase()
+                    .cmp(&b.device_name.to_ascii_lowercase())
+            })
+    });
+
+    candidates
+        .into_iter()
+        .map(|(idx, _, adapter)| (idx, adapter))
+        .collect()
+}
+
+/// 将 Win32 `ChangeDisplaySettingsExW` 返回的 `DISP_CHANGE_*` 状态码翻译为可读中文诊断文案。
+///
+/// 设计约束：避免把裸数字（如 `Win32 错误码 1`）直接暴露给用户或日志，便于定位未插屏或不支持的分辨率。
+pub fn format_disp_change_error(code: i32) -> String {
+    match code {
+        0 => "显示配置变更成功（DISP_CHANGE_SUCCESSFUL, code=0）".to_owned(),
+        1 => "驱动要求重启或尚未插入虚拟监视器（DISP_CHANGE_RESTART, code=1）".to_owned(),
+        -1 => "显示驱动拒绝了该显示配置变更（DISP_CHANGE_FAILED, code=-1）".to_owned(),
+        -2 => "不支持该分辨率或刷新率（DISP_CHANGE_BADMODE, code=-2）".to_owned(),
+        -3 => "无法将显示配置写入系统注册表（DISP_CHANGE_NOTUPDATED, code=-3）".to_owned(),
+        -4 => "显示配置标志组合无效（DISP_CHANGE_BADFLAGS, code=-4）".to_owned(),
+        -5 => "显示配置参数无效（DISP_CHANGE_BADPARAM, code=-5）".to_owned(),
+        -6 => "系统 DualView 状态阻止了本次显示配置变更（DISP_CHANGE_BADDUALVIEW, code=-6）"
+            .to_owned(),
+        other => format!("未知 Windows 显示配置错误（DISP_CHANGE code={other}）"),
+    }
+}
+
+/// 从 `VirtualDisplayHandle.token` 中提取精确的 Win32 显示设备名（如 `\\.\DISPLAY2`），供被控端匹配 DXGI 输出。
+///
+/// 约束说明：支持直接存储 `\\.\DISPLAYx` 或带 `device=` 前缀的令牌格式，空串与空白令牌返回 `None`。
+pub fn device_name_from_token(token: &str) -> Option<&str> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = trimmed
+        .strip_prefix("device=")
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    if candidate.is_empty() {
+        None
+    } else {
+        Some(candidate)
+    }
+}

@@ -40,6 +40,7 @@ fn local_reserved_shortcuts_match_strictly_and_never_leak_to_remote() {
         ("m", LocalShortcutAction::ToggleControlCenter),
         ("g", LocalShortcutAction::ToggleCursorMode),
         ("h", LocalShortcutAction::ToggleTelemetryHud),
+        ("u", LocalShortcutAction::ToggleMiniWindow),
         ("end", LocalShortcutAction::SendCtrlAltDel),
         ("break", LocalShortcutAction::SendCtrlAltDel),
     ];
@@ -82,6 +83,32 @@ fn local_reserved_shortcuts_match_strictly_and_never_leak_to_remote() {
         key_char: None,
     };
     assert_eq!(InputBridge::match_local_shortcut(&ctrl_alt_shift_f), None);
+
+    // Alt+Shift+V 精准命中远程游戏模式切换，带额外 Ctrl 时不误拦
+    let alt_shift_v = Keystroke {
+        modifiers: Modifiers {
+            alt: true,
+            shift: true,
+            ..Modifiers::none()
+        },
+        key: "v".to_owned(),
+        key_char: None,
+    };
+    assert_eq!(
+        InputBridge::match_local_shortcut(&alt_shift_v),
+        Some(LocalShortcutAction::ToggleGameMode)
+    );
+    let ctrl_alt_shift_v = Keystroke {
+        modifiers: Modifiers {
+            control: true,
+            alt: true,
+            shift: true,
+            ..Modifiers::none()
+        },
+        key: "v".to_owned(),
+        key_char: None,
+    };
+    assert_eq!(InputBridge::match_local_shortcut(&ctrl_alt_shift_v), None);
 }
 
 #[test]

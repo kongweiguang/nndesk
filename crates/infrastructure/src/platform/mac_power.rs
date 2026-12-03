@@ -9,17 +9,23 @@
 //!
 //! @author kongweiguang
 
-use std::sync::Mutex;
+use std::{collections::HashSet, fs, path::PathBuf, sync::Mutex};
 
 use nndesk_application::{
     AppError,
     ports::system::{
-        HostPlatformCapabilities, HostPowerControlPort, PlatformPermissionPort, RemotePowerAction,
-        SleepInhibitPort,
+        HostPlatformCapabilities, HostPowerControlPort, InstalledAppDescriptor,
+        PlatformPermissionPort, RemotePowerAction, SleepInhibitPort,
     },
 };
 
-use crate::{error::InfraError, platform::mac_service::MacPermissionChecker};
+use crate::{
+    error::InfraError,
+    platform::{
+        mac_service::MacPermissionChecker,
+        win_apps::{MAX_DISCOVERED_APPS, infer_app_icon_key, validate_launch_path},
+    },
+};
 
 /// macOS `IOPMAssertionCreateWithName` 禁止显示器空闲休眠断言类型名。
 pub const MAC_ASSERTION_TYPE_DISPLAY_SLEEP: &str = "PreventUserIdleDisplaySleep";
@@ -40,6 +46,10 @@ pub fn mac_host_capabilities(missing_permissions: Vec<String>) -> HostPlatformCa
         supports_ctrl_alt_del: false,
         supports_system_audio: true,
         supports_clipboard: true,
+        supports_mic_passthrough: false,
+        supports_display_mode_switch: false,
+        supports_display_scale_switch: false,
+        supports_quick_launch: true,
         missing_permissions,
     }
 }
@@ -287,6 +297,116 @@ impl HostPowerControlPort for MacPowerControl {
             Err(AppError::from(InfraError::Unsupported {
                 feature: "host_audio_mute",
                 reason: "当前非 macOS 平台，无法调用 CoreAudio 默认输出静音".to_owned(),
+            }))
+        }
+    }
+
+    /// 断开会话时恢复连接前的 macOS 默认音频输出静音态（未接管时幂等成功）。
+    fn restore_host_audio_state(&self) -> Result<(), AppError> {
+        #[cfg(target_os = "macos")]
+        {
+            let original = {
+                let state = self.mute_state.lock().map_err(|_| {
+                    AppError::from(InfraError::SystemControl {
+                        action: "host_audio_mute",
+                        reason: "macOS 静音状态锁已中毒".to_owned(),
+                    })
+                })?;
+                state.original_muted
+            };
+            let Some(original_muted) = original else {
+                return Ok(());
+            };
+            mac_impl::set_default_output_muted(original_muted).map_err(AppError::from)?;
+            let mut state = self.mute_state.lock().map_err(|_| {
+                AppError::from(InfraError::SystemControl {
+                    action: "host_audio_mute",
+                    reason: "macOS 静音状态锁已中毒".to_owned(),
+                })
+            })?;
+            state.original_muted = None;
+            state.active = false;
+            Ok(())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok(())
+        }
+    }
+
+    /// 枚举 `/Applications` 与 `~/Applications` 下已安装的 `.app` 应用列表。
+    fn list_installed_apps(&self) -> Result<Vec<InstalledAppDescriptor>, AppError> {
+        let mut roots = vec![PathBuf::from("/Applications")];
+        if let Some(home) = dirs::home_dir() {
+            roots.push(home.join("Applications"));
+        }
+        let mut seen = HashSet::new();
+        let mut apps = Vec::new();
+        for root in roots {
+            let Ok(entries) = fs::read_dir(root) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_app = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+                if !is_app {
+                    continue;
+                }
+                let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let Some(path_str) = path.to_str() else {
+                    continue;
+                };
+                if seen.insert(name.to_ascii_lowercase()) {
+                    apps.push(InstalledAppDescriptor {
+                        name: name.to_owned(),
+                        executable_path: path_str.to_owned(),
+                        icon_key: infer_app_icon_key(name, path_str),
+                    });
+                }
+            }
+        }
+        apps.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        });
+        apps.truncate(MAX_DISCOVERED_APPS);
+        Ok(apps)
+    }
+
+    /// 通过 macOS `open` 非阻塞启动目标 `.app` 或可执行程序。
+    fn launch_remote_app(
+        &self,
+        name: &str,
+        executable_path: &str,
+        args: &[String],
+    ) -> Result<(), AppError> {
+        let trimmed = validate_launch_path(executable_path).map_err(AppError::from)?;
+        #[cfg(target_os = "macos")]
+        {
+            let mut cmd = std::process::Command::new("open");
+            cmd.arg(trimmed);
+            if !args.is_empty() {
+                cmd.arg("--args").args(args);
+            }
+            cmd.spawn().map(|_| ()).map_err(|err| {
+                AppError::from(InfraError::SystemControl {
+                    action: "launch_remote_app",
+                    reason: format!("macOS 启动应用 {name}（{trimmed}）失败：{err}"),
+                })
+            })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (name, trimmed, args);
+            Err(AppError::from(InfraError::Unsupported {
+                feature: "quick_launch",
+                reason: "当前非 macOS 平台，无法调用 macOS open 启动应用".to_owned(),
             }))
         }
     }

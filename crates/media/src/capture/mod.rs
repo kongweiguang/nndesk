@@ -27,6 +27,63 @@ use nndesk_application::{
 
 use crate::frame_pool::FrameBufferPool;
 
+/// 常见虚拟显示器驱动名称子串特征表（统一小写匹配，覆盖主流 IddCx/VDD/SDD 虚拟屏驱动）。
+const VIRTUAL_DISPLAY_PATTERNS: &[&str] = &[
+    "nndesk",
+    "virtual",
+    "idd",
+    "parsec",
+    "gameviewer",
+    "usb mobile monitor",
+    "oray",
+    "todesk",
+    "indirect display",
+    "vdd",
+    "sdd",
+];
+
+/// 判断显示适配器或显示器设备描述字符串是否属于虚拟显示器驱动（不区分大小写）。
+///
+/// 该纯函数跨平台可用，供 Windows DXGI/GDI 显示枚举与跨平台回归测试共享，
+/// 通过显式虚拟驱动关键词白名单识别虚拟屏，避免误伤 NVIDIA/AMD/Intel 等物理 GPU。
+pub fn is_virtual_display_device_string(device_string: &str) -> bool {
+    let lower = device_string.to_ascii_lowercase();
+    VIRTUAL_DISPLAY_PATTERNS
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+}
+
+/// 将原始显示器缩放百分比钳位到 `100..=300`，并在距离 Windows 标准档位
+///（`100/125/150/175/200/225/250/300`）不超过 3% 时吸附至最近标准档位。
+///
+/// 取舍说明：允许保留用户显式设置的非标准缩放（例如 110%、135%），仅消除物理/逻辑像素比值
+/// 取整带来的 ±1~3% 抖动误差。
+pub fn normalize_display_scale_percent(raw_percent: u32) -> u16 {
+    const STANDARD_STEPS: [u16; 8] = [100, 125, 150, 175, 200, 225, 250, 300];
+    const SNAP_TOLERANCE: u16 = 3;
+    let clamped = raw_percent.clamp(100, 300) as u16;
+    if let Some(&nearest) = STANDARD_STEPS
+        .iter()
+        .min_by_key(|&&step| step.abs_diff(clamped))
+        && nearest.abs_diff(clamped) <= SNAP_TOLERANCE
+    {
+        return nearest;
+    }
+    clamped
+}
+
+/// 根据显示模式物理宽度与桌面逻辑宽度估算缩放百分比，并经由标准档位吸附归一化。
+///
+/// 当任一宽度为 0 或物理宽度不大于逻辑宽度时保守回退至 `100`。
+pub fn compute_display_scale_percent(physical_width: u32, logical_width: u32) -> u16 {
+    if physical_width == 0 || logical_width == 0 || physical_width <= logical_width {
+        return 100;
+    }
+    let raw = ((u64::from(physical_width) * 100 + u64::from(logical_width / 2))
+        / u64::from(logical_width)) as u32;
+    normalize_display_scale_percent(raw)
+}
+
 /// 屏幕采集后端策略枚举。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum CaptureBackendKind {

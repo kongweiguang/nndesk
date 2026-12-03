@@ -79,12 +79,12 @@ async fn host_mute_audio_end_to_end_restores_on_exit_and_drawer_commands_route_d
     let tm = TransferManager::new(Arc::new(FileTransferService::new()));
     let bridge = DesktopSessionBridge::with_desktop_hooks(Arc::clone(&viewer), cmd_tx, tm);
 
-    // 1. 验证 open_file_transfer / open_port_forward 发出带 device_id 的精准抽屉唤起命令
+    // 1. 验证 open_file_transfer 打开独立双栏文件传输窗、open_port_forward 唤起精准端口映射抽屉
     bridge.open_file_transfer().expect("open file transfer");
     bridge.open_port_forward().expect("open port forward");
     assert!(matches!(
-        cmd_rx.try_recv().expect("file drawer cmd"),
-        WindowCommand::OpenConsoleFileDrawer { device_id: Some(id) } if id == dev_id
+        cmd_rx.try_recv().expect("file transfer window cmd"),
+        WindowCommand::OpenFileTransferWindow { device_id } if device_id == dev_id
     ));
     assert!(matches!(
         cmd_rx.try_recv().expect("port forward drawer cmd"),

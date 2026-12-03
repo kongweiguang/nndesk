@@ -1,22 +1,31 @@
-//! 控制中心左侧二级级联子菜单面板：去商业化实用分层，覆盖显示器/超级屏、画质、窗口、声音、安全、外设、工具与更多。
+//! 控制中心左侧二级级联子菜单分发器与窗口、声音、安全子菜单面板。
 //!
-//! 全部能力敏感选项按 `remote_capabilities` 动态启用/置灰并附可读中文原因；
-//! 快捷键提示按本机平台自适应展示 `⌃⌥` 或 `Ctrl+Alt`；超级屏使用真实本机显示器规格。
+//! 显示器、画质与外设/工具/更多子菜单分别拆至 `control_center_display.rs`、
+//! `control_center_quality.rs` 与 `control_center_tools.rs`；全部能力敏感项均经能力矩阵门控。
 //!
 //! @author kongweiguang
 
-use gpui_kit::{AnyElement, Context, SharedString, prelude::*, px};
-use nndesk_application::{IdrReason, RemotePowerAction, ports::media::VirtualDisplaySpec};
-use nndesk_domain::{AccessMode, CursorMode};
+use gpui_kit::{
+    AnyElement, Context, FontWeight, MouseButton, SharedString,
+    assets::IconName,
+    component::{Disableable as _, Icon, switch::Switch, tooltip::Tooltip},
+    div,
+    prelude::*,
+    px,
+};
+use nndesk_domain::PrivacyScreenMode;
 
 use crate::{
     session::{
-        RemoteSessionView, ResolutionPreset,
+        RemoteSessionView,
         capabilities::SessionFeature,
         control_center::ControlCenterEntry,
-        control_center_quality::render_quality_submenu,
+        control_center_display::render_display_submenu,
+        control_center_quality::{compact_pill, render_quality_submenu},
+        control_center_tools::{
+            render_more_submenu, render_peripherals_submenu, render_tools_submenu,
+        },
         input_bridge::{LocalShortcutAction, format_local_shortcut},
-        topbar::display_tab_label,
         video_canvas::ScaleMode,
     },
     theme::{
@@ -28,6 +37,12 @@ use crate::{
     },
 };
 
+/// 窗口不透明度快捷档位（百分比）。
+const OPACITY_STEPS: [u8; 4] = [100, 90, 80, 70];
+
+/// 音量视觉条可点击分段（10%、20% … 100%）。
+const VOLUME_BAR_SEGMENTS: [u8; 10] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+
 /// 根据选中的主菜单条目渲染对应的左侧二级级联子菜单。
 pub fn render_submenu(
     view: &RemoteSessionView,
@@ -35,10 +50,10 @@ pub fn render_submenu(
     theme: ThemeTokens,
     cx: &mut Context<RemoteSessionView>,
 ) -> AnyElement {
-    let width = if entry == ControlCenterEntry::Quality {
-        px(268.0)
-    } else {
-        theme.metrics.cc_submenu_width
+    let width = match entry {
+        ControlCenterEntry::Quality | ControlCenterEntry::Security => px(276.0),
+        ControlCenterEntry::VirtualDisplay | ControlCenterEntry::Peripherals => px(264.0),
+        _ => theme.metrics.cc_submenu_width,
     };
     let mut panel = popup_surface(theme, width).p(px(8.0));
     let profile = &view.snapshot.profile;
@@ -51,370 +66,22 @@ pub fn render_submenu(
             panel = render_quality_submenu(panel, view, profile, theme, cx);
         }
         ControlCenterEntry::Window => {
-            let hud_label = format!(
-                "性能监控浮窗 ({})",
-                format_local_shortcut(LocalShortcutAction::ToggleTelemetryHud)
-            );
-            panel = panel
-                .child(submenu_group_title(theme, "缩放与浮窗"))
-                .child(
-                    submenu_option_row(
-                        "sub-win-fit",
-                        theme,
-                        "自适应缩放",
-                        view.scale_mode == ScaleMode::Fit,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.set_scale_mode(ScaleMode::Fit, cx);
-                    })),
-                )
-                .child(
-                    submenu_option_row(
-                        "sub-win-native",
-                        theme,
-                        "1:1 原始尺寸",
-                        view.scale_mode == ScaleMode::NativeOneToOne,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.set_scale_mode(ScaleMode::NativeOneToOne, cx);
-                    })),
-                )
-                .child(popup_divider(theme))
-                .child(
-                    submenu_option_row("sub-win-hud", theme, hud_label, view.hud_visible, false)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.toggle_telemetry_hud(cx);
-                        })),
-                );
+            panel = render_window_submenu(panel, view, theme, cx);
         }
         ControlCenterEntry::Audio => {
-            let audio_cap = view.feature_capability(SessionFeature::SystemAudio);
-            let host_mute_cap = view.feature_capability(SessionFeature::HostMute);
-            let mute_label = if view.control_ack.pending_host_mute.is_some() {
-                "被控端静音（确认中…）"
-            } else {
-                "被控端静音"
-            };
-            panel = panel.child(submenu_group_title(theme, "音频控制"));
-            panel = if audio_cap.enabled {
-                panel.child(
-                    submenu_option_row(
-                        "sub-audio-opus",
-                        theme,
-                        "远端声音",
-                        profile.audio_enabled,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        let mut next = view.snapshot.profile.clone();
-                        next.audio_enabled = !next.audio_enabled;
-                        let note = if next.audio_enabled {
-                            "已开启远端声音"
-                        } else {
-                            "已静音远端声音"
-                        };
-                        view.apply_profile_with_note(next, note, cx);
-                    })),
-                )
-            } else {
-                panel.child(submenu_option_row_disabled(
-                    "sub-audio-opus",
-                    theme,
-                    "远端声音",
-                    audio_cap
-                        .disabled_reason
-                        .unwrap_or_else(|| "远端未就绪音频采集".to_owned()),
-                ))
-            };
-            panel = if host_mute_cap.enabled {
-                panel.child(
-                    submenu_option_row(
-                        "sub-audio-host-mute",
-                        theme,
-                        mute_label,
-                        view.control_ack.host_muted,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.toggle_host_muted(cx);
-                    })),
-                )
-            } else {
-                panel.child(submenu_option_row_disabled(
-                    "sub-audio-host-mute",
-                    theme,
-                    "被控端静音",
-                    host_mute_cap
-                        .disabled_reason
-                        .unwrap_or_else(|| "远端不支持静音外放".to_owned()),
-                ))
-            };
+            panel = render_audio_submenu(panel, view, theme, cx);
         }
         ControlCenterEntry::Security => {
-            let privacy_cap = view.feature_capability(SessionFeature::PrivacyScreen);
-            let lock_cap = view.feature_capability(SessionFeature::LockRemoteInput);
-            let cad_cap = view.feature_capability(SessionFeature::CtrlAltDel);
-            let privacy_label = if view.control_ack.pending_privacy_screen.is_some() {
-                "隐私防窥黑屏（确认中…）"
-            } else {
-                "隐私防窥黑屏"
-            };
-            let lock_label = if view.control_ack.pending_remote_input_lock.is_some() {
-                "锁定远端键鼠（确认中…）"
-            } else {
-                "锁定远端键鼠"
-            };
-            let cad_label = format!(
-                "发送 Ctrl+Alt+Del ({})",
-                format_local_shortcut(LocalShortcutAction::SendCtrlAltDel)
-            );
-
-            panel = panel.child(submenu_group_title(theme, "隐私与安全控制"));
-            panel = if privacy_cap.enabled {
-                panel.child(
-                    submenu_option_row(
-                        "sub-sec-privacy",
-                        theme,
-                        privacy_label,
-                        view.control_ack.privacy_screen_enabled,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.toggle_privacy_screen(cx);
-                    })),
-                )
-            } else {
-                panel.child(submenu_option_row_disabled(
-                    "sub-sec-privacy",
-                    theme,
-                    "隐私防窥黑屏",
-                    privacy_cap
-                        .disabled_reason
-                        .unwrap_or_else(|| "远端不支持隐私防窥黑屏".to_owned()),
-                ))
-            };
-            panel = if lock_cap.enabled {
-                panel.child(
-                    submenu_option_row(
-                        "sub-sec-lock-input",
-                        theme,
-                        lock_label,
-                        view.control_ack.remote_input_locked,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.toggle_lock_remote_input(cx);
-                    })),
-                )
-            } else {
-                panel.child(submenu_option_row_disabled(
-                    "sub-sec-lock-input",
-                    theme,
-                    "锁定远端键鼠",
-                    lock_cap
-                        .disabled_reason
-                        .unwrap_or_else(|| "远端不支持锁定键鼠".to_owned()),
-                ))
-            };
-            panel = panel
-                .child(
-                    submenu_option_row(
-                        "sub-sec-autolock",
-                        theme,
-                        "断开自动锁屏",
-                        view.lock_on_disconnect,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.lock_on_disconnect = !view.lock_on_disconnect;
-                        cx.notify();
-                    })),
-                )
-                .child(popup_divider(theme));
-            panel = if cad_cap.enabled {
-                panel.child(
-                    submenu_option_row("sub-sec-cad", theme, cad_label, false, false).on_click(
-                        cx.listener(|view, _, _, cx| {
-                            view.send_ctrl_alt_del(cx);
-                        }),
-                    ),
-                )
-            } else {
-                panel.child(submenu_option_row_disabled(
-                    "sub-sec-cad",
-                    theme,
-                    "发送 Ctrl+Alt+Del",
-                    cad_cap
-                        .disabled_reason
-                        .unwrap_or_else(|| "远端不支持 Ctrl+Alt+Del".to_owned()),
-                ))
-            };
+            panel = render_security_submenu(panel, view, theme, cx);
         }
         ControlCenterEntry::Peripherals => {
-            let clip_cap = view.feature_capability(SessionFeature::Clipboard);
-            let game_label = format!(
-                "游戏相对锁鼠 ({})",
-                format_local_shortcut(LocalShortcutAction::ToggleCursorMode)
-            );
-            panel = panel
-                .child(submenu_group_title(theme, "光标与外设"))
-                .child(
-                    submenu_option_row(
-                        "sub-periph-desktop",
-                        theme,
-                        "桌面模式（本地光标）",
-                        profile.cursor_mode == CursorMode::DesktopLocal,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        let mut next = view.snapshot.profile.clone();
-                        next.cursor_mode = CursorMode::DesktopLocal;
-                        view.apply_profile(next, cx);
-                    })),
-                )
-                .child(
-                    submenu_option_row(
-                        "sub-periph-game",
-                        theme,
-                        game_label,
-                        profile.cursor_mode == CursorMode::GameRelativeLocked,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        let mut next = view.snapshot.profile.clone();
-                        next.cursor_mode = CursorMode::GameRelativeLocked;
-                        view.apply_profile(next, cx);
-                    })),
-                )
-                .child(popup_divider(theme));
-            panel = if clip_cap.enabled {
-                panel.child(
-                    submenu_option_row(
-                        "sub-periph-clip",
-                        theme,
-                        "双向剪贴板同步",
-                        profile.clipboard_sync,
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        let mut next = view.snapshot.profile.clone();
-                        next.clipboard_sync = !next.clipboard_sync;
-                        view.apply_profile(next, cx);
-                    })),
-                )
-            } else {
-                panel.child(submenu_option_row_disabled(
-                    "sub-periph-clip",
-                    theme,
-                    "双向剪贴板同步",
-                    clip_cap
-                        .disabled_reason
-                        .unwrap_or_else(|| "远端未启用剪贴板同步".to_owned()),
-                ))
-            };
-            panel = panel.child(
-                submenu_option_row(
-                    "sub-periph-syskeys",
-                    theme,
-                    "捕获系统组合键",
-                    view.capture_system_combos,
-                    false,
-                )
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.toggle_capture_system_combos(cx);
-                })),
-            );
+            panel = render_peripherals_submenu(panel, view, theme, cx);
         }
         ControlCenterEntry::Tools => {
-            panel = panel
-                .child(submenu_group_title(theme, "会话工具"))
-                .child(
-                    submenu_option_row("sub-tool-files", theme, "文件传输", false, false).on_click(
-                        cx.listener(|view, _, _, cx| {
-                            view.close_control_center(cx);
-                            match view.bridge.open_file_transfer() {
-                                Ok(()) => view.show_banner_note("已打开文件传输抽屉", cx),
-                                Err(err) => view.show_error_banner(err, cx),
-                            }
-                        }),
-                    ),
-                )
-                .child(
-                    submenu_option_row("sub-tool-port", theme, "端口映射", false, false).on_click(
-                        cx.listener(|view, _, _, cx| {
-                            view.close_control_center(cx);
-                            match view.bridge.open_port_forward() {
-                                Ok(()) => view.show_banner_note("已打开端口映射抽屉", cx),
-                                Err(err) => view.show_error_banner(err, cx),
-                            }
-                        }),
-                    ),
-                )
-                .child(
-                    submenu_option_row("sub-tool-shot", theme, "截屏", false, false).on_click(
-                        cx.listener(|view, _, _, cx| {
-                            view.close_control_center(cx);
-                            match view.bridge.capture_screenshot() {
-                                Ok(msg) => view.show_banner_note(msg, cx),
-                                Err(err) => view.show_error_banner(err, cx),
-                            }
-                        }),
-                    ),
-                )
-                .child(
-                    submenu_option_row("sub-tool-idr", theme, "强制刷新画面 (IDR)", false, false)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.close_control_center(cx);
-                            match view.bridge.request_idr(IdrReason::ManualRefresh) {
-                                Ok(()) => view.show_banner_note("已发送强制关键帧 (IDR) 请求", cx),
-                                Err(err) => view.show_error_banner(err, cx),
-                            }
-                        })),
-                );
+            panel = render_tools_submenu(panel, view, theme, cx);
         }
         ControlCenterEntry::More => {
-            let is_view_only = view.snapshot.access_mode == AccessMode::ViewOnly;
-            panel = panel
-                .child(submenu_group_title(theme, "模式与设备维护"))
-                .child(
-                    submenu_option_row("sub-more-viewonly", theme, "观看模式", is_view_only, false)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.toggle_view_only_mode(cx);
-                        })),
-                )
-                .child(popup_divider(theme))
-                .child(
-                    submenu_option_row("sub-more-restart", theme, "重启远端设备…", false, true)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.close_control_center(cx);
-                            view.release_input_guard(cx);
-                            view.pending_power_confirm = Some(RemotePowerAction::Restart);
-                            view.sync_local_cursor_visibility();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    submenu_option_row("sub-more-shutdown", theme, "关闭远端设备…", false, true)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.close_control_center(cx);
-                            view.release_input_guard(cx);
-                            view.pending_power_confirm = Some(RemotePowerAction::Shutdown);
-                            view.sync_local_cursor_visibility();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    submenu_option_row("sub-more-diag", theme, "导出诊断日志", false, false)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.close_control_center(cx);
-                            match view.bridge.export_diagnostics() {
-                                Ok(msg) => view.show_banner_note(msg, cx),
-                                Err(err) => view.show_error_banner(err, cx),
-                            }
-                        })),
-                );
+            panel = render_more_submenu(panel, view, theme, cx);
         }
         ControlCenterEntry::NextDisplay
         | ControlCenterEntry::Fullscreen
@@ -424,103 +91,490 @@ pub fn render_submenu(
     panel.into_any_element()
 }
 
-/// 渲染`显示器 / 超级屏`子菜单：包含全部物理显示器切换与真实本机分辨率匹配的虚拟屏（受平台能力门控）。
-fn render_display_submenu(
+/// 渲染`窗口`二级子菜单：画面缩放、小窗模式、窗口置顶与窗口不透明度。
+fn render_window_submenu(
+    panel: gpui_kit::Div,
+    view: &RemoteSessionView,
+    theme: ThemeTokens,
+    cx: &mut Context<RemoteSessionView>,
+) -> gpui_kit::Div {
+    let mini_label = format!(
+        "小窗模式 ({})",
+        format_local_shortcut(LocalShortcutAction::ToggleMiniWindow)
+    );
+    let current_opacity_pct = (view.window_opacity * 100.0).round() as u8;
+    let mut opacity_row = div()
+        .px(px(6.0))
+        .pb(px(4.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0));
+    for pct in OPACITY_STEPS {
+        let id = match pct {
+            100 => "sub-win-op-100",
+            90 => "sub-win-op-90",
+            80 => "sub-win-op-80",
+            _ => "sub-win-op-70",
+        };
+        let label = match pct {
+            100 => "100%",
+            90 => "90%",
+            80 => "80%",
+            _ => "70%",
+        };
+        let target = f32::from(pct) / 100.0;
+        opacity_row = opacity_row.child(compact_pill(
+            id,
+            label,
+            current_opacity_pct == pct,
+            theme,
+            cx.listener(move |view, _, _, cx| {
+                view.set_window_opacity(target, cx);
+            }),
+        ));
+    }
+
+    panel
+        .child(submenu_group_title(theme, "画面比例"))
+        .child(
+            submenu_option_row(
+                "sub-win-fit",
+                theme,
+                "自适应",
+                view.scale_mode == ScaleMode::Fit,
+                false,
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.set_scale_mode(ScaleMode::Fit, Some(window), cx);
+            })),
+        )
+        .child(
+            submenu_option_row(
+                "sub-win-native",
+                theme,
+                "实际大小 1:1",
+                view.scale_mode == ScaleMode::NativeOneToOne,
+                false,
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.set_scale_mode(ScaleMode::NativeOneToOne, Some(window), cx);
+            })),
+        )
+        .child(popup_divider(theme))
+        .child(submenu_group_title(theme, "窗口形态"))
+        .child(
+            submenu_option_row(
+                "sub-win-mini",
+                theme,
+                mini_label,
+                view.mini_window_mode,
+                false,
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.toggle_mini_window_mode(cx);
+            })),
+        )
+        .child(
+            submenu_option_row("sub-win-top", theme, "窗口置顶", view.always_on_top, false)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.toggle_always_on_top(cx);
+                })),
+        )
+        .child(popup_divider(theme))
+        .child(submenu_group_title(theme, "窗口不透明度"))
+        .child(opacity_row)
+}
+
+/// 渲染`声音`二级子菜单：交互式音量调节条（`-` / 进度条 / `+` + 一键静音）与远端声音开关。
+fn render_audio_submenu(
     mut panel: gpui_kit::Div,
     view: &RemoteSessionView,
     theme: ThemeTokens,
     cx: &mut Context<RemoteSessionView>,
 ) -> gpui_kit::Div {
-    let active_id = view.snapshot.active_display_id.unwrap_or(0);
-    let has_virtual = view.snapshot.displays.iter().any(|d| d.is_virtual);
-    let vd_cap = view.feature_capability(SessionFeature::VirtualDisplay);
-    let local_spec = view.local_display_spec;
-    let match_local_label = format!(
-        "匹配本机 ({}×{}@{}Hz)",
-        local_spec.width, local_spec.height, local_spec.refresh_hz
-    );
+    let audio_cap = view.feature_capability(SessionFeature::SystemAudio);
+    let audio_enabled = view.snapshot.profile.audio_enabled;
+    let vol_pct = (view.audio_volume * 100.0).round().clamp(0.0, 100.0) as u8;
+    let muted = !audio_enabled || vol_pct == 0;
 
-    if !view.snapshot.displays.is_empty() {
-        panel = panel.child(submenu_group_title(theme, "切换显示器"));
-        for display in &view.snapshot.displays {
-            let display_id = display.id;
-            let label = format!(
-                "{}（{}×{}）",
-                display_tab_label(display),
-                display.width,
-                display.height
-            );
-            let stable_id = SharedString::from(format!("sub-disp-{display_id}"));
-            panel = panel.child(
-                submenu_option_row(stable_id, theme, label, display_id == active_id, false)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.select_display(display_id, cx);
-                        view.close_control_center(cx);
-                    })),
-            );
-        }
-        panel = panel.child(popup_divider(theme));
-    }
-
-    panel = panel.child(submenu_group_title(theme, "超级屏虚拟显示器"));
-    if vd_cap.enabled {
-        panel
-            .child(
-                submenu_option_row("sub-vd-match", theme, match_local_label, has_virtual, false)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.request_virtual_display(local_spec, None, cx);
-                    })),
-            )
-            .child(
-                submenu_option_row("sub-vd-4k", theme, "3840×2160 · 120Hz", false, false).on_click(
-                    cx.listener(|view, _, _, cx| {
-                        view.request_virtual_display(
-                            VirtualDisplaySpec {
-                                width: 3840,
-                                height: 2160,
-                                refresh_hz: 120,
-                                make_primary: true,
-                            },
-                            Some(ResolutionPreset::P2160),
-                            cx,
-                        );
-                    }),
-                ),
-            )
-            .child(
-                submenu_option_row(
-                    "sub-vd-physical",
-                    theme,
-                    "仅使用物理显示器",
-                    !has_virtual,
-                    false,
-                )
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.restore_physical_displays(cx);
+    let mut segments = div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .h(px(14.0));
+    for step in VOLUME_BAR_SEGMENTS {
+        let filled = !muted && vol_pct >= step;
+        let target_vol = f32::from(step) / 100.0;
+        let seg_id = SharedString::from(format!("sub-vol-seg-{step}"));
+        segments = segments.child(
+            div()
+                .id(seg_id)
+                .flex_1()
+                .h(px(8.0))
+                .rounded(px(2.0))
+                .cursor_pointer()
+                .bg(if filled {
+                    theme.accent
+                } else {
+                    theme.border_strong
+                })
+                .hover(move |s| s.bg(theme.accent_hover))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.set_audio_volume(target_vol, cx);
                 })),
-            )
-    } else {
-        let reason = vd_cap
-            .disabled_reason
-            .unwrap_or_else(|| "远端不支持虚拟超级屏".to_owned());
-        panel
-            .child(submenu_option_row_disabled(
-                "sub-vd-match",
-                theme,
-                match_local_label,
-                reason.clone(),
-            ))
-            .child(submenu_option_row_disabled(
-                "sub-vd-4k",
-                theme,
-                "3840×2160 · 120Hz",
-                reason.clone(),
-            ))
-            .child(submenu_option_row_disabled(
-                "sub-vd-physical",
-                theme,
-                "仅使用物理显示器",
-                reason,
-            ))
+        );
     }
+
+    let volume_bar = div()
+        .px(px(6.0))
+        .py(px(4.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(theme.foreground)
+                        .child("音量调节"),
+                )
+                .child(
+                    div()
+                        .font_family(ThemeTokens::mono_font_family())
+                        .text_size(px(11.5))
+                        .text_color(theme.muted)
+                        .child(format!("{vol_pct}%")),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(icon_step_btn(
+                    "sub-vol-mute-quick",
+                    if muted {
+                        IconName::VolumeX
+                    } else {
+                        IconName::Volume2
+                    },
+                    if muted {
+                        "恢复声音"
+                    } else {
+                        "快速静音"
+                    },
+                    theme,
+                    cx.listener(|view, _, _, cx| {
+                        view.toggle_audio_mute_quick(cx);
+                    }),
+                ))
+                .child(icon_step_btn(
+                    "sub-vol-dec",
+                    IconName::Minus,
+                    "降低音量 10%",
+                    theme,
+                    cx.listener(|view, _, _, cx| {
+                        view.set_audio_volume((view.audio_volume - 0.1).max(0.0), cx);
+                    }),
+                ))
+                .child(segments)
+                .child(icon_step_btn(
+                    "sub-vol-inc",
+                    IconName::Plus,
+                    "提高音量 10%",
+                    theme,
+                    cx.listener(|view, _, _, cx| {
+                        view.set_audio_volume((view.audio_volume + 0.1).min(1.0), cx);
+                    }),
+                )),
+        );
+
+    panel = panel
+        .child(submenu_group_title(theme, "播放音量"))
+        .child(volume_bar)
+        .child(popup_divider(theme));
+
+    if audio_cap.enabled {
+        panel.child(submenu_switch_row(
+            "sub-audio-remote",
+            "远端声音开关",
+            None,
+            audio_enabled,
+            false,
+            theme,
+            cx.listener(|view, checked: &bool, _, cx| {
+                view.set_remote_audio_enabled(*checked, cx);
+            }),
+        ))
+    } else {
+        panel.child(submenu_option_row_disabled(
+            "sub-audio-remote",
+            theme,
+            "远端声音开关",
+            audio_cap
+                .disabled_reason
+                .unwrap_or_else(|| "远端未就绪音频采集".to_owned()),
+        ))
+    }
+}
+
+/// 渲染`安全`二级子菜单：断开自动锁屏、被控端静音运行、恢复声音设置、三态防窥模式、锁键鼠与 Ctrl+Alt+Del。
+fn render_security_submenu(
+    mut panel: gpui_kit::Div,
+    view: &RemoteSessionView,
+    theme: ThemeTokens,
+    cx: &mut Context<RemoteSessionView>,
+) -> gpui_kit::Div {
+    let privacy_cap = view.feature_capability(SessionFeature::PrivacyScreen);
+    let mute_cap = view.feature_capability(SessionFeature::HostMute);
+    let lock_cap = view.feature_capability(SessionFeature::LockRemoteInput);
+    let cad_cap = view.feature_capability(SessionFeature::CtrlAltDel);
+
+    let privacy_pending = view.control_ack.pending_privacy_screen.is_some();
+    let mute_pending = view.control_ack.pending_host_mute.is_some();
+    let lock_pending = view.control_ack.pending_remote_input_lock.is_some();
+    let privacy_mode = view.control_ack.privacy_mode;
+
+    panel = panel
+        .child(submenu_group_title(theme, "会话安全策略"))
+        .child(submenu_switch_row(
+            "sub-sec-autolock",
+            "远控结束后，被控端自动锁屏",
+            None,
+            view.lock_on_disconnect,
+            false,
+            theme,
+            cx.listener(|view, checked: &bool, _, cx| {
+                view.set_lock_on_disconnect(*checked, cx);
+            }),
+        ));
+
+    panel = if mute_cap.enabled {
+        panel.child(submenu_switch_row(
+            "sub-sec-host-mute",
+            "被控端静音运行",
+            Some(if mute_pending {
+                "正在等待被控端确认…"
+            } else {
+                "开启后被控端物理外放将静音，控制端仍可收听。"
+            }),
+            view.control_ack.host_muted,
+            mute_pending,
+            theme,
+            cx.listener(|view, _, _, cx| {
+                view.toggle_host_muted(cx);
+            }),
+        ))
+    } else {
+        panel.child(submenu_option_row_disabled(
+            "sub-sec-host-mute",
+            theme,
+            "被控端静音运行",
+            mute_cap
+                .disabled_reason
+                .unwrap_or_else(|| "远端不支持静音外放".to_owned()),
+        ))
+    };
+
+    panel = panel
+        .child(submenu_switch_row(
+            "sub-sec-restore-audio",
+            "远控结束后，恢复被控端声音设置",
+            None,
+            view.control_ack.restore_host_audio,
+            false,
+            theme,
+            cx.listener(|view, checked: &bool, _, cx| {
+                view.set_restore_host_audio(*checked, cx);
+            }),
+        ))
+        .child(popup_divider(theme))
+        .child(submenu_group_title(
+            theme,
+            if privacy_pending {
+                "被控端防窥模式（确认中…）"
+            } else {
+                "被控端防窥模式"
+            },
+        ));
+
+    if privacy_cap.enabled {
+        let privacy_options = [
+            ("sub-sec-priv-off", "不开启", PrivacyScreenMode::Off),
+            (
+                "sub-sec-priv-curtain",
+                "隐私屏保",
+                PrivacyScreenMode::BlackoutCurtain,
+            ),
+            (
+                "sub-sec-priv-poweroff",
+                "关闭显示屏",
+                PrivacyScreenMode::MonitorPowerOff,
+            ),
+        ];
+        for (id, label, mode) in privacy_options {
+            let row = submenu_option_row(id, theme, label, privacy_mode == mode, false)
+                .when(privacy_pending, |r| r.opacity(0.55).cursor_not_allowed())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            panel = panel.child(if privacy_pending {
+                row
+            } else {
+                row.on_click(cx.listener(move |view, _, _, cx| {
+                    view.set_privacy_mode(mode, cx);
+                }))
+            });
+        }
+    } else {
+        let reason = privacy_cap
+            .disabled_reason
+            .unwrap_or_else(|| "远端不支持防窥模式".to_owned());
+        panel = panel.child(submenu_option_row_disabled(
+            "sub-sec-priv-disabled",
+            theme,
+            "隐私屏保 / 关闭显示屏",
+            reason,
+        ));
+    }
+
+    panel = panel.child(popup_divider(theme));
+    panel = if lock_cap.enabled {
+        let lock_label = if lock_pending {
+            "锁定远端键鼠（确认中…）"
+        } else {
+            "锁定远端键鼠"
+        };
+        let row = submenu_option_row(
+            "sub-sec-lock-input",
+            theme,
+            lock_label,
+            view.control_ack.remote_input_locked,
+            false,
+        )
+        .when(lock_pending, |r| r.opacity(0.55).cursor_not_allowed())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        panel.child(if lock_pending {
+            row
+        } else {
+            row.on_click(cx.listener(|view, _, _, cx| {
+                view.toggle_lock_remote_input(cx);
+            }))
+        })
+    } else {
+        panel.child(submenu_option_row_disabled(
+            "sub-sec-lock-input",
+            theme,
+            "锁定远端键鼠",
+            lock_cap
+                .disabled_reason
+                .unwrap_or_else(|| "远端不支持锁定键鼠".to_owned()),
+        ))
+    };
+
+    let cad_label = format!(
+        "发送 Ctrl+Alt+Del ({})",
+        format_local_shortcut(LocalShortcutAction::SendCtrlAltDel)
+    );
+    if cad_cap.enabled {
+        panel.child(
+            submenu_option_row("sub-sec-cad", theme, cad_label, false, false)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.send_ctrl_alt_del(Some(window), cx);
+                })),
+        )
+    } else {
+        panel.child(submenu_option_row_disabled(
+            "sub-sec-cad",
+            theme,
+            "发送 Ctrl+Alt+Del",
+            cad_cap
+                .disabled_reason
+                .unwrap_or_else(|| "远端不支持 Ctrl+Alt+Del".to_owned()),
+        ))
+    }
+}
+
+/// 渲染子菜单内带可选说明副标题的 `Switch` 开关行。
+pub(crate) fn submenu_switch_row(
+    id: &'static str,
+    label: &'static str,
+    subtitle: Option<&'static str>,
+    checked: bool,
+    disabled: bool,
+    theme: ThemeTokens,
+    on_toggle: impl Fn(&bool, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> AnyElement {
+    div()
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .when(disabled, |row| row.opacity(0.55))
+        .hover(move |style| style.bg(theme.hover))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(theme.foreground)
+                        .child(label),
+                )
+                .when_some(subtitle, |col, sub| {
+                    col.child(div().text_size(px(11.0)).text_color(theme.muted).child(sub))
+                }),
+        )
+        .child(
+            Switch::new(SharedString::from(id))
+                .checked(checked)
+                .disabled(disabled)
+                .on_click(on_toggle),
+        )
+        .into_any_element()
+}
+
+/// 渲染音量条左右图标步进与快捷静音按钮。
+fn icon_step_btn(
+    id: &'static str,
+    icon: IconName,
+    tip: &'static str,
+    theme: ThemeTokens,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .w(px(22.0))
+        .h(px(22.0))
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_color(theme.muted)
+        .hover(move |s| s.bg(theme.hover).text_color(theme.foreground))
+        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(on_click)
+        .child(Icon::new(icon).size(px(12.0)))
+        .into_any_element()
 }

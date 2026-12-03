@@ -1,6 +1,7 @@
-//! 控制中心 11 项主悬浮菜单状态与入口渲染，严格对齐 `design.md` §2.2 与交互原型。
+//! 控制中心 11 项主悬浮菜单状态与入口渲染，严格对齐 `design.md` §2.2 与 UU 级交互分层。
 //!
-//! 左侧二级级联子菜单拆分在 `control_center_submenus.rs`，保持单文件简洁高内聚。
+//! 左侧二级级联子菜单拆分在 `control_center_display.rs`、`control_center_quality.rs` 与
+//! `control_center_submenus.rs`；全屏模式下自动居中锚定于顶部全屏悬浮栏正下方。
 //!
 //! @author kongweiguang
 
@@ -13,6 +14,7 @@ use crate::{
         RemoteSessionView,
         control_center_submenus::render_submenu,
         input_bridge::{LocalShortcutAction, current_local_os, format_local_shortcut},
+        topbar::display_tab_label,
     },
     theme::{
         ThemeTokens,
@@ -115,37 +117,29 @@ impl ControlCenterState {
 pub fn submenu_top_offset(entry: ControlCenterEntry, theme: ThemeTokens) -> gpui_kit::Pixels {
     let row_h = f32::from(theme.metrics.cc_item_height);
     let raw = entry.row_index() as f32 * row_h;
-    // 主菜单总高约 11 * 34 + 分隔与内边距 ≈ 396px，子菜单最大高约 270px，按条目特性做防溢出钳制
+    // 主菜单总高约 11 * 34 + 分隔与内边距 ≈ 396px，按各子菜单高度做防溢出钳制
     let max_offset = match entry {
-        ControlCenterEntry::Quality => row_h * 3.0,
-        ControlCenterEntry::Window | ControlCenterEntry::Security | ControlCenterEntry::Tools => {
-            row_h * 5.0
-        }
-        _ => row_h * 6.5,
+        ControlCenterEntry::VirtualDisplay => 0.0,
+        ControlCenterEntry::Quality | ControlCenterEntry::Security => row_h * 2.0,
+        ControlCenterEntry::Peripherals => row_h * 3.0,
+        ControlCenterEntry::Window | ControlCenterEntry::Tools => row_h * 4.5,
+        _ => row_h * 6.0,
     };
     px(raw.min(max_offset))
 }
 
-/// 渲染控制中心主弹出菜单（宽 `248px`，右缘紧贴 `控制中心` 胶囊）及其左侧二级级联子菜单（宽 `236px`）。
+/// 渲染控制中心主弹出菜单（窗口态右缘贴齐`控制中心`，全屏态水平居中于全屏悬浮栏正下方）及其左侧二级级联子菜单。
 pub fn render(
     view: &RemoteSessionView,
     theme: ThemeTokens,
     window: &Window,
     cx: &mut Context<RemoteSessionView>,
 ) -> AnyElement {
-    let top_offset = if view.fullscreen_hud.is_active() {
-        px(44.0)
-    } else {
-        px(40.0)
-    };
-    let right_offset = px(control_center_right_offset_px(
-        current_local_os(),
-        view.fullscreen_hud.is_active(),
-        f32::from(theme.metrics.window_control_width),
-        visible_window_control_count(window),
-    ));
+    let fullscreen = window.is_fullscreen() || view.fullscreen_hud.is_active();
+    let top_offset = if fullscreen { px(44.0) } else { px(40.0) };
     let active_entry = view.control_center.active_entry();
     let submenu_entry = view.control_center.open_submenu;
+    let display_entry_label = active_display_menu_label(view);
 
     let mut menu = popup_surface(theme, theme.metrics.cc_menu_width);
     for (idx, entry) in ControlCenterEntry::ALL.iter().copied().enumerate() {
@@ -154,102 +148,164 @@ pub fn render(
         }
         let highlighted =
             entry == active_entry && (submenu_entry == Some(entry) || !entry.has_submenu());
-        menu = menu.child(render_main_entry(idx, entry, highlighted, theme, cx));
+        menu = menu.child(render_main_entry(
+            idx,
+            entry,
+            &display_entry_label,
+            highlighted,
+            theme,
+            cx,
+        ));
     }
 
-    div()
+    let menu_cluster = div()
         .id("session-control-center-popover")
-        .absolute()
-        .top(top_offset)
-        .right(right_offset)
-        .flex()
-        .flex_row()
-        .items_start()
-        .gap(px(6.0))
+        .relative()
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .when_some(submenu_entry, |container, entry| {
-            container.child(
+        .child(menu)
+        .when_some(submenu_entry, |host, entry| {
+            host.child(
                 div()
-                    .mt(submenu_top_offset(entry, theme))
+                    .absolute()
+                    .top(submenu_top_offset(entry, theme))
+                    .right_full()
+                    .pr(px(6.0))
                     .child(render_submenu(view, entry, theme, cx)),
             )
-        })
-        .child(menu)
-        .into_any_element()
+        });
+
+    if fullscreen {
+        div()
+            .id("session-control-center-fullscreen-host")
+            .absolute()
+            .top(top_offset)
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(menu_cluster)
+            .into_any_element()
+    } else {
+        let right_offset = px(control_center_right_offset_px(
+            current_local_os(),
+            false,
+            f32::from(theme.metrics.window_control_width),
+            visible_window_control_count(window),
+        ));
+        div()
+            .id("session-control-center-windowed-host")
+            .absolute()
+            .top(top_offset)
+            .right(right_offset)
+            .child(menu_cluster)
+            .into_any_element()
+    }
 }
 
-/// 渲染控制中心主菜单单行条目，绑定悬停展开子菜单与直接点击动作。
+/// 解析控制中心首行「显示屏 N」的友好标题，优先显示当前活跃显示器标签（如 `显示屏 1` / `超级屏`）。
+fn active_display_menu_label(view: &RemoteSessionView) -> String {
+    let active_id = view.snapshot.active_display_id.unwrap_or(0);
+    view.snapshot
+        .displays
+        .iter()
+        .find(|d| d.id == active_id)
+        .or_else(|| view.snapshot.displays.first())
+        .map(display_tab_label)
+        .unwrap_or_else(|| "显示屏 1".to_owned())
+}
+
+/// 渲染控制中心主菜单单行条目，绑定悬停展开子菜单（进入显示屏菜单自动请求可选分辨率）与直接点击动作。
 fn render_main_entry(
     idx: usize,
     entry: ControlCenterEntry,
+    display_label: &str,
     highlighted: bool,
     theme: ThemeTokens,
     cx: &mut Context<RemoteSessionView>,
 ) -> AnyElement {
-    let (id, icon, label, trailing, danger) = match entry {
+    let (id, icon, label, trailing, danger): (
+        &'static str,
+        IconName,
+        SharedString,
+        Option<&'static str>,
+        bool,
+    ) = match entry {
         ControlCenterEntry::VirtualDisplay => (
             "cc-item-vdisplay",
             IconName::MonitorPlay,
-            "显示器 / 超级屏",
+            SharedString::from(display_label.to_owned()),
             Some("›"),
             false,
         ),
         ControlCenterEntry::NextDisplay => (
             "cc-item-next-display",
             IconName::Monitor,
-            "切换下一个屏幕",
+            SharedString::from("切换下一个屏幕"),
             Some(format_local_shortcut(LocalShortcutAction::NextDisplay)),
             false,
         ),
         ControlCenterEntry::Quality => (
             "cc-item-quality",
             IconName::SlidersHorizontal,
-            "画质",
+            SharedString::from("画质"),
             Some("›"),
             false,
         ),
         ControlCenterEntry::Window => (
             "cc-item-window",
             IconName::AppWindow,
-            "窗口",
+            SharedString::from("窗口"),
             Some("›"),
             false,
         ),
-        ControlCenterEntry::Audio => ("cc-item-audio", IconName::Volume2, "声音", Some("›"), false),
+        ControlCenterEntry::Audio => (
+            "cc-item-audio",
+            IconName::Volume2,
+            SharedString::from("声音"),
+            Some("›"),
+            false,
+        ),
         ControlCenterEntry::Security => (
             "cc-item-security",
             IconName::Shield,
-            "安全",
+            SharedString::from("安全"),
             Some("›"),
             false,
         ),
         ControlCenterEntry::Peripherals => (
             "cc-item-peripherals",
             IconName::Gamepad2,
-            "外设",
+            SharedString::from("外设"),
             Some("›"),
             false,
         ),
-        ControlCenterEntry::Tools => ("cc-item-tools", IconName::Wrench, "工具", Some("›"), false),
+        ControlCenterEntry::Tools => (
+            "cc-item-tools",
+            IconName::Wrench,
+            SharedString::from("工具"),
+            Some("›"),
+            false,
+        ),
         ControlCenterEntry::More => (
             "cc-item-more",
             IconName::LayoutGrid,
-            "更多",
+            SharedString::from("更多"),
             Some("›"),
             false,
         ),
         ControlCenterEntry::Fullscreen => (
             "cc-item-fullscreen",
             IconName::Maximize2,
-            "全屏",
+            SharedString::from("全屏"),
             Some(format_local_shortcut(LocalShortcutAction::ToggleFullscreen)),
             false,
         ),
         ControlCenterEntry::Disconnect => (
             "cc-item-disconnect",
             IconName::LogOut,
-            "退出远控",
+            SharedString::from("退出远控"),
             None,
             true,
         ),
@@ -264,20 +320,24 @@ fn render_main_entry(
         highlighted,
         danger,
     )
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
         if *hovered {
             view.control_center.active_index = idx;
             view.control_center.open_submenu = entry.has_submenu().then_some(entry);
+            if entry == ControlCenterEntry::VirtualDisplay {
+                view.request_display_modes_if_needed();
+            }
             cx.notify();
         }
     }))
     .on_click(cx.listener(move |view, _, window, cx| match entry {
         ControlCenterEntry::NextDisplay => {
             view.switch_next_display(cx);
-            view.close_control_center(cx);
+            view.close_control_center_with_focus(window, cx);
         }
         ControlCenterEntry::Fullscreen => {
-            view.close_control_center(cx);
+            view.close_control_center_with_focus(window, cx);
             view.toggle_fullscreen(window, cx);
         }
         ControlCenterEntry::Disconnect => {
@@ -287,6 +347,9 @@ fn render_main_entry(
         other if other.has_submenu() => {
             view.control_center.active_index = idx;
             view.control_center.open_submenu = Some(other);
+            if other == ControlCenterEntry::VirtualDisplay {
+                view.request_display_modes_if_needed();
+            }
             cx.notify();
         }
         _ => {}

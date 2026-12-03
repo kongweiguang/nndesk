@@ -9,12 +9,12 @@ use std::mem::size_of;
 
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
-    CDS_NORESET, CDS_RESET, CDS_SET_PRIMARY, CDS_TEST, CDS_UPDATEREGISTRY,
-    ChangeDisplaySettingsExW, DEVMODE_FIELD_FLAGS, DEVMODEW, DISP_CHANGE, DISP_CHANGE_SUCCESSFUL,
-    DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_MIRRORING_DRIVER, DISPLAY_DEVICE_PRIMARY_DEVICE,
-    DISPLAY_DEVICEW, DM_BITSPERPEL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH, DM_POSITION,
-    ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_FLAGS, ENUM_DISPLAY_SETTINGS_MODE,
-    EnumDisplayDevicesW, EnumDisplaySettingsExW,
+    CDS_NORESET, CDS_SET_PRIMARY, CDS_TYPE, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW,
+    DEVMODE_FIELD_FLAGS, DEVMODEW, DISP_CHANGE, DISP_CHANGE_SUCCESSFUL,
+    DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DISPLAY_DEVICE_MIRRORING_DRIVER,
+    DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW, DM_BITSPERPEL, DM_DISPLAYFREQUENCY,
+    DM_PELSHEIGHT, DM_PELSWIDTH, DM_POSITION, ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_FLAGS,
+    ENUM_DISPLAY_SETTINGS_MODE, EnumDisplayDevicesW, EnumDisplaySettingsExW,
 };
 #[cfg(windows)]
 use windows::core::PCWSTR;
@@ -22,7 +22,8 @@ use windows::core::PCWSTR;
 #[cfg(windows)]
 use crate::platform::virtual_display::{
     DisplayModeCandidate, DisplayTopologyEntry, classify_virtual_driver,
-    compute_primary_switch_shifts, select_best_display_mode,
+    compute_primary_switch_shifts, format_disp_change_error, rank_usable_virtual_adapters,
+    select_best_display_mode,
 };
 use crate::{
     error::InfraError,
@@ -48,7 +49,7 @@ pub(crate) fn enumerate_host_display_adapters() -> Result<Vec<DisplayAdapterInfo
         let device_string = utf16_null_terminated(&device.DeviceString);
         let device_id = utf16_null_terminated(&device.DeviceID);
         let flags = device.StateFlags.0;
-        let active = (flags & DISPLAY_DEVICE_ACTIVE.0) != 0;
+        let active = (flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP.0) != 0;
         let primary = (flags & DISPLAY_DEVICE_PRIMARY_DEVICE.0) != 0;
         let mirroring_driver = (flags & DISPLAY_DEVICE_MIRRORING_DRIVER.0) != 0;
         let detected_virtual_driver = classify_virtual_driver(&device_string, &device_id);
@@ -147,8 +148,51 @@ pub(crate) fn enumerate_supported_modes(
     Ok(modes)
 }
 
+/// 探测单个 Windows 虚拟显示适配器当前是否真正可用：
+/// 必须是非镜像虚拟驱动，且 `EnumDisplaySettingsExW` 上报了至少一种显示模式，或者已通过
+/// `DISPLAY_DEVICE_ATTACHED_TO_DESKTOP` 挂载到桌面；彻底过滤掉未插屏、零模式的空壳虚拟适配器。
+#[cfg(windows)]
+pub(crate) fn is_windows_virtual_adapter_usable(adapter: &DisplayAdapterInfo) -> bool {
+    if adapter.mirroring_driver || adapter.detected_virtual_driver.is_none() {
+        return false;
+    }
+    if adapter.active {
+        return true;
+    }
+    enumerate_supported_modes(&adapter.device_name)
+        .map(|modes| !modes.is_empty())
+        .unwrap_or(false)
+}
+
+/// 非 Windows 平台无 Windows 虚拟显示适配器可用性探测。
+#[cfg(not(windows))]
+pub(crate) fn is_windows_virtual_adapter_usable(_adapter: &DisplayAdapterInfo) -> bool {
+    false
+}
+
+/// 判断当前 Windows 宿主机是否至少存在一个真正可用（已插屏或上报有效模式）的虚拟显示器适配器。
+/// 与激活路径共用同一套筛选标准，杜绝能力声明上报假开关。
+#[cfg(windows)]
+pub(crate) fn has_usable_windows_virtual_display() -> bool {
+    enumerate_host_display_adapters()
+        .map(|adapters| {
+            !rank_usable_virtual_adapters(&adapters, is_windows_virtual_adapter_usable).is_empty()
+        })
+        .unwrap_or(false)
+}
+
+/// 非 Windows 平台返回 `false`。
+#[cfg(not(windows))]
+pub(crate) fn has_usable_windows_virtual_display() -> bool {
+    false
+}
+
 /// 在已安装的 Windows 虚拟显示器上匹配并应用目标分辨率、刷新率与主屏属性。
-/// 当 `make_primary` 为 `true` 时，会先为其余活跃显示器暂存无重叠坐标平移，再原子提交主屏切换。
+///
+/// 设计取舍：
+/// - 绝不在 `enumerate_supported_modes` 为空时伪造模式强切，避免对未插屏空壳驱动触发无意义的 `DISP_CHANGE_RESTART`；
+/// - 跳过在原主屏尚未平移前对 `(0, 0)` 执行 `CDS_TEST`（重叠坐标会误导 GDI 拒绝合法拓扑）；
+/// - 统一使用 `CDS_UPDATEREGISTRY | CDS_NORESET` 分步暂存虚拟屏与原活跃屏坐标，再以 `CDS_TYPE(0)` 一次性提交。
 #[cfg(windows)]
 pub(crate) fn activate_windows_virtual_adapter(
     adapter: &DisplayAdapterInfo,
@@ -159,14 +203,14 @@ pub(crate) fn activate_windows_virtual_adapter(
     make_primary: bool,
 ) -> Result<(), InfraError> {
     let supported = enumerate_supported_modes(&adapter.device_name)?;
-    let chosen = select_best_display_mode(&supported, width, height, refresh_hz).unwrap_or(
-        DisplayModeCandidate {
-            width,
-            height,
-            refresh_hz,
-            bits_per_pel: 32,
-        },
-    );
+    let Some(chosen) = select_best_display_mode(&supported, width, height, refresh_hz) else {
+        return Err(InfraError::VirtualDisplay {
+            reason: format!(
+                "虚拟显示器 {}（{}）未上报任何可用显示模式，可能尚未插入虚拟监视器或驱动处于停用状态",
+                adapter.device_name, adapter.device_string
+            ),
+        });
+    };
 
     let wide_name = to_wide_null(&adapter.device_name);
     let mut dm = DEVMODEW {
@@ -196,44 +240,30 @@ pub(crate) fn activate_windows_virtual_adapter(
     dm.Anonymous1.Anonymous2.dmPosition.x = pos_x;
     dm.Anonymous1.Anonymous2.dmPosition.y = 0;
 
-    // 先用 CDS_TEST 试探驱动是否接受该模式，避免盲目切换导致桌面闪烁或异常。
-    // SAFETY: `wide_name` 以 NUL 结尾，`dm` 在调用期间有效。
-    let test_rc = unsafe {
-        ChangeDisplaySettingsExW(PCWSTR(wide_name.as_ptr()), Some(&dm), None, CDS_TEST, None)
-    };
-    if test_rc != DISP_CHANGE_SUCCESSFUL {
-        return Err(InfraError::VirtualDisplay {
-            reason: format!(
-                "虚拟显示器 {}（{}）拒绝应用 {}x{}@{}Hz（Win32 错误码 {}）；请确认虚拟显示驱动已插入虚拟屏幕",
-                adapter.device_name,
-                adapter.device_string,
-                chosen.width,
-                chosen.height,
-                chosen.refresh_hz,
-                test_rc.0
-            ),
-        });
-    }
-
     let mut flags = CDS_UPDATEREGISTRY.0 | CDS_NORESET.0;
     if make_primary {
         flags |= CDS_SET_PRIMARY.0;
     }
-    // SAFETY: 参数均经 `CDS_TEST` 验证，通过 `CDS_NORESET` 暂存后再统一提交。
+    // SAFETY: `wide_name` 以 NUL 结尾，`dm` 已按驱动枚举出的支持模式精确填充，先暂存待统一提交。
     let stage_rc = unsafe {
         ChangeDisplaySettingsExW(
             PCWSTR(wide_name.as_ptr()),
             Some(&dm),
             None,
-            windows::Win32::Graphics::Gdi::CDS_TYPE(flags),
+            CDS_TYPE(flags),
             None,
         )
     };
     if stage_rc != DISP_CHANGE_SUCCESSFUL {
         return Err(InfraError::VirtualDisplay {
             reason: format!(
-                "暂存虚拟显示器 {} 配置失败（Win32 错误码 {}）",
-                adapter.device_name, stage_rc.0
+                "暂存虚拟显示器 {}（{}）配置 {}x{}@{}Hz 失败：{}",
+                adapter.device_name,
+                adapter.device_string,
+                chosen.width,
+                chosen.height,
+                chosen.refresh_hz,
+                format_disp_change_error(stage_rc.0)
             ),
         });
     }
@@ -257,15 +287,15 @@ pub(crate) fn activate_windows_virtual_adapter(
                     PCWSTR(wide_other.as_ptr()),
                     Some(&other_dm),
                     None,
-                    windows::Win32::Graphics::Gdi::CDS_TYPE(CDS_UPDATEREGISTRY.0 | CDS_NORESET.0),
+                    CDS_TYPE(CDS_UPDATEREGISTRY.0 | CDS_NORESET.0),
                     None,
                 )
             };
             if shift_rc != DISP_CHANGE_SUCCESSFUL {
                 return Err(InfraError::VirtualDisplay {
                     reason: format!(
-                        "切换主屏前暂存已有显示器 {other_device} 坐标 ({shifted_x}, {shifted_y}) 失败（Win32 错误码 {}）",
-                        shift_rc.0
+                        "切换主屏前暂存已有显示器 {other_device} 坐标 ({shifted_x}, {shifted_y}) 失败：{}",
+                        format_disp_change_error(shift_rc.0)
                     ),
                 });
             }
@@ -295,13 +325,16 @@ pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), In
             PCWSTR(wide_name.as_ptr()),
             Some(&dm),
             None,
-            windows::Win32::Graphics::Gdi::CDS_TYPE(CDS_UPDATEREGISTRY.0 | CDS_NORESET.0),
+            CDS_TYPE(CDS_UPDATEREGISTRY.0 | CDS_NORESET.0),
             None,
         )
     };
     if rc != DISP_CHANGE_SUCCESSFUL {
         return Err(InfraError::VirtualDisplay {
-            reason: format!("分离虚拟显示器 {device_name} 失败（Win32 错误码 {}）", rc.0),
+            reason: format!(
+                "分离虚拟显示器 {device_name} 失败：{}",
+                format_disp_change_error(rc.0)
+            ),
         });
     }
     commit_display_settings_change()
@@ -368,7 +401,11 @@ pub(crate) fn restore_host_topology_snapshot(
             )
         };
         if rc != DISP_CHANGE_SUCCESSFUL {
-            failures.push(format!("{}(code={})", entry.device_name, rc.0));
+            failures.push(format!(
+                "{}({})",
+                entry.device_name,
+                format_disp_change_error(rc.0)
+            ));
         }
     }
 
@@ -418,14 +455,17 @@ pub(crate) fn restore_host_topology_snapshot(
 }
 
 /// 提交所有已通过 `CDS_NORESET` 暂存的显示配置变更，原子刷新 Windows 桌面拓扑。
+///
+/// 约束说明：依据 Microsoft 文档，批量暂存后的提交应使用 `dwflags = 0`（`CDS_TYPE(0)`）而非 `CDS_RESET`，
+/// 以免在多屏切换或虚拟屏挂载时强制触发无谓的全局模式重置。
 #[cfg(windows)]
-fn commit_display_settings_change() -> Result<(), InfraError> {
-    // SAFETY: 传入空设备名与空 DEVMODE 表示提交所有已暂存的 `ChangeDisplaySettingsExW` 变更。
+pub(crate) fn commit_display_settings_change() -> Result<(), InfraError> {
+    // SAFETY: 传入空设备名与空 DEVMODE 及 `CDS_TYPE(0)` 表示提交所有已暂存的 `ChangeDisplaySettingsExW` 变更。
     let rc: DISP_CHANGE =
-        unsafe { ChangeDisplaySettingsExW(PCWSTR::null(), None, None, CDS_RESET, None) };
+        unsafe { ChangeDisplaySettingsExW(PCWSTR::null(), None, None, CDS_TYPE(0), None) };
     if rc != DISP_CHANGE_SUCCESSFUL {
         return Err(InfraError::VirtualDisplay {
-            reason: format!("提交显示拓扑变更失败（Win32 错误码 {}）", rc.0),
+            reason: format!("提交显示拓扑变更失败：{}", format_disp_change_error(rc.0)),
         });
     }
     Ok(())

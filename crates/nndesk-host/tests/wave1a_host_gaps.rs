@@ -282,6 +282,7 @@ fn build_test_host_config(
         prefer_hardware_encoder: false,
         prefer_vram_zero_copy: false,
         enable_audio_capture: false,
+        allow_file_transfer: true,
         assist_auth_mode,
         platform_capabilities_override: platform_caps,
         displays_override: Some(vec![DisplayInfo {
@@ -302,6 +303,7 @@ fn build_test_host_config(
             MemoryClipboardBackend::new(),
         )))),
         system_control: Some(system_control),
+        power_control_override: None,
         capturer_factory: Some(capturer_factory),
         injector_factory: Some(injector_factory),
     }
@@ -656,6 +658,7 @@ async fn headless_host_unattended_vault_auth_host_info_virtual_display_and_acks(
         supports_system_audio: false,
         supports_clipboard: true,
         missing_permissions: vec!["privacy_driver".to_owned()],
+        ..HostPlatformCapabilities::default()
     };
 
     let host = HeadlessHostRuntime::start(

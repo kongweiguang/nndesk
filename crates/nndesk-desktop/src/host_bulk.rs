@@ -1,6 +1,6 @@
-//! 被控端 Plane 3 批量通道处理（文件 BLAKE3 落盘与真实 TCP 端口映射转发）：
+//! 被控端 Plane 3 批量通道处理器（远端文件浏览器、双向 64 KiB 流式文件传输与真实 TCP 端口映射）：
 //! 强制执行 `AccessMode::FullControl` 与协助文件传输开关门控、Windows 安全文件名校验
-//! （阻断盘符相对路径与 ADS 冒号）以及受检落盘错误上报。
+//! （阻断盘符相对路径与 ADS 冒号）以及协议级拒绝回执。
 //!
 //! @author kongweiguang
 
@@ -19,16 +19,15 @@ use nndesk_application::{
 use nndesk_domain::AccessMode;
 use nndesk_protocol::{BulkFrame, FileTransferFrame, PortForwardFrame, RemoteTerminalFrame};
 use nndesk_transport::IrohPeerTransport;
-use tokio::{
-    fs::OpenOptions,
-    io::{AsyncWriteExt, BufWriter},
-    task::JoinHandle,
-};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
-use uuid::Uuid;
 
-use crate::port_forward_runtime::handle_host_port_forward_stream;
+use crate::{
+    host_file_transfer_io::{dispatch_file_transfer_stream, send_file_reject},
+    host_fs_browser::{handle_file_browser_stream, reject_file_browser_request},
+    port_forward_runtime::handle_host_port_forward_stream,
+};
 
 const MAX_SAFE_FILENAME_LEN: usize = 255;
 /// 流式文件接收写盘与增量 BLAKE3 校验的分块上限（64 KiB），确保接收 GB 级大文件时堆内存恒定有界。
@@ -102,7 +101,7 @@ pub fn sanitize_safe_file_name(file_name: &str) -> Result<String, AppError> {
     Ok(file_name.to_owned())
 }
 
-/// 生成单会话 Plane 3 批量子流接收任务，强制按 `granted_mode` 拦截 `ViewOnly` 的全部宿主写入与隧道请求。
+/// 生成单会话 Plane 3 批量子流接收任务，强制按 `granted_mode` 与 `allow_file_transfer` 门控全部子通道。
 pub fn spawn_bulk_rx_task(cfg: BulkRxConfig) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -126,7 +125,8 @@ pub fn spawn_bulk_rx_task(cfg: BulkRxConfig) -> JoinHandle<()> {
     })
 }
 
-/// 处理单条已接受的 Plane 3 批量流：`ViewOnly` 显式回发拒绝帧，`FullControl` 执行 64 KiB 流式安全落盘或真实 TCP 隧道。
+/// 处理单条已接受的 Plane 3 批量流：`ViewOnly` 或禁用文件传输策略时显式回发协议级拒绝帧，
+/// `FullControl` 分流 `FileBrowser`、双向 64 KiB `FileTransfer` 与真实 TCP 端口映射。
 async fn handle_bulk_stream(
     kind: BulkChannelKind,
     stream: Box<dyn BulkStream>,
@@ -137,7 +137,7 @@ async fn handle_bulk_stream(
     cancel: CancellationToken,
 ) {
     if granted_mode != AccessMode::FullControl {
-        reject_view_only_bulk_stream(kind, &*stream).await;
+        reject_unauthorized_bulk_stream(kind, &*stream, "观看模式会话禁止执行该批量通道操作").await;
         let _ = stream.close().await;
         return;
     }
@@ -145,25 +145,22 @@ async fn handle_bulk_stream(
     match kind {
         BulkChannelKind::FileTransfer => {
             if !allow_file_transfer {
-                if let Ok(Some(BulkFrame::FileTransfer(FileTransferFrame::Offer {
-                    transfer_id,
-                    ..
-                }))) = stream.recv_frame().await
-                {
-                    send_file_reject(
-                        &*stream,
-                        transfer_id,
-                        "被控端安全设置已关闭远程协助文件传输".to_owned(),
-                    )
-                    .await;
-                }
+                reject_unauthorized_bulk_stream(
+                    kind,
+                    &*stream,
+                    "被控端安全设置已关闭远程协助文件传输",
+                )
+                .await;
                 let _ = stream.close().await;
                 return;
             }
-            if let Err(err) = receive_file_streaming(&*stream, &download_dir, cancel).await {
-                warn!("流式接收 Plane 3 文件传输失败：{err}");
+            if let Err(err) = dispatch_file_transfer_stream(&*stream, &download_dir, cancel).await {
+                warn!("处理 Plane 3 流式文件传输失败：{err}");
             }
             let _ = stream.close().await;
+        }
+        BulkChannelKind::FileBrowser => {
+            handle_file_browser_stream(stream, granted_mode, allow_file_transfer, cancel).await;
         }
         BulkChannelKind::PortForward => {
             handle_host_port_forward_stream(stream, cancel).await;
@@ -186,203 +183,34 @@ async fn handle_bulk_stream(
     }
 }
 
-/// 64 KiB 分块流式接收 Plane 3 文件：边写临时文件边增量计算 BLAKE3，
-/// 仅在长度与摘要均核验通过并原子重命名落盘后才回发最终 `Ack`，彻底杜绝大文件 OOM。
+/// 64 KiB 分块流式处理 Plane 3 文件传输流（兼容上传 `Offer` 指定目录/断点续传与下载 `DownloadRequest`），
+/// 供测试与调用方直接复用双向流式文件传输与增量 BLAKE3 校验引擎。
 pub async fn receive_file_streaming(
     stream: &dyn BulkStream,
     download_dir: &Path,
     cancel: CancellationToken,
 ) -> Result<PathBuf, AppError> {
-    let (transfer_id, raw_file_name, total_bytes, expected_hash) = match tokio::select! {
-        _ = cancel.cancelled() => return Err(AppError::Cancelled("会话已取消".to_owned())),
-        res = stream.recv_frame() => res?,
-    } {
-        Some(BulkFrame::FileTransfer(FileTransferFrame::Offer {
-            transfer_id,
-            file_name,
-            total_bytes,
-            blake3_hash,
-            ..
-        })) => (transfer_id, file_name, total_bytes, blake3_hash),
-        other => {
-            return Err(AppError::Transport(format!(
-                "期望 FileTransferFrame::Offer，收到 {other:?}"
-            )));
-        }
-    };
-
-    let safe_name = match sanitize_safe_file_name(&raw_file_name) {
-        Ok(name) => name,
-        Err(err) => {
-            send_file_reject(stream, transfer_id, err.to_string()).await;
-            return Err(err);
-        }
-    };
-
-    tokio::fs::create_dir_all(download_dir)
-        .await
-        .map_err(|err| AppError::Storage(format!("创建接收目录失败：{err}")))?;
-    let dest_path = download_dir.join(&safe_name);
-    if dest_path.parent() != Some(download_dir) {
-        let err = AppError::PermissionDenied(format!("目标文件路径越出下载目录：{safe_name}"));
-        send_file_reject(stream, transfer_id, err.to_string()).await;
-        return Err(err);
-    }
-
-    let tmp_path = download_dir.join(format!(".nndesk-incoming-{}.tmp", Uuid::new_v4()));
-    let file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&tmp_path)
-        .await
-        .map_err(|err| AppError::Storage(format!("创建流式接收临时文件失败：{err}")))?;
-    let mut writer = BufWriter::with_capacity(STREAMING_FILE_CHUNK_BYTES, file);
-    let mut hasher = blake3::Hasher::new();
-
-    if let Err(err) = stream
-        .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Accept {
-            transfer_id,
-            resume_offset: 0,
-        }))
-        .await
-    {
-        drop(writer);
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(err);
-    }
-
-    let mut received_bytes = 0u64;
-    let outcome: Result<(), AppError> = loop {
-        let next_frame = tokio::select! {
-            _ = cancel.cancelled() => {
-                break Err(AppError::Cancelled("文件接收因会话结束被取消".to_owned()));
-            }
-            res = stream.recv_frame() => match res {
-                Ok(Some(frame)) => frame,
-                Ok(None) => {
-                    break Err(AppError::Transport("文件传输流在完成前意外中断".to_owned()));
-                }
-                Err(err) => break Err(err),
-            }
-        };
-
-        match next_frame {
-            BulkFrame::FileTransfer(FileTransferFrame::Chunk {
-                transfer_id: id,
-                offset,
-                data,
-            }) if id == transfer_id => {
-                let end_offset = offset.checked_add(data.len() as u64);
-                if offset != received_bytes || end_offset.is_none_or(|end| end > total_bytes) {
-                    let reason = "收到乱序或超出声明总长度的非法文件分块".to_owned();
-                    send_file_reject(stream, transfer_id, reason.clone()).await;
-                    break Err(AppError::Transport(reason));
-                }
-                let mut write_err = None;
-                for piece in data.chunks(STREAMING_FILE_CHUNK_BYTES) {
-                    if let Err(err) = writer.write_all(piece).await {
-                        write_err = Some(err);
-                        break;
-                    }
-                    hasher.update(piece);
-                }
-                if let Some(err) = write_err {
-                    let reason = format!("流式写入临时文件失败：{err}");
-                    send_file_reject(stream, transfer_id, reason.clone()).await;
-                    break Err(AppError::Storage(reason));
-                }
-                received_bytes = end_offset.expect("checked end offset");
-            }
-            BulkFrame::FileTransfer(FileTransferFrame::Complete {
-                transfer_id: id,
-                blake3_hash: complete_hash,
-            }) if id == transfer_id => {
-                if received_bytes != total_bytes {
-                    let reason =
-                        format!("接收文件字节数不完整：期望 {total_bytes}，实际 {received_bytes}");
-                    send_file_reject(stream, transfer_id, reason.clone()).await;
-                    break Err(AppError::Transport(reason));
-                }
-                let actual_hash = *hasher.finalize().as_bytes();
-                if actual_hash != expected_hash || complete_hash != expected_hash {
-                    let reason = "接收文件增量 BLAKE3 完整性校验不匹配".to_owned();
-                    send_file_reject(stream, transfer_id, reason.clone()).await;
-                    break Err(AppError::Transport(reason));
-                }
-                if let Err(err) = writer.flush().await {
-                    let reason = format!("冲刷接收文件缓冲失败：{err}");
-                    send_file_reject(stream, transfer_id, reason.clone()).await;
-                    break Err(AppError::Storage(reason));
-                }
-                if let Err(err) = writer.get_ref().sync_data().await {
-                    let reason = format!("同步接收文件至磁盘失败：{err}");
-                    send_file_reject(stream, transfer_id, reason.clone()).await;
-                    break Err(AppError::Storage(reason));
-                }
-                break Ok(());
-            }
-            BulkFrame::FileTransfer(FileTransferFrame::Cancel { reason, .. }) => {
-                break Err(AppError::Cancelled(reason));
-            }
-            other => {
-                let reason = format!("收到非预期文件传输帧：{other:?}");
-                send_file_reject(stream, transfer_id, reason.clone()).await;
-                break Err(AppError::Transport(reason));
-            }
-        }
-    };
-
-    drop(writer);
-    if let Err(err) = outcome {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(err);
-    }
-
-    if let Err(err) = tokio::fs::rename(&tmp_path, &dest_path).await {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        let reason = format!("原子重命名接收文件失败：{err}");
-        send_file_reject(stream, transfer_id, reason.clone()).await;
-        return Err(AppError::Storage(reason));
-    }
-
-    stream
-        .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Ack {
-            transfer_id,
-            next_offset: total_bytes,
-        }))
-        .await?;
-    Ok(dest_path)
+    dispatch_file_transfer_stream(stream, download_dir, cancel).await
 }
 
-/// 向发送端回发 `FileTransferFrame::Reject` 拒绝帧。
-async fn send_file_reject(
+/// 在权限不足或策略禁用时读取首帧并回发明确协议级拒绝帧，避免对端超时挂起。
+async fn reject_unauthorized_bulk_stream(
+    kind: BulkChannelKind,
     stream: &dyn BulkStream,
-    transfer_id: nndesk_domain::TransferId,
-    reason: String,
+    reason: &str,
 ) {
-    let _ = stream
-        .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Reject {
-            transfer_id,
-            reason,
-        }))
-        .await;
-}
-
-/// 在 `ViewOnly` 模式下读取首帧并回发明确的协议级拒绝帧，避免对端挂起或静默忽略。
-async fn reject_view_only_bulk_stream(kind: BulkChannelKind, stream: &dyn BulkStream) {
     match kind {
         BulkChannelKind::FileTransfer => {
-            if let Ok(Some(BulkFrame::FileTransfer(FileTransferFrame::Offer {
-                transfer_id, ..
-            }))) = stream.recv_frame().await
+            if let Ok(Some(BulkFrame::FileTransfer(
+                FileTransferFrame::Offer { transfer_id, .. }
+                | FileTransferFrame::DownloadRequest { transfer_id, .. },
+            ))) = stream.recv_frame().await
             {
-                let _ = stream
-                    .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Reject {
-                        transfer_id,
-                        reason: "观看模式会话禁止向被控端上传文件".to_owned(),
-                    }))
-                    .await;
+                send_file_reject(stream, transfer_id, reason.to_owned()).await;
             }
+        }
+        BulkChannelKind::FileBrowser => {
+            reject_file_browser_request(stream, reason.to_owned()).await;
         }
         BulkChannelKind::PortForward => {
             if let Ok(Some(BulkFrame::PortForward(PortForwardFrame::Open { stream_id, .. }))) =
@@ -392,7 +220,7 @@ async fn reject_view_only_bulk_stream(kind: BulkChannelKind, stream: &dyn BulkSt
                     .send_frame(&BulkFrame::PortForward(PortForwardFrame::OpenAck {
                         stream_id,
                         accepted: false,
-                        reason: Some("观看模式会话禁止建立端口映射隧道".to_owned()),
+                        reason: Some(reason.to_owned()),
                     }))
                     .await;
             }

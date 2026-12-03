@@ -16,7 +16,10 @@ use nndesk_application::RemotePowerAction;
 use nndesk_domain::{AccessMode, Device, DeviceId, DeviceStatus, StreamProfile};
 
 use crate::{
-    console::{MainConsoleView, NoticeKind, device_hero::render_hero_card, modals::ConsoleModal},
+    console::{
+        MainConsoleView, NoticeKind, device_hero::render_hero_card, modals::ConsoleModal,
+        quick_apps::render_quick_apps_section,
+    },
     theme::{
         ThemeTokens,
         ui_popup::{menu_item_row, popup_divider, popup_surface},
@@ -92,6 +95,7 @@ pub fn render_device_detail(
             theme,
             cx,
         ))
+        .child(render_quick_apps_section(view, device, theme, cx))
         .into_any_element()
 }
 
@@ -284,9 +288,8 @@ pub(crate) fn render_more_actions_popover(
 
     div()
         .id("hero-more-menu-popover")
-        .absolute()
-        .right(px(8.0))
-        .bottom(px(52.0))
+        .occlude()
+        .pb(px(6.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(
@@ -303,7 +306,7 @@ pub(crate) fn render_more_actions_popover(
                     )
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.more_actions_open = false;
-                        view.open_file_drawer(device_id, cx);
+                        view.open_file_transfer_for(device_id, cx);
                     })),
                 )
                 .child(

@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::platform::virtual_display_state::{
     VIRTUAL_DISPLAY_STATE_FILENAME, VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION, classify_virtual_driver,
-    compute_primary_switch_shifts, probe_from_adapters, select_best_display_mode,
+    compute_primary_switch_shifts, device_name_from_token, format_disp_change_error,
+    probe_from_adapters, rank_usable_virtual_adapters, select_best_display_mode,
     virtual_display_state_path,
 };
 use crate::{
@@ -34,7 +35,7 @@ use crate::{
         virtual_display_win::{
             activate_windows_virtual_adapter, capture_host_topology_snapshot,
             detach_windows_virtual_adapter, enumerate_host_display_adapters,
-            restore_host_topology_snapshot,
+            is_windows_virtual_adapter_usable, restore_host_topology_snapshot,
         },
     },
 };
@@ -73,6 +74,18 @@ impl VirtualDisplayDriverKind {
             Self::ParsecVdd => "Parsec Virtual Display Adapter",
             Self::OrayVdd => "Oray / ToDesk Virtual Display",
             Self::ThirdPartyVirtualDisplay => "第三方虚拟显示器驱动",
+        }
+    }
+
+    /// 返回驱动选择优先级（数值越小优先级越高），优先选用标准 IddCx / Parsec 驱动而非通用空壳虚拟适配器。
+    pub fn priority_rank(self) -> u8 {
+        match self {
+            Self::NndeskIdd => 0,
+            Self::IddSampleOrMttVdd => 1,
+            Self::ParsecVdd => 2,
+            Self::GameViewerVdd => 3,
+            Self::OrayVdd => 4,
+            Self::ThirdPartyVirtualDisplay => 5,
         }
     }
 }
@@ -227,48 +240,82 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
         spec: VirtualDisplaySpec,
     ) -> Result<VirtualDisplayHandle, InfraError> {
         let adapters = self.enumerate_adapters()?;
-        let Some((idx, adapter)) = adapters
-            .iter()
-            .enumerate()
-            .find(|(_, item)| item.detected_virtual_driver.is_some() && !item.mirroring_driver)
-        else {
+        let usable = rank_usable_virtual_adapters(&adapters, is_windows_virtual_adapter_usable);
+        if usable.is_empty() {
+            let skipped_unplugged: Vec<String> = adapters
+                .iter()
+                .filter(|item| item.detected_virtual_driver.is_some() && !item.mirroring_driver)
+                .map(|item| format!("{}({})", item.device_name, item.device_string))
+                .collect();
+            let skipped_hint = if skipped_unplugged.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "；已跳过 {} 个未插屏或零可用模式的虚拟适配器（{}）",
+                    skipped_unplugged.len(),
+                    skipped_unplugged.join("、")
+                )
+            };
             return Err(InfraError::VirtualDisplay {
                 reason: format!(
-                    "未检测到已安装的虚拟显示器驱动（请求 {}x{}@{}Hz，共扫描 {} 个显示适配器）；请安装受支持的 Windows IddCx 虚拟显示器驱动（如 SudoMaker Virtual-Display-Driver、Parsec VDD、GameViewer 或 Oray 虚拟屏）并重启后重试",
+                    "未找到已启用/已插屏的可用虚拟显示器驱动（请求 {}x{}@{}Hz，共扫描 {} 个显示适配器{}）；请安装并启用受支持的虚拟显示器驱动（如 Virtual Display Driver / Parsec VDD / GameViewer VDD）后重试",
                     spec.width,
                     spec.height,
                     spec.refresh_hz,
-                    adapters.len()
+                    adapters.len(),
+                    skipped_hint
                 ),
             });
-        };
+        }
 
         let snapshot = self.capture_topology_snapshot()?;
-        activate_windows_virtual_adapter(
-            adapter,
-            &snapshot,
-            spec.width,
-            spec.height,
-            spec.refresh_hz,
-            spec.make_primary,
-        )?;
-        let display_id = u16::try_from(idx.saturating_add(1)).unwrap_or(1);
-        Ok(VirtualDisplayHandle {
-            display_id,
-            token: adapter.device_name.clone(),
+        let mut attempt_errors = Vec::new();
+        for (idx, adapter) in usable {
+            match activate_windows_virtual_adapter(
+                &adapter,
+                &snapshot,
+                spec.width,
+                spec.height,
+                spec.refresh_hz,
+                spec.make_primary,
+            ) {
+                Ok(()) => {
+                    let display_id = u16::try_from(idx.saturating_add(1)).unwrap_or(1);
+                    return Ok(VirtualDisplayHandle {
+                        display_id,
+                        token: adapter.device_name,
+                    });
+                }
+                Err(err) => {
+                    attempt_errors.push(format!(
+                        "{}（{}）：{err}",
+                        adapter.device_name, adapter.device_string
+                    ));
+                }
+            }
+        }
+
+        Err(InfraError::VirtualDisplay {
+            reason: format!(
+                "所有候选虚拟显示器激活均失败（请求 {}x{}@{}Hz）：{}",
+                spec.width,
+                spec.height,
+                spec.refresh_hz,
+                attempt_errors.join("；")
+            ),
         })
     }
 
     fn destroy_virtual_display(&self, handle: &VirtualDisplayHandle) -> Result<(), InfraError> {
-        if handle.token.trim().is_empty() {
+        let Some(device_name) = device_name_from_token(&handle.token) else {
             return Err(InfraError::VirtualDisplay {
                 reason: format!(
                     "虚拟显示器句柄（display_id={}）缺少设备名令牌，无法安全分离",
                     handle.display_id
                 ),
             });
-        }
-        detach_windows_virtual_adapter(&handle.token)
+        };
+        detach_windows_virtual_adapter(device_name)
     }
 }
 

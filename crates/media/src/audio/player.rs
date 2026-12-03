@@ -31,6 +31,47 @@ use crate::audio::{
 /// 播放侧允许缓存的最大音频时长（50 ms），超出即裁剪队首旧样本确保低延迟实时播放。
 const MAX_PLAYBACK_BUFFER_MS: usize = 50;
 
+/// 常见虚拟音频线/虚拟麦克风渲染端点名称特征表（统一小写匹配）。
+const VIRTUAL_MIC_RENDER_PATTERNS: &[&str] = &[
+    "cable input",
+    "vb-audio",
+    "virtual audio",
+    "virtual cable",
+    "blackhole",
+    "voicemeeter",
+    "nndesk virtual",
+    "nndesk mic",
+    "virtual mic",
+];
+
+/// 判断音频输出端点名称是否属于虚拟音频线/虚拟麦克风渲染端点（不区分大小写）。
+///
+/// 该纯函数用于被控端自动探测虚拟麦克风注入通道，严格排除物理扬声器/耳机端点，
+/// 避免远端麦克风语音在宿主机外放产生回声。
+pub fn is_virtual_mic_render_endpoint_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    VIRTUAL_MIC_RENDER_PATTERNS
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+}
+
+/// 扫描本机全部 `cpal` 音频输出设备，返回首个命中虚拟麦克风渲染端点特征的设备名称。
+///
+/// 约束说明：只读枚举不打开音频流；未安装虚拟声卡驱动时返回 `None`，绝不回退默认扬声器。
+pub fn probe_virtual_mic_render_device() -> Option<String> {
+    let host = cpal::default_host();
+    let devices = host.output_devices().ok()?;
+    for dev in devices {
+        if let Ok(desc) = dev.description() {
+            let name = desc.name().to_owned();
+            if is_virtual_mic_render_endpoint_name(&name) {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
 /// 音频播放共享状态（渲染回调与推流线程共享）。
 struct PlaybackRing {
     samples: Mutex<VecDeque<f32>>,
@@ -87,11 +128,12 @@ impl PlaybackRing {
     }
 }
 
-/// 基于 `cpal` 与默认设备热切换监听的主控端低延迟音频播放器。
+/// 基于 `cpal` 与默认设备热切换监听的低延迟音频播放器（支持默认输出或固定虚拟麦克风渲染端点）。
 pub struct CpalAudioPlayer {
     stream: Option<Stream>,
     ring: Arc<PlaybackRing>,
     rebind: AudioHotRebindTracker,
+    target_device_name: Option<String>,
     #[cfg(windows)]
     _wasapi_watcher: Option<crate::audio::win_wasapi_notify::WasapiDefaultDeviceWatcher>,
     decoded_scratch: Vec<f32>,
@@ -121,12 +163,13 @@ impl CpalAudioPlayer {
         let epoch_handle = Arc::new(AtomicU64::new(0));
 
         let rebind = AudioHotRebindTracker::new(epoch_handle, DEFAULT_AUDIO_REBIND_BACKOFF);
-        let (stream, ring) = build_playback_stream(false, 1.0, rebind.invalidated_flag())?;
+        let (stream, ring) = build_playback_stream(None, false, 1.0, rebind.invalidated_flag())?;
 
         Ok(Self {
             stream: Some(stream),
             ring,
             rebind,
+            target_device_name: None,
             #[cfg(windows)]
             _wasapi_watcher: wasapi_watcher,
             decoded_scratch: Vec::with_capacity(2048),
@@ -134,7 +177,34 @@ impl CpalAudioPlayer {
         })
     }
 
-    /// 主动触发一次默认播放设备热重绑检查（供 UI 刷新或集成测试调用）。
+    /// 按设备名精确打开指定音频输出端点（如虚拟麦克风渲染端点 `CABLE Input`），
+    /// 供被控端将控制端 `MicAudio` 注入虚拟麦克风线路。
+    ///
+    /// 安全约束：若指定设备不存在或为空，立即返回错误且**严禁回退至系统默认扬声器**，
+    /// 同时不订阅默认播放设备热切换事件，防止插拔耳机时意外把麦克风路由到宿主机外放。
+    pub fn new_for_device_name(device_name: &str) -> Result<Self, AppError> {
+        let trimmed = device_name.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::Media("音频输出设备名称不能为空".to_owned()));
+        }
+        let rebind =
+            AudioHotRebindTracker::new(Arc::new(AtomicU64::new(0)), DEFAULT_AUDIO_REBIND_BACKOFF);
+        let (stream, ring) =
+            build_playback_stream(Some(trimmed), false, 1.0, rebind.invalidated_flag())?;
+
+        Ok(Self {
+            stream: Some(stream),
+            ring,
+            rebind,
+            target_device_name: Some(trimmed.to_owned()),
+            #[cfg(windows)]
+            _wasapi_watcher: None,
+            decoded_scratch: Vec::with_capacity(2048),
+            resampled_scratch: Vec::with_capacity(2048),
+        })
+    }
+
+    /// 主动触发一次播放设备热重绑检查（供 UI 刷新或集成测试调用）。
     pub fn trigger_device_rebind(&self) {
         self.rebind.bump_epoch();
     }
@@ -144,7 +214,7 @@ impl CpalAudioPlayer {
         self.rebind.rebind_count()
     }
 
-    /// 检测到默认设备变更或旧播放流失效时，先释放旧流再无缝重建并继承静音/音量设置。
+    /// 检测到默认设备变更或旧播放流失效时，先释放旧流再按原绑定目标无缝重建并继承静音/音量设置。
     fn maybe_rebind_stream(&mut self) {
         let now = Instant::now();
         if !self
@@ -156,7 +226,12 @@ impl CpalAudioPlayer {
         let muted = self.ring.muted.load(Ordering::Relaxed);
         let volume = f32::from_bits(self.ring.volume_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0);
         self.stream = None;
-        match build_playback_stream(muted, volume, self.rebind.invalidated_flag()) {
+        match build_playback_stream(
+            self.target_device_name.as_deref(),
+            muted,
+            volume,
+            self.rebind.invalidated_flag(),
+        ) {
             Ok((new_stream, new_ring)) => {
                 self.stream = Some(new_stream);
                 self.ring = new_ring;
@@ -165,7 +240,8 @@ impl CpalAudioPlayer {
                     rebind_count = self.rebind.rebind_count(),
                     rate = self.ring.dst_rate,
                     channels = self.ring.dst_channels,
-                    "音频播放流已无缝热重绑至最新默认输出设备"
+                    target = self.target_device_name.as_deref().unwrap_or("<default>"),
+                    "音频播放流已无缝热重绑至目标输出设备"
                 );
             }
             Err(err) => {
@@ -215,19 +291,23 @@ impl AudioPlayer for CpalAudioPlayer {
     }
 }
 
-/// 在当前系统默认音频输出设备上构建并启动 `cpal` 实时播放流（保留静音/音量并挂接失效回调）。
+/// 在目标音频输出设备（`None` 表示系统默认输出，`Some(name)` 表示按名称精确匹配）上构建并启动 `cpal` 实时播放流。
 fn build_playback_stream(
+    target_device_name: Option<&str>,
     muted: bool,
     volume: f32,
     invalidated: Arc<AtomicBool>,
 ) -> Result<(Stream, Arc<PlaybackRing>), AppError> {
     let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .ok_or_else(|| AppError::Media("未找到可用的系统默认音频输出设备".to_owned()))?;
+    let device = match target_device_name {
+        Some(name) => find_output_device_by_name(&host, name)?,
+        None => host
+            .default_output_device()
+            .ok_or_else(|| AppError::Media("未找到可用的系统默认音频输出设备".to_owned()))?,
+    };
     let supported = device
         .default_output_config()
-        .map_err(|err| AppError::Media(format!("获取默认音频输出配置失败：{err}")))?;
+        .map_err(|err| AppError::Media(format!("获取音频输出设备配置失败：{err}")))?;
     let sample_format = supported.sample_format();
     let stream_config: StreamConfig = supported.into();
     let ring = Arc::new(PlaybackRing::new_with_controls(
@@ -297,4 +377,24 @@ fn build_playback_stream(
         .play()
         .map_err(|err| AppError::Media(format!("启动 cpal 音频播放流失败：{err}")))?;
     Ok((stream, ring))
+}
+
+/// 在 `cpal::Host` 输出设备列表中按名称不区分大小写精确查找目标音频渲染端点，不回退至默认扬声器。
+fn find_output_device_by_name(
+    host: &cpal::Host,
+    device_name: &str,
+) -> Result<cpal::Device, AppError> {
+    let devices = host
+        .output_devices()
+        .map_err(|err| AppError::Media(format!("枚举音频输出设备失败：{err}")))?;
+    for dev in devices {
+        if let Ok(desc) = dev.description()
+            && desc.name().eq_ignore_ascii_case(device_name)
+        {
+            return Ok(dev);
+        }
+    }
+    Err(AppError::NotFound(format!(
+        "未找到指定音频输出设备：{device_name}"
+    )))
 }

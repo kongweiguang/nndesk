@@ -35,6 +35,7 @@ pub struct FullscreenHudState {
     hovered: bool,
     pinned: bool,
     menu_open: bool,
+    hide_trigger_strip: bool,
 }
 
 impl FullscreenHudState {
@@ -85,6 +86,27 @@ impl FullscreenHudState {
     /// 同步控制中心菜单展开态，菜单打开期间悬浮栏保持可见防止触发器被卸载。
     pub fn set_menu_open(&mut self, open: bool) {
         self.menu_open = open;
+    }
+
+    /// 设置全屏收起时是否隐藏顶部 4px 细触发条（仍支持顶部悬停与 `Ctrl+Alt+M` / `Ctrl+Alt+F` 唤醒）。
+    pub fn set_hide_trigger_strip(&mut self, hide: bool) {
+        self.hide_trigger_strip = hide;
+    }
+
+    /// 切换「全屏状态隐藏悬浮条」偏好并返回最新状态。
+    pub fn toggle_hide_trigger_strip(&mut self) -> bool {
+        self.hide_trigger_strip = !self.hide_trigger_strip;
+        self.hide_trigger_strip
+    }
+
+    /// 返回是否启用了「全屏状态隐藏悬浮条」偏好。
+    pub const fn is_trigger_strip_hidden(&self) -> bool {
+        self.hide_trigger_strip
+    }
+
+    /// 返回当前是否应绘制可见的 4px 顶部细触发条。
+    pub const fn should_render_trigger_strip(&self) -> bool {
+        self.active && !self.is_revealed() && !self.hide_trigger_strip
     }
 
     /// 返回当前是否处于独占全屏模式。
@@ -141,6 +163,7 @@ pub fn render(
     if revealed {
         let bar = div()
             .id("nndesk-fullscreen-bar")
+            .occlude()
             .h(px(36.0))
             .px(px(12.0))
             .gap(px(10.0))
@@ -179,8 +202,8 @@ pub fn render(
                     .xsmall()
                     .icon(IconName::SlidersHorizontal)
                     .label("控制中心")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.toggle_control_center(cx);
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.toggle_control_center(Some(window), cx);
                     })),
             )
             .child(
@@ -223,13 +246,16 @@ pub fn render(
             hud = hud.child(bar);
         }
     } else {
-        hud = hud.w(px(220.0)).h(px(10.0)).child(
-            div()
-                .w(px(88.0))
-                .h(px(4.0))
-                .rounded_full()
-                .bg(theme.subtle.opacity(0.55)),
-        );
+        let show_strip = view.fullscreen_hud.should_render_trigger_strip();
+        hud = hud.w(px(220.0)).h(px(10.0)).when(show_strip, |strip_host| {
+            strip_host.child(
+                div()
+                    .w(px(88.0))
+                    .h(px(4.0))
+                    .rounded_full()
+                    .bg(theme.subtle.opacity(0.55)),
+            )
+        });
     }
 
     div()

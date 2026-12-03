@@ -7,8 +7,8 @@ use std::{error::Error, sync::Arc};
 use chrono::{SubsecRound, Utc};
 use nndesk_application::{AppError, DeviceDirectoryService, ports::storage::DeviceRepository};
 use nndesk_domain::{
-    AccessMode, Device, DeviceOs, DeviceStatus, EndpointIdentity, MacAddress, QuickLaunchPreset,
-    StreamProfile, WakeOnLanConfig,
+    AccessMode, Device, DeviceOs, DeviceStatus, EndpointIdentity, MacAddress, QuickLaunchApp,
+    QuickLaunchPreset, StreamProfile, WakeOnLanConfig,
 };
 use nndesk_infrastructure::{CURRENT_DEVICE_DB_SCHEMA_VERSION, SqliteDeviceRepository};
 use rusqlite::Connection;
@@ -214,5 +214,158 @@ async fn sqlite_integrates_with_device_directory_service() -> TestResult {
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].name, "办公室主机");
     assert!(merged[0].favorite);
+    Ok(())
+}
+
+/// 验证真实 v1 旧版设备库在打开时自动增量迁移至 v2，保留已有设备数据并新增 `device_quick_apps` 表。
+#[tokio::test]
+async fn sqlite_migrates_v1_database_to_v2_and_preserves_existing_rows() -> TestResult {
+    let dir = tempdir()?;
+    let db_path = dir.path().join("legacy_v1.sqlite");
+    let now = Utc::now().trunc_subsecs(3);
+    let legacy_id = Uuid::new_v4();
+    let profile_json = serde_json::to_string(&StreamProfile::balanced())?;
+
+    // 1. 构造纯 v1 schema 数据库（不含 `device_quick_apps` 表，user_version = 1）。
+    {
+        let conn = Connection::open(&db_path)?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE schema_migrations (
+                 version INTEGER PRIMARY KEY,
+                 description TEXT NOT NULL,
+                 applied_at TEXT NOT NULL
+             );
+             CREATE TABLE devices (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 endpoint_id TEXT NOT NULL UNIQUE,
+                 os TEXT NOT NULL,
+                 status TEXT NOT NULL,
+                 discovery_source TEXT NOT NULL,
+                 favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
+                 group_name TEXT,
+                 lan_addresses_json TEXT NOT NULL,
+                 last_seen_at TEXT,
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL,
+                 wol_mac TEXT,
+                 wol_broadcast_addr TEXT,
+                 wol_port INTEGER,
+                 default_profile_json TEXT NOT NULL,
+                 notes TEXT
+             );
+             CREATE TABLE quick_launch_presets (
+                 id TEXT PRIMARY KEY,
+                 device_id TEXT NOT NULL,
+                 sort_order INTEGER NOT NULL,
+                 name TEXT NOT NULL,
+                 description TEXT NOT NULL,
+                 profile_json TEXT NOT NULL,
+                 preferred_display_id INTEGER,
+                 access_mode TEXT NOT NULL,
+                 FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+             );",
+        )?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version, description, applied_at) VALUES (1, 'v1', ?1)",
+            rusqlite::params![now.to_rfc3339()],
+        )?;
+        conn.execute(
+            "INSERT INTO devices (
+                id, name, endpoint_id, os, status, discovery_source, favorite,
+                lan_addresses_json, last_seen_at, created_at, updated_at,
+                wol_mac, wol_broadcast_addr, wol_port, default_profile_json, notes
+             ) VALUES (
+                ?1, '旧版办公机', 'node-legacy-11223344', 'windows', 'offline', 'saved', 1,
+                '[]', NULL, ?2, ?2,
+                NULL, NULL, NULL, ?3, 'v1-data'
+             )",
+            rusqlite::params![legacy_id.to_string(), now.to_rfc3339(), profile_json],
+        )?;
+        conn.pragma_update(None, "user_version", 1u32)?;
+    }
+
+    // 2. 用当前仓库打开旧库，应自动执行 v1 -> v2 迁移并保留原有设备。
+    let repo = SqliteDeviceRepository::open(&db_path)?;
+    assert_eq!(repo.schema_version().await?, 2);
+
+    let devices = repo.list_devices().await?;
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].id.0, legacy_id);
+    assert_eq!(devices[0].name, "旧版办公机");
+    assert!(devices[0].quick_apps.is_empty());
+
+    let conn = Connection::open(&db_path)?;
+    let v2_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM schema_migrations WHERE version = 2",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(v2_count, 1);
+    Ok(())
+}
+
+/// 验证 `Device.quick_apps` 的完整保存、有序读取、覆盖更新与删除设备时的外键级联清理。
+#[tokio::test]
+async fn sqlite_roundtrips_and_cascade_deletes_device_quick_apps() -> TestResult {
+    let dir = tempdir()?;
+    let db_path = dir.path().join("quick_apps.sqlite");
+    let repo = SqliteDeviceRepository::open(&db_path)?;
+
+    let now = Utc::now().trunc_subsecs(3);
+    let ep = endpoint("node-quickapps-44556677")?;
+    let mut device = Device::new("游戏与办公主机", ep, DeviceOs::Windows, now)?;
+
+    let app_vscode = QuickLaunchApp {
+        id: Uuid::new_v4(),
+        name: "Visual Studio Code".to_owned(),
+        executable_path: r"C:\Users\kong\AppData\Local\Programs\Microsoft VS Code\Code.exe"
+            .to_owned(),
+        args: vec!["--new-window".to_owned(), r"C:\workspace".to_owned()],
+        icon_key: Some("editor".to_owned()),
+    };
+    let app_edge = QuickLaunchApp {
+        id: Uuid::new_v4(),
+        name: "Microsoft Edge".to_owned(),
+        executable_path: r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe".to_owned(),
+        args: Vec::new(),
+        icon_key: Some("browser".to_owned()),
+    };
+    device.upsert_quick_app(app_vscode.clone(), now)?;
+    device.upsert_quick_app(app_edge.clone(), now)?;
+
+    repo.save_device(&device).await?;
+
+    let loaded = repo
+        .get_device(device.id)
+        .await?
+        .ok_or("应按主键读取到含 quick_apps 的设备")?;
+    assert_eq!(
+        loaded.quick_apps,
+        vec![app_vscode.clone(), app_edge.clone()]
+    );
+
+    let listed = repo.list_devices().await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].quick_apps.len(), 2);
+
+    // 移除其中一项并重存，确认旧行被事务内原子替换。
+    assert!(device.remove_quick_app(app_vscode.id, now));
+    repo.save_device(&device).await?;
+    let updated = repo
+        .get_device(device.id)
+        .await?
+        .ok_or("更新 quick_apps 后应可读取设备")?;
+    assert_eq!(updated.quick_apps, vec![app_edge]);
+
+    // 删除设备后，关联的 `device_quick_apps` 必须通过外键 `ON DELETE CASCADE` 自动清空。
+    assert!(repo.delete_device(device.id).await?);
+    let conn = Connection::open(&db_path)?;
+    let remaining_apps: i64 =
+        conn.query_row("SELECT COUNT(*) FROM device_quick_apps", [], |row| {
+            row.get(0)
+        })?;
+    assert_eq!(remaining_apps, 0);
     Ok(())
 }

@@ -1,21 +1,24 @@
-//! 远端平台能力判定、系统控制 Ack 真实状态机（零假成功）与本机物理屏规格解析。
+//! 远端平台能力判定、系统控制 Ack 状态机导出与本机物理屏规格/自适应分辨率解析。
 //!
 //! 全部能力判定与回执状态转换均保持为无 UI 依赖的纯函数/纯结构体，便于外置单元测试完整覆盖。
 //!
 //! @author kongweiguang
 
 use nndesk_application::{
-    HostPlatformCapabilities, RemotePowerAction, SystemControlKind, ViewerSessionSnapshot,
-    ports::media::VirtualDisplaySpec,
+    HostPlatformCapabilities, ViewerSessionSnapshot, ports::media::VirtualDisplaySpec,
 };
 use nndesk_domain::{AccessMode, CursorMode, DeviceOs, SessionPhase};
 
 use crate::{
-    bridge::{SessionCommandBridge, SystemControlAck},
+    bridge::SessionCommandBridge,
     session::{
         input_bridge::InputBridge,
         video_canvas::{ScaleMode, ViewportGeometry},
     },
+};
+
+pub use crate::session::ack_tracker::{
+    AckOutcome, BannerTone, PendingControlOp, SYSTEM_CONTROL_ACK_TIMEOUT, SystemControlAckTracker,
 };
 
 /// 控制中心与安全快捷卡片受远端平台能力矩阵门控的功能分类。
@@ -28,6 +31,10 @@ pub enum SessionFeature {
     CtrlAltDel,
     SystemAudio,
     Clipboard,
+    MicPassthrough,
+    DisplayModeSwitch,
+    DisplayScaleSwitch,
+    QuickLaunch,
 }
 
 /// 单项远控功能的启用决策与可读中文灰显原因。
@@ -118,261 +125,61 @@ pub fn evaluate_feature_capability(
         SessionFeature::Clipboard if !caps.supports_clipboard => {
             ControlCapabilityDecision::disabled(format!("{os_name} 被控端未启用双向剪贴板同步"))
         }
+        SessionFeature::MicPassthrough if !caps.supports_mic_passthrough => {
+            ControlCapabilityDecision::disabled(format!(
+                "{os_name} 被控端未就绪虚拟麦克风，暂不支持麦克风透传{missing_hint}"
+            ))
+        }
+        SessionFeature::DisplayModeSwitch if !caps.supports_display_mode_switch => {
+            ControlCapabilityDecision::disabled(format!(
+                "{os_name} 被控端暂不支持动态切换显示器分辨率{missing_hint}"
+            ))
+        }
+        SessionFeature::DisplayScaleSwitch if !caps.supports_display_scale_switch => {
+            ControlCapabilityDecision::disabled(format!(
+                "{os_name} 被控端暂不支持动态调整系统缩放比例{missing_hint}"
+            ))
+        }
+        SessionFeature::QuickLaunch if !caps.supports_quick_launch => {
+            ControlCapabilityDecision::disabled(format!(
+                "{os_name} 被控端暂不支持远程快速启动应用{missing_hint}"
+            ))
+        }
         _ => ControlCapabilityDecision::allowed(),
     }
 }
 
-/// 轻状态反馈条语义色级别：区分普通等待、成功确认与失败告警。
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum BannerTone {
-    #[default]
-    Info,
-    Success,
-    Error,
-}
-
-/// 系统控制指令收到真实 `SystemControlAck` 后的状态推进结果。
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AckOutcome {
-    pub tone: BannerTone,
-    pub message: String,
-    pub virtual_display_accepted: bool,
-    pub displays_restored: bool,
-}
-
-/// 远端安全与电源开关的 Ack 驱动状态机：发送后仅登记 `pending_*`，
-/// 只有收到被控端 `accepted == true` 的真实回执才提交新状态，彻底消除假成功。
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct SystemControlAckTracker {
-    pub privacy_screen_enabled: bool,
-    pub pending_privacy_screen: Option<bool>,
-    pub remote_input_locked: bool,
-    pub pending_remote_input_lock: Option<bool>,
-    pub host_muted: bool,
-    pub pending_host_mute: Option<bool>,
-    pub pending_virtual_display: bool,
-    pub pending_restore_displays: bool,
-}
-
-impl SystemControlAckTracker {
-    /// 登记隐私防窥黑屏目标态（不提前翻转 `privacy_screen_enabled`），返回等待提示文案。
-    pub fn begin_privacy_screen(&mut self, target: bool) -> &'static str {
-        self.pending_privacy_screen = Some(target);
-        if target {
-            "正在请求开启隐私防窥黑屏…"
-        } else {
-            "正在请求关闭隐私防窥黑屏…"
-        }
+/// 计算「自适应当前窗口」模式下目标远端物理像素分辨率（偶数钳制、最小 640×480、变化阈值 >= 16px）。
+pub fn compute_adaptive_resolution_target(
+    logical_width: f32,
+    logical_height: f32,
+    scale_factor: f32,
+    previous: Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    if !logical_width.is_finite()
+        || !logical_height.is_finite()
+        || logical_width <= 0.0
+        || logical_height <= 0.0
+    {
+        return None;
     }
+    let sf = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let raw_w = (logical_width * sf).round().clamp(640.0, 7680.0) as u32;
+    let raw_h = (logical_height * sf).round().clamp(480.0, 4320.0) as u32;
+    let even_w = (raw_w & !1).max(640);
+    let even_h = (raw_h & !1).max(480);
 
-    /// 登记锁定远端键鼠目标态（不提前翻转 `remote_input_locked`），返回等待提示文案。
-    pub fn begin_lock_remote_input(&mut self, target: bool) -> &'static str {
-        self.pending_remote_input_lock = Some(target);
-        if target {
-            "正在请求锁定远端键鼠…"
-        } else {
-            "正在请求解锁远端键鼠…"
-        }
+    if let Some((prev_w, prev_h)) = previous
+        && even_w.abs_diff(prev_w) < 16
+        && even_h.abs_diff(prev_h) < 16
+    {
+        return None;
     }
-
-    /// 登记被控端外放静音目标态（不提前翻转 `host_muted`），返回等待提示文案。
-    pub fn begin_host_mute(&mut self, target: bool) -> &'static str {
-        self.pending_host_mute = Some(target);
-        if target {
-            "正在请求静音被控端外放…"
-        } else {
-            "正在请求取消被控端静音…"
-        }
-    }
-
-    /// 登记虚拟显示器或恢复物理显示器请求进入等待回执状态。
-    pub fn begin_virtual_display(&mut self) {
-        self.pending_virtual_display = true;
-    }
-
-    /// 登记恢复物理显示器拓扑请求进入等待回执状态。
-    pub fn begin_restore_displays(&mut self) {
-        self.pending_restore_displays = true;
-    }
-
-    /// 消费一条来自被控端的 `ControlMessage::SystemControlAck` 回执，按 `accepted` 真值提交或丢弃挂起态。
-    pub fn apply_ack(&mut self, ack: &SystemControlAck) -> AckOutcome {
-        let custom_detail = ack
-            .detail
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        match ack.action {
-            SystemControlKind::PrivacyScreen => {
-                let target = self.pending_privacy_screen.take();
-                if ack.accepted {
-                    let committed = target.unwrap_or(!self.privacy_screen_enabled);
-                    self.privacy_screen_enabled = committed;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if committed {
-                            "隐私防窥黑屏已开启".to_owned()
-                        } else {
-                            "隐私防窥黑屏已关闭".to_owned()
-                        }
-                    });
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: msg,
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("隐私防窥黑屏操作失败：{d}"))
-                        .unwrap_or_else(|| "被控端拒绝切换隐私防窥黑屏".to_owned());
-                    AckOutcome {
-                        tone: BannerTone::Error,
-                        message: msg,
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                }
-            }
-            SystemControlKind::LockRemoteInput => {
-                let target = self.pending_remote_input_lock.take();
-                if ack.accepted {
-                    let committed = target.unwrap_or(!self.remote_input_locked);
-                    self.remote_input_locked = committed;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if committed {
-                            "已锁定远端键鼠".to_owned()
-                        } else {
-                            "已解锁远端键鼠".to_owned()
-                        }
-                    });
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: msg,
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("锁定远端键鼠失败：{d}"))
-                        .unwrap_or_else(|| "被控端拒绝切换键鼠锁定".to_owned());
-                    AckOutcome {
-                        tone: BannerTone::Error,
-                        message: msg,
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                }
-            }
-            SystemControlKind::MuteHostAudio => {
-                let target = self.pending_host_mute.take();
-                if ack.accepted {
-                    let committed = target.unwrap_or(!self.host_muted);
-                    self.host_muted = committed;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if committed {
-                            "已静音被控端外放".to_owned()
-                        } else {
-                            "已取消被控端静音".to_owned()
-                        }
-                    });
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: msg,
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("被控端静音切换失败：{d}"))
-                        .unwrap_or_else(|| "被控端拒绝切换静音状态".to_owned());
-                    AckOutcome {
-                        tone: BannerTone::Error,
-                        message: msg,
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                }
-            }
-            SystemControlKind::VirtualDisplay => {
-                self.pending_virtual_display = false;
-                if ack.accepted {
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: custom_detail.unwrap_or("超级屏虚拟显示器已启用").to_owned(),
-                        virtual_display_accepted: true,
-                        displays_restored: false,
-                    }
-                } else {
-                    AckOutcome {
-                        tone: BannerTone::Error,
-                        message: custom_detail
-                            .map(|d| format!("启用超级屏失败：{d}"))
-                            .unwrap_or_else(|| "被控端不支持或拒绝创建虚拟显示器".to_owned()),
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                }
-            }
-            SystemControlKind::RestoreDisplays => {
-                self.pending_restore_displays = false;
-                if ack.accepted {
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: custom_detail.unwrap_or("已恢复物理显示器拓扑").to_owned(),
-                        virtual_display_accepted: false,
-                        displays_restored: true,
-                    }
-                } else {
-                    AckOutcome {
-                        tone: BannerTone::Error,
-                        message: custom_detail
-                            .map(|d| format!("恢复物理显示器失败：{d}"))
-                            .unwrap_or_else(|| "被控端未能恢复物理显示器拓扑".to_owned()),
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                }
-            }
-            SystemControlKind::PowerAction(power) => {
-                let action_label = match power {
-                    RemotePowerAction::LockScreen => "远端锁屏",
-                    RemotePowerAction::SignOut => "注销远端会话",
-                    RemotePowerAction::Restart => "重启远端设备",
-                    RemotePowerAction::Shutdown => "关闭远端设备",
-                    RemotePowerAction::SendCtrlAltDel => "发送 Ctrl+Alt+Del",
-                };
-                if ack.accepted {
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: custom_detail
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| format!("被控端已执行：{action_label}")),
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                } else {
-                    AckOutcome {
-                        tone: BannerTone::Error,
-                        message: custom_detail
-                            .map(|d| format!("{action_label}失败：{d}"))
-                            .unwrap_or_else(|| format!("被控端拒绝执行：{action_label}")),
-                        virtual_display_accepted: false,
-                        displays_restored: false,
-                    }
-                }
-            }
-        }
-    }
-
-    /// 在断线或会话代次切换时清空所有未确认挂起状态，避免旧会话状态串扰。
-    pub fn reset_pending(&mut self) {
-        self.pending_privacy_screen = None;
-        self.pending_remote_input_lock = None;
-        self.pending_host_mute = None;
-        self.pending_virtual_display = false;
-        self.pending_restore_displays = false;
-    }
+    Some((even_w, even_h))
 }
 
 /// 解析本机物理显示器规格：优先消费桥接注入的真实显示器规格，其次由窗口逻辑尺寸 × DPI 倍率推算，

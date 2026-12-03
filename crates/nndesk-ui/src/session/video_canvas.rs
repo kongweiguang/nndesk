@@ -776,13 +776,15 @@ pub fn render(
                 cx.listener(|view, event: &MouseDownEvent, window, cx| {
                     window.focus(&view.focus_handle, cx);
                     if view.control_center.open {
-                        view.close_control_center(cx);
+                        view.close_control_center_with_focus(window, cx);
                     }
                     if view.display_picker_open || view.security_popover_open {
                         view.display_picker_open = false;
                         view.security_popover_open = false;
+                        view.sync_local_cursor_visibility();
                         cx.notify();
                     }
+                    view.sync_os_input_hooks(window);
                     view.handle_mouse_button(event.button, KeyState::Pressed, event.position, cx);
                 }),
             )

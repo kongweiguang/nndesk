@@ -4,9 +4,13 @@
 
 pub mod bulk_handler;
 pub mod cli;
+pub mod file_transfer_io;
+pub mod fs_browser;
 pub mod headless_host;
 pub mod service_runner;
 pub(crate) mod session_control;
+pub(crate) mod session_control_os;
+pub(crate) mod session_media_reconfig;
 pub mod session_pumps;
 pub mod shared_peer;
 pub mod streaming_blake3;

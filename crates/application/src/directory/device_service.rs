@@ -8,7 +8,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use nndesk_domain::{
     Device, DeviceDiscoverySource, DeviceId, DeviceOs, DeviceStatus, EndpointIdentity,
-    QuickLaunchPreset, WakeOnLanConfig,
+    QuickLaunchApp, QuickLaunchPreset, WakeOnLanConfig,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -205,6 +205,32 @@ impl DeviceDirectoryService {
         let mut device = self.load_required_device(device_id).await?;
         if !device.remove_preset(preset_id, Utc::now()) {
             return Err(AppError::NotFound(format!("未找到预设 {preset_id}")));
+        }
+        self.repository.save_device(&device).await?;
+        Ok(device)
+    }
+
+    /// 新增或覆盖更新设备的快速启动远端应用。
+    pub async fn upsert_quick_launch_app(
+        &self,
+        device_id: DeviceId,
+        app: QuickLaunchApp,
+    ) -> Result<Device, AppError> {
+        let mut device = self.load_required_device(device_id).await?;
+        device.upsert_quick_app(app, Utc::now())?;
+        self.repository.save_device(&device).await?;
+        Ok(device)
+    }
+
+    /// 删除设备的指定快速启动远端应用。
+    pub async fn remove_quick_launch_app(
+        &self,
+        device_id: DeviceId,
+        app_id: Uuid,
+    ) -> Result<Device, AppError> {
+        let mut device = self.load_required_device(device_id).await?;
+        if !device.remove_quick_app(app_id, Utc::now()) {
+            return Err(AppError::NotFound(format!("未找到快速启动应用 {app_id}")));
         }
         self.repository.save_device(&device).await?;
         Ok(device)

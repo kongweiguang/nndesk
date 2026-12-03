@@ -22,8 +22,8 @@ use nndesk_domain::{Device, DeviceId, TransferId};
 
 use crate::{
     bridge::{
-        AccountSessionSnapshot, LocalNodeStatus, PortForwardRuleView, TransferProgressItem,
-        UiAppBridge, UiExtraPreferences,
+        AccountSessionSnapshot, InstalledAppDescriptor, LocalNodeStatus, PortForwardRuleView,
+        TransferProgressItem, UiAppBridge, UiExtraPreferences,
     },
     theme::{ThemeTokens, apply_theme_preference},
 };
@@ -37,6 +37,8 @@ pub mod device_hero;
 pub mod file_drawer;
 mod modals;
 pub mod port_forward_drawer;
+pub mod quick_apps;
+mod quick_apps_modal;
 pub mod quick_assist;
 mod quick_assist_lan;
 pub mod quick_assist_local;
@@ -116,6 +118,13 @@ pub struct MainConsoleView {
     pub(crate) active_modal: Option<modals::ConsoleModal>,
     pub(crate) rename_device_input: Entity<InputState>,
     pub(crate) rename_error: Option<String>,
+    pub(crate) quick_app_name_input: Entity<InputState>,
+    pub(crate) quick_app_path_input: Entity<InputState>,
+    pub(crate) quick_app_error: Option<String>,
+    pub(crate) remote_installed_apps: Vec<InstalledAppDescriptor>,
+    pub(crate) remote_installed_apps_device: Option<DeviceId>,
+    pub(crate) remote_installed_apps_loading: bool,
+    pub(crate) remote_installed_apps_error: Option<String>,
     pub(crate) file_drawer_open: bool,
     pub(crate) file_drawer_device_id: Option<DeviceId>,
     pub(crate) port_forward_drawer_open: bool,
@@ -256,6 +265,23 @@ impl MainConsoleView {
 
         let rename_device_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("输入新的设备显示名称"));
+        let quick_app_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("例如：VS Code / Edge"));
+        let quick_app_path_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(r"C:\Program Files\... 或 msedge.exe")
+        });
+        let quick_app_sub = cx.subscribe_in(
+            &quick_app_path_input,
+            window,
+            |view, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(modals::ConsoleModal::QuickAppManager { device_id }) =
+                        view.active_modal
+                {
+                    view.submit_manual_quick_app(device_id, window, cx);
+                }
+            },
+        );
         let pf_local_port_input = cx.new(|cx| InputState::new(window, cx).placeholder("15432"));
         let pf_remote_host_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -347,6 +373,13 @@ impl MainConsoleView {
             active_modal: None,
             rename_device_input,
             rename_error: None,
+            quick_app_name_input,
+            quick_app_path_input,
+            quick_app_error: None,
+            remote_installed_apps: Vec::new(),
+            remote_installed_apps_device: None,
+            remote_installed_apps_loading: false,
+            remote_installed_apps_error: None,
             file_drawer_open: false,
             file_drawer_device_id: None,
             port_forward_drawer_open: false,
@@ -368,6 +401,7 @@ impl MainConsoleView {
                 cred_sub,
                 account_pwd_sub,
                 rename_sub,
+                quick_app_sub,
                 pf_port_sub,
             ],
         }

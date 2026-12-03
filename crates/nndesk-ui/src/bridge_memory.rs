@@ -16,14 +16,15 @@ use nndesk_application::{
     },
 };
 use nndesk_domain::{
-    DEFAULT_TRANSFER_CHUNK_SIZE, Device, DeviceId, EndpointIdentity, QuickLaunchPreset,
-    TransferDirection, TransferId, TransferState, TransferTask, TransferTaskSpec,
-    TransportPathKind,
+    DEFAULT_TRANSFER_CHUNK_SIZE, Device, DeviceId, EndpointIdentity, QuickLaunchApp,
+    QuickLaunchPreset, TransferDirection, TransferId, TransferState, TransferTask,
+    TransferTaskSpec, TransportPathKind,
 };
 
 use super::{
-    AccountSessionSnapshot, LocalNodeStatus, PortForwardRuleView, ServerProbeResult,
-    SessionLaunchRequest, TransferProgressItem, UiAppBridge, UiExtraPreferences,
+    AccountSessionSnapshot, FsDirectoryListing, InstalledAppDescriptor, LocalNodeStatus,
+    PortForwardRuleView, RemoteFsEntry, RemoteFsEntryKind, ServerProbeResult, SessionLaunchRequest,
+    TransferProgressItem, UiAppBridge, UiExtraPreferences,
 };
 use uuid::Uuid;
 
@@ -55,6 +56,11 @@ pub(super) struct InMemoryBridgeState {
     pub(super) fail_next_settings_save: Option<String>,
     pub(super) permission_state: PlatformPermissionState,
     pub(super) opened_permission_settings: Vec<String>,
+    pub(super) remote_installed_apps: Vec<InstalledAppDescriptor>,
+    pub(super) launched_quick_apps: Vec<(DeviceId, QuickLaunchApp)>,
+    pub(super) local_hostname: String,
+    pub(super) local_fs: HashMap<String, Vec<RemoteFsEntry>>,
+    pub(super) remote_fs: HashMap<String, Vec<RemoteFsEntry>>,
 }
 
 impl InMemoryUiBridge {
@@ -93,6 +99,11 @@ impl InMemoryUiBridge {
                     guidance: None,
                 },
                 opened_permission_settings: Vec::new(),
+                remote_installed_apps: ext::default_remote_installed_apps(),
+                launched_quick_apps: Vec::new(),
+                local_hostname: "NNDesk-Local-PC".to_owned(),
+                local_fs: ext::default_local_fs(),
+                remote_fs: ext::default_remote_fs(),
             }),
         }
     }
@@ -133,6 +144,81 @@ impl InMemoryUiBridge {
         if let Ok(mut guard) = self.state.lock() {
             guard.fail_next_settings_save = message;
         }
+    }
+
+    /// 覆盖内存桥接返回的远端已安装应用列表，供测试验证快速启动应用挑选与空态提示。
+    pub fn set_remote_installed_apps(&self, apps: Vec<InstalledAppDescriptor>) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.remote_installed_apps = apps;
+        }
+    }
+
+    /// 读取测试期间经 `launch_quick_app` 触发的全部快速启动调用记录。
+    pub fn launched_quick_apps(&self) -> Vec<(DeviceId, QuickLaunchApp)> {
+        self.state
+            .lock()
+            .map(|guard| guard.launched_quick_apps.clone())
+            .unwrap_or_default()
+    }
+
+    /// 将指定内存传输任务推进到 `InProgress` 并写入已传字节与吞吐率，供暂停/恢复/批量控制测试使用。
+    pub fn advance_transfer_to_in_progress(
+        &self,
+        transfer_id: TransferId,
+        transferred_bytes: u64,
+        throughput_bytes_per_sec: u64,
+    ) -> Result<(), String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        let item = guard
+            .transfers
+            .iter_mut()
+            .find(|entry| entry.task.id == transfer_id)
+            .ok_or_else(|| "未找到目标传输任务".to_owned())?;
+        let now = Utc::now();
+        if item.task.state == TransferState::Queued {
+            item.task
+                .transition_to(TransferState::InProgress, now)
+                .map_err(|err| err.to_string())?;
+        }
+        item.task
+            .record_progress(transferred_bytes, now)
+            .map_err(|err| err.to_string())?;
+        item.throughput_bytes_per_sec = throughput_bytes_per_sec;
+        Ok(())
+    }
+
+    /// 将指定内存传输任务依状态机严格经 `Verifying` 推进至 `Completed` 终态，供清除完结测试使用。
+    pub fn complete_transfer(&self, transfer_id: TransferId) -> Result<(), String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        let item = guard
+            .transfers
+            .iter_mut()
+            .find(|entry| entry.task.id == transfer_id)
+            .ok_or_else(|| "未找到目标传输任务".to_owned())?;
+        let now = Utc::now();
+        if item.task.state == TransferState::Queued {
+            item.task
+                .transition_to(TransferState::InProgress, now)
+                .map_err(|err| err.to_string())?;
+        }
+        let total = item.task.total_bytes;
+        item.task
+            .record_progress(total, now)
+            .map_err(|err| err.to_string())?;
+        item.task
+            .transition_to(TransferState::Verifying, now)
+            .map_err(|err| err.to_string())?;
+        item.task
+            .finish_verification([7u8; 32], now)
+            .map_err(|err| err.to_string())?;
+        item.throughput_bytes_per_sec = 0;
+        Ok(())
     }
 }
 
@@ -724,6 +810,205 @@ impl UiAppBridge for InMemoryUiBridge {
             .lock()
             .map_err(|_| "内部状态锁不可用".to_owned())?;
         guard.opened_permission_settings.push(permission.to_owned());
+        Ok(())
+    }
+
+    /// 新增或更新指定设备的快速启动远端应用。
+    fn upsert_quick_app(&self, device_id: DeviceId, app: QuickLaunchApp) -> Result<Device, String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::upsert_quick_app(&mut guard, device_id, app)
+    }
+
+    /// 从设备簿移除指定设备的快速启动远端应用。
+    fn remove_quick_app(&self, device_id: DeviceId, app_id: Uuid) -> Result<Device, String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::remove_quick_app(&mut guard, device_id, app_id)
+    }
+
+    /// 查询内存态模拟的远端已安装桌面应用列表。
+    fn list_remote_installed_apps(
+        &self,
+        device_id: DeviceId,
+    ) -> Result<Vec<InstalledAppDescriptor>, String> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::list_remote_installed_apps(&guard, device_id)
+    }
+
+    /// 校验设备与应用合法性并在内存态记录一次快速启动拉起事件。
+    fn launch_quick_app(&self, device_id: DeviceId, app: QuickLaunchApp) -> Result<(), String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::launch_quick_app(&mut guard, device_id, app)
+    }
+
+    /// 返回内存态模拟的本机主机名。
+    fn local_hostname(&self) -> String {
+        self.state
+            .lock()
+            .map(|guard| guard.local_hostname.clone())
+            .unwrap_or_else(|_| "本机".to_owned())
+    }
+
+    /// 列出内存态模拟的本机「此电脑」盘符与快捷目录。
+    fn list_local_roots(&self) -> Result<FsDirectoryListing, String> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::list_fs_dir(&guard.local_fs, "")
+    }
+
+    /// 列出内存态模拟的本机指定目录子条目。
+    fn list_local_dir(&self, path: &str) -> Result<FsDirectoryListing, String> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::list_fs_dir(&guard.local_fs, path)
+    }
+
+    /// 在内存态模拟的本机指定父目录下新建子文件夹。
+    fn create_local_dir(&self, parent_path: &str, name: &str) -> Result<String, String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::create_fs_dir(&mut guard.local_fs, parent_path, name)
+    }
+
+    /// 列出内存态模拟的远端设备「此电脑」盘符与快捷目录。
+    fn list_remote_roots(&self, device_id: DeviceId) -> Result<FsDirectoryListing, String> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        if !guard.devices.iter().any(|item| item.id == device_id) {
+            return Err("未找到目标设备".to_owned());
+        }
+        ext::list_fs_dir(&guard.remote_fs, "")
+    }
+
+    /// 列出内存态模拟的远端设备指定目录子条目。
+    fn list_remote_dir(
+        &self,
+        device_id: DeviceId,
+        path: &str,
+    ) -> Result<FsDirectoryListing, String> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        if !guard.devices.iter().any(|item| item.id == device_id) {
+            return Err("未找到目标设备".to_owned());
+        }
+        ext::list_fs_dir(&guard.remote_fs, path)
+    }
+
+    /// 在内存态模拟的远端设备指定父目录下新建子文件夹。
+    fn create_remote_dir(
+        &self,
+        device_id: DeviceId,
+        parent_path: &str,
+        name: &str,
+    ) -> Result<String, String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        if !guard.devices.iter().any(|item| item.id == device_id) {
+            return Err("未找到目标设备".to_owned());
+        }
+        ext::create_fs_dir(&mut guard.remote_fs, parent_path, name)
+    }
+
+    /// 将选中的本机文件排队上传至远端指定目录。
+    fn start_file_upload_to_dir(
+        &self,
+        device_id: DeviceId,
+        local_paths: Vec<String>,
+        remote_dir: String,
+    ) -> Result<Vec<TransferProgressItem>, String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::enqueue_dir_transfers(
+            &mut guard,
+            device_id,
+            TransferDirection::Upload,
+            local_paths,
+            remote_dir,
+        )
+    }
+
+    /// 将选中的远端文件排队下载至本机指定目录。
+    fn start_file_download_to_dir(
+        &self,
+        device_id: DeviceId,
+        remote_paths: Vec<String>,
+        local_dir: String,
+    ) -> Result<Vec<TransferProgressItem>, String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::enqueue_dir_transfers(
+            &mut guard,
+            device_id,
+            TransferDirection::Download,
+            remote_paths,
+            local_dir,
+        )
+    }
+
+    /// 批量暂停内存态全部进行中的传输任务。
+    fn pause_all_transfers(&self) -> Result<(), String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::pause_all_transfers(&mut guard);
+        Ok(())
+    }
+
+    /// 批量恢复内存态全部已暂停的传输任务。
+    fn resume_all_transfers(&self) -> Result<(), String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::resume_all_transfers(&mut guard);
+        Ok(())
+    }
+
+    /// 批量取消内存态全部未完结的传输任务。
+    fn cancel_all_transfers(&self) -> Result<(), String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::cancel_all_transfers(&mut guard);
+        Ok(())
+    }
+
+    /// 清除内存态全部已完结（完成/取消/失败）传输记录。
+    fn clear_finished_transfers(&self) -> Result<(), String> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "内部状态锁不可用".to_owned())?;
+        ext::clear_finished_transfers(&mut guard);
         Ok(())
     }
 }

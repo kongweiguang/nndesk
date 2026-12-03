@@ -17,12 +17,25 @@ use std::{
 use nndesk_application::{
     AppError, RemotePowerAction,
     ports::system::{
-        AutoStartPort, HostPlatformCapabilities, HostPowerControlPort, PermissionStatus,
-        PlatformPermissionPort, PlatformPermissionState, SleepInhibitPort,
+        AutoStartPort, DisplayModeDescriptor, HostPlatformCapabilities, HostPowerControlPort,
+        InstalledAppDescriptor, PermissionStatus, PlatformPermissionPort, PlatformPermissionState,
+        SleepInhibitPort,
     },
 };
+use nndesk_domain::PrivacyScreenMode;
 
-use crate::{error::InfraError, platform::win_session::quote_windows_command_arg};
+use crate::{
+    error::InfraError,
+    platform::{
+        win_apps::{launch_windows_remote_app, list_windows_installed_apps},
+        win_display_mode::{
+            list_windows_display_modes, restore_windows_display_settings, set_windows_display_mode,
+            set_windows_display_scale,
+        },
+        win_privacy_curtain::set_windows_privacy_mode,
+        win_session::quote_windows_command_arg,
+    },
+};
 
 /// Windows 当前用户登录自启动注册表子键（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`）。
 pub const WINDOWS_RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -32,7 +45,7 @@ pub const WINDOWS_AUTOSTART_VALUE_NAME: &str = "NNDesk";
 
 /// 构造 Windows 宿主机真实平台能力声明：
 /// 未提权/非系统服务运行时诚实声明 `supports_lock_input = false` 与 `supports_ctrl_alt_del = false`，
-/// 虚拟屏按真实 IddCx 驱动探测结果上报，杜绝假开关。
+/// 虚拟屏按真实可用 IddCx 驱动探测结果上报，杜绝假开关。
 pub fn windows_host_capabilities(
     is_elevated: bool,
     has_virtual_display: bool,
@@ -45,6 +58,10 @@ pub fn windows_host_capabilities(
         supports_ctrl_alt_del: is_elevated,
         supports_system_audio: true,
         supports_clipboard: true,
+        supports_mic_passthrough: true,
+        supports_display_mode_switch: true,
+        supports_display_scale_switch: true,
+        supports_quick_launch: true,
         missing_permissions: Vec::new(),
     }
 }
@@ -111,8 +128,14 @@ pub trait SystemControlBackend: Send + Sync {
     /// 锁定或解除锁定本机物理键鼠输入（Win32 `BlockInput`）。
     fn set_remote_input_locked(&self, locked: bool) -> Result<(), InfraError>;
 
-    /// 开启或关闭隐私防窥黑屏（Win32 `WM_SYSCOMMAND / SC_MONITORPOWER` 熄屏/唤醒）。
+    /// 开启或关闭隐私防窥黑屏（默认映射至 `BlackoutCurtain` / `Off`）。
     fn set_privacy_screen(&self, enabled: bool) -> Result<(), InfraError>;
+
+    /// 精细切换被控端防窥模式（`Off` / `BlackoutCurtain` / `MonitorPowerOff`）。
+    /// 默认回退至 `set_privacy_screen` 以兼容现有模拟后端，生产 Windows 后端直接覆写以启用 `WDA_EXCLUDEFROMCAPTURE` 幕布。
+    fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), InfraError> {
+        self.set_privacy_screen(mode != PrivacyScreenMode::Off)
+    }
 
     /// 开启或关闭宿主机默认音频输出设备的系统级静音，并返回变更前的原始静音状态。
     /// 未覆写的自定义桩默认返回 `InfraError::Unsupported`（绝不假成功）。
@@ -124,11 +147,11 @@ pub trait SystemControlBackend: Send + Sync {
     }
 }
 
-/// 记录本适配器当前是否持有输入锁定、隐私黑屏或宿主机扬声器静音接管状态，便于幂等恢复安全默认值。
+/// 记录本适配器当前是否持有输入锁定、隐私防窥模式或宿主机扬声器静音接管状态，便于幂等恢复安全默认值。
 #[derive(Default)]
 struct SystemControlState {
     input_locked: bool,
-    privacy_screen_enabled: bool,
+    privacy_mode: PrivacyScreenMode,
     /// 首次开启宿主机静音前读取到的原始物理静音态；用于断开或 `Drop` 时精确还原，绝不造成永久静音。
     original_host_muted: Option<bool>,
     /// 标记当前是否正处于本适配器开启的宿主机静音态，避免重复调用覆盖原始状态或多余触发系统调用。
@@ -206,11 +229,38 @@ impl SystemControlAdapter {
         Ok(())
     }
 
-    /// 开启或关闭本机隐私防窥黑屏，并同步更新内部安全追踪状态。
-    pub fn set_privacy_screen(&self, enabled: bool) -> Result<(), InfraError> {
-        self.backend.set_privacy_screen(enabled)?;
+    /// 精细切换本机隐私防窥模式（`Off` / `BlackoutCurtain` / `MonitorPowerOff`），并同步更新内部安全追踪状态。
+    pub fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), InfraError> {
+        self.backend.set_privacy_mode(mode)?;
         let mut guard = self.lock_state()?;
-        guard.privacy_screen_enabled = enabled;
+        guard.privacy_mode = mode;
+        Ok(())
+    }
+
+    /// 开启或关闭本机隐私防窥黑屏：开启时默认委托 `PrivacyScreenMode::BlackoutCurtain`，关闭委托 `Off`。
+    pub fn set_privacy_screen(&self, enabled: bool) -> Result<(), InfraError> {
+        let mode = if enabled {
+            PrivacyScreenMode::BlackoutCurtain
+        } else {
+            PrivacyScreenMode::Off
+        };
+        self.set_privacy_mode(mode)
+    }
+
+    /// 断开会话时按首次接管前记录的 `original_host_muted` 精确恢复宿主机扬声器静音态：
+    /// 若会前本就静音（`Some(true)`）则保持/恢复静音，绝不盲目取消静音；未曾接管时幂等返回 `Ok(())`。
+    pub fn restore_host_audio_state(&self) -> Result<(), InfraError> {
+        let original_host_muted = {
+            let guard = self.lock_state()?;
+            guard.original_host_muted
+        };
+        let Some(original_muted) = original_host_muted else {
+            return Ok(());
+        };
+        self.backend.set_host_audio_muted(original_muted)?;
+        let mut guard = self.lock_state()?;
+        guard.original_host_muted = None;
+        guard.host_audio_muted_active = false;
         Ok(())
     }
 
@@ -255,12 +305,17 @@ impl SystemControlAdapter {
             .unwrap_or(false)
     }
 
-    /// 查询当前是否由本适配器处于隐私黑屏状态。
+    /// 查询当前是否由本适配器处于任意隐私防窥保护状态。
     pub fn is_privacy_screen_enabled(&self) -> bool {
+        self.privacy_screen_mode() != PrivacyScreenMode::Off
+    }
+
+    /// 查询当前由本适配器激活的精细隐私防窥模式。
+    pub fn privacy_screen_mode(&self) -> PrivacyScreenMode {
         self.state
             .lock()
-            .map(|guard| guard.privacy_screen_enabled)
-            .unwrap_or(false)
+            .map(|guard| guard.privacy_mode)
+            .unwrap_or(PrivacyScreenMode::Off)
     }
 
     /// 查询当前是否由本适配器开启了宿主机物理扬声器静音。
@@ -297,15 +352,15 @@ impl SystemControlAdapter {
 
     /// 幂等恢复宿主机安全交互默认状态：逐项解除输入锁定、关闭隐私黑屏并恢复连接前宿主机静音态（单项失败不阻断其余恢复）。
     pub fn restore_safe_defaults(&self) -> Result<(), InfraError> {
-        let (need_unlock, need_wake, original_host_muted) = {
+        let (need_unlock, need_wake, has_saved_audio) = {
             let guard = self.lock_state()?;
             (
                 guard.input_locked,
-                guard.privacy_screen_enabled,
-                guard.original_host_muted,
+                guard.privacy_mode != PrivacyScreenMode::Off,
+                guard.original_host_muted.is_some(),
             )
         };
-        if !need_unlock && !need_wake && original_host_muted.is_none() {
+        if !need_unlock && !need_wake && !has_saved_audio {
             return Ok(());
         }
 
@@ -313,21 +368,11 @@ impl SystemControlAdapter {
         if need_unlock && let Err(err) = self.set_remote_input_locked(false) {
             failures.push(format!("解除输入锁定失败：{err}"));
         }
-        if need_wake && let Err(err) = self.set_privacy_screen(false) {
+        if need_wake && let Err(err) = self.set_privacy_mode(PrivacyScreenMode::Off) {
             failures.push(format!("关闭隐私黑屏失败：{err}"));
         }
-        if let Some(original_muted) = original_host_muted {
-            match self.backend.set_host_audio_muted(original_muted) {
-                Ok(_) => {
-                    if let Ok(mut guard) = self.lock_state() {
-                        guard.original_host_muted = None;
-                        guard.host_audio_muted_active = false;
-                    }
-                }
-                Err(err) => {
-                    failures.push(format!("恢复宿主机扬声器静音状态失败：{err}"));
-                }
-            }
+        if has_saved_audio && let Err(err) = self.restore_host_audio_state() {
+            failures.push(format!("恢复宿主机扬声器静音状态失败：{err}"));
         }
 
         if failures.is_empty() {
@@ -385,7 +430,7 @@ impl Drop for SessionSystemControlGuard {
 }
 
 impl HostPowerControlPort for SystemControlAdapter {
-    /// 诚实上报 Windows 宿主机能力（实时检测提权态与虚拟屏驱动，杜绝假开关）。
+    /// 诚实上报 Windows 宿主机能力（实时检测提权态与可用虚拟屏驱动，杜绝假开关）。
     fn capabilities(&self) -> HostPlatformCapabilities {
         #[cfg(windows)]
         {
@@ -403,6 +448,10 @@ impl HostPowerControlPort for SystemControlAdapter {
                 supports_ctrl_alt_del: false,
                 supports_system_audio: false,
                 supports_clipboard: true,
+                supports_mic_passthrough: false,
+                supports_display_mode_switch: false,
+                supports_display_scale_switch: false,
+                supports_quick_launch: false,
                 missing_permissions: Vec::new(),
             }
         }
@@ -413,9 +462,14 @@ impl HostPowerControlPort for SystemControlAdapter {
         SystemControlAdapter::execute_power_action(self, action).map_err(AppError::from)
     }
 
-    /// 开关被控端隐私防窥黑屏。
+    /// 开关被控端隐私防窥黑屏（默认委托 `BlackoutCurtain` / `Off`）。
     fn set_privacy_screen(&self, enabled: bool) -> Result<(), AppError> {
         SystemControlAdapter::set_privacy_screen(self, enabled).map_err(AppError::from)
+    }
+
+    /// 精细切换被控端防窥模式（`Off` / `BlackoutCurtain` / `MonitorPowerOff`）。
+    fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), AppError> {
+        SystemControlAdapter::set_privacy_mode(self, mode).map_err(AppError::from)
     }
 
     /// 开关被控端物理键鼠锁定。
@@ -423,11 +477,57 @@ impl HostPowerControlPort for SystemControlAdapter {
         SystemControlAdapter::set_remote_input_locked(self, locked).map_err(AppError::from)
     }
 
-    /// 开关被控端物理扬声器静音（记录原态并在 `SessionSystemControlGuard` 释放时还原）。
+    /// 开关被控端物理扬声器静音（记录原态并在 `restore_host_audio_state` 或 `SessionSystemControlGuard` 释放时还原）。
     fn set_host_audio_muted(&self, muted: bool) -> Result<(), AppError> {
         SystemControlAdapter::set_host_audio_muted(self, muted)
             .map(|_| ())
             .map_err(AppError::from)
+    }
+
+    /// 断开会话时精确恢复连接前的宿主机扬声器静音状态（若会前原本静音则保持静音，不盲目取消静音）。
+    fn restore_host_audio_state(&self) -> Result<(), AppError> {
+        SystemControlAdapter::restore_host_audio_state(self).map_err(AppError::from)
+    }
+
+    /// 查询指定 Windows 活跃显示器支持的可选分辨率与刷新率档位列表。
+    fn list_display_modes(&self, display_id: u16) -> Result<Vec<DisplayModeDescriptor>, AppError> {
+        list_windows_display_modes(display_id).map_err(AppError::from)
+    }
+
+    /// 调整指定 Windows 活跃显示器的分辨率与刷新率，并在首次改动前记录原配置以备断开还原。
+    fn set_display_mode(
+        &self,
+        display_id: u16,
+        width: u32,
+        height: u32,
+        refresh_hz: u16,
+    ) -> Result<(), AppError> {
+        set_windows_display_mode(display_id, width, height, refresh_hz).map_err(AppError::from)
+    }
+
+    /// 调整指定 Windows 活跃显示器的系统 DPI 缩放比例。
+    fn set_display_scale(&self, display_id: u16, scale_percent: u16) -> Result<(), AppError> {
+        set_windows_display_scale(display_id, scale_percent).map_err(AppError::from)
+    }
+
+    /// 恢复本次会话期间修改过的物理显示器分辨率与系统 DPI 缩放。
+    fn restore_display_settings(&self) -> Result<(), AppError> {
+        restore_windows_display_settings().map_err(AppError::from)
+    }
+
+    /// 枚举 Windows 宿主机常用已安装桌面应用列表（开始菜单快捷方式 + 系统内置应用）。
+    fn list_installed_apps(&self) -> Result<Vec<InstalledAppDescriptor>, AppError> {
+        list_windows_installed_apps().map_err(AppError::from)
+    }
+
+    /// 在 Windows 宿主机当前交互桌面非阻塞启动指定快速启动应用。
+    fn launch_remote_app(
+        &self,
+        name: &str,
+        executable_path: &str,
+        args: &[String],
+    ) -> Result<(), AppError> {
+        launch_windows_remote_app(name, executable_path, args).map_err(AppError::from)
     }
 }
 
@@ -719,7 +819,16 @@ impl SystemControlBackend for WindowsSystemControlBackend {
     }
 
     fn set_privacy_screen(&self, enabled: bool) -> Result<(), InfraError> {
-        win_impl::set_monitor_privacy(enabled)
+        let mode = if enabled {
+            PrivacyScreenMode::BlackoutCurtain
+        } else {
+            PrivacyScreenMode::Off
+        };
+        self.set_privacy_mode(mode)
+    }
+
+    fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), InfraError> {
+        set_windows_privacy_mode(mode)
     }
 
     fn set_host_audio_muted(&self, muted: bool) -> Result<bool, InfraError> {
@@ -784,8 +893,8 @@ mod win_impl {
                 GetLastError, HANDLE, LUID, RPC_E_CHANGED_MODE,
             },
             Media::Audio::{
-                Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole,
-                eRender,
+                ERole, Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator,
+                eConsole, eMultimedia, eRender,
             },
             Security::{
                 AdjustTokenPrivileges, GetTokenInformation, LookupPrivilegeValueW,
@@ -795,12 +904,12 @@ mod win_impl {
             System::{
                 Com::{
                     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-                    CoUninitialize,
+                    CoTaskMemFree, CoUninitialize,
                 },
                 Threading::{GetCurrentProcess, OpenProcessToken},
             },
         },
-        core::PCWSTR,
+        core::{PCWSTR, PWSTR},
     };
 
     use super::WINDOWS_RUN_SUBKEY;
@@ -809,13 +918,6 @@ mod win_impl {
     const EWX_LOGOFF: u32 = 0x0000_0000;
     const SHTDN_REASON_MAJOR_OTHER: u32 = 0x0000_0000;
     const SHTDN_REASON_FLAG_PLANNED: u32 = 0x8000_0000;
-    const HWND_BROADCAST: isize = 0xFFFF;
-    const WM_SYSCOMMAND: u32 = 0x0112;
-    const SC_MONITORPOWER: usize = 0xF170;
-    const SMTO_ABORTIFHUNG: u32 = 0x0002;
-    const MONITOR_POWER_OFF: isize = 2;
-    const MONITOR_POWER_ON: isize = -1;
-    const MONITOR_MESSAGE_TIMEOUT_MS: u32 = 1_000;
 
     type Hkey = isize;
     const HKEY_CURRENT_USER: Hkey = 0x8000_0001_u32 as i32 as isize;
@@ -833,15 +935,6 @@ mod win_impl {
         fn LockWorkStation() -> i32;
         fn ExitWindowsEx(u_flags: u32, dw_reason: u32) -> i32;
         fn BlockInput(f_block_it: i32) -> i32;
-        fn SendMessageTimeoutW(
-            hwnd: isize,
-            msg: u32,
-            wparam: usize,
-            lparam: isize,
-            fu_flags: u32,
-            u_timeout: u32,
-            lpdw_result: *mut usize,
-        ) -> isize;
     }
 
     #[link(name = "advapi32")]
@@ -1061,40 +1154,6 @@ mod win_impl {
         })
     }
 
-    /// 通过 `SendMessageTimeoutW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, ...)` 熄灭或唤醒宿主机显示器。
-    pub(super) fn set_monitor_privacy(enabled: bool) -> Result<(), InfraError> {
-        let lparam = if enabled {
-            MONITOR_POWER_OFF
-        } else {
-            MONITOR_POWER_ON
-        };
-        let mut msg_result: usize = 0;
-        unsafe { SetLastError(0) };
-        // SAFETY: `msg_result` 为有效可写栈变量，使用 `SMTO_ABORTIFHUNG` 与 1 秒上限避免被卡死窗口阻塞。
-        let ok = unsafe {
-            SendMessageTimeoutW(
-                HWND_BROADCAST,
-                WM_SYSCOMMAND,
-                SC_MONITORPOWER,
-                lparam,
-                SMTO_ABORTIFHUNG,
-                MONITOR_MESSAGE_TIMEOUT_MS,
-                &mut msg_result,
-            )
-        };
-        if ok != 0 {
-            return Ok(());
-        }
-        let code = unsafe { GetLastError().0 };
-        Err(InfraError::SystemControl {
-            action: "privacy_screen",
-            reason: format!(
-                "Win32 隐私黑屏控制（SC_MONITORPOWER={}）失败（OS 错误码 {code}）",
-                lparam
-            ),
-        })
-    }
-
     /// 查询当前进程令牌是否已提权（管理员或 LocalSystem 均为 elevated）。
     pub(super) fn is_current_process_elevated() -> Result<bool, InfraError> {
         let mut token = HANDLE::default();
@@ -1215,8 +1274,71 @@ mod win_impl {
         }
     }
 
-    /// 通过 WASAPI `IMMDeviceEnumerator` -> `GetDefaultAudioEndpoint(eRender, eConsole)` ->
-    /// `Activate::<IAudioEndpointVolume>` 读取当前静音状态并应用 `muted`，返回变更前的原始静音状态。
+    /// COM 任务内存指针 RAII 包装，确保 `IMMDevice::GetId()` 返回的宽字符串内存必定释放。
+    struct OwnedCoTaskMem(PWSTR);
+
+    impl Drop for OwnedCoTaskMem {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` 由 COM `CoTaskMemAlloc` 分配且仅在此释放一次。
+                unsafe { CoTaskMemFree(Some(self.0.0.cast::<c_void>())) };
+            }
+        }
+    }
+
+    /// 对指定 WASAPI 音频角色（`eConsole` / `eMultimedia`）读取设备 ID、原静音态并应用目标静音。
+    fn mute_render_role(
+        enumerator: &IMMDeviceEnumerator,
+        role: ERole,
+        muted: bool,
+        skip_device_id: Option<&str>,
+    ) -> Result<Option<(String, bool)>, InfraError> {
+        // SAFETY: 查询指定角色的默认音频渲染（扬声器）端点。
+        let device =
+            unsafe { enumerator.GetDefaultAudioEndpoint(eRender, role) }.map_err(|err| {
+                InfraError::SystemControl {
+                    action: "host_audio_mute",
+                    reason: format!(
+                        "获取默认音频播放设备失败（宿主机可能未连接音频输出设备）：{err}"
+                    ),
+                }
+            })?;
+        // SAFETY: `GetId()` 返回 COM 任务内存分配的宽字符串，交由 `OwnedCoTaskMem` 释放。
+        let id_ptr = unsafe { device.GetId() }.map_err(|err| InfraError::SystemControl {
+            action: "host_audio_mute",
+            reason: format!("读取默认音频输出设备 ID 失败：{err}"),
+        })?;
+        let id_guard = OwnedCoTaskMem(id_ptr);
+        let device_id = unsafe { id_guard.0.to_string() }.unwrap_or_default();
+        if skip_device_id.is_some_and(|existing| !device_id.is_empty() && existing == device_id) {
+            return Ok(None);
+        }
+
+        // SAFETY: 激活默认输出设备的 `IAudioEndpointVolume` 接口。
+        let volume: IAudioEndpointVolume =
+            unsafe { device.Activate(CLSCTX_ALL, None) }.map_err(|err| {
+                InfraError::SystemControl {
+                    action: "host_audio_mute",
+                    reason: format!("激活 IAudioEndpointVolume 端点音量控制失败：{err}"),
+                }
+            })?;
+        // SAFETY: 读取变更前的原始物理静音态，供上层适配器记住以便断开自动还原。
+        let previous = unsafe { volume.GetMute() }
+            .map_err(|err| InfraError::SystemControl {
+                action: "host_audio_mute",
+                reason: format!("读取宿主机当前扬声器静音状态失败：{err}"),
+            })?
+            .as_bool();
+        // SAFETY: 仅修改静音开关，不改动宿主机音量滑块大小。
+        unsafe { volume.SetMute(muted, ptr::null()) }.map_err(|err| InfraError::SystemControl {
+            action: "host_audio_mute",
+            reason: format!("设置宿主机扬声器静音（muted={muted}）失败：{err}"),
+        })?;
+        Ok(Some((device_id, previous)))
+    }
+
+    /// 通过 WASAPI `IMMDeviceEnumerator` 同时检查 `eConsole` 与 `eMultimedia` 默认渲染端点，
+    /// 按设备 ID 去重后应用静音开关，返回变更前的原始静音状态（两角色均失败才报错）。
     pub(super) fn set_default_render_audio_muted(muted: bool) -> Result<bool, InfraError> {
         let _com_guard = ComInitGuard::init_mta()?;
         // 将所有 COM 对象限定在内层作用域，确保其 Release 严格早于 `_com_guard` 的 `CoUninitialize()`。
@@ -1229,48 +1351,38 @@ mod win_impl {
                         reason: format!("创建 WASAPI IMMDeviceEnumerator 失败：{err}"),
                     },
                 )?;
-            // SAFETY: 查询默认控制台渲染（扬声器）端点。
-            let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }.map_err(
-                |err| InfraError::SystemControl {
-                    action: "host_audio_mute",
-                    reason: format!(
-                        "获取默认音频播放设备失败（宿主机可能未连接音频输出设备）：{err}"
-                    ),
-                },
-            )?;
-            // SAFETY: 激活默认输出设备的 `IAudioEndpointVolume` 接口。
-            let volume: IAudioEndpointVolume = unsafe { device.Activate(CLSCTX_ALL, None) }
-                .map_err(|err| InfraError::SystemControl {
-                    action: "host_audio_mute",
-                    reason: format!("激活 IAudioEndpointVolume 端点音量控制失败：{err}"),
-                })?;
-            // SAFETY: 读取变更前的原始物理静音态，供上层适配器记住以便断开自动还原。
-            let previous = unsafe { volume.GetMute() }
-                .map_err(|err| InfraError::SystemControl {
-                    action: "host_audio_mute",
-                    reason: format!("读取宿主机当前扬声器静音状态失败：{err}"),
-                })?
-                .as_bool();
-            // SAFETY: 仅修改静音开关，不改动宿主机音量滑块大小。
-            unsafe { volume.SetMute(muted, ptr::null()) }.map_err(|err| {
-                InfraError::SystemControl {
-                    action: "host_audio_mute",
-                    reason: format!("设置宿主机扬声器静音（muted={muted}）失败：{err}"),
+
+            let console_res = mute_render_role(&enumerator, eConsole, muted, None);
+            let (console_id, console_prev) = match console_res {
+                Ok(Some((id, prev))) => (Some(id), Some(prev)),
+                Ok(None) => (None, None),
+                Err(console_err) => {
+                    // 若控制台角色端点不可用，回退检查 `eMultimedia` 端点。
+                    return match mute_render_role(&enumerator, eMultimedia, muted, None) {
+                        Ok(Some((_, prev))) => Ok(prev),
+                        Ok(None) => Err(console_err),
+                        Err(_) => Err(console_err),
+                    };
                 }
-            })?;
-            Ok(previous)
+            };
+
+            // 若 `eMultimedia` 指向与 `eConsole` 不同的物理设备，也同步切换其静音开关，避免媒体声音漏出。
+            let multimedia_res =
+                mute_render_role(&enumerator, eMultimedia, muted, console_id.as_deref());
+            if let Err(err) = multimedia_res {
+                tracing::debug!(
+                    detail = %err,
+                    "同步切换 eMultimedia 音频端点静音未生效（eConsole 已成功应用）"
+                );
+            }
+
+            Ok(console_prev.unwrap_or(false))
         }
     }
 
-    /// 只读探测当前 Windows 宿主机是否已安装受支持的虚拟显示器驱动（IddCx / Parsec / MttVDD 等）。
+    /// 只读探测当前 Windows 宿主机是否至少存在一个真正可用（已插屏或上报有效模式）的虚拟显示器驱动。
     pub(super) fn has_virtual_display_driver() -> bool {
-        crate::platform::virtual_display_win::enumerate_host_display_adapters()
-            .map(|adapters| {
-                adapters
-                    .iter()
-                    .any(|adapter| adapter.detected_virtual_driver.is_some())
-            })
-            .unwrap_or(false)
+        crate::platform::virtual_display_win::has_usable_windows_virtual_display()
     }
 
     /// 检查 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下是否存在指定的开机自启值。

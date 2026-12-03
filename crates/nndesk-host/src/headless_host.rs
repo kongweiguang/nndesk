@@ -27,7 +27,7 @@ use nndesk_application::{
         transport::{LanDiscovery, TransportEndpoint},
     },
 };
-use nndesk_domain::{EndpointIdentity, SessionId};
+use nndesk_domain::{EndpointIdentity, PrivacyScreenMode, SessionId};
 use nndesk_infrastructure::{
     DataDirLayout, EncryptedSecretVault, MasterKeyProvider, NodeIdentityStore,
     SqliteDeviceRepository, SystemClipboardPort, SystemControlAdapter, SystemVirtualDisplayPort,
@@ -36,6 +36,7 @@ use nndesk_infrastructure::{
 };
 use nndesk_media::{
     CaptureFactory, InputInjectorFactory, has_audio_capture_endpoint, probe_local_codecs,
+    probe_virtual_mic_render_device,
 };
 use nndesk_protocol::HostPlatformCapabilities;
 use nndesk_transport::{
@@ -77,6 +78,10 @@ pub fn detect_host_platform_capabilities(
             supports_ctrl_alt_del: true,
             supports_system_audio,
             supports_clipboard,
+            supports_mic_passthrough: probe_virtual_mic_render_device().is_some(),
+            supports_display_mode_switch: true,
+            supports_display_scale_switch: true,
+            supports_quick_launch: true,
             missing_permissions: Vec::new(),
         }
     }
@@ -91,7 +96,8 @@ pub fn detect_host_platform_capabilities(
             supports_ctrl_alt_del: false,
             supports_system_audio,
             supports_clipboard,
-            missing_permissions: Vec::new(),
+            supports_mic_passthrough: probe_virtual_mic_render_device().is_some(),
+            ..HostPlatformCapabilities::default()
         }
     }
     #[cfg(target_os = "linux")]
@@ -105,7 +111,8 @@ pub fn detect_host_platform_capabilities(
             supports_ctrl_alt_del: false,
             supports_system_audio,
             supports_clipboard,
-            missing_permissions: Vec::new(),
+            supports_mic_passthrough: probe_virtual_mic_render_device().is_some(),
+            ..HostPlatformCapabilities::default()
         }
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
@@ -142,6 +149,7 @@ pub struct HeadlessHostConfig {
     pub prefer_hardware_encoder: bool,
     pub prefer_vram_zero_copy: bool,
     pub enable_audio_capture: bool,
+    pub allow_file_transfer: bool,
     pub assist_auth_mode: Option<AssistAuthMode>,
     pub platform_capabilities_override: Option<HostPlatformCapabilities>,
     pub displays_override: Option<Vec<DisplayInfo>>,
@@ -149,6 +157,7 @@ pub struct HeadlessHostConfig {
     pub virtual_display: Option<Arc<dyn VirtualDisplayPort>>,
     pub clipboard: Option<Arc<SystemClipboardPort>>,
     pub system_control: Option<SystemControlAdapter>,
+    pub power_control_override: Option<Arc<dyn HostPowerControlPort>>,
     pub capturer_factory: Option<CapturerFactoryFn>,
     pub injector_factory: Option<InjectorFactoryFn>,
 }
@@ -162,6 +171,7 @@ impl HeadlessHostConfig {
             prefer_hardware_encoder: true,
             prefer_vram_zero_copy: cfg!(windows),
             enable_audio_capture: true,
+            allow_file_transfer: true,
             assist_auth_mode: None,
             platform_capabilities_override: None,
             displays_override: None,
@@ -169,6 +179,7 @@ impl HeadlessHostConfig {
             virtual_display: None,
             clipboard: None,
             system_control: None,
+            power_control_override: None,
             capturer_factory: None,
             injector_factory: None,
         }
@@ -232,9 +243,12 @@ impl HeadlessHostRuntime {
                 .clipboard
                 .unwrap_or_else(|| Arc::new(SystemClipboardPort::system())),
         );
-        let system_control: Arc<dyn HostPowerControlPort> = match config.system_control {
-            Some(adapter) => Arc::new(adapter),
-            None => create_host_power_control(),
+        let system_control: Arc<dyn HostPowerControlPort> = match config.power_control_override {
+            Some(port) => port,
+            None => match config.system_control {
+                Some(adapter) => Arc::new(adapter),
+                None => create_host_power_control(),
+            },
         };
 
         let codec_report = probe_local_codecs();
@@ -327,6 +341,7 @@ impl HeadlessHostRuntime {
             caps.supports_system_audio =
                 config.enable_audio_capture && has_audio_capture_endpoint();
             caps.supports_clipboard = clipboard.is_some();
+            caps.supports_mic_passthrough = probe_virtual_mic_render_device().is_some();
             if caps.missing_permissions.is_empty() {
                 caps.missing_permissions = create_permission_checker()
                     .check_permissions()
@@ -365,6 +380,7 @@ impl HeadlessHostRuntime {
             displays: displays.clone(),
             displays_override,
             download_dir: config.layout.root().join("downloads"),
+            allow_file_transfer: config.allow_file_transfer,
             prefer_hardware_encoder: config.prefer_hardware_encoder,
             prefer_vram_zero_copy: config.prefer_vram_zero_copy,
             enable_audio_capture: config.enable_audio_capture,
@@ -632,11 +648,8 @@ impl HeadlessHostRuntime {
         }
         let ep_res = self.endpoint.shutdown(deadline.as_instant()).await;
 
-        // 兜底强制还原所有虚拟显示器拓扑与宿主机键鼠/隐私屏/静音安全态，即便前面网络关闭超时也绝不遗留黑屏或锁死。
+        // 兜底强制还原所有虚拟显示器拓扑（单会话触碰过的隐私屏/键鼠锁/音频/显示设置已在上方 `session.shutdown` 中按脏位精准恢复）。
         let vdisp_res = self.virtual_display.restore_all();
-        let _ = self.system_control.set_input_locked(false);
-        let _ = self.system_control.set_privacy_screen(false);
-        let _ = self.system_control.set_host_audio_muted(false);
         self.shutdown_completed.store(true, Ordering::SeqCst);
 
         orch_res.and(ep_res).and(vdisp_res)
@@ -644,13 +657,13 @@ impl HeadlessHostRuntime {
 }
 
 impl Drop for HeadlessHostRuntime {
-    /// 异常提前释放或 panic 展开时兜底执行 `virtual_display.restore_all()` 与解除系统键鼠锁/隐私屏/静音，防止物理屏留黑或输入锁死。
+    /// 异常提前释放或 panic 展开时兜底执行 `virtual_display.restore_all()` 与解除系统键鼠锁/隐私屏/显示设置，防止物理屏留黑或输入锁死。
     fn drop(&mut self) {
         if !self.shutdown_completed.load(Ordering::SeqCst) {
             let _ = self.virtual_display.restore_all();
             let _ = self.system_control.set_input_locked(false);
-            let _ = self.system_control.set_privacy_screen(false);
-            let _ = self.system_control.set_host_audio_muted(false);
+            let _ = self.system_control.set_privacy_mode(PrivacyScreenMode::Off);
+            let _ = self.system_control.restore_display_settings();
         }
     }
 }

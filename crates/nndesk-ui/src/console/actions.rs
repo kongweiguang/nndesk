@@ -195,6 +195,23 @@ impl MainConsoleView {
         }
     }
 
+    /// 优先拉起独立双栏文件传输窗口；仅当桥接层尚未接入独立窗口时回退到右侧文件传输抽屉。
+    pub(crate) fn open_file_transfer_for(&mut self, device_id: DeviceId, cx: &mut Context<Self>) {
+        self.device_menu_open = false;
+        self.more_actions_open = false;
+        match self.bridge.open_file_transfer_window(device_id) {
+            Ok(()) => {
+                cx.notify();
+            }
+            Err(err) if err.contains("尚未接入独立文件传输窗口") => {
+                self.open_file_drawer(device_id, cx);
+            }
+            Err(err) => {
+                self.show_notice(NoticeKind::Error, err, cx);
+            }
+        }
+    }
+
     /// 打开指定设备对应的右侧文件传输抽屉并同步最新任务快照（与端口映射抽屉互斥）。
     pub(crate) fn open_file_drawer(&mut self, device_id: DeviceId, cx: &mut Context<Self>) {
         self.open_file_drawer_for(Some(device_id), cx);

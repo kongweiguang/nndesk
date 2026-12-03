@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, PathPromptOptions, SharedString,
+    AnyElement, Context, FontWeight, MouseButton, PathPromptOptions, SharedString,
     assets::IconName,
     component::{
         Icon, Sizable as _,
@@ -76,6 +76,7 @@ pub fn render(
 
     div()
         .id("console-file-drawer-backdrop")
+        .occlude()
         .absolute()
         .top(theme.metrics.titlebar_height)
         .left_0()
@@ -84,12 +85,15 @@ pub fn render(
         .bg(theme.scrim)
         .flex()
         .justify_end()
+        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .on_click(cx.listener(|view, _, _, cx| {
+            cx.stop_propagation();
             view.close_file_drawer(cx);
         }))
         .child(
             div()
                 .id("console-file-drawer")
+                .occlude()
                 .w(theme.metrics.file_drawer_width)
                 .h_full()
                 .bg(theme.background)
@@ -101,6 +105,10 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .gap(px(14.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                )
                 .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                 .child(
                     div()

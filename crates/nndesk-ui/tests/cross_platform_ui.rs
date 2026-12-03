@@ -326,12 +326,12 @@ fn macos_cmd_swallowed_keyup_compensation_releases_non_modifiers_before_modifier
 }
 
 #[test]
-fn windows_altgr_filters_synthetic_lctrl_while_preserving_normal_ctrl_alt() {
+fn windows_simultaneous_ctrl_alt_preserves_both_modifiers_without_false_altgr() {
     let mut bridge = InputBridge::with_local_os(DeviceOs::Windows);
     bridge.set_remote_os(Some(DeviceOs::Linux));
 
-    // 单次事件同时按下 Ctrl+Alt -> Windows AltGr 伪 LCtrl 特征：仅发送 ALT_RIGHT (0xE6)
-    let altgr_down = bridge.on_modifiers_changed(
+    // Windows 单次事件同时按下 Ctrl+Alt 属于高频组合键，绝不能误判为 AltGr 而丢弃 LCtrl
+    let ctrl_alt_down = bridge.on_modifiers_changed(
         Modifiers {
             control: true,
             alt: true,
@@ -339,18 +339,27 @@ fn windows_altgr_filters_synthetic_lctrl_while_preserving_normal_ctrl_alt() {
         },
         AccessMode::FullControl,
     );
-    assert_eq!(altgr_down.len(), 1);
+    assert_eq!(ctrl_alt_down.len(), 2);
     assert!(matches!(
-        altgr_down[0],
+        ctrl_alt_down[0],
         ReliableInputEvent::Key {
-            hid_usage: Some(hid::usage::ALT_RIGHT),
+            hid_usage: Some(hid::usage::CONTROL_LEFT),
             state: KeyState::Pressed,
             modifiers,
             ..
-        } if modifiers.contains(ModifierFlags::ALT) && !modifiers.contains(ModifierFlags::CTRL)
+        } if modifiers.contains(ModifierFlags::CTRL) && modifiers.contains(ModifierFlags::ALT)
+    ));
+    assert!(matches!(
+        ctrl_alt_down[1],
+        ReliableInputEvent::Key {
+            hid_usage: Some(hid::usage::ALT_LEFT),
+            state: KeyState::Pressed,
+            modifiers,
+            ..
+        } if modifiers.contains(ModifierFlags::CTRL) && modifiers.contains(ModifierFlags::ALT)
     ));
 
-    // AltGr 期间按 Q：修饰键位图不带伪 CTRL
+    // Ctrl+Alt 期间按非保留普通键 Q：修饰键位图同时保留 CTRL 与 ALT
     let q_down = bridge.on_key_down(
         &make_keystroke(
             "q",
@@ -372,25 +381,33 @@ fn windows_altgr_filters_synthetic_lctrl_while_preserving_normal_ctrl_alt() {
                     hid_usage: Some(0x14),
                     modifiers,
                     ..
-                }] if modifiers.contains(ModifierFlags::ALT) && !modifiers.contains(ModifierFlags::CTRL)
+                }] if modifiers.contains(ModifierFlags::CTRL) && modifiers.contains(ModifierFlags::ALT)
             ));
         }
-        other => panic!("期望透传过滤伪 LCtrl 后的 Q，实际 {other:?}"),
+        other => panic!("期望透传同时携带 Ctrl+Alt 的 Q，实际 {other:?}"),
     }
 
-    // 松开 AltGr：仅释放 ALT_RIGHT，绝不补发未曾按下的 LCtrl 释放
-    let altgr_up = bridge.on_modifiers_changed(Modifiers::none(), AccessMode::FullControl);
-    assert_eq!(altgr_up.len(), 1);
+    // 同时松开 Ctrl+Alt：逆序释放 ALT_LEFT 与 CONTROL_LEFT，零粘滞键
+    let ctrl_alt_up = bridge.on_modifiers_changed(Modifiers::none(), AccessMode::FullControl);
+    assert_eq!(ctrl_alt_up.len(), 2);
     assert!(matches!(
-        altgr_up[0],
+        ctrl_alt_up[0],
         ReliableInputEvent::Key {
-            hid_usage: Some(hid::usage::ALT_RIGHT),
+            hid_usage: Some(hid::usage::ALT_LEFT),
+            state: KeyState::Released,
+            ..
+        }
+    ));
+    assert!(matches!(
+        ctrl_alt_up[1],
+        ReliableInputEvent::Key {
+            hid_usage: Some(hid::usage::CONTROL_LEFT),
             state: KeyState::Released,
             ..
         }
     ));
 
-    // 对比：用户先后按下 Ctrl 再按下 Alt（非同时）应正常透传 CONTROL_LEFT 与 ALT_LEFT
+    // 先后按下 Ctrl 再按下 Alt 同样正常透传 CONTROL_LEFT 与 ALT_LEFT
     let step1 = bridge.on_modifiers_changed(
         Modifiers {
             control: true,
@@ -676,6 +693,10 @@ fn capability_gating_ack_state_machine_local_display_spec_and_permission_banner_
         supports_ctrl_alt_del: false,
         supports_system_audio: false,
         supports_clipboard: true,
+        supports_mic_passthrough: false,
+        supports_display_mode_switch: true,
+        supports_display_scale_switch: false,
+        supports_quick_launch: false,
         missing_permissions: vec!["屏幕录制".to_owned()],
     };
 

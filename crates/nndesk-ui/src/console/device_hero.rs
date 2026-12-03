@@ -6,13 +6,13 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, BoxShadow, Context, FontWeight,
+    Anchor, AnyElement, BoxShadow, Context, FontWeight, anchored,
     assets::IconName,
     component::{
         Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
     },
-    div, point,
+    deferred, div, point,
     prelude::*,
     px,
 };
@@ -252,7 +252,7 @@ pub fn render_hero_card(
                     false,
                     theme,
                     cx.listener(move |view, _, _, cx| {
-                        view.open_file_drawer(device_id, cx);
+                        view.open_file_transfer_for(device_id, cx);
                     }),
                 ))
                 .child(hero_action_cell(
@@ -299,13 +299,27 @@ pub fn render_hero_card(
                 )),
         )
         .when(view.more_actions_open, |card| {
-            card.child(render_more_actions_popover(
-                device_id,
-                device_name,
-                profile_for_more,
-                theme,
-                cx,
-            ))
+            card.child(
+                div()
+                    .absolute()
+                    .right(px(8.0))
+                    .bottom(theme.metrics.hero_action_height)
+                    .child(
+                        deferred(
+                            anchored()
+                                .anchor(Anchor::BottomRight)
+                                .snap_to_window_with_margin(px(8.0))
+                                .child(render_more_actions_popover(
+                                    device_id,
+                                    device_name,
+                                    profile_for_more,
+                                    theme,
+                                    cx,
+                                )),
+                        )
+                        .with_priority(1),
+                    ),
+            )
         })
         .into_any_element()
 }

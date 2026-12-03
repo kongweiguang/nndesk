@@ -6,8 +6,12 @@
 pub mod acceptance_capturer;
 pub mod account_sync;
 pub mod desktop_prefs;
+pub mod file_browser_client;
 pub mod host_bulk;
 pub mod host_control;
+pub mod host_control_os;
+pub mod host_file_transfer_io;
+pub mod host_fs_browser;
 pub mod host_pumps;
 pub mod host_service;
 pub mod port_forward_runtime;
@@ -20,6 +24,9 @@ pub mod tray;
 pub mod ui_bridge;
 pub mod viewer_pumps;
 pub mod viewer_session;
+pub mod win_cursor_lock;
+pub mod win_key_hook;
+pub mod win_window_ops;
 pub mod windowing;
 
 use std::time::Duration;

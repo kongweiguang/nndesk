@@ -1,11 +1,12 @@
-//! 主控制台轻量模态弹层：设备重命名、删除设备二次确认与重启/关机危险电源操作二次确认。
+//! 主控制台轻量模态弹层：设备重命名、删除设备二次确认、重启/关机危险电源确认与快速启动应用管理。
 //!
-//! 所有危险操作均必须经过明确二次确认后才向 `UiAppBridge` 下发真实指令，绝不误触直发。
+//! 所有模态弹层严格遮挡底层点击（`.occlude()` + `stop_propagation`），点击遮罩背景不会关闭弹层，
+//! 仅允许通过右上角 `X`、底部确认/取消按钮或 `Esc` 键关闭，彻底杜绝点击穿透到 Hero 卡片。
 //!
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, Window,
+    AnyElement, Context, Focusable as _, FontWeight, Hsla, MouseButton, Window,
     assets::IconName,
     component::{
         Icon, Sizable as _,
@@ -20,14 +21,14 @@ use nndesk_application::RemotePowerAction;
 use nndesk_domain::DeviceId;
 
 use crate::{
-    console::{MainConsoleView, NoticeKind},
+    console::{MainConsoleView, NoticeKind, quick_apps_modal},
     theme::{ThemeTokens, ui_popup::popup_surface},
 };
 
 /// 主控制台当前激活的轻量交互弹层类型。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ConsoleModal {
-    /// 设备重命名输入框（回车保存、Esc 取消）。
+    /// 设备重命名输入框（自动聚焦，回车保存、Esc 取消）。
     RenameDevice { device_id: DeviceId },
     /// 删除设备二次确认弹层。
     ConfirmDeleteDevice {
@@ -40,10 +41,12 @@ pub(crate) enum ConsoleModal {
         device_name: String,
         action: RemotePowerAction,
     },
+    /// 快速启动应用管理弹层（远端已安装列表挑选 + 手动路径录入 + 已添加移除）。
+    QuickAppManager { device_id: DeviceId },
 }
 
 impl MainConsoleView {
-    /// 打开设备重命名弹层并预填当前设备名称。
+    /// 打开设备重命名弹层，预填当前设备名称并立即将焦点切入重命名输入框。
     pub(crate) fn open_rename_modal(
         &mut self,
         device_id: DeviceId,
@@ -55,6 +58,8 @@ impl MainConsoleView {
         self.rename_device_input.update(cx, |state, cx| {
             state.set_value(initial, window, cx);
         });
+        let input_focus = self.rename_device_input.read(cx).focus_handle(cx);
+        window.focus(&input_focus, cx);
         self.rename_error = None;
         self.active_modal = Some(ConsoleModal::RenameDevice { device_id });
         cx.notify();
@@ -89,11 +94,52 @@ impl MainConsoleView {
     pub(crate) fn close_modal(&mut self, cx: &mut Context<Self>) {
         self.active_modal = None;
         self.rename_error = None;
+        self.quick_app_error = None;
         cx.notify();
     }
 }
 
-/// 渲染主控制台居中模态确认/输入弹层，点击遮罩外缘可安全取消。
+/// 渲染模态弹层统一标题行（左侧语义图标 + 标题，右侧固定 `X` 关闭按钮）。
+fn render_modal_header(
+    theme: ThemeTokens,
+    icon: IconName,
+    icon_color: Hsla,
+    title: &'static str,
+    close_id: &'static str,
+    cx: &mut Context<MainConsoleView>,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(Icon::new(icon).small().text_color(icon_color))
+                .child(
+                    div()
+                        .text_size(theme.text_heading)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.foreground)
+                        .child(title),
+                ),
+        )
+        .child(
+            Button::new(close_id)
+                .ghost()
+                .xsmall()
+                .icon(IconName::X)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.close_modal(cx);
+                })),
+        )
+        .into_any_element()
+}
+
+/// 渲染主控制台居中模态弹层；遮罩层严格拦截鼠标按下与点击，防止误关或穿透至底层 Hero 预览卡。
 pub fn render_console_modal(
     view: &MainConsoleView,
     modal: &ConsoleModal,
@@ -107,25 +153,19 @@ pub fn render_console_modal(
             popup_surface(theme, px(384.0))
                 .p(px(18.0))
                 .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(Icon::new(IconName::Pencil).small().text_color(theme.accent))
-                        .child(
-                            div()
-                                .text_size(theme.text_heading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground)
-                                .child("重命名设备"),
-                        ),
-                )
+                .child(render_modal_header(
+                    theme,
+                    IconName::Pencil,
+                    theme.accent,
+                    "重命名设备",
+                    "modal-rename-close",
+                    cx,
+                ))
                 .child(
                     div()
                         .text_size(theme.text_xs)
                         .text_color(theme.muted)
-                        .child("按回车保存修改，按 Esc 取消。"),
+                        .child("按回车保存修改，按 Esc 或点击右上角关闭按钮取消。"),
                 )
                 .child(Input::new(&view.rename_device_input))
                 .when_some(error_note, |box_el, err| {
@@ -172,24 +212,14 @@ pub fn render_console_modal(
             popup_surface(theme, px(384.0))
                 .p(px(18.0))
                 .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            Icon::new(IconName::TriangleAlert)
-                                .small()
-                                .text_color(theme.danger),
-                        )
-                        .child(
-                            div()
-                                .text_size(theme.text_heading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground)
-                                .child("删除设备"),
-                        ),
-                )
+                .child(render_modal_header(
+                    theme,
+                    IconName::TriangleAlert,
+                    theme.danger,
+                    "删除设备",
+                    "modal-del-close",
+                    cx,
+                ))
                 .child(
                     div()
                         .text_size(theme.text_sm)
@@ -289,24 +319,14 @@ pub fn render_console_modal(
             popup_surface(theme, px(392.0))
                 .p(px(18.0))
                 .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            Icon::new(IconName::TriangleAlert)
-                                .small()
-                                .text_color(theme.danger),
-                        )
-                        .child(
-                            div()
-                                .text_size(theme.text_heading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground)
-                                .child(title),
-                        ),
-                )
+                .child(render_modal_header(
+                    theme,
+                    IconName::TriangleAlert,
+                    theme.danger,
+                    title,
+                    "modal-power-close",
+                    cx,
+                ))
                 .child(
                     div()
                         .text_size(theme.text_sm)
@@ -346,22 +366,33 @@ pub fn render_console_modal(
                 )
                 .into_any_element()
         }
+        ConsoleModal::QuickAppManager { device_id } => {
+            quick_apps_modal::render_quick_app_manager_modal(view, *device_id, theme, cx)
+        }
     };
 
     div()
         .id("console-modal-backdrop")
+        .occlude()
         .absolute()
         .inset_0()
         .bg(theme.scrim)
         .flex()
         .items_center()
         .justify_center()
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.close_modal(cx);
-        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|_, _, _, cx| cx.stop_propagation()),
+        )
+        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(
             div()
                 .id("console-modal-card-wrapper")
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                )
                 .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                 .child(card),
         )

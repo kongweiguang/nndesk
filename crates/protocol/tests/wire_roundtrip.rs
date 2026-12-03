@@ -248,8 +248,52 @@ fn control_messages_roundtrip_stream_framing_and_cursor_validation() {
                 supports_ctrl_alt_del: false,
                 supports_system_audio: true,
                 supports_clipboard: true,
+                supports_mic_passthrough: false,
+                supports_display_mode_switch: true,
+                supports_display_scale_switch: true,
+                supports_quick_launch: true,
                 missing_permissions: vec!["ScreenRecording".to_owned()],
             },
+        },
+        ControlMessage::SetPrivacyMode {
+            mode: nndesk_domain::PrivacyScreenMode::BlackoutCurtain,
+        },
+        ControlMessage::SetRestoreHostAudio {
+            restore_on_disconnect: true,
+        },
+        ControlMessage::SetMicPassthrough { enabled: true },
+        ControlMessage::SetHardwareCodec { enabled: false },
+        ControlMessage::ListDisplayModes { display_id: 0 },
+        ControlMessage::DisplayModesList {
+            display_id: 0,
+            modes: vec![nndesk_protocol::DisplayModeDescriptor {
+                width: 2560,
+                height: 1440,
+                refresh_hz: 144,
+            }],
+        },
+        ControlMessage::SetDisplayMode {
+            display_id: 0,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+        },
+        ControlMessage::SetDisplayScale {
+            display_id: 0,
+            scale_percent: 150,
+        },
+        ControlMessage::ListInstalledApps,
+        ControlMessage::InstalledAppsList {
+            apps: vec![nndesk_protocol::InstalledAppDescriptor {
+                name: "Microsoft Edge".to_owned(),
+                executable_path: "msedge.exe".to_owned(),
+                icon_key: Some("browser".to_owned()),
+            }],
+        },
+        ControlMessage::LaunchRemoteApp {
+            name: "Microsoft Edge".to_owned(),
+            executable_path: "msedge.exe".to_owned(),
+            args: vec!["--new-window".to_owned()],
         },
         ControlMessage::SystemControlAck {
             action: SystemControlKind::PowerAction(RemotePowerAction::LockScreen),

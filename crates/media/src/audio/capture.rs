@@ -13,7 +13,7 @@ use std::{
 };
 
 use cpal::{
-    SampleFormat, Stream, StreamConfig,
+    Device, SampleFormat, Stream, StreamConfig, SupportedStreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
@@ -23,6 +23,7 @@ use nndesk_application::{
 };
 use tracing::{debug, warn};
 
+pub use crate::audio::mic::CpalMicrophoneCapturer;
 use crate::audio::{
     AudioHotRebindTracker, DEFAULT_AUDIO_FRAME_MS, DEFAULT_AUDIO_REBIND_BACKOFF,
     STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE, encode_f32_to_pcm16_le,
@@ -61,6 +62,11 @@ impl AudioCapturerFactory {
                 "当前平台尚未实现系统环回音频采集器".to_owned(),
             ))
         }
+    }
+
+    /// 创建本地麦克风输入采集器（基于 `cpal` 默认输入设备，输出 48kHz 双声道 5ms PCM16 帧以适配单条 QUIC Datagram）。
+    pub fn create_microphone_input() -> Result<Box<dyn AudioCapturer>, AppError> {
+        Ok(Box::new(CpalMicrophoneCapturer::new()?))
     }
 }
 
@@ -209,6 +215,18 @@ fn build_loopback_capture_stream(
         ));
     };
 
+    build_input_stream_from_device(&device, supported, seq, invalidated, "环回音频")
+}
+
+/// 在给定 `cpal::Device` 与 `SupportedStreamConfig` 上构建并启动定长 5ms 48kHz 立体声采集流，
+/// 支持 `F32`/`I16`/`U16` 采样格式、任意单/双声道线性重采样与有界帧队列，供环回与麦克风采集复用。
+pub(crate) fn build_input_stream_from_device(
+    device: &Device,
+    supported: SupportedStreamConfig,
+    seq: &Arc<AtomicU32>,
+    invalidated: Arc<AtomicBool>,
+    stream_label: &'static str,
+) -> Result<(Stream, Receiver<AudioFrame>), AppError> {
     let sample_format = supported.sample_format();
     let stream_config: StreamConfig = supported.into();
     let src_rate = stream_config.sample_rate;
@@ -225,9 +243,12 @@ fn build_loopback_capture_stream(
     let err_cb = move |err: cpal::Error| {
         if is_stream_device_invalidated(&err) {
             invalidated.store(true, Ordering::Release);
-            warn!("检测到音频采集设备失效/切换，已触发热重绑：{err}");
+            warn!(
+                stream = stream_label,
+                "检测到音频采集设备失效/切换，已触发热重绑：{err}"
+            );
         } else {
-            warn!("cpal 音频采集流回调异常：{err}");
+            warn!(stream = stream_label, "cpal 音频采集流回调异常：{err}");
         }
     };
 
@@ -274,15 +295,15 @@ fn build_loopback_capture_stream(
         }
         other => {
             return Err(AppError::Media(format!(
-                "不支持的音频采集采样格式：{other:?}"
+                "不支持的{stream_label}采集采样格式：{other:?}"
             )));
         }
     }
-    .map_err(|err| AppError::Media(format!("构建 cpal 环回音频采集流失败：{err}")))?;
+    .map_err(|err| AppError::Media(format!("构建 cpal {stream_label}采集流失败：{err}")))?;
 
     stream
         .play()
-        .map_err(|err| AppError::Media(format!("启动 cpal 音频采集流失败：{err}")))?;
+        .map_err(|err| AppError::Media(format!("启动 cpal {stream_label}采集流失败：{err}")))?;
     Ok((stream, rx))
 }
 

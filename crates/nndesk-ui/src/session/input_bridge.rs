@@ -33,6 +33,10 @@ pub enum LocalShortcutAction {
     ToggleTelemetryHud,
     /// `Ctrl+Alt+End/Break` / `⌃⌥⌫/⌦`：向远端安全发送 `Ctrl+Alt+Del`。
     SendCtrlAltDel,
+    /// `Ctrl+Alt+U` / `⌃⌥U`：切换小窗悬浮模式。
+    ToggleMiniWindow,
+    /// `Alt+Shift+V` / `⌥⇧V`：一键切换远程游戏模式（高刷低延迟 / 均衡办公）。
+    ToggleGameMode,
 }
 
 /// 按键决策结果：区分本地拦截（带防卡键释放）、远端可靠输入或忽略（如观看模式）。
@@ -92,6 +96,8 @@ pub const fn format_shortcut_for_os(action: LocalShortcutAction, os: DeviceOs) -
         (DeviceOs::MacOs, LocalShortcutAction::ToggleCursorMode) => "⌃⌥G",
         (DeviceOs::MacOs, LocalShortcutAction::ToggleTelemetryHud) => "⌃⌥H",
         (DeviceOs::MacOs, LocalShortcutAction::SendCtrlAltDel) => "⌃⌥⌫",
+        (DeviceOs::MacOs, LocalShortcutAction::ToggleMiniWindow) => "⌃⌥U",
+        (DeviceOs::MacOs, LocalShortcutAction::ToggleGameMode) => "⌥⇧V",
         (DeviceOs::Linux, LocalShortcutAction::PrevDisplay) => "Ctrl+Alt+← / [",
         (DeviceOs::Linux, LocalShortcutAction::NextDisplay) => "Ctrl+Alt+→ / ]",
         (_, LocalShortcutAction::ToggleFullscreen) => "Ctrl+Alt+F",
@@ -101,6 +107,8 @@ pub const fn format_shortcut_for_os(action: LocalShortcutAction, os: DeviceOs) -
         (_, LocalShortcutAction::ToggleCursorMode) => "Ctrl+Alt+G",
         (_, LocalShortcutAction::ToggleTelemetryHud) => "Ctrl+Alt+H",
         (_, LocalShortcutAction::SendCtrlAltDel) => "Ctrl+Alt+End",
+        (_, LocalShortcutAction::ToggleMiniWindow) => "Ctrl+Alt+U",
+        (_, LocalShortcutAction::ToggleGameMode) => "Alt+Shift+V",
     }
 }
 
@@ -139,7 +147,7 @@ pub const fn settings_shortcut_labels_for_os(os: DeviceOs) -> [(&'static str, &'
     }
 }
 
-/// 纯状态输入桥接器：维护跨平台修饰键映射、已按下按键表、macOS Cmd 吞键补偿与 Windows AltGr 过滤。
+/// 纯状态输入桥接器：维护跨平台修饰键映射、已按下按键表、macOS Cmd 吞键补偿与失焦防卡键守卫。
 #[derive(Clone, Debug)]
 pub struct InputBridge {
     capturing: bool,
@@ -147,7 +155,6 @@ pub struct InputBridge {
     remote_os: DeviceOs,
     mac_key_mapping: MacKeyMapping,
     modifiers: Modifiers,
-    altgr_active: bool,
     pressed_modifier_hids: [Option<TrackedKey>; 4],
     pressed_keys: HashMap<String, TrackedKey>,
     cmd_held_keys: Vec<String>,
@@ -177,7 +184,6 @@ impl InputBridge {
             remote_os: DeviceOs::Unknown,
             mac_key_mapping: MacKeyMapping::default(),
             modifiers: Modifiers::none(),
-            altgr_active: false,
             pressed_modifier_hids: [None; 4],
             pressed_keys: HashMap::new(),
             cmd_held_keys: Vec::new(),
@@ -194,6 +200,11 @@ impl InputBridge {
 
     /// 返回当前是否正在捕获远端键鼠输入。
     pub const fn is_capturing(&self) -> bool {
+        self.capturing
+    }
+
+    /// 返回当前是否应将系统级组合键（如 Win / Alt+Tab）透传给被控端。
+    pub const fn should_forward_system_shortcuts(&self) -> bool {
         self.capturing
     }
 
@@ -242,17 +253,24 @@ impl InputBridge {
         self.last_pointer
     }
 
-    /// 识别严格 `Ctrl+Alt+<Key>`（macOS 即 `⌃⌥<Key>`）本地保留组合键；
-    /// 存在 `Shift`/`Meta`/`Fn` 额外修饰键时不误拦。
+    /// 识别严格 `Ctrl+Alt+<Key>`（macOS 即 `⌃⌥<Key>`）与 `Alt+Shift+V` 本地保留组合键；
+    /// 存在无关额外修饰键时不误拦。
     ///
     /// - 兼容 MacBook 无物理 `End`/`Break`：额外支持 `Backspace` / `Delete` 发送 `Ctrl+Alt+Del`；
-    /// - 兼容 Linux 桌面占用 `Ctrl+Alt+←/→` 切工作区：额外支持 `[` / `]` 切换上一个 / 下一个屏幕。
+    /// - 兼容 Linux 桌面占用 `Ctrl+Alt+←/→` 切工作区：额外支持 `[` / `]` 切换上一个 / 下一个屏幕；
+    /// - 支持 `Ctrl+Alt+U` 切换小窗模式、`Alt+Shift+V` 切换远程游戏模式。
     pub fn match_local_shortcut(keystroke: &Keystroke) -> Option<LocalShortcutAction> {
         let m = keystroke.modifiers;
+        let key = keystroke.key.to_ascii_lowercase();
+        if !m.control && m.alt && m.shift && !m.platform && !m.function {
+            return match key.as_str() {
+                "v" => Some(LocalShortcutAction::ToggleGameMode),
+                _ => None,
+            };
+        }
         if !(m.control && m.alt && !m.shift && !m.platform && !m.function) {
             return None;
         }
-        let key = keystroke.key.to_ascii_lowercase();
         match key.as_str() {
             "f" => Some(LocalShortcutAction::ToggleFullscreen),
             "left" | "arrowleft" | "[" | "bracketleft" => Some(LocalShortcutAction::PrevDisplay),
@@ -260,6 +278,7 @@ impl InputBridge {
             "m" => Some(LocalShortcutAction::ToggleControlCenter),
             "g" => Some(LocalShortcutAction::ToggleCursorMode),
             "h" => Some(LocalShortcutAction::ToggleTelemetryHud),
+            "u" => Some(LocalShortcutAction::ToggleMiniWindow),
             "end" | "break" | "pause" | "backspace" | "delete" | "del" | "forwarddelete" => {
                 Some(LocalShortcutAction::SendCtrlAltDel)
             }
@@ -359,7 +378,7 @@ impl InputBridge {
 
     /// 按修饰键位图差分输出释放与按下序列：
     /// - macOS 松开 `Command` 时先补发期间被吞 `KeyUp` 的非修饰键释放，再释放 `Command`；
-    /// - Windows 同步抬起 `Ctrl+Alt` 识别为 `AltGr` 伪 `LCtrl`，仅透传 `RightAlt` (`0xE6`)；
+    /// - Windows 上快速同时按下 `Ctrl+Alt` 属于高频组合键，绝不凭单一 `ModifiersChangedEvent` 误判为 `AltGr` 而吞掉 `LCtrl`；
     /// - 严格遵循「先释放非修饰键、再释放修饰键、最后按下新修饰键」顺序，彻底杜绝粘滞与误触发。
     pub fn on_modifiers_changed(
         &mut self,
@@ -372,9 +391,6 @@ impl InputBridge {
         if access_mode == AccessMode::ViewOnly {
             if !next.platform {
                 self.cmd_held_keys.clear();
-            }
-            if !next.alt || !next.control {
-                self.altgr_active = false;
             }
             return Vec::new();
         }
@@ -402,197 +418,61 @@ impl InputBridge {
             }
         }
 
-        // 2. Windows AltGr 伪 LCtrl 过滤：单次事件同时按下 Ctrl+Alt 时视作 AltGr，不发送合成 LCtrl。
-        let entering_altgr = self.local_os == DeviceOs::Windows
-            && !self.altgr_active
-            && !old.control
-            && !old.alt
-            && next.control
-            && next.alt;
-        let leaving_altgr =
-            self.local_os == DeviceOs::Windows && self.altgr_active && (!next.alt || !next.control);
-
-        if entering_altgr {
-            self.altgr_active = true;
-        } else if leaving_altgr {
-            self.altgr_active = false;
-        }
-
         let mapped_flags = self.effective_mapped_flags(next, policy);
 
-        // 先构造释放列表（非修饰键已在上一步放出，此处严格释放已按下修饰键）
-        if leaving_altgr {
-            self.push_modifier_release(
-                MOD_SLOT_ALT,
-                hid::usage::ALT_RIGHT,
-                policy,
-                mapped_flags,
-                &mut events,
-            );
-            self.pressed_modifier_hids[MOD_SLOT_CTRL] = None;
-        } else if !self.altgr_active {
-            // 常规路径按逆序释放（Meta -> Shift -> Alt -> Ctrl）
-            let standard_slots = [
-                (
-                    MOD_SLOT_META,
-                    old.platform,
-                    next.platform,
-                    hid::usage::META_LEFT,
-                ),
-                (
-                    MOD_SLOT_SHIFT,
-                    old.shift,
-                    next.shift,
-                    hid::usage::SHIFT_LEFT,
-                ),
-                (MOD_SLOT_ALT, old.alt, next.alt, hid::usage::ALT_LEFT),
-                (
-                    MOD_SLOT_CTRL,
-                    old.control,
-                    next.control,
-                    hid::usage::CONTROL_LEFT,
-                ),
-            ];
-            for (slot, was, is, raw_hid) in standard_slots {
-                if was && !is {
-                    self.push_modifier_release(slot, raw_hid, policy, mapped_flags, &mut events);
-                }
-            }
-        } else {
-            // AltGr 保持期间仅处理 Shift / Meta 释放
-            let aux_slots = [
-                (
-                    MOD_SLOT_META,
-                    old.platform,
-                    next.platform,
-                    hid::usage::META_LEFT,
-                ),
-                (
-                    MOD_SLOT_SHIFT,
-                    old.shift,
-                    next.shift,
-                    hid::usage::SHIFT_LEFT,
-                ),
-            ];
-            for (slot, was, is, raw_hid) in aux_slots {
-                if was && !is {
-                    self.push_modifier_release(slot, raw_hid, policy, mapped_flags, &mut events);
-                }
+        // 2. 先按逆序释放已松开的修饰键（Meta -> Shift -> Alt -> Ctrl）
+        let release_slots = [
+            (
+                MOD_SLOT_META,
+                old.platform,
+                next.platform,
+                hid::usage::META_LEFT,
+            ),
+            (
+                MOD_SLOT_SHIFT,
+                old.shift,
+                next.shift,
+                hid::usage::SHIFT_LEFT,
+            ),
+            (MOD_SLOT_ALT, old.alt, next.alt, hid::usage::ALT_LEFT),
+            (
+                MOD_SLOT_CTRL,
+                old.control,
+                next.control,
+                hid::usage::CONTROL_LEFT,
+            ),
+        ];
+        for (slot, was, is, raw_hid) in release_slots {
+            if was && !is {
+                self.push_modifier_release(slot, raw_hid, policy, mapped_flags, &mut events);
             }
         }
 
-        // 再构造新按下修饰键列表
-        if entering_altgr {
-            self.push_modifier_press(
-                MOD_SLOT_ALT,
-                hid::usage::ALT_RIGHT,
-                policy,
-                mapped_flags,
-                &mut events,
-            );
-            let aux_slots = [
-                (
-                    MOD_SLOT_SHIFT,
-                    old.shift,
-                    next.shift,
-                    hid::usage::SHIFT_LEFT,
-                ),
-                (
-                    MOD_SLOT_META,
-                    old.platform,
-                    next.platform,
-                    hid::usage::META_LEFT,
-                ),
-            ];
-            for (slot, was, is, raw_hid) in aux_slots {
-                if !was && is {
-                    self.push_modifier_press(slot, raw_hid, policy, mapped_flags, &mut events);
-                }
-            }
-        } else if leaving_altgr {
-            if next.control {
-                self.push_modifier_press(
-                    MOD_SLOT_CTRL,
-                    hid::usage::CONTROL_LEFT,
-                    policy,
-                    mapped_flags,
-                    &mut events,
-                );
-            }
-            if next.alt {
-                self.push_modifier_press(
-                    MOD_SLOT_ALT,
-                    hid::usage::ALT_LEFT,
-                    policy,
-                    mapped_flags,
-                    &mut events,
-                );
-            }
-            let aux_slots = [
-                (
-                    MOD_SLOT_SHIFT,
-                    old.shift,
-                    next.shift,
-                    hid::usage::SHIFT_LEFT,
-                ),
-                (
-                    MOD_SLOT_META,
-                    old.platform,
-                    next.platform,
-                    hid::usage::META_LEFT,
-                ),
-            ];
-            for (slot, was, is, raw_hid) in aux_slots {
-                if !was && is {
-                    self.push_modifier_press(slot, raw_hid, policy, mapped_flags, &mut events);
-                }
-            }
-        } else if self.altgr_active {
-            let aux_slots = [
-                (
-                    MOD_SLOT_SHIFT,
-                    old.shift,
-                    next.shift,
-                    hid::usage::SHIFT_LEFT,
-                ),
-                (
-                    MOD_SLOT_META,
-                    old.platform,
-                    next.platform,
-                    hid::usage::META_LEFT,
-                ),
-            ];
-            for (slot, was, is, raw_hid) in aux_slots {
-                if !was && is {
-                    self.push_modifier_press(slot, raw_hid, policy, mapped_flags, &mut events);
-                }
-            }
-        } else {
-            let standard_slots = [
-                (
-                    MOD_SLOT_CTRL,
-                    old.control,
-                    next.control,
-                    hid::usage::CONTROL_LEFT,
-                ),
-                (MOD_SLOT_ALT, old.alt, next.alt, hid::usage::ALT_LEFT),
-                (
-                    MOD_SLOT_SHIFT,
-                    old.shift,
-                    next.shift,
-                    hid::usage::SHIFT_LEFT,
-                ),
-                (
-                    MOD_SLOT_META,
-                    old.platform,
-                    next.platform,
-                    hid::usage::META_LEFT,
-                ),
-            ];
-            for (slot, was, is, raw_hid) in standard_slots {
-                if !was && is {
-                    self.push_modifier_press(slot, raw_hid, policy, mapped_flags, &mut events);
-                }
+        // 3. 再按正序按下新按下的修饰键（Ctrl -> Alt -> Shift -> Meta）
+        let press_slots = [
+            (
+                MOD_SLOT_CTRL,
+                old.control,
+                next.control,
+                hid::usage::CONTROL_LEFT,
+            ),
+            (MOD_SLOT_ALT, old.alt, next.alt, hid::usage::ALT_LEFT),
+            (
+                MOD_SLOT_SHIFT,
+                old.shift,
+                next.shift,
+                hid::usage::SHIFT_LEFT,
+            ),
+            (
+                MOD_SLOT_META,
+                old.platform,
+                next.platform,
+                hid::usage::META_LEFT,
+            ),
+        ];
+        for (slot, was, is, raw_hid) in press_slots {
+            if !was && is {
+                self.push_modifier_press(slot, raw_hid, policy, mapped_flags, &mut events);
             }
         }
 
@@ -696,17 +576,13 @@ impl InputBridge {
         self.release_all_for_guard()
     }
 
-    /// 计算应用 AltGr 伪 `LCtrl` 过滤与 `ModifierMappingPolicy` 后的有效协议修饰键位图。
+    /// 计算应用 `ModifierMappingPolicy` 后的有效协议修饰键位图。
     fn effective_mapped_flags(
         &self,
         modifiers: Modifiers,
         policy: ModifierMappingPolicy,
     ) -> ModifierFlags {
-        let mut raw = to_modifier_flags(modifiers);
-        if self.local_os == DeviceOs::Windows && self.altgr_active {
-            raw = ModifierFlags(raw.0 & !ModifierFlags::CTRL);
-        }
-        policy.remap_modifier_flags(raw)
+        policy.remap_modifier_flags(to_modifier_flags(modifiers))
     }
 
     /// 向输出序列追加一个修饰键按下事件，并记录其真实映射后的 `(scancode, hid_usage)` 以保证释放严格成对。
@@ -762,7 +638,6 @@ impl InputBridge {
         self.cmd_held_keys.clear();
         self.pressed_modifier_hids = [None; 4];
         self.modifiers = Modifiers::none();
-        self.altgr_active = false;
     }
 
     /// 构造释放全部已按下按键（严格先非修饰键、后修饰键）+ `ReleaseAllModifiers` 的防卡键序列并清空本地态。
@@ -786,7 +661,6 @@ impl InputBridge {
         self.cmd_held_keys.clear();
         self.pressed_modifier_hids = [None; 4];
         self.modifiers = Modifiers::none();
-        self.altgr_active = false;
         events.push(ReliableInputEvent::ReleaseAllModifiers);
         events
     }

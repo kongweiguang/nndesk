@@ -5546,6 +5546,7 @@ dependencies = [
  "blake3",
  "chrono",
  "crossbeam-channel",
+ "dirs 7.0.0",
  "getrandom 0.4.3",
  "gpui-kit",
  "gpui-pre",
@@ -5568,6 +5569,7 @@ dependencies = [
  "tracing-subscriber",
  "tray-icon",
  "uuid",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

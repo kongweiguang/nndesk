@@ -7,26 +7,32 @@
 use std::{sync::Arc, time::Duration};
 
 use nndesk_application::{
-    ControlMessage, RemotePowerAction, ShutdownDeadline,
+    ControlMessage, InstalledAppDescriptor, RemotePowerAction, ShutdownDeadline,
     ports::{
         storage::{AppSettings, DeviceRepository, SecretVault, SettingsStore},
         system::{ClipboardPayload, ClipboardPort, PlatformPermissionState},
-        transport::{DiscoveredLanPeer, LanDiscovery, RelayPolicy, TransportEndpoint},
+        transport::{
+            DiscoveredLanPeer, LanDiscovery, PeerTransport, RelayPolicy, TransportEndpoint,
+        },
     },
 };
 use nndesk_domain::{
     AccessMode, Device, DeviceId, PortForwardDirection, PortMappingRule, PortProtocol,
-    QuickLaunchPreset, TransferId,
+    QuickLaunchApp, QuickLaunchPreset, TransferDirection, TransferId,
 };
 use nndesk_transport::{CustomRelayHint, validate_relay_policy};
 use nndesk_ui::{
-    AccountSessionSnapshot, LocalNodeStatus, PortForwardRuleView, ServerProbeResult,
-    SessionLaunchRequest, TransferProgressItem, UiAppBridge, UiExtraPreferences,
+    AccountSessionSnapshot, FsDirectoryListing, LocalNodeStatus, PortForwardRuleView,
+    ServerProbeResult, SessionLaunchRequest, TransferProgressItem, UiAppBridge, UiExtraPreferences,
 };
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::{
+    file_browser_client::{
+        create_local_dir, list_local_dir, list_local_roots, local_hostname, remote_create_dir,
+        remote_list_dir, remote_list_roots,
+    },
     runtime::{DesktopRuntime, WindowCommand, map_ui_assist_auth_mode},
     shared_peer::current_device_os,
 };
@@ -45,12 +51,36 @@ impl DesktopUiBridge {
     /// 按设备主键查找其 `EndpointIdentity` 字符串表示，用于匹配活跃会话。
     fn device_endpoint_str(&self, device_id: DeviceId) -> String {
         self.runtime
-            .runtime_handle
-            .block_on(self.runtime.device_repo.get_device(device_id))
-            .ok()
-            .flatten()
+            .resolve_device_record(device_id)
             .map(|dev| dev.endpoint_id.as_str().to_owned())
             .unwrap_or_default()
+    }
+
+    /// 执行一次远端文件浏览 RPC：优先复用活跃会话或缓存连接，若缓存连接已失效则自动驱逐并重试一次。
+    fn call_remote_fs<T, Fut>(
+        &self,
+        device_id: DeviceId,
+        op: impl Fn(Arc<dyn PeerTransport>) -> Fut,
+    ) -> Result<T, String>
+    where
+        Fut: std::future::Future<Output = Result<T, String>>,
+    {
+        let rt = Arc::clone(&self.runtime);
+        self.runtime.runtime_handle.block_on(async move {
+            let (ep, transport, from_cache) = rt.get_or_connect_file_transport(device_id).await?;
+            match op(Arc::clone(&transport)).await {
+                Ok(val) => Ok(val),
+                Err(first_err) if from_cache => {
+                    rt.evict_file_transport(&ep);
+                    let (_, retry_transport, _) = rt
+                        .get_or_connect_file_transport(device_id)
+                        .await
+                        .map_err(|_| first_err.clone())?;
+                    op(retry_transport).await
+                }
+                Err(err) => Err(err),
+            }
+        })
     }
 }
 
@@ -451,27 +481,87 @@ impl UiAppBridge for DesktopUiBridge {
         self.runtime.transfer_manager.cancel_transfer(transfer_id)
     }
 
+    fn pause_transfer(&self, transfer_id: TransferId) -> Result<(), String> {
+        self.runtime.transfer_manager.pause_transfer(transfer_id)
+    }
+
+    fn resume_transfer(&self, transfer_id: TransferId) -> Result<(), String> {
+        self.runtime.transfer_manager.resume_transfer(transfer_id)
+    }
+
     fn retry_transfer(&self, transfer_id: TransferId) -> Result<TransferProgressItem, String> {
-        let (device_id, endpoint_id, local_path) =
-            self.runtime.transfer_manager.retry_target(transfer_id)?;
-        let session = self
+        let target = self.runtime.transfer_manager.retry_meta(transfer_id)?;
+        let transport = if let Some(session) = self
             .runtime
-            .find_viewer_session_by_endpoint(&endpoint_id)
-            .ok_or_else(|| "原目标设备当前未连接，请先重连会话后再重试传输".to_owned())?;
-        let transport = session
-            .active_transport()
-            .ok_or_else(|| "当前会话尚未建立活跃传输连接".to_owned())?;
-        self.runtime.transfer_manager.spawn_uploads(
-            &self.runtime.runtime_handle,
-            transport,
-            device_id,
-            endpoint_id,
-            vec![local_path],
-        );
+            .find_viewer_session_by_endpoint(&target.endpoint_id)
+            && let Some(t) = session.active_transport()
+        {
+            t
+        } else if let Some(dev_id) = target.device_id {
+            let rt = Arc::clone(&self.runtime);
+            let (_, t, _) = self
+                .runtime
+                .runtime_handle
+                .block_on(rt.get_or_connect_file_transport(dev_id))?;
+            t
+        } else {
+            return Err("原目标设备当前未连接，请先重连会话后再重试传输".to_owned());
+        };
+
+        match target.direction {
+            TransferDirection::Upload => {
+                if let Some(remote_dir) = target.target_dir {
+                    let items = self.runtime.transfer_manager.spawn_uploads_to_dir(
+                        &self.runtime.runtime_handle,
+                        transport,
+                        target.device_id,
+                        target.endpoint_id,
+                        vec![target.local_path],
+                        remote_dir,
+                    );
+                    if let Some(first) = items.into_iter().next() {
+                        return Ok(first);
+                    }
+                } else {
+                    self.runtime.transfer_manager.spawn_uploads(
+                        &self.runtime.runtime_handle,
+                        transport,
+                        target.device_id,
+                        target.endpoint_id,
+                        vec![target.local_path],
+                    );
+                }
+            }
+            TransferDirection::Download => {
+                let local_dir = target.target_dir.unwrap_or_else(|| {
+                    std::path::Path::new(&target.local_path)
+                        .parent()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| {
+                            self.runtime
+                                .prefs
+                                .resolve_download_dir()
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                });
+                let items = self.runtime.transfer_manager.spawn_downloads_to_dir(
+                    &self.runtime.runtime_handle,
+                    transport,
+                    target.device_id,
+                    target.endpoint_id,
+                    vec![target.remote_path],
+                    local_dir,
+                );
+                if let Some(first) = items.into_iter().next() {
+                    return Ok(first);
+                }
+            }
+        }
         self.transfers()
             .into_iter()
             .last()
-            .ok_or_else(|| "已重新提交上传任务".to_owned())
+            .ok_or_else(|| "已重新提交文件传输任务".to_owned())
     }
 
     fn active_session_count(&self, device_id: &DeviceId) -> usize {
@@ -891,5 +981,246 @@ impl UiAppBridge for DesktopUiBridge {
             .permission_checker
             .open_permission_settings(permission)
             .map_err(|err| err.to_string())
+    }
+
+    fn upsert_quick_app(&self, device_id: DeviceId, app: QuickLaunchApp) -> Result<Device, String> {
+        self.runtime
+            .runtime_handle
+            .block_on(
+                self.runtime
+                    .directory
+                    .upsert_quick_launch_app(device_id, app),
+            )
+            .map_err(|err| err.to_string())
+    }
+
+    fn remove_quick_app(&self, device_id: DeviceId, app_id: Uuid) -> Result<Device, String> {
+        self.runtime
+            .runtime_handle
+            .block_on(
+                self.runtime
+                    .directory
+                    .remove_quick_launch_app(device_id, app_id),
+            )
+            .map_err(|err| err.to_string())
+    }
+
+    fn list_remote_installed_apps(
+        &self,
+        device_id: DeviceId,
+    ) -> Result<Vec<InstalledAppDescriptor>, String> {
+        let target_ep = self.device_endpoint_str(device_id);
+        let session = self
+            .runtime
+            .active_sessions_for_device(device_id, &target_ep)
+            .into_iter()
+            .rev()
+            .find(|s| s.active_transport().is_some())
+            .ok_or_else(|| {
+                "请先建立该设备的远程桌面会话以扫描已安装应用，或手动填写应用路径".to_owned()
+            })?;
+        let transport = session
+            .active_transport()
+            .ok_or_else(|| "当前会话尚未连接".to_owned())?;
+        let waiter = session.register_installed_apps_waiter();
+        self.runtime.runtime_handle.block_on(async move {
+            transport
+                .send_control(&ControlMessage::ListInstalledApps)
+                .await
+                .map_err(|err| format!("请求远端已安装应用列表失败：{err}"))?;
+            match tokio::time::timeout(Duration::from_secs(5), waiter).await {
+                Ok(Ok(apps)) => Ok(apps),
+                _ => {
+                    let cached = session.cached_installed_apps();
+                    if !cached.is_empty() {
+                        Ok(cached)
+                    } else {
+                        Err("等待被控端返回已安装应用列表超时，请手动输入应用路径".to_owned())
+                    }
+                }
+            }
+        })
+    }
+
+    fn launch_quick_app(&self, device_id: DeviceId, app: QuickLaunchApp) -> Result<(), String> {
+        let target_ep = self.device_endpoint_str(device_id);
+        if let Some(session) = self
+            .runtime
+            .active_sessions_for_device(device_id, &target_ep)
+            .into_iter()
+            .rev()
+            .find(|s| {
+                s.snapshot().access_mode == AccessMode::FullControl
+                    && s.active_transport().is_some()
+            })
+            && let Some(transport) = session.active_transport()
+        {
+            let _ = self
+                .runtime
+                .window_command_sender()
+                .send(WindowCommand::FocusSessionWindow {
+                    session_id: session.session_id(),
+                });
+            self.runtime.runtime_handle.spawn(async move {
+                if let Err(err) = transport
+                    .send_control(&ControlMessage::LaunchRemoteApp {
+                        name: app.name,
+                        executable_path: app.executable_path,
+                        args: app.args,
+                    })
+                    .await
+                {
+                    warn!("向活跃远控会话发送快速启动应用指令失败：{err}");
+                }
+            });
+            return Ok(());
+        }
+
+        let device = self
+            .runtime
+            .resolve_device_record(device_id)
+            .ok_or_else(|| "未找到目标设备记录，无法启动远端应用".to_owned())?;
+        let request = SessionLaunchRequest {
+            device_id: Some(device.id),
+            target_input: device.endpoint_id.as_str().to_owned(),
+            credential: None,
+            access_mode: AccessMode::FullControl,
+            profile: device.default_profile.clone(),
+            preferred_display_id: None,
+        };
+        self.runtime
+            .launch_viewer_session_with_app(request, Some(app))
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
+
+    fn open_file_transfer_window(&self, device_id: DeviceId) -> Result<(), String> {
+        self.runtime
+            .window_command_sender()
+            .send(WindowCommand::OpenFileTransferWindow { device_id })
+            .map_err(|err| format!("发送打开文件传输窗口指令失败：{err}"))
+    }
+
+    fn local_hostname(&self) -> String {
+        local_hostname()
+    }
+
+    fn list_local_roots(&self) -> Result<FsDirectoryListing, String> {
+        list_local_roots()
+    }
+
+    fn list_local_dir(&self, path: &str) -> Result<FsDirectoryListing, String> {
+        list_local_dir(path)
+    }
+
+    fn create_local_dir(&self, parent_path: &str, name: &str) -> Result<String, String> {
+        create_local_dir(parent_path, name)
+    }
+
+    fn list_remote_roots(&self, device_id: DeviceId) -> Result<FsDirectoryListing, String> {
+        self.call_remote_fs(device_id, |transport| async move {
+            remote_list_roots(&*transport).await
+        })
+    }
+
+    fn list_remote_dir(
+        &self,
+        device_id: DeviceId,
+        path: &str,
+    ) -> Result<FsDirectoryListing, String> {
+        let target_path = path.to_owned();
+        self.call_remote_fs(device_id, move |transport| {
+            let p = target_path.clone();
+            async move { remote_list_dir(&*transport, &p).await }
+        })
+    }
+
+    fn create_remote_dir(
+        &self,
+        device_id: DeviceId,
+        parent_path: &str,
+        name: &str,
+    ) -> Result<String, String> {
+        let parent = parent_path.to_owned();
+        let dir_name = name.to_owned();
+        self.call_remote_fs(device_id, move |transport| {
+            let p = parent.clone();
+            let n = dir_name.clone();
+            async move { remote_create_dir(&*transport, &p, &n).await }
+        })
+    }
+
+    fn start_file_upload_to_dir(
+        &self,
+        device_id: DeviceId,
+        local_paths: Vec<String>,
+        remote_dir: String,
+    ) -> Result<Vec<TransferProgressItem>, String> {
+        if local_paths.is_empty() {
+            return Err("请先选择待上传的本地文件或文件夹".to_owned());
+        }
+        let rt = Arc::clone(&self.runtime);
+        let (ep, transport, _) = self
+            .runtime
+            .runtime_handle
+            .block_on(rt.get_or_connect_file_transport(device_id))?;
+        let items = self.runtime.transfer_manager.spawn_uploads_to_dir(
+            &self.runtime.runtime_handle,
+            transport,
+            Some(device_id),
+            ep.as_str().to_owned(),
+            local_paths,
+            remote_dir,
+        );
+        if items.is_empty() {
+            Ok(self.transfers())
+        } else {
+            Ok(items)
+        }
+    }
+
+    fn start_file_download_to_dir(
+        &self,
+        device_id: DeviceId,
+        remote_paths: Vec<String>,
+        local_dir: String,
+    ) -> Result<Vec<TransferProgressItem>, String> {
+        if remote_paths.is_empty() {
+            return Err("请先选择待下载的远端文件或文件夹".to_owned());
+        }
+        let rt = Arc::clone(&self.runtime);
+        let (ep, transport, _) = self
+            .runtime
+            .runtime_handle
+            .block_on(rt.get_or_connect_file_transport(device_id))?;
+        let items = self.runtime.transfer_manager.spawn_downloads_to_dir(
+            &self.runtime.runtime_handle,
+            transport,
+            Some(device_id),
+            ep.as_str().to_owned(),
+            remote_paths,
+            local_dir,
+        );
+        if items.is_empty() {
+            Ok(self.transfers())
+        } else {
+            Ok(items)
+        }
+    }
+
+    fn pause_all_transfers(&self) -> Result<(), String> {
+        self.runtime.transfer_manager.pause_all()
+    }
+
+    fn resume_all_transfers(&self) -> Result<(), String> {
+        self.runtime.transfer_manager.resume_all()
+    }
+
+    fn cancel_all_transfers(&self) -> Result<(), String> {
+        self.runtime.transfer_manager.cancel_all()
+    }
+
+    fn clear_finished_transfers(&self) -> Result<(), String> {
+        self.runtime.transfer_manager.clear_finished()
     }
 }

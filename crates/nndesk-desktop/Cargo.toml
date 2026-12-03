@@ -30,6 +30,7 @@ async-trait.workspace = true
 blake3.workspace = true
 chrono.workspace = true
 crossbeam-channel.workspace = true
+dirs.workspace = true
 getrandom.workspace = true
 image.workspace = true
 reqwest.workspace = true
@@ -43,6 +44,14 @@ tracing-subscriber.workspace = true
 tray-icon.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -16,6 +16,9 @@ use crate::{
 /// 单台设备允许保存的最大快速启动预设数量，防止界面与存储无界膨胀。
 pub const MAX_QUICK_LAUNCH_PRESETS: usize = 16;
 
+/// 单台设备允许保存的最大快速启动远端应用数量，兼顾界面简洁与常用软件覆盖。
+pub const MAX_QUICK_LAUNCH_APPS: usize = 24;
+
 /// 设备簿条目的稳定主键。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct DeviceId(pub Uuid);
@@ -245,7 +248,46 @@ impl QuickLaunchPreset {
     }
 }
 
-/// 设备簿中的远端设备聚合根，负责维护名称、WoL 配置与快速启动预设的一致性不变量。
+/// 绑定远端可执行程序路径的快速启动应用条目，供主控制台设备详情页一键进入桌面并拉起应用。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct QuickLaunchApp {
+    pub id: Uuid,
+    pub name: String,
+    pub executable_path: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub icon_key: Option<String>,
+}
+
+impl QuickLaunchApp {
+    /// 校验快速启动应用名称与可执行路径非空且长度受控，防止恶意超长参数污染设备簿。
+    pub fn validate(&self) -> Result<(), DomainError> {
+        let name = self.name.trim();
+        if name.is_empty() || name.chars().count() > 64 {
+            return Err(DomainError::invalid_argument(
+                "quick_app.name",
+                "应用名称长度必须在 1 到 64 个字符之间",
+            ));
+        }
+        let path = self.executable_path.trim();
+        if path.is_empty() || path.chars().count() > 512 {
+            return Err(DomainError::invalid_argument(
+                "quick_app.executable_path",
+                "应用路径长度必须在 1 到 512 个字符之间",
+            ));
+        }
+        if self.args.len() > 32 {
+            return Err(DomainError::invalid_argument(
+                "quick_app.args",
+                "启动参数数量不能超过 32 项",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// 设备簿中的远端设备聚合根，负责维护名称、WoL 配置、快速启动应用与预设的一致性不变量。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Device {
     pub id: DeviceId,
@@ -262,6 +304,8 @@ pub struct Device {
     pub wol: Option<WakeOnLanConfig>,
     pub default_profile: StreamProfile,
     pub presets: Vec<QuickLaunchPreset>,
+    #[serde(default)]
+    pub quick_apps: Vec<QuickLaunchApp>,
     pub notes: Option<String>,
 }
 
@@ -289,6 +333,7 @@ impl Device {
             wol: None,
             default_profile: StreamProfile::balanced(),
             presets: Vec::new(),
+            quick_apps: Vec::new(),
             notes: None,
         })
     }
@@ -357,6 +402,40 @@ impl Device {
         let before = self.presets.len();
         self.presets.retain(|item| item.id != preset_id);
         let removed = self.presets.len() != before;
+        if removed {
+            self.updated_at = now;
+        }
+        removed
+    }
+
+    /// 新增或按 ID 覆盖远端快速启动应用，统一裁剪首尾空白并限制单设备应用上限。
+    pub fn upsert_quick_app(
+        &mut self,
+        mut app: QuickLaunchApp,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        app.name = app.name.trim().to_owned();
+        app.executable_path = app.executable_path.trim().to_owned();
+        app.validate()?;
+        if let Some(existing) = self.quick_apps.iter_mut().find(|item| item.id == app.id) {
+            *existing = app;
+        } else {
+            if self.quick_apps.len() >= MAX_QUICK_LAUNCH_APPS {
+                return Err(DomainError::RuleConflict {
+                    reason: format!("单台设备最多保留 {MAX_QUICK_LAUNCH_APPS} 个快速启动应用"),
+                });
+            }
+            self.quick_apps.push(app);
+        }
+        self.updated_at = now;
+        Ok(())
+    }
+
+    /// 按主键移除远端快速启动应用，返回是否确实移除了条目。
+    pub fn remove_quick_app(&mut self, app_id: Uuid, now: DateTime<Utc>) -> bool {
+        let before = self.quick_apps.len();
+        self.quick_apps.retain(|item| item.id != app_id);
+        let removed = self.quick_apps.len() != before;
         if removed {
             self.updated_at = now;
         }

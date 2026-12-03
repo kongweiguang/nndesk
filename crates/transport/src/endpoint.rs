@@ -898,9 +898,9 @@ fn spawn_bounded_endpoint_close(endpoint: Endpoint) {
 /// 构造适配远程桌面四平面并发与高频 Datagram 的 QUIC 传输参数。
 ///
 /// 显式将单流接收窗口（2 MiB）限制为连接总窗口（16 MiB）的 1/8，防止 Plane 3 大文件流
-/// 耗尽整条连接的流控信用，确保 Plane 0 控制与 Plane 2 视频帧始终拥有充沛的优先发送余量。
+/// 耗尽整条连接的流控信用；并开启 5 秒周期保活（`keep_alive_interval`）防止 NAT/防火墙静默回收。
 fn build_quic_transport_config() -> QuicTransportConfig {
-    QuicTransportConfig::builder()
+    let mut builder = QuicTransportConfig::builder()
         .receive_window(VarInt::from_u32(CONNECTION_RECEIVE_WINDOW_BYTES))
         .send_window(CONNECTION_SEND_WINDOW_BYTES)
         .stream_receive_window(VarInt::from_u32(STREAM_RECEIVE_WINDOW_BYTES))
@@ -908,5 +908,9 @@ fn build_quic_transport_config() -> QuicTransportConfig {
         .datagram_send_buffer_size(DATAGRAM_BUFFER_BYTES)
         .max_concurrent_uni_streams(VarInt::from_u32(MAX_CONCURRENT_UNI_STREAMS))
         .max_concurrent_bidi_streams(VarInt::from_u32(MAX_CONCURRENT_BIDI_STREAMS))
-        .build()
+        .keep_alive_interval(Duration::from_secs(5));
+    if let Ok(idle_timeout) = Duration::from_secs(20).try_into() {
+        builder = builder.max_idle_timeout(Some(idle_timeout));
+    }
+    builder.build()
 }

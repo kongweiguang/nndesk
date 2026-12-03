@@ -15,17 +15,21 @@ pub use audio::win_wasapi_notify::{
     WasapiDefaultDeviceWatcher, is_wasapi_device_invalidated_error,
 };
 pub use audio::{
-    AudioHotRebindTracker, DEFAULT_AUDIO_FRAME_MS, DEFAULT_AUDIO_REBIND_BACKOFF,
-    STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE, build_pcm_audio_frame,
+    AudioHotRebindTracker, CpalMicrophoneCapturer, DEFAULT_AUDIO_FRAME_MS,
+    DEFAULT_AUDIO_REBIND_BACKOFF, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE,
+    build_pcm_audio_frame,
     capture::{AudioCapturerFactory, CpalAudioCapturer},
     decode_pcm16_le_to_f32, encode_f32_to_pcm16_le, has_audio_capture_endpoint,
-    has_audio_playback_endpoint, is_stream_device_invalidated,
+    has_audio_playback_endpoint, is_stream_device_invalidated, is_virtual_mic_render_endpoint_name,
     player::CpalAudioPlayer,
-    resample_and_remix_f32, samples_per_frame,
+    probe_virtual_mic_render_device, resample_and_remix_f32, samples_per_frame,
 };
 #[cfg(windows)]
 pub use capture::win_dxgi_gpu::{GpuCaptureOutcome, GpuCapturedFrame};
-pub use capture::{CaptureBackendKind, CaptureFactory, HostCaptureAndInput};
+pub use capture::{
+    CaptureBackendKind, CaptureFactory, HostCaptureAndInput, compute_display_scale_percent,
+    is_virtual_display_device_string, normalize_display_scale_percent,
+};
 pub use codec::{
     CodecBackendKind, CodecDescriptor, CodecProbeReport, DecoderFactory, EncoderFactory,
     build_capabilities_from_descriptors, probe_local_codecs,

@@ -111,7 +111,10 @@ pub(crate) async fn read_length_prefixed_frame(
             if is_graceful_stream_close(&err) {
                 return Ok(None);
             }
-            return Err(AppError::Transport(format!("读取流帧长度前缀失败：{err}")));
+            return Err(AppError::Transport(format!(
+                "读取流帧长度前缀失败：{}",
+                describe_read_error(&err)
+            )));
         }
     }
 
@@ -135,12 +138,23 @@ pub(crate) async fn read_length_prefixed_frame(
                 }));
             }
             Err(ReadExactError::ReadError(err)) => {
-                return Err(AppError::Transport(format!("读取流帧载荷失败：{err}")));
+                return Err(AppError::Transport(format!(
+                    "读取流帧载荷失败：{}",
+                    describe_read_error(&err)
+                )));
             }
         }
     }
 
     Ok(Some(framed))
+}
+
+/// 保留底层 QUIC `ConnectionError` 细节，避免 `ReadError::ConnectionLost` 将超时/重置折叠为笼统的 `connection lost`。
+fn describe_read_error(err: &ReadError) -> String {
+    match err {
+        ReadError::ConnectionLost(conn_err) => format!("{err}（原因：{conn_err}）"),
+        other => other.to_string(),
+    }
 }
 
 /// 判断底层 QUIC 读错误是否属于对端或本端正常关闭连接导致的结束信号。

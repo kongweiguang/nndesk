@@ -96,3 +96,40 @@ fn sync_with_window_fullscreen_reconciles_external_os_transitions() {
     assert!(!hud.is_revealed());
     assert!(!hud.on_initial_reveal_timeout(gen_enter));
 }
+
+#[test]
+fn hide_trigger_strip_hides_collapsed_bar_while_preserving_hover_reveal() {
+    let mut hud = FullscreenHudState::default();
+    assert!(!hud.is_trigger_strip_hidden());
+    assert!(!hud.should_render_trigger_strip());
+
+    let gen1 = hud.set_active(true);
+    // 初始展开期不绘制折叠触发条
+    assert!(!hud.should_render_trigger_strip());
+    assert!(hud.on_initial_reveal_timeout(gen1));
+    // 默认收起后显示 4px 顶部细触发条
+    assert!(hud.should_render_trigger_strip());
+
+    // 开启「全屏状态隐藏悬浮条」后不再绘制可见细触发条
+    assert!(hud.toggle_hide_trigger_strip());
+    assert!(hud.is_trigger_strip_hidden());
+    assert!(!hud.should_render_trigger_strip());
+
+    // 悬停顶边依然能正常唤出完整悬浮栏
+    assert!(hud.set_hovered(true));
+    assert!(hud.is_revealed());
+    assert!(!hud.should_render_trigger_strip());
+    assert!(hud.set_hovered(false));
+    assert!(!hud.is_revealed());
+    assert!(!hud.should_render_trigger_strip());
+
+    // 退出并重新进入全屏后用户隐藏偏好不丢失
+    let _ = hud.set_active(false);
+    let gen2 = hud.set_active(true);
+    assert!(hud.is_trigger_strip_hidden());
+    assert!(hud.on_initial_reveal_timeout(gen2));
+    assert!(!hud.should_render_trigger_strip());
+
+    hud.set_hide_trigger_strip(false);
+    assert!(hud.should_render_trigger_strip());
+}

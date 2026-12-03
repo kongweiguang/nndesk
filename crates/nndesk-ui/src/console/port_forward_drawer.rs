@@ -5,7 +5,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, SharedString,
+    AnyElement, Context, FontWeight, MouseButton, SharedString,
     assets::IconName,
     component::{
         Icon, Sizable as _,
@@ -69,6 +69,7 @@ pub fn render(
 
     div()
         .id("console-port-forward-drawer-backdrop")
+        .occlude()
         .absolute()
         .top(theme.metrics.titlebar_height)
         .left_0()
@@ -77,12 +78,15 @@ pub fn render(
         .bg(theme.scrim)
         .flex()
         .justify_end()
+        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .on_click(cx.listener(|view, _, _, cx| {
+            cx.stop_propagation();
             view.close_port_forward_drawer(cx);
         }))
         .child(
             div()
                 .id("console-port-forward-drawer")
+                .occlude()
                 .w(theme.metrics.file_drawer_width)
                 .h_full()
                 .bg(theme.background)
@@ -94,6 +98,10 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .gap(px(14.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                )
                 .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                 .child(
                     div()

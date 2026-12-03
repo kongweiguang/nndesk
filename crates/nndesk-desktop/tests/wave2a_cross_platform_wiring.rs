@@ -202,6 +202,7 @@ impl HostPowerControlPort for MockCrossPlatformPowerPort {
             supports_system_audio: false,
             supports_clipboard: true,
             missing_permissions: vec!["ScreenRecording".to_owned()],
+            ..HostPlatformCapabilities::default()
         }
     }
 

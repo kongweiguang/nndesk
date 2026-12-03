@@ -10,19 +10,22 @@ pub use gpui_pre;
 
 pub mod bridge;
 pub mod console;
+pub mod file_transfer;
 pub mod session;
 pub mod theme;
 
 pub use bridge::{
-    AccountSessionSnapshot, AssistAuthMode, CursorShapeUpdate, HostPlatformCapabilities,
-    InMemoryUiBridge, LocalNodeStatus, MacKeyMapping, MacModifierTarget, PortForwardRuleView,
-    ServerProbeResult, SessionCommandBridge, SessionLaunchRequest, SystemControlAck,
-    SystemControlKind, TransferProgressItem, UiAppBridge, UiExtraPreferences,
+    AccountSessionSnapshot, AssistAuthMode, CursorShapeUpdate, DisplayModeDescriptor,
+    FsDirectoryListing, HostPlatformCapabilities, InMemoryUiBridge, InstalledAppDescriptor,
+    LocalNodeStatus, MacKeyMapping, MacModifierTarget, PortForwardRuleView, RemoteFsEntry,
+    RemoteFsEntryKind, ServerProbeResult, SessionCommandBridge, SessionLaunchRequest,
+    SystemControlAck, SystemControlKind, TransferProgressItem, UiAppBridge, UiExtraPreferences,
 };
 pub use console::{
     ConsoleNav, MainConsoleView, quick_assist_local::permission_banner_summary,
     settings_view::SettingsTab,
 };
+pub use file_transfer::FileTransferView;
 pub use session::{
     RemoteSessionView,
     capabilities::{

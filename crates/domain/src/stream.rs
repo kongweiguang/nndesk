@@ -28,6 +28,17 @@ pub enum ColorDepth {
     Bit10,
 }
 
+/// 被控端防窥模式：优先采用 `WDA_EXCLUDEFROMCAPTURE` 全屏隐私黑幕（瞬时可逆、不触发 Modern Standby、不阻塞采屏）。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum PrivacyScreenMode {
+    #[default]
+    Off,
+    /// 在被控端所有物理屏幕上铺设防捕获全屏隐私幕布，物理肉眼见黑幕而远控画面保持流畅。
+    BlackoutCurtain,
+    /// 尝试关闭被控端物理显示器电源（部分 Modern Standby 机型或远端输入可能唤醒屏幕）。
+    MonitorPowerOff,
+}
+
 /// 光标交互模式：桌面模式使用 0ms 本地硬件光标叠加，游戏模式锁定并透传相对位移。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum CursorMode {

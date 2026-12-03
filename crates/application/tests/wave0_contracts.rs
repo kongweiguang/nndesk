@@ -296,6 +296,10 @@ async fn host_info_propagates_to_viewer_snapshot_and_enforces_generation_guard()
         supports_ctrl_alt_del: false,
         supports_system_audio: true,
         supports_clipboard: true,
+        supports_mic_passthrough: false,
+        supports_display_mode_switch: false,
+        supports_display_scale_switch: false,
+        supports_quick_launch: true,
         missing_permissions: vec!["Accessibility".to_owned()],
     };
     host.set_platform_capabilities(expected_caps.clone());

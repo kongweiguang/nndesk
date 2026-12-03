@@ -2,8 +2,11 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::WakeOnLanConfig;
-pub use nndesk_protocol::{ClipboardPayload, HostPlatformCapabilities, RemotePowerAction};
+use nndesk_domain::{PrivacyScreenMode, WakeOnLanConfig};
+pub use nndesk_protocol::{
+    ClipboardPayload, DisplayModeDescriptor, HostPlatformCapabilities, InstalledAppDescriptor,
+    RemotePowerAction,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
@@ -67,6 +70,63 @@ pub trait HostPowerControlPort: Send + Sync {
 
     /// 开关被控端物理扬声器静音（不影响主控端收听静音）。
     fn set_host_audio_muted(&self, muted: bool) -> Result<(), AppError>;
+
+    /// 精细切换被控端防窥模式（默认回退至 `set_privacy_screen` 以兼容现有实现与测试替身）。
+    fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), AppError> {
+        self.set_privacy_screen(mode != PrivacyScreenMode::Off)
+    }
+
+    /// 断开会话时恢复被控端会前扬声器静音状态（若会前本就静音则保持静音，而非盲目取消静音）。
+    fn restore_host_audio_state(&self) -> Result<(), AppError> {
+        self.set_host_audio_muted(false)
+    }
+
+    /// 查询被控端指定显示器支持的可选分辨率与刷新率档位。
+    fn list_display_modes(&self, _display_id: u16) -> Result<Vec<DisplayModeDescriptor>, AppError> {
+        Ok(Vec::new())
+    }
+
+    /// 调整被控端指定显示器的分辨率与刷新率（断开时应可恢复）。
+    fn set_display_mode(
+        &self,
+        _display_id: u16,
+        _width: u32,
+        _height: u32,
+        _refresh_hz: u16,
+    ) -> Result<(), AppError> {
+        Err(AppError::InvalidState(
+            "当前平台暂不支持动态切换显示器分辨率".to_owned(),
+        ))
+    }
+
+    /// 调整被控端指定显示器的系统 DPI 缩放比例（如 100/125/150/175/200）。
+    fn set_display_scale(&self, _display_id: u16, _scale_percent: u16) -> Result<(), AppError> {
+        Err(AppError::InvalidState(
+            "当前平台暂不支持远程修改系统缩放比例".to_owned(),
+        ))
+    }
+
+    /// 恢复本次会话期间修改过的物理显示器分辨率或缩放比例。
+    fn restore_display_settings(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    /// 枚举被控端已安装的常用桌面应用列表，供控制端“快速启动”挑选。
+    fn list_installed_apps(&self) -> Result<Vec<InstalledAppDescriptor>, AppError> {
+        Ok(Vec::new())
+    }
+
+    /// 在被控端当前交互桌面启动指定的快速启动应用。
+    fn launch_remote_app(
+        &self,
+        _name: &str,
+        _executable_path: &str,
+        _args: &[String],
+    ) -> Result<(), AppError> {
+        Err(AppError::InvalidState(
+            "当前平台暂不支持远程快速启动应用".to_owned(),
+        ))
+    }
 }
 
 /// 开机自启配置端口（Windows Registry/Task、macOS LaunchAgent、Linux XDG Autostart / systemd）。

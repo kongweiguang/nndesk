@@ -6,9 +6,13 @@ pub mod capture;
 #[cfg(target_os = "linux")]
 pub mod linux_audio;
 pub mod mac_coreaudio_tap;
+pub mod mic;
 pub mod player;
 #[cfg(windows)]
 pub mod win_wasapi_notify;
+
+pub use mic::CpalMicrophoneCapturer;
+pub use player::{is_virtual_mic_render_endpoint_name, probe_virtual_mic_render_device};
 
 use std::{
     sync::{

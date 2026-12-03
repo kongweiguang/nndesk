@@ -23,7 +23,7 @@ use nndesk_domain::{SessionId, VideoCodecKind};
 use nndesk_infrastructure::create_host_power_control;
 use nndesk_media::{
     CaptureFactory, EncoderFactory, FrameBufferPool, HostMediaConfig, HostMediaRunner,
-    InputInjectorFactory,
+    InputInjectorFactory, probe_virtual_mic_render_device,
 };
 use nndesk_transport::{IrohPeerTransport, IrohTransportEndpoint};
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
@@ -243,8 +243,12 @@ pub struct HostRuntimeService {
 }
 
 impl HostRuntimeService {
-    /// 在指定 Tokio 运行时上启动 Iroh 入站监听循环，自动接管并回收每个通过鉴权的远控会话。
+    /// 在指定 Tokio 运行时上启动 Iroh 入站监听循环，探测真实虚拟麦克风能力并自动接管与回收每个通过鉴权的远控会话。
     pub fn start(runtime: &tokio::runtime::Handle, deps: HostRuntimeDeps) -> Arc<Self> {
+        let mut caps = deps.orchestrator.platform_capabilities();
+        caps.supports_mic_passthrough = probe_virtual_mic_render_device().is_some();
+        deps.orchestrator.set_platform_capabilities(caps);
+
         let cancel = CancellationToken::new();
         let active_sessions = Arc::new(AsyncMutex::new(HashMap::new()));
         let service = Arc::new(Self {

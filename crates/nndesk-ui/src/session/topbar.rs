@@ -29,7 +29,9 @@ use crate::{
     },
 };
 
-pub use crate::session::topbar_popovers::{render_display_picker_popover, render_security_popover};
+pub use crate::session::topbar_popovers::{
+    render_display_picker_popover, render_mic_toggle_button, render_security_popover,
+};
 
 /// 渲染 `36px` 超薄远程会话顶栏，让 95% 以上窗口面积留给远端画面。
 pub fn render(
@@ -57,6 +59,10 @@ pub fn render(
     let audio_enabled = view.snapshot.profile.audio_enabled;
     let audio_cap =
         view.feature_capability(crate::session::capabilities::SessionFeature::SystemAudio);
+    let mic_enabled = view.control_ack.mic_passthrough_enabled;
+    let mic_pending = view.control_ack.pending_mic_passthrough.is_some();
+    let mic_cap =
+        view.feature_capability(crate::session::capabilities::SessionFeature::MicPassthrough);
     let cc_open = view.control_center.open;
     let picker_open = view.display_picker_open;
     let security_open = view.security_popover_open;
@@ -79,6 +85,9 @@ pub fn render(
         } else {
             IconName::Monitor
         };
+
+        let is_virtual = display.is_virtual;
+        let close_btn_id = SharedString::from(format!("session-display-tab-close-{display_id}"));
 
         tabs_row = tabs_row.child(
             div()
@@ -115,7 +124,31 @@ pub fn render(
                 } else {
                     theme.muted
                 }))
-                .child(label),
+                .child(label)
+                .when(is_virtual, |tab| {
+                    tab.child(
+                        div()
+                            .id(close_btn_id)
+                            .ml(px(2.0))
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(theme.muted)
+                            .hover(move |s| s.bg(theme.hover).text_color(theme.foreground))
+                            .tooltip(|window, cx| Tooltip::new("关闭虚拟屏").build(window, cx))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.display_picker_open = false;
+                                view.restore_physical_displays(window, cx);
+                                cx.stop_propagation();
+                            }))
+                            .child(Icon::new(IconName::X).size(px(11.0))),
+                    )
+                }),
         );
     }
 
@@ -147,12 +180,15 @@ pub fn render(
                         })
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|view, _, _, cx| {
+                    .on_click(cx.listener(|view, _, window, cx| {
                         view.display_picker_open = !view.display_picker_open;
                         if view.display_picker_open {
                             view.security_popover_open = false;
                             view.close_control_center(cx);
+                            view.sync_os_input_hooks(window);
                         } else {
+                            window.focus(&view.focus_handle, cx);
+                            view.sync_os_input_hooks(window);
                             cx.notify();
                         }
                         cx.stop_propagation();
@@ -231,12 +267,15 @@ pub fn render(
                                     })
                                 })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|view, _, _, cx| {
+                                .on_click(cx.listener(|view, _, window, cx| {
                                     view.security_popover_open = !view.security_popover_open;
                                     if view.security_popover_open {
                                         view.display_picker_open = false;
                                         view.close_control_center(cx);
+                                        view.sync_os_input_hooks(window);
                                     } else {
+                                        window.focus(&view.focus_handle, cx);
+                                        view.sync_os_input_hooks(window);
                                         cx.notify();
                                     }
                                     cx.stop_propagation();
@@ -334,14 +373,7 @@ pub fn render(
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .when(audio_supported, |btn| {
                             btn.on_click(cx.listener(|view, _, _, cx| {
-                                let mut next = view.snapshot.profile.clone();
-                                next.audio_enabled = !next.audio_enabled;
-                                let note = if next.audio_enabled {
-                                    "已开启远端声音"
-                                } else {
-                                    "已静音远端声音"
-                                };
-                                view.apply_profile_with_note(next, note, cx);
+                                view.toggle_remote_audio(cx);
                                 cx.stop_propagation();
                             }))
                         })
@@ -354,6 +386,14 @@ pub fn render(
                             .size(px(15.0)),
                         )
                 })
+                .child(render_mic_toggle_button(
+                    mic_cap.enabled,
+                    mic_enabled,
+                    mic_pending,
+                    mic_cap.disabled_reason,
+                    theme,
+                    cx,
+                ))
                 .child(
                     div()
                         .id("session-control-center-trigger")
@@ -380,8 +420,8 @@ pub fn render(
                         .text_color(theme.foreground)
                         .hover(move |style| style.bg(theme.hover).border_color(theme.border))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.toggle_control_center(cx);
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.toggle_control_center(Some(window), cx);
                             cx.stop_propagation();
                         }))
                         .child(Icon::new(IconName::SlidersHorizontal).size(px(14.0)))

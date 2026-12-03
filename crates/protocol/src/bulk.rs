@@ -19,6 +19,7 @@ pub enum BulkChannelKind {
     FileTransfer = 1,
     PortForward = 2,
     RemoteTerminal = 3,
+    FileBrowser = 4,
 }
 
 impl BulkChannelKind {
@@ -28,12 +29,55 @@ impl BulkChannelKind {
             1 => Ok(Self::FileTransfer),
             2 => Ok(Self::PortForward),
             3 => Ok(Self::RemoteTerminal),
+            4 => Ok(Self::FileBrowser),
             other => Err(ProtocolError::InvalidTag {
                 kind: "bulk_channel",
                 tag: other,
             }),
         }
     }
+}
+
+/// 远端文件浏览器条目类型，区分盘符/根目录、文件夹与普通文件。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum RemoteFsEntryKind {
+    Drive,
+    Directory,
+    File,
+}
+
+/// 远端文件浏览器单条目录项元数据。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RemoteFsEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: RemoteFsEntryKind,
+    pub size_bytes: u64,
+    pub modified_unix_secs: i64,
+}
+
+/// 远端文件浏览器请求/响应帧：列盘符与快捷目录、列目录内容、新建文件夹。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum FileBrowserFrame {
+    /// 请求被控端“此电脑”盘符与常用快捷目录（桌面、文档、下载等）。
+    ListRoots,
+    /// 请求列出指定目录的直接子条目。
+    ListDir { path: String },
+    /// 请求在指定父目录下新建子文件夹。
+    CreateDir { parent_path: String, name: String },
+    /// 返回目录或根目录列表结果。
+    DirListing {
+        path: String,
+        parent: Option<String>,
+        entries: Vec<RemoteFsEntry>,
+        error: Option<String>,
+    },
+    /// 返回新建目录等变更操作的执行结果。
+    OpResult {
+        ok: bool,
+        path: String,
+        error: Option<String>,
+    },
 }
 
 /// 文件传输分块、断点续传与 BLAKE3 完整性校验帧。
@@ -71,6 +115,12 @@ pub enum FileTransferFrame {
     Cancel {
         transfer_id: TransferId,
         reason: String,
+    },
+    /// 主控端向被控端发起的拉取下载请求，被控端验证权限后复用 `Offer -> Accept -> Chunk -> Complete -> Ack` 回传文件。
+    DownloadRequest {
+        transfer_id: TransferId,
+        remote_path: String,
+        resume_offset: u64,
     },
 }
 
@@ -133,6 +183,7 @@ pub enum BulkFrame {
     FileTransfer(FileTransferFrame),
     PortForward(PortForwardFrame),
     RemoteTerminal(RemoteTerminalFrame),
+    FileBrowser(FileBrowserFrame),
 }
 
 /// 计算任意字节片段的 BLAKE3 32 字节摘要，供文件传输 Offer 与接收端校验共用。

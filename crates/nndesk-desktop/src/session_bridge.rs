@@ -19,16 +19,24 @@ use chrono::Utc;
 use crossbeam_channel::Sender;
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use nndesk_application::{
-    BulkChannelKind, ControlMessage, IdrReason, ReliableInputEvent, RemotePowerAction,
-    ShutdownDeadline, ports::media::VirtualDisplaySpec,
+    BulkChannelKind, ControlMessage, DisplayModeDescriptor, IdrReason, ReliableInputEvent,
+    RemotePowerAction, ShutdownDeadline, SystemControlKind, ports::media::VirtualDisplaySpec,
 };
-use nndesk_domain::StreamProfile;
+use nndesk_domain::{PrivacyScreenMode, StreamProfile};
 use nndesk_ui::{MacKeyMapping, SessionCommandBridge, SystemControlAck};
 use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::{
-    runtime::WindowCommand, transfer_manager::TransferManager, viewer_session::LiveViewerSession,
+    runtime::WindowCommand,
+    transfer_manager::TransferManager,
+    viewer_session::LiveViewerSession,
+    win_cursor_lock::{PointerLockHandle, new_pointer_lock_handle},
+    win_key_hook::{KeyboardHookHandle, register_session_keyboard_hook},
+    win_window_ops::{
+        set_foreground_window_always_on_top, set_foreground_window_mini_mode,
+        set_foreground_window_opacity,
+    },
 };
 
 /// 单会话 FIFO 可靠输入队列深度上限：根治多线程 `tokio::spawn` 乱序卡键并防止极端拥塞下无界积压。
@@ -89,13 +97,15 @@ enum ReliableInputQueueItem {
     ReleaseAllModifiers,
 }
 
-/// 实现 `SessionCommandBridge`，驱动单会话 FIFO 可靠输入泵、Datagram、文件上传、截屏、诊断导出与窗口联动。
+/// 实现 `SessionCommandBridge`，驱动单会话 FIFO 可靠输入泵、OS 快捷键钩子/锁鼠、Datagram、文件上传、截屏、诊断导出与窗口联动。
 pub struct DesktopSessionBridge {
     session: Arc<LiveViewerSession>,
     window_cmd_tx: Option<Sender<WindowCommand>>,
     transfer_manager: Option<Arc<TransferManager>>,
     reliable_input_tx: mpsc::Sender<ReliableInputQueueItem>,
     pending_release_all: Arc<AtomicBool>,
+    keyboard_hook: KeyboardHookHandle,
+    pointer_lock: PointerLockHandle,
     local_cursor_hidden: AtomicBool,
     local_display_probed: AtomicBool,
 }
@@ -115,7 +125,7 @@ impl DesktopSessionBridge {
         Self::build(session, Some(window_cmd_tx), Some(transfer_manager))
     }
 
-    /// 内部统一构造器：为当前会话拉起唯一有界 FIFO 可靠输入串行泵，100% 杜绝并发乱序卡键。
+    /// 内部统一构造器：为当前会话拉起唯一有界 FIFO 可靠输入串行泵并注册 OS 系统快捷键钩子与指针限制句柄。
     fn build(
         session: Arc<LiveViewerSession>,
         window_cmd_tx: Option<Sender<WindowCommand>>,
@@ -147,12 +157,23 @@ impl DesktopSessionBridge {
             }
         });
 
+        let hook_input_tx = tx.clone();
+        let keyboard_hook = register_session_keyboard_hook(
+            session.session_id(),
+            Arc::new(move |ev| {
+                let _ = hook_input_tx.try_send(ReliableInputQueueItem::Input(ev));
+            }),
+        );
+        let pointer_lock = new_pointer_lock_handle();
+
         Arc::new(Self {
             session,
             window_cmd_tx,
             transfer_manager,
             reliable_input_tx: tx,
             pending_release_all,
+            keyboard_hook,
+            pointer_lock,
             local_cursor_hidden: AtomicBool::new(false),
             local_display_probed: AtomicBool::new(false),
         })
@@ -183,25 +204,55 @@ impl DesktopSessionBridge {
         }
     }
 
-    /// 异步派发一条不阻塞 GPUI 前台渲染线程的控制指令，并在失败时写入诊断日志。
+    /// 异步派发一条不阻塞 GPUI 前台渲染线程的控制指令；若线缆发送失败且对应系统控制项，立即合成失败 Ack 防止界面永久等待。
     fn spawn_control(&self, message: ControlMessage, label: &'static str) -> Result<(), String> {
         let transport = self
             .session
             .active_transport()
             .ok_or_else(|| "当前会话尚未建立连接".to_owned())?;
+        let ack_kind = control_message_to_system_kind(&message);
+        let session = Arc::clone(&self.session);
         self.session.runtime.spawn(async move {
             if let Err(err) = transport.send_control(&message).await {
                 warn!(action = label, "发送会话控制消息失败：{err}");
+                if let Some(action) = ack_kind {
+                    session.push_system_control_ack(SystemControlAck {
+                        action,
+                        accepted: false,
+                        detail: Some(format!("指令发送失败：{err}")),
+                    });
+                }
             }
         });
         Ok(())
     }
 }
 
+/// 将需要被控端回执的 `ControlMessage` 映射到对应 `SystemControlKind`，用于异步发送失败时精准合成失败回执。
+fn control_message_to_system_kind(message: &ControlMessage) -> Option<SystemControlKind> {
+    match message {
+        ControlMessage::PrivacyScreen { .. } | ControlMessage::SetPrivacyMode { .. } => {
+            Some(SystemControlKind::PrivacyScreen)
+        }
+        ControlMessage::LockRemoteInput { .. } => Some(SystemControlKind::LockRemoteInput),
+        ControlMessage::MuteHostAudio { .. } => Some(SystemControlKind::MuteHostAudio),
+        ControlMessage::RequestVirtualDisplay { .. } => Some(SystemControlKind::VirtualDisplay),
+        ControlMessage::RestoreDisplays => Some(SystemControlKind::RestoreDisplays),
+        ControlMessage::PowerAction(action) => Some(SystemControlKind::PowerAction(*action)),
+        ControlMessage::SetMicPassthrough { .. } => Some(SystemControlKind::MicPassthrough),
+        ControlMessage::SetDisplayMode { .. } => Some(SystemControlKind::DisplayMode),
+        ControlMessage::SetDisplayScale { .. } => Some(SystemControlKind::DisplayScale),
+        ControlMessage::LaunchRemoteApp { .. } => Some(SystemControlKind::LaunchApp),
+        ControlMessage::SetHardwareCodec { .. } => Some(SystemControlKind::HardwareCodec),
+        _ => None,
+    }
+}
+
 impl Drop for DesktopSessionBridge {
-    /// 销毁会话桥接时归还进程级光标隐藏引用计数；若在非 GPUI 主线程使计数归零，则通过 `window_cmd_tx`
-    /// 投递 `WindowCommand::SyncSystemCursorVisibility` 回到主线程执行 `ShowCursor` 恢复，根治跨线程隐身。
+    /// 销毁会话桥接时解除指针锁、注销键盘钩子并归还进程级光标隐藏引用计数。
     fn drop(&mut self) {
+        self.pointer_lock.set_active(false);
+        self.keyboard_hook.update_state(false, false);
         if self.local_cursor_hidden.swap(false, Ordering::AcqRel) {
             self.release_hidden_cursor_owner();
         }
@@ -322,25 +373,64 @@ impl SessionCommandBridge for DesktopSessionBridge {
             {
                 warn!(action = "set_host_muted", "发送会话控制消息失败：{err}");
                 session.apply_host_mute_ack(false);
+                session.push_system_control_ack(SystemControlAck {
+                    action: SystemControlKind::MuteHostAudio,
+                    accepted: false,
+                    detail: Some(format!("指令发送失败：{err}")),
+                });
             }
         });
         Ok(())
     }
 
     fn set_mic_passthrough(&self, enabled: bool) -> Result<(), String> {
-        if enabled {
-            self.session.mic_passthrough.store(false, Ordering::Relaxed);
-            return Err("当前版本暂未建立反向麦克风采集流，已保持关闭状态".to_owned());
+        let transport = self
+            .session
+            .active_transport()
+            .ok_or_else(|| "当前会话尚未建立连接".to_owned())?;
+        if enabled
+            && self
+                .session
+                .snapshot()
+                .remote_capabilities
+                .as_ref()
+                .is_some_and(|caps| !caps.supports_mic_passthrough)
+        {
+            return Err(
+                "被控端未检测到虚拟麦克风音频设备（如 VB-Cable / BlackHole），无法开启麦克风透传"
+                    .to_owned(),
+            );
         }
-        self.session.mic_passthrough.store(false, Ordering::Relaxed);
+        self.session.set_mic_requested(enabled);
+        if !enabled {
+            self.session.stop_mic_capture_stream();
+        }
+        let session = Arc::clone(&self.session);
+        self.session.runtime.spawn(async move {
+            if let Err(err) = transport
+                .send_control(&ControlMessage::SetMicPassthrough { enabled })
+                .await
+            {
+                warn!(
+                    action = "set_mic_passthrough",
+                    "发送会话控制消息失败：{err}"
+                );
+                if enabled {
+                    session.set_mic_requested(false);
+                    session.stop_mic_capture_stream();
+                }
+                session.push_system_control_ack(SystemControlAck {
+                    action: SystemControlKind::MicPassthrough,
+                    accepted: false,
+                    detail: Some(format!("指令发送失败：{err}")),
+                });
+            }
+        });
         Ok(())
     }
 
     fn set_always_on_top(&self, enabled: bool) -> Result<(), String> {
-        if enabled {
-            return Err("当前 GPUI 窗口后端暂不支持运行期动态切换置顶状态".to_owned());
-        }
-        Ok(())
+        set_foreground_window_always_on_top(enabled)
     }
 
     fn send_power_action(&self, action: RemotePowerAction) -> Result<(), String> {
@@ -451,9 +541,11 @@ impl SessionCommandBridge for DesktopSessionBridge {
 
     fn open_file_transfer(&self) -> Result<(), String> {
         if let Some(tx) = &self.window_cmd_tx {
-            let _ = tx.send(WindowCommand::OpenConsoleFileDrawer {
-                device_id: self.session.device_id(),
-            });
+            if let Some(device_id) = self.session.device_id() {
+                let _ = tx.send(WindowCommand::OpenFileTransferWindow { device_id });
+            } else {
+                let _ = tx.send(WindowCommand::OpenConsoleFileDrawer { device_id: None });
+            }
             return Ok(());
         }
         Err("当前会话未挂载主控制台窗口".to_owned())
@@ -489,20 +581,28 @@ impl SessionCommandBridge for DesktopSessionBridge {
 
     fn disconnect(&self, reason: &str) -> Result<(), String> {
         let session = Arc::clone(&self.session);
+        let session_id = session.session_id();
+        let window_cmd_tx = self.window_cmd_tx.clone();
         let reason = reason.to_owned();
         self.session.runtime.spawn(async move {
             let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(4));
             if let Err(err) = session.disconnect_and_stop(&reason, deadline).await {
                 warn!("主控端优雅断开失败：{err}");
             }
+            if let Some(tx) = window_cmd_tx {
+                let _ = tx.send(WindowCommand::CloseSessionWindow { session_id });
+            }
         });
         Ok(())
     }
 
-    /// 顺序执行“先发送锁屏指令并等待写完，再执行优雅断开”，彻底消除先关流导致锁屏丢失的竞态。
+    /// 顺序执行“先发送锁屏指令并短暂冲刷线缆，再优雅断开并关闭原生会话窗口”，彻底解决退出后窗口冻结停留。
     fn disconnect_with_auto_lock(&self, lock_before_disconnect: bool) -> Result<(), String> {
         let session = Arc::clone(&self.session);
+        let session_id = session.session_id();
+        let window_cmd_tx = self.window_cmd_tx.clone();
         self.session.runtime.spawn(async move {
+            session.set_lock_on_disconnect(false);
             if lock_before_disconnect && let Some(transport) = session.active_transport() {
                 let _ = tokio::time::timeout(
                     Duration::from_millis(1500),
@@ -510,6 +610,7 @@ impl SessionCommandBridge for DesktopSessionBridge {
                         .send_control(&ControlMessage::PowerAction(RemotePowerAction::LockScreen)),
                 )
                 .await;
+                tokio::time::sleep(Duration::from_millis(150)).await;
             }
             let reason = if lock_before_disconnect {
                 "用户断开会话并自动锁屏"
@@ -519,6 +620,9 @@ impl SessionCommandBridge for DesktopSessionBridge {
             let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(4));
             if let Err(err) = session.disconnect_and_stop(reason, deadline).await {
                 warn!("主控端自动锁屏并断开失败：{err}");
+            }
+            if let Some(tx) = window_cmd_tx {
+                let _ = tx.send(WindowCommand::CloseSessionWindow { session_id });
             }
         });
         Ok(())
@@ -571,6 +675,96 @@ impl SessionCommandBridge for DesktopSessionBridge {
 
     fn poll_system_control_acks(&self) -> Vec<SystemControlAck> {
         self.session.drain_system_control_acks()
+    }
+
+    fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), String> {
+        self.spawn_control(ControlMessage::SetPrivacyMode { mode }, "set_privacy_mode")
+    }
+
+    fn set_lock_on_disconnect(&self, enabled: bool) {
+        self.session.set_lock_on_disconnect(enabled);
+    }
+
+    fn set_restore_host_audio(&self, restore_on_disconnect: bool) -> Result<(), String> {
+        self.spawn_control(
+            ControlMessage::SetRestoreHostAudio {
+                restore_on_disconnect,
+            },
+            "set_restore_host_audio",
+        )
+    }
+
+    fn set_audio_volume(&self, volume: f32) -> Result<(), String> {
+        self.session.set_audio_volume(volume);
+        Ok(())
+    }
+
+    fn audio_volume(&self) -> f32 {
+        self.session.audio_volume()
+    }
+
+    fn set_hardware_codec(&self, enabled: bool) -> Result<(), String> {
+        self.session.set_prefer_hardware_decoder(enabled);
+        self.spawn_control(
+            ControlMessage::SetHardwareCodec { enabled },
+            "set_hardware_codec",
+        )
+    }
+
+    fn request_display_modes(&self, display_id: u16) -> Result<(), String> {
+        self.spawn_control(
+            ControlMessage::ListDisplayModes { display_id },
+            "request_display_modes",
+        )
+    }
+
+    fn available_display_modes(&self, display_id: u16) -> Vec<DisplayModeDescriptor> {
+        self.session.available_display_modes(display_id)
+    }
+
+    fn set_display_mode(
+        &self,
+        display_id: u16,
+        width: u32,
+        height: u32,
+        refresh_hz: u16,
+    ) -> Result<(), String> {
+        self.spawn_control(
+            ControlMessage::SetDisplayMode {
+                display_id,
+                width,
+                height,
+                refresh_hz,
+            },
+            "set_display_mode",
+        )
+    }
+
+    fn set_display_scale(&self, display_id: u16, scale_percent: u16) -> Result<(), String> {
+        self.spawn_control(
+            ControlMessage::SetDisplayScale {
+                display_id,
+                scale_percent,
+            },
+            "set_display_scale",
+        )
+    }
+
+    fn set_keyboard_hook_state(&self, canvas_active: bool, capture_system_combos: bool) {
+        self.keyboard_hook
+            .update_state(canvas_active, capture_system_combos);
+    }
+
+    fn set_pointer_lock_active(&self, active: bool) {
+        self.pointer_lock.set_active(active);
+    }
+
+    fn set_window_opacity(&self, opacity: f32) -> Result<(), String> {
+        set_foreground_window_opacity(opacity)
+    }
+
+    fn set_mini_window_mode(&self, enabled: bool) -> Result<(), String> {
+        set_foreground_window_mini_mode(enabled, self.session.session_id())
     }
 }
 

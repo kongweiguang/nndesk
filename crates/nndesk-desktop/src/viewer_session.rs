@@ -4,7 +4,7 @@
 //! @author kongweiguang
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -14,18 +14,25 @@ use std::{
 };
 
 use nndesk_application::{
-    AppError, AuthMethod, CursorShapeUpdate, FileTransferService, ShutdownDeadline,
-    ViewerConnectRequest, ViewerSessionOrchestrator, ViewerSessionSnapshot,
+    AppError, AuthMethod, ControlMessage, CursorShapeUpdate, DisplayModeDescriptor,
+    FileTransferService, InstalledAppDescriptor, ShutdownDeadline, StreamNegotiation,
+    SystemControlKind, ViewerConnectRequest, ViewerSessionOrchestrator, ViewerSessionSnapshot,
     ports::{
         media::{DecodedFrame, VirtualDisplaySpec},
         system::ClipboardPort,
         transport::{PeerTransport, TransportEndpoint},
     },
 };
-use nndesk_domain::{DeviceId, SessionGeneration, SessionId, SessionPhase, StreamProfile};
-use nndesk_media::{AtomicLatestFrameSlot, ViewerMediaRunner};
+use nndesk_domain::{
+    DeviceId, QuickLaunchApp, SessionGeneration, SessionId, SessionPhase, StreamProfile,
+};
+use nndesk_media::{AtomicLatestFrameSlot, AudioCapturerFactory, ViewerMediaRunner};
+use nndesk_protocol::DatagramPacket;
 use nndesk_ui::{MacKeyMapping, SystemControlAck};
-use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
+use tokio::{
+    sync::{Mutex as AsyncMutex, mpsc, oneshot},
+    task::JoinHandle,
+};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
@@ -94,13 +101,18 @@ pub struct LiveViewerSession {
     pub(crate) file_transfer: Arc<FileTransferService>,
     pub(crate) clipboard: Option<Arc<dyn ClipboardPort>>,
     pub(crate) diagnostics_dir: PathBuf,
-    pub(crate) prefer_hardware_decoder: bool,
+    pub(crate) prefer_hardware_decoder: AtomicBool,
     pub(crate) enable_audio_playback: bool,
     pub(crate) audio_enabled: AtomicBool,
+    pub(crate) audio_volume: Arc<AtomicU32>,
     pub(crate) clipboard_sync: AtomicBool,
     pub(crate) host_muted: AtomicBool,
     host_mute_tracker: Mutex<HostMuteTracker>,
     pub(crate) mic_passthrough: AtomicBool,
+    mic_requested: AtomicBool,
+    mic_task: Mutex<Option<JoinHandle<()>>>,
+    mic_cancel: Mutex<Option<CancellationToken>>,
+    pub(crate) lock_on_disconnect: Arc<AtomicBool>,
     pub(crate) uac_warning: AtomicBool,
     pub(crate) actual_width: AtomicU32,
     pub(crate) actual_height: AtomicU32,
@@ -108,6 +120,11 @@ pub struct LiveViewerSession {
     pub(crate) latest_cursor_shape: Mutex<Option<CursorShapeUpdate>>,
     pending_cursor_shape: Mutex<Option<CursorShapeUpdate>>,
     system_control_acks: Mutex<VecDeque<SystemControlAck>>,
+    synced_negotiated_profile: Mutex<Option<StreamNegotiation>>,
+    display_modes: Mutex<HashMap<u16, Vec<DisplayModeDescriptor>>>,
+    installed_apps: Mutex<Vec<InstalledAppDescriptor>>,
+    installed_apps_waiters: Mutex<Vec<oneshot::Sender<Vec<InstalledAppDescriptor>>>>,
+    launch_app_on_connect: Mutex<Option<QuickLaunchApp>>,
     preferred_display_id: Mutex<Option<u16>>,
     fallback_auth_method: Mutex<Option<AuthMethod>>,
     local_display_spec: Mutex<Option<VirtualDisplaySpec>>,
@@ -152,13 +169,18 @@ impl LiveViewerSession {
             file_transfer: init.file_transfer,
             clipboard: init.clipboard,
             diagnostics_dir: init.diagnostics_dir,
-            prefer_hardware_decoder: init.prefer_hardware_decoder,
+            prefer_hardware_decoder: AtomicBool::new(init.prefer_hardware_decoder),
             enable_audio_playback: init.enable_audio_playback,
             audio_enabled: AtomicBool::new(audio_enabled),
+            audio_volume: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
             clipboard_sync: AtomicBool::new(clipboard_sync),
             host_muted: AtomicBool::new(false),
             host_mute_tracker: Mutex::new(HostMuteTracker::default()),
             mic_passthrough: AtomicBool::new(false),
+            mic_requested: AtomicBool::new(false),
+            mic_task: Mutex::new(None),
+            mic_cancel: Mutex::new(None),
+            lock_on_disconnect: Arc::new(AtomicBool::new(false)),
             uac_warning: AtomicBool::new(false),
             actual_width: AtomicU32::new(0),
             actual_height: AtomicU32::new(0),
@@ -166,6 +188,11 @@ impl LiveViewerSession {
             latest_cursor_shape: Mutex::new(None),
             pending_cursor_shape: Mutex::new(None),
             system_control_acks: Mutex::new(VecDeque::new()),
+            synced_negotiated_profile: Mutex::new(None),
+            display_modes: Mutex::new(HashMap::new()),
+            installed_apps: Mutex::new(Vec::new()),
+            installed_apps_waiters: Mutex::new(Vec::new()),
+            launch_app_on_connect: Mutex::new(None),
             preferred_display_id: Mutex::new(None),
             fallback_auth_method: Mutex::new(None),
             local_display_spec: Mutex::new(None),
@@ -174,6 +201,278 @@ impl LiveViewerSession {
             last_rendered_frame: Mutex::new(None),
             active_pipelines: AsyncMutex::new(None),
         }))
+    }
+
+    /// 读取当前会话的硬件解码器偏好（支持运行期通过控制中心热切换）。
+    pub fn prefer_hardware_decoder(&self) -> bool {
+        self.prefer_hardware_decoder.load(Ordering::Relaxed)
+    }
+
+    /// 更新当前会话的硬件解码器偏好，供后续热协商或重建解码器立即生效。
+    pub fn set_prefer_hardware_decoder(&self, enabled: bool) {
+        self.prefer_hardware_decoder
+            .store(enabled, Ordering::Relaxed);
+    }
+
+    /// 配置“断开会话后自动锁屏”原子开关，使原生关闭按钮 `×` 与菜单退出行为完全一致。
+    pub fn set_lock_on_disconnect(&self, enabled: bool) {
+        self.lock_on_disconnect.store(enabled, Ordering::Release);
+    }
+
+    /// 读取当前“断开会话后自动锁屏”开关状态。
+    pub fn lock_on_disconnect(&self) -> bool {
+        self.lock_on_disconnect.load(Ordering::Acquire)
+    }
+
+    /// 原子消费一次“断开会话后自动锁屏”标志，防止主动退出与窗口销毁双路径重复下发锁屏指令。
+    pub fn take_lock_on_disconnect(&self) -> bool {
+        self.lock_on_disconnect.swap(false, Ordering::AcqRel)
+    }
+
+    /// 设置控制端远端音频播放音量（安全夹紧至 `0.0..=1.0` 并原子更新供音频泵实时读取）。
+    pub fn set_audio_volume(&self, volume: f32) {
+        let clamped = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.audio_volume
+            .store(clamped.to_bits(), Ordering::Relaxed);
+    }
+
+    /// 读取当前控制端远端音频播放音量（`0.0..=1.0`）。
+    pub fn audio_volume(&self) -> f32 {
+        f32::from_bits(self.audio_volume.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+    }
+
+    /// 记录用户是否已请求开启本地麦克风透传，供收到 `SystemControlAck::MicPassthrough` 时决定启停采集流。
+    pub(crate) fn set_mic_requested(&self, requested: bool) {
+        self.mic_requested.store(requested, Ordering::Release);
+    }
+
+    /// 查询当前是否处于期待开启本地麦克风透传的状态。
+    pub(crate) fn is_mic_requested(&self) -> bool {
+        self.mic_requested.load(Ordering::Acquire)
+    }
+
+    /// 在被控端确认开启麦克风透传后启动本机麦克风采集与 Plane 1 `MicAudio` 推送任务；
+    /// 若本机麦克风打开失败，则主动通知被控端关闭并向 UI 推送可读失败回执，绝不伪造开启态。
+    pub(crate) async fn confirm_and_start_mic_capture(self: &Arc<Self>, detail: Option<String>) {
+        self.stop_mic_capture_stream();
+        let Some(transport) = self.active_transport() else {
+            self.mic_requested.store(false, Ordering::Release);
+            self.push_system_control_ack(SystemControlAck {
+                action: SystemControlKind::MicPassthrough,
+                accepted: false,
+                detail: Some("当前会话未连接，无法开启麦克风透传".to_owned()),
+            });
+            return;
+        };
+
+        let open_res =
+            tokio::task::spawn_blocking(AudioCapturerFactory::create_microphone_input).await;
+        let mut capturer = match open_res {
+            Ok(Ok(cap)) => cap,
+            Ok(Err(err)) => {
+                self.mic_requested.store(false, Ordering::Release);
+                self.mic_passthrough.store(false, Ordering::Relaxed);
+                self.push_system_control_ack(SystemControlAck {
+                    action: SystemControlKind::MicPassthrough,
+                    accepted: false,
+                    detail: Some(format!("打开本机麦克风失败：{err}")),
+                });
+                let _ = transport
+                    .send_control(&ControlMessage::SetMicPassthrough { enabled: false })
+                    .await;
+                return;
+            }
+            Err(err) => {
+                self.mic_requested.store(false, Ordering::Release);
+                self.mic_passthrough.store(false, Ordering::Relaxed);
+                self.push_system_control_ack(SystemControlAck {
+                    action: SystemControlKind::MicPassthrough,
+                    accepted: false,
+                    detail: Some(format!("初始化本机麦克风线程异常：{err}")),
+                });
+                let _ = transport
+                    .send_control(&ControlMessage::SetMicPassthrough { enabled: false })
+                    .await;
+                return;
+            }
+        };
+
+        let cancel = CancellationToken::new();
+        let (frame_tx, mut frame_rx) = mpsc::channel(8);
+        let cap_cancel = cancel.clone();
+        tokio::task::spawn_blocking(move || {
+            while !cap_cancel.is_cancelled() {
+                match capturer.capture_next(20) {
+                    Ok(Some(frame)) => {
+                        if let Err(mpsc::error::TrySendError::Closed(_)) = frame_tx.try_send(frame)
+                        {
+                            break;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        warn!("本机麦克风采集循环异常终止：{err}");
+                        break;
+                    }
+                }
+            }
+        });
+
+        let send_cancel = cancel.clone();
+        let session_weak = Arc::downgrade(self);
+        let send_task = self.runtime.spawn(async move {
+            let mut failure_detail: Option<String> = None;
+            loop {
+                let frame = tokio::select! {
+                    _ = send_cancel.cancelled() => break,
+                    maybe = frame_rx.recv() => match maybe {
+                        Some(frame) => frame,
+                        None => {
+                            if !send_cancel.is_cancelled() {
+                                failure_detail = Some("本机麦克风采集流意外中断".to_owned());
+                            }
+                            break;
+                        }
+                    }
+                };
+                if let Err(err) = transport
+                    .send_datagram(&DatagramPacket::MicAudio {
+                        seq: frame.seq,
+                        timestamp_us: frame.timestamp_us,
+                        channels: frame.channels,
+                        frame_ms: frame.frame_ms,
+                        payload: frame.payload,
+                    })
+                    .await
+                {
+                    warn!("发送麦克风 Datagram 失败，停止麦克风透传：{err}");
+                    send_cancel.cancel();
+                    failure_detail = Some(format!("麦克风音频发送中断：{err}"));
+                    break;
+                }
+            }
+            send_cancel.cancel();
+            if let Some(session) = session_weak.upgrade() {
+                session.mic_passthrough.store(false, Ordering::Relaxed);
+                if let Some(detail) = failure_detail {
+                    session.mic_requested.store(false, Ordering::Release);
+                    session.push_system_control_ack(SystemControlAck {
+                        action: SystemControlKind::MicPassthrough,
+                        accepted: false,
+                        detail: Some(detail),
+                    });
+                }
+            }
+        });
+
+        *self.mic_cancel.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel);
+        *self.mic_task.lock().unwrap_or_else(|p| p.into_inner()) = Some(send_task);
+        self.mic_passthrough.store(true, Ordering::Relaxed);
+        self.push_system_control_ack(SystemControlAck {
+            action: SystemControlKind::MicPassthrough,
+            accepted: true,
+            detail,
+        });
+    }
+
+    /// 立即停止并回收本机麦克风采集与发送任务，确保关闭开关或断开会话时零后台音频占用。
+    pub fn stop_mic_capture_stream(&self) {
+        if let Some(cancel) = self
+            .mic_cancel
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            cancel.cancel();
+        }
+        if let Some(handle) = self
+            .mic_task
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            handle.abort();
+        }
+        self.mic_passthrough.store(false, Ordering::Relaxed);
+    }
+
+    /// 用被控端真实返回的 `StreamNegotiation` 同步本地 `profile` 参数，确保 4:4:4/HDR/编码器/帧率降级后 UI 如实展示。
+    pub fn sync_profile_from_negotiated(&self, negotiated: &StreamNegotiation) {
+        *self
+            .synced_negotiated_profile
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(negotiated.clone());
+        let mut req = self.request.lock().unwrap_or_else(|p| p.into_inner());
+        req.profile.preferred_codec = negotiated.selected_codec;
+        req.profile.chroma = negotiated.chroma;
+        req.profile.color_depth = negotiated.color_depth;
+        req.profile.target_fps = negotiated.target_fps;
+        req.profile.audio_enabled = negotiated.audio_enabled;
+    }
+
+    /// 写入被控端返回的指定显示器可选分辨率档位缓存。
+    pub fn update_display_modes(&self, display_id: u16, modes: Vec<DisplayModeDescriptor>) {
+        self.display_modes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(display_id, modes);
+    }
+
+    /// 读取已缓存的指定远端显示器可选分辨率与刷新率列表。
+    pub fn available_display_modes(&self, display_id: u16) -> Vec<DisplayModeDescriptor> {
+        self.display_modes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&display_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// 更新被控端返回的已安装桌面应用缓存，并唤醒所有正在等待的异步查询调用方。
+    pub fn update_installed_apps(&self, apps: Vec<InstalledAppDescriptor>) {
+        *self
+            .installed_apps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = apps.clone();
+        let waiters: Vec<_> = self
+            .installed_apps_waiters
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain(..)
+            .collect();
+        for tx in waiters {
+            let _ = tx.send(apps.clone());
+        }
+    }
+
+    /// 读取最近一次缓存的远端已安装桌面应用列表。
+    pub fn cached_installed_apps(&self) -> Vec<InstalledAppDescriptor> {
+        self.installed_apps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// 注册一次等待下一条 `ControlMessage::InstalledAppsList` 到达的单次通知接收端。
+    pub fn register_installed_apps_waiter(&self) -> oneshot::Receiver<Vec<InstalledAppDescriptor>> {
+        let (tx, rx) = oneshot::channel();
+        self.installed_apps_waiters
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(tx);
+        rx
+    }
+
+    /// 配置会话鉴权并进入推流后自动向被控端派发的快速启动应用（消费一次后自动清空）。
+    pub fn set_launch_app_on_connect(&self, app: Option<QuickLaunchApp>) {
+        *self
+            .launch_app_on_connect
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = app;
     }
 
     /// 配置建链成功后自动切换的目标远端显示器 ID（对应 `SessionLaunchRequest.preferred_display_id`）。
@@ -346,9 +645,22 @@ impl LiveViewerSession {
             .clone()
     }
 
-    /// 返回当前只读会话快照；若因远端异常关闭或断线导致退出，投影为 `Failed` 与可读 `last_error`。
+    /// 返回当前只读会话快照；若存在已协商降级参数则同步覆盖展示档位，若远端异常关闭则投影为 `Failed`。
     pub fn snapshot(&self) -> ViewerSessionSnapshot {
         let mut snap = self.orchestrator.snapshot();
+        if snap.negotiated.is_some()
+            && let Some(neg) = self
+                .synced_negotiated_profile
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+        {
+            snap.profile.preferred_codec = neg.selected_codec;
+            snap.profile.chroma = neg.chroma;
+            snap.profile.color_depth = neg.color_depth;
+            snap.profile.target_fps = neg.target_fps;
+            snap.profile.audio_enabled = neg.audio_enabled;
+        }
         if snap.phase == SessionPhase::Closed
             && let Some((failed_gen, reason)) = self
                 .remote_failure
@@ -409,11 +721,18 @@ impl LiveViewerSession {
     ) -> Result<ViewerSessionSnapshot, AppError> {
         self.clear_remote_failure();
         self.reset_host_mute_state();
+        self.mic_requested.store(false, Ordering::Release);
+        self.stop_mic_capture_stream();
         let snapshot = self
             .connect_or_reconnect_with_fallback(false, "", deadline)
             .await?;
+        if let Some(neg) = &snapshot.negotiated {
+            self.sync_profile_from_negotiated(neg);
+        }
         self.start_media_and_rx_loops(&snapshot).await?;
-        Ok(self.apply_preferred_display_if_needed(snapshot).await)
+        let final_snapshot = self.apply_preferred_display_if_needed(snapshot).await;
+        self.dispatch_pending_launch_app().await;
+        Ok(final_snapshot)
     }
 
     /// 断开旧管线后以新代次重新建链并恢复解码与遥测采样。
@@ -424,12 +743,42 @@ impl LiveViewerSession {
     ) -> Result<ViewerSessionSnapshot, AppError> {
         self.clear_remote_failure();
         self.reset_host_mute_state();
+        self.mic_requested.store(false, Ordering::Release);
+        self.stop_mic_capture_stream();
         self.stop_active_pipelines(deadline).await;
         let snapshot = self
             .connect_or_reconnect_with_fallback(true, reason, deadline)
             .await?;
+        if let Some(neg) = &snapshot.negotiated {
+            self.sync_profile_from_negotiated(neg);
+        }
         self.start_media_and_rx_loops(&snapshot).await?;
         Ok(self.apply_preferred_display_if_needed(snapshot).await)
+    }
+
+    /// 若本次会话携带“建链后立即启动的快速启动应用”，则在进入推流态后立即经 Plane 0 派发 `LaunchRemoteApp`。
+    async fn dispatch_pending_launch_app(&self) {
+        let app = self
+            .launch_app_on_connect
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        let Some(app) = app else {
+            return;
+        };
+        let Some(transport) = self.active_transport() else {
+            return;
+        };
+        if let Err(err) = transport
+            .send_control(&ControlMessage::LaunchRemoteApp {
+                name: app.name,
+                executable_path: app.executable_path,
+                args: app.args,
+            })
+            .await
+        {
+            warn!("建链后派发快速启动应用指令失败：{err}");
+        }
     }
 
     /// 执行建链或重连：当 6 位纯数字凭据按 `TemporaryPin` 鉴权被拒且配置了备选方式时，
@@ -560,16 +909,22 @@ impl LiveViewerSession {
         Ok(())
     }
 
-    /// 停止并回收当前活跃解码线程与异步接收泵。
+    /// 停止并回收当前活跃解码线程、麦克风采集任务与异步接收泵。
     async fn stop_active_pipelines(&self, deadline: ShutdownDeadline) {
+        self.mic_requested.store(false, Ordering::Release);
+        self.stop_mic_capture_stream();
         let active = self.active_pipelines.lock().await.take();
         if let Some(pipelines) = active {
             pipelines.shutdown(deadline).await;
         }
     }
 
-    /// 更新缓存的 `StreamProfile`、音频热开关与剪贴板同步开关（供后续重连与实时泵沿用）。
+    /// 更新缓存的 `StreamProfile`、音频热开关与剪贴板同步开关（用户主动切档时清空旧协商覆写等待新回包）。
     pub fn remember_profile(&self, profile: StreamProfile) {
+        *self
+            .synced_negotiated_profile
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
         self.audio_enabled.store(
             profile.audio_enabled && self.enable_audio_playback,
             Ordering::Relaxed,

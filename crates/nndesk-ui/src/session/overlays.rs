@@ -1,15 +1,17 @@
-//! 远程桌面会话生命周期覆盖层：多阶段连接卡片、断线重连顶缘条、失败态与 UAC 安全桌面提示。
+//! 远程桌面会话生命周期覆盖层：多阶段连接卡片、断线重连顶缘条、失败态、危险电源二次确认与 UAC 安全桌面提示。
 //!
-//! 严格落实 `design.md` 第 4 章 UX 状态闭环矩阵，绝不伪造进度条或静默黑屏。
+//! 全部全屏覆盖层均挂载 `.occlude()` 与 `MouseDown`/`Click` 冒泡截断，杜绝任何底层画布穿透误触；
+//! 危险电源确认弹窗不因误点背景遮罩关闭，提供明确的右上角关闭按钮与「取消 / 确认」操作区。
 //!
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight,
+    AnyElement, Context, FontWeight, MouseButton,
     assets::IconName,
     component::{
         Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
+        tooltip::Tooltip,
     },
     div,
     prelude::*,
@@ -48,11 +50,15 @@ pub fn render_phase_overlay(
 /// 渲染已建立加密连接但尚未收到首帧解码画面时的轻量过渡提示，首帧到达立即自动消失。
 fn render_waiting_first_frame_card(view: &RemoteSessionView, theme: ThemeTokens) -> AnyElement {
     div()
+        .id("session-waiting-first-frame-overlay")
+        .occlude()
         .absolute()
         .inset_0()
         .flex()
         .items_center()
         .justify_center()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .px(px(20.0))
@@ -97,6 +103,8 @@ pub fn render_uac_warning_bar(theme: ThemeTokens) -> AnyElement {
         .justify_center()
         .child(
             div()
+                .id("session-uac-warning-bar")
+                .occlude()
                 .px(px(14.0))
                 .py(px(6.0))
                 .rounded_full()
@@ -106,12 +114,16 @@ pub fn render_uac_warning_bar(theme: ThemeTokens) -> AnyElement {
                 .text_size(theme.text_xs)
                 .text_color(theme.foreground)
                 .shadow_md()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
                 .child("远端处于安全桌面 (UAC)，需安装并启用系统服务以继续控制"),
         )
         .into_any_element()
 }
 
 /// 渲染会话窗口内危险电源操作（重启/关机）二次确认弹层，确认后才向远端下发真实指令。
+///
+/// 严禁点击背景遮罩误关闭弹窗，提供右上角 `X` 关闭按钮、`Escape` 键及明确「取消 / 确认」按钮。
 pub fn render_power_confirm_overlay(
     view: &RemoteSessionView,
     action: RemotePowerAction,
@@ -158,19 +170,19 @@ pub fn render_power_confirm_overlay(
 
     div()
         .id("session-power-confirm-backdrop")
+        .occlude()
         .absolute()
         .inset_0()
         .bg(theme.scrim)
         .flex()
         .items_center()
         .justify_center()
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.pending_power_confirm = None;
-            cx.notify();
-        }))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .id("session-power-confirm-card")
+                .occlude()
                 .w(px(388.0))
                 .p(px(18.0))
                 .rounded(theme.radius_panel)
@@ -181,23 +193,56 @@ pub fn render_power_confirm_overlay(
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .flex()
                         .items_center()
+                        .justify_between()
                         .gap(px(8.0))
                         .child(
-                            Icon::new(IconName::TriangleAlert)
-                                .small()
-                                .text_color(theme.danger),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .min_w_0()
+                                .child(
+                                    Icon::new(IconName::TriangleAlert)
+                                        .small()
+                                        .text_color(theme.danger),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme.text_heading)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.foreground)
+                                        .child(title),
+                                ),
                         )
                         .child(
                             div()
-                                .text_size(theme.text_heading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground)
-                                .child(title),
+                                .id("session-power-close-btn")
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded(theme.radius_ctrl)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(theme.muted)
+                                .hover(move |s| s.bg(theme.hover).text_color(theme.foreground))
+                                .tooltip(|window, cx| Tooltip::new("关闭").build(window, cx))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.pending_power_confirm = None;
+                                    view.sync_local_cursor_visibility();
+                                    window.focus(&view.focus_handle, cx);
+                                    view.sync_os_input_hooks(window);
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                }))
+                                .child(Icon::new(IconName::X).size(px(14.0))),
                         ),
                 )
                 .child(
@@ -217,8 +262,11 @@ pub fn render_power_confirm_overlay(
                             Button::new("session-power-cancel")
                                 .small()
                                 .label("取消")
-                                .on_click(cx.listener(|view, _, _, cx| {
+                                .on_click(cx.listener(|view, _, window, cx| {
                                     view.pending_power_confirm = None;
+                                    view.sync_local_cursor_visibility();
+                                    window.focus(&view.focus_handle, cx);
+                                    view.sync_os_input_hooks(window);
                                     cx.notify();
                                 })),
                         )
@@ -227,8 +275,10 @@ pub fn render_power_confirm_overlay(
                                 .danger()
                                 .small()
                                 .label(confirm_label)
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.execute_confirmed_power_action(action, sent_msg, cx);
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.execute_confirmed_power_action(
+                                        action, sent_msg, window, cx,
+                                    );
                                 })),
                         ),
                 ),
@@ -251,12 +301,16 @@ fn render_connecting_card(
     };
 
     div()
+        .id("session-connecting-overlay")
+        .occlude()
         .absolute()
         .inset_0()
         .bg(theme.scrim)
         .flex()
         .items_center()
         .justify_center()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .w(px(360.0))
@@ -310,6 +364,8 @@ fn render_reconnecting_bar(
         .justify_center()
         .child(
             div()
+                .id("session-reconnecting-bar")
+                .occlude()
                 .px(px(14.0))
                 .py(px(8.0))
                 .rounded_full()
@@ -321,6 +377,8 @@ fn render_reconnecting_bar(
                 .items_center()
                 .gap(px(10.0))
                 .text_size(theme.text_xs)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
                 .child(format!(
                     "连接中断，正在第 {attempt} 次重连（已保留最后一帧）"
                 ))
@@ -361,12 +419,16 @@ fn render_failed_card(
         .unwrap_or_else(|| "远端拒绝接入或认证失败，请检查 PIN/密码后重试".to_owned());
 
     div()
+        .id("session-failed-overlay")
+        .occlude()
         .absolute()
         .inset_0()
         .bg(theme.scrim)
         .flex()
         .items_center()
         .justify_center()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .w(px(380.0))

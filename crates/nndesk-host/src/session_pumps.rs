@@ -17,7 +17,8 @@ use nndesk_application::{
     HostSessionRecord, ShutdownDeadline, StreamNegotiation,
     ports::{
         media::{
-            CursorInfo, DisplayInfo, EncodedFrame, EncoderConfig, InputInjector, ScreenCapturer,
+            AudioFrame, AudioPlayer, CursorInfo, DisplayInfo, EncodedFrame, EncoderConfig,
+            InputInjector, ScreenCapturer,
         },
         system::HostPowerControlPort,
         transport::PeerTransport,
@@ -28,7 +29,7 @@ use nndesk_domain::{AccessMode, SessionId, StreamProfile, VideoCodecKind};
 use nndesk_infrastructure::SystemClipboardPort;
 use nndesk_media::{
     AudioCapturerFactory, EncoderFactory, FrameBufferPool, HostMediaConfig, HostMediaRunner,
-    has_audio_capture_endpoint,
+    STREAM_AUDIO_SAMPLE_RATE, has_audio_capture_endpoint,
 };
 use nndesk_protocol::DatagramPacket;
 use nndesk_transport::{
@@ -46,8 +47,8 @@ use tracing::{info, warn};
 use crate::{
     bulk_handler::spawn_bulk_rx_task,
     session_control::{
-        ControlRxArgs, restore_system_control_bounded, spawn_clipboard_tx_task,
-        spawn_control_rx_task,
+        ControlRxArgs, SessionControlState, restore_system_control_bounded,
+        spawn_clipboard_tx_task, spawn_control_rx_task,
     },
     shared_peer::now_unix_us,
 };
@@ -71,6 +72,7 @@ pub struct SessionPumpDeps {
     pub displays: Vec<DisplayInfo>,
     pub displays_override: Option<Vec<DisplayInfo>>,
     pub download_dir: PathBuf,
+    pub allow_file_transfer: bool,
     pub prefer_hardware_encoder: bool,
     pub prefer_vram_zero_copy: bool,
     pub enable_audio_capture: bool,
@@ -86,6 +88,9 @@ pub struct RunningHostSession {
     media_runner: Arc<Mutex<Option<HostMediaRunner>>>,
     injector: Arc<Mutex<Box<dyn InputInjector>>>,
     system_control: Arc<dyn HostPowerControlPort>,
+    control_state: Arc<SessionControlState>,
+    mic_passthrough_enabled: Arc<AtomicBool>,
+    mic_player: Arc<Mutex<Option<Box<dyn AudioPlayer>>>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -105,9 +110,14 @@ impl RunningHostSession {
         self.cancel.is_cancelled()
     }
 
-    /// 按 `ShutdownDeadline` 优雅停止媒体编码线程、兜底释放修饰键/输入锁/隐私屏并回收后台异步任务。
+    /// 按 `ShutdownDeadline` 优雅停止媒体编码线程、停用反向麦克风播放、按脏标记精准恢复系统控制并回收后台协程。
     pub async fn shutdown(self, deadline: ShutdownDeadline) {
         self.cancel.cancel();
+        self.mic_passthrough_enabled.store(false, Ordering::SeqCst);
+        *self
+            .mic_player
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         if self.granted_mode == AccessMode::FullControl {
             {
                 let mut inj = self
@@ -116,7 +126,11 @@ impl RunningHostSession {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 let _ = inj.release_all_modifiers();
             }
-            restore_system_control_bounded(self.system_control.clone()).await;
+            restore_system_control_bounded(
+                self.system_control.clone(),
+                Arc::clone(&self.control_state),
+            )
+            .await;
         }
         let runner = self
             .media_runner
@@ -390,6 +404,9 @@ pub async fn spawn_session_pumps(
         record.negotiated.audio_enabled && deps.enable_audio_capture,
     ));
     let audio_notify = Arc::new(Notify::new());
+    let control_state = Arc::new(SessionControlState::new(deps.prefer_hardware_encoder));
+    let mic_passthrough_enabled = Arc::new(AtomicBool::new(false));
+    let mic_player: Arc<Mutex<Option<Box<dyn AudioPlayer>>>> = Arc::new(Mutex::new(None));
     let active_enc_cfg = Arc::new(Mutex::new(enc_cfg));
     let active_codec = Arc::new(Mutex::new(record.negotiated.selected_codec));
     let mut tasks = vec![video_bridge, cursor_bridge];
@@ -435,7 +452,7 @@ pub async fn spawn_session_pumps(
         }
     }));
 
-    // 3. Plane 0 控制消息接收泵（含能力求交集热切编码器、虚拟屏拓扑同步与全量真实 SystemControlAck）。
+    // 3. Plane 0 非阻塞控制消息接收泵（含系统控制异步超时派发、虚拟屏 DXGI 匹配与全量真实 SystemControlAck）。
     tasks.push(spawn_control_rx_task(ControlRxArgs {
         deps: deps.clone(),
         peer: Arc::clone(&peer),
@@ -444,6 +461,9 @@ pub async fn spawn_session_pumps(
         clipboard_sync_enabled: Arc::clone(&clipboard_sync_enabled),
         audio_enabled: Arc::clone(&audio_enabled),
         audio_notify: Arc::clone(&audio_notify),
+        mic_passthrough_enabled: Arc::clone(&mic_passthrough_enabled),
+        mic_player: Arc::clone(&mic_player),
+        control_state: Arc::clone(&control_state),
         system_control: deps.system_control.clone(),
         media_runner: Arc::clone(&media_runner),
         runner_bridge_cancel,
@@ -471,20 +491,23 @@ pub async fn spawn_session_pumps(
         ));
     }
 
-    // 5. Plane 1 Datagram 接收泵（高频鼠标移动 + 相对游戏位移 + RTT Pong）。
+    // 5. Plane 1 Datagram 接收泵（高频鼠标移动 + 相对游戏位移 + 反向麦克风透传 + RTT Pong）。
     tasks.push(spawn_datagram_rx_task(
         Arc::clone(&peer),
         Arc::clone(&injector),
+        Arc::clone(&mic_passthrough_enabled),
+        Arc::clone(&mic_player),
         record.granted_mode,
         session_cancel.clone(),
     ));
 
-    // 6. Plane 3 批量通道接收泵（64 KiB 流式文件接收 + 真实 TCP 端口转发）。
+    // 6. Plane 3 批量通道接收泵（远端文件浏览器 + 双向 64 KiB 流式文件传输 + 真实 TCP 端口转发）。
     tasks.push(spawn_bulk_rx_task(
         Arc::clone(&peer),
         Arc::clone(&deps.file_transfer),
         deps.download_dir.clone(),
         record.granted_mode,
+        deps.allow_file_transfer,
         session_cancel.clone(),
     ));
 
@@ -514,14 +537,19 @@ pub async fn spawn_session_pumps(
         media_runner,
         injector,
         system_control: Arc::clone(&deps.system_control),
+        control_state,
+        mic_passthrough_enabled,
+        mic_player,
         tasks,
     })
 }
 
-/// 生成 Plane 1 Datagram 接收任务，按 `granted_mode` 过滤鼠标输入并响应 RTT Ping。
+/// 生成 Plane 1 Datagram 接收任务，按 `granted_mode` 过滤鼠标输入与反向麦克风音频包并响应 RTT Ping。
 fn spawn_datagram_rx_task(
     peer: Arc<IrohPeerTransport>,
     injector: Arc<Mutex<Box<dyn InputInjector>>>,
+    mic_passthrough_enabled: Arc<AtomicBool>,
+    mic_player: Arc<Mutex<Option<Box<dyn AudioPlayer>>>>,
     granted_mode: AccessMode,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
@@ -549,6 +577,28 @@ fn spawn_datagram_rx_task(
                 {
                     let mut inj = injector.lock().unwrap_or_else(|p| p.into_inner());
                     let _ = inj.inject_mouse_relative(dx, dy);
+                }
+                DatagramPacket::MicAudio {
+                    seq,
+                    timestamp_us,
+                    channels,
+                    frame_ms,
+                    payload,
+                } if granted_mode == AccessMode::FullControl
+                    && mic_passthrough_enabled.load(Ordering::Relaxed) =>
+                {
+                    let frame = AudioFrame {
+                        seq,
+                        timestamp_us,
+                        sample_rate: STREAM_AUDIO_SAMPLE_RATE,
+                        channels,
+                        frame_ms,
+                        payload,
+                    };
+                    let mut guard = mic_player.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Some(player) = guard.as_mut() {
+                        let _ = player.play(&frame);
+                    }
                 }
                 DatagramPacket::TelemetryPing { seq, client_ts_us } => {
                     let _ = peer

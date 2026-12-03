@@ -530,14 +530,26 @@ impl HostSessionOrchestrator {
                 }
                 Ok(())
             }
-            ControlMessage::PrivacyScreen { .. } => {
+            ControlMessage::PrivacyScreen { .. } | ControlMessage::SetPrivacyMode { .. } => {
                 require_full_control(entry.record.granted_mode, "切换隐私黑屏")
             }
             ControlMessage::LockRemoteInput { .. } => {
                 require_full_control(entry.record.granted_mode, "锁定远端键鼠")
             }
-            ControlMessage::MuteHostAudio { .. } => {
+            ControlMessage::MuteHostAudio { .. } | ControlMessage::SetRestoreHostAudio { .. } => {
                 require_full_control(entry.record.granted_mode, "切换被控端物理扬声器静音")
+            }
+            ControlMessage::SetMicPassthrough { .. } => {
+                require_full_control(entry.record.granted_mode, "切换麦克风透传")
+            }
+            ControlMessage::SetDisplayMode { .. } => {
+                require_full_control(entry.record.granted_mode, "调整被控端显示器分辨率")
+            }
+            ControlMessage::SetDisplayScale { .. } => {
+                require_full_control(entry.record.granted_mode, "调整被控端显示器缩放比例")
+            }
+            ControlMessage::LaunchRemoteApp { .. } => {
+                require_full_control(entry.record.granted_mode, "启动被控端快速启动应用")
             }
             ControlMessage::PowerAction(_) => {
                 require_full_control(entry.record.granted_mode, "执行远端电源或安全组合键动作")

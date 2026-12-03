@@ -6,8 +6,8 @@
 //! @author kongweiguang
 
 pub use nndesk_application::{
-    CursorShapeUpdate, HostPlatformCapabilities, MacKeyMapping, MacModifierTarget,
-    SystemControlKind,
+    CursorShapeUpdate, DisplayModeDescriptor, HostPlatformCapabilities, InstalledAppDescriptor,
+    MacKeyMapping, MacModifierTarget, RemoteFsEntry, RemoteFsEntryKind, SystemControlKind,
 };
 use nndesk_application::{
     IdrReason, ReliableInputEvent, RemotePowerAction,
@@ -19,8 +19,8 @@ use nndesk_application::{
     },
 };
 use nndesk_domain::{
-    AccessMode, Device, DeviceId, EndpointIdentity, PortMappingRule, QuickLaunchPreset,
-    StreamProfile, TransferId, TransferTask, TransportPathKind,
+    AccessMode, Device, DeviceId, EndpointIdentity, PortMappingRule, PrivacyScreenMode,
+    QuickLaunchApp, QuickLaunchPreset, StreamProfile, TransferId, TransferTask, TransportPathKind,
 };
 use uuid::Uuid;
 
@@ -62,6 +62,14 @@ impl LocalNodeStatus {
             endpoint_id,
         }
     }
+}
+
+/// 文件浏览器目录快照（同时服务于本机窗格与远端窗格，保持双栏行为一致）。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct FsDirectoryListing {
+    pub path: String,
+    pub parent: Option<String>,
+    pub entries: Vec<RemoteFsEntry>,
 }
 
 /// 文件传输展示快照，附带实时吞吐率与传输路径标签，避免 UI 伪造速率。
@@ -394,6 +402,122 @@ pub trait UiAppBridge: Send + Sync {
     fn open_permission_settings(&self, _permission: &str) -> Result<(), String> {
         Err("当前平台尚未接入系统权限设置跳转，请手动在系统设置中授予权限".to_owned())
     }
+
+    /// 新增或更新指定设备的快速启动远端应用。
+    fn upsert_quick_app(
+        &self,
+        _device_id: DeviceId,
+        _app: QuickLaunchApp,
+    ) -> Result<Device, String> {
+        Err("当前尚未接入快速启动应用保存服务".to_owned())
+    }
+
+    /// 从设备簿移除指定设备的快速启动远端应用。
+    fn remove_quick_app(&self, _device_id: DeviceId, _app_id: Uuid) -> Result<Device, String> {
+        Err("当前尚未接入快速启动应用删除服务".to_owned())
+    }
+
+    /// 查询目标设备已安装的桌面应用列表（供「快速启动 → 添加应用」弹窗挑选）。
+    fn list_remote_installed_apps(
+        &self,
+        _device_id: DeviceId,
+    ) -> Result<Vec<InstalledAppDescriptor>, String> {
+        Ok(Vec::new())
+    }
+
+    /// 一键连接（或复用现有会话）并在目标设备上启动指定的快速启动应用。
+    fn launch_quick_app(&self, _device_id: DeviceId, _app: QuickLaunchApp) -> Result<(), String> {
+        Err("当前尚未接入远程快速启动应用服务".to_owned())
+    }
+
+    /// 打开指定设备的独立 UU 风格双栏文件传输窗口。
+    fn open_file_transfer_window(&self, _device_id: DeviceId) -> Result<(), String> {
+        Err("当前尚未接入独立文件传输窗口".to_owned())
+    }
+
+    /// 返回本机主机名（用于双栏文件传输窗口左栏「本机」标题展示）。
+    fn local_hostname(&self) -> String {
+        "本机".to_owned()
+    }
+
+    /// 列出本机“此电脑”盘符与常用快捷目录（桌面/文档/下载/图片/视频/音乐）。
+    fn list_local_roots(&self) -> Result<FsDirectoryListing, String> {
+        Ok(FsDirectoryListing::default())
+    }
+
+    /// 列出本机指定目录下的直接子条目。
+    fn list_local_dir(&self, _path: &str) -> Result<FsDirectoryListing, String> {
+        Ok(FsDirectoryListing::default())
+    }
+
+    /// 在本机指定父目录下新建子文件夹。
+    fn create_local_dir(&self, _parent_path: &str, _name: &str) -> Result<String, String> {
+        Err("当前尚未接入本机目录创建服务".to_owned())
+    }
+
+    /// 列出远端设备“此电脑”盘符与常用快捷目录（必要时按需建立轻量文件传输连接）。
+    fn list_remote_roots(&self, _device_id: DeviceId) -> Result<FsDirectoryListing, String> {
+        Err("当前尚未接入远端文件浏览服务".to_owned())
+    }
+
+    /// 列出远端设备指定目录下的直接子条目。
+    fn list_remote_dir(
+        &self,
+        _device_id: DeviceId,
+        _path: &str,
+    ) -> Result<FsDirectoryListing, String> {
+        Err("当前尚未接入远端文件浏览服务".to_owned())
+    }
+
+    /// 在远端设备指定父目录下新建子文件夹。
+    fn create_remote_dir(
+        &self,
+        _device_id: DeviceId,
+        _parent_path: &str,
+        _name: &str,
+    ) -> Result<String, String> {
+        Err("当前尚未接入远端目录创建服务".to_owned())
+    }
+
+    /// 将选中的本机文件或文件夹上传到远端指定目录。
+    fn start_file_upload_to_dir(
+        &self,
+        device_id: DeviceId,
+        local_paths: Vec<String>,
+        _remote_dir: String,
+    ) -> Result<Vec<TransferProgressItem>, String> {
+        self.start_file_upload(device_id, local_paths)
+    }
+
+    /// 将选中的远端文件或文件夹下载到本机指定目录。
+    fn start_file_download_to_dir(
+        &self,
+        _device_id: DeviceId,
+        _remote_paths: Vec<String>,
+        _local_dir: String,
+    ) -> Result<Vec<TransferProgressItem>, String> {
+        Err("当前尚未接入远端文件下载服务".to_owned())
+    }
+
+    /// 批量暂停全部进行中的传输任务。
+    fn pause_all_transfers(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 批量恢复全部已暂停的传输任务。
+    fn resume_all_transfers(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 批量取消全部未完结传输任务。
+    fn cancel_all_transfers(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 清除已完成/已取消/已失败的历史传输记录。
+    fn clear_finished_transfers(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// 独立远程桌面会话窗口的命令桥接接口，面向 `ViewerSessionOrchestrator` 与媒体管线解耦。
@@ -502,5 +626,75 @@ pub trait SessionCommandBridge: Send + Sync {
     /// 拉取自上次刷新以来收到的 `ControlMessage::SystemControlAck` 队列（与推送式 `apply_system_control_ack` 互补）。
     fn poll_system_control_acks(&self) -> Vec<SystemControlAck> {
         Vec::new()
+    }
+
+    /// 精细切换被控端防窥模式（关闭 / 防捕获黑幕 / 关闭物理显示器）。
+    fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), String> {
+        self.set_privacy_screen(mode != PrivacyScreenMode::Off)
+    }
+
+    /// 同步「断开会话后自动锁屏」标记至运行时，确保原生关闭按钮 `×` 与菜单「退出远控」均执行自动锁屏。
+    fn set_lock_on_disconnect(&self, _enabled: bool) {}
+
+    /// 同步「远控结束后恢复被控端声音设置」策略至被控端。
+    fn set_restore_host_audio(&self, _restore_on_disconnect: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 实时调节控制端播放远端系统声音的音量（`0.0..=1.0`）。
+    fn set_audio_volume(&self, _volume: f32) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 读取当前控制端音频播放音量（`0.0..=1.0`）。
+    fn audio_volume(&self) -> f32 {
+        1.0
+    }
+
+    /// 仅针对本次会话切换硬件编解码偏好。
+    fn set_hardware_codec(&self, _enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 请求被控端枚举指定显示器支持的物理分辨率与刷新率列表。
+    fn request_display_modes(&self, _display_id: u16) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 读取已缓存的指定远端显示器可选分辨率列表。
+    fn available_display_modes(&self, _display_id: u16) -> Vec<DisplayModeDescriptor> {
+        Vec::new()
+    }
+
+    /// 动态调整被控端指定显示器的分辨率与刷新率（供自适应窗口/匹配本机/其他分辨率调用）。
+    fn set_display_mode(
+        &self,
+        _display_id: u16,
+        _width: u32,
+        _height: u32,
+        _refresh_hz: u16,
+    ) -> Result<(), String> {
+        Err("当前会话通道暂不支持动态切换远端分辨率".to_owned())
+    }
+
+    /// 动态调整被控端指定显示器的系统 DPI 缩放比例（如 100/125/150/175/200）。
+    fn set_display_scale(&self, _display_id: u16, _scale_percent: u16) -> Result<(), String> {
+        Err("当前会话通道暂不支持修改远端缩放比例".to_owned())
+    }
+
+    /// 同步系统级快捷键捕获钩子状态（仅在画布聚焦、非观看模式、无弹窗且开启捕获时生效）。
+    fn set_keyboard_hook_state(&self, _canvas_active: bool, _capture_system_combos: bool) {}
+
+    /// 同步游戏相对锁鼠 OS 指针限制/居中状态（仅在 `GameRelativeLocked` 且画布活跃时启用）。
+    fn set_pointer_lock_active(&self, _active: bool) {}
+
+    /// 调节当前远程桌面会话窗口不透明度（`0.4..=1.0`，用于小窗模式半透明悬浮）。
+    fn set_window_opacity(&self, _opacity: f32) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 切换小窗模式（紧凑悬浮窗 + 自动置顶），恢复时还原先前尺寸。
+    fn set_mini_window_mode(&self, _enabled: bool) -> Result<(), String> {
+        Ok(())
     }
 }

@@ -3,7 +3,8 @@
 //! @author kongweiguang
 
 use nndesk_domain::{
-    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, StreamProfile, VideoCodecKind,
+    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, PrivacyScreenMode, StreamProfile,
+    VideoCodecKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -63,7 +64,32 @@ pub struct HostPlatformCapabilities {
     pub supports_ctrl_alt_del: bool,
     pub supports_system_audio: bool,
     pub supports_clipboard: bool,
+    #[serde(default)]
+    pub supports_mic_passthrough: bool,
+    #[serde(default)]
+    pub supports_display_mode_switch: bool,
+    #[serde(default)]
+    pub supports_display_scale_switch: bool,
+    #[serde(default)]
+    pub supports_quick_launch: bool,
     pub missing_permissions: Vec<String>,
+}
+
+/// 远端显示器支持的可选分辨率与刷新率档位描述。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub struct DisplayModeDescriptor {
+    pub width: u32,
+    pub height: u32,
+    pub refresh_hz: u16,
+}
+
+/// 被控端可快速启动的已安装桌面应用描述。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct InstalledAppDescriptor {
+    pub name: String,
+    pub executable_path: String,
+    #[serde(default)]
+    pub icon_key: Option<String>,
 }
 
 /// 客户端握手首包，携带协议版本、设备信息、能力矩阵与期望控制模式。
@@ -185,6 +211,11 @@ pub enum SystemControlKind {
     VirtualDisplay,
     RestoreDisplays,
     PowerAction(RemotePowerAction),
+    MicPassthrough,
+    DisplayMode,
+    DisplayScale,
+    LaunchApp,
+    HardwareCodec,
 }
 
 /// Plane 0 可靠控制消息枚举，使用 4 字节大端长度前缀 + `postcard` 编码。
@@ -250,11 +281,60 @@ pub enum ControlMessage {
         host_name: String,
         capabilities: HostPlatformCapabilities,
     },
-    /// 被控端对隐私屏、锁输入、宿主机静音、虚拟屏或电源动作的执行回执。
+    /// 被控端对隐私屏、锁输入、宿主机静音、虚拟屏、分辨率或电源动作的执行回执。
     SystemControlAck {
         action: SystemControlKind,
         accepted: bool,
         detail: Option<String>,
+    },
+    /// 精细切换被控端防窥模式（关闭 / 防捕获黑幕 / 关闭显示器）。
+    SetPrivacyMode {
+        mode: PrivacyScreenMode,
+    },
+    /// 控制远控断开后是否恢复被控端会前扬声器静音状态。
+    SetRestoreHostAudio {
+        restore_on_disconnect: bool,
+    },
+    /// 开关控制端到被控端的反向麦克风音频透传。
+    SetMicPassthrough {
+        enabled: bool,
+    },
+    /// 仅针对本次会话切换硬件编解码偏好（关闭时回退软件编解码）。
+    SetHardwareCodec {
+        enabled: bool,
+    },
+    /// 查询被控端指定显示器支持的可选分辨率与刷新率列表。
+    ListDisplayModes {
+        display_id: u16,
+    },
+    /// 被控端返回指定显示器支持的分辨率档位列表。
+    DisplayModesList {
+        display_id: u16,
+        modes: Vec<DisplayModeDescriptor>,
+    },
+    /// 调整被控端指定显示器的分辨率与刷新率（用于自适应窗口、匹配控制端或切换分辨率）。
+    SetDisplayMode {
+        display_id: u16,
+        width: u32,
+        height: u32,
+        refresh_hz: u16,
+    },
+    /// 调整被控端指定显示器的系统 DPI 缩放比例（如 100/125/150/175/200）。
+    SetDisplayScale {
+        display_id: u16,
+        scale_percent: u16,
+    },
+    /// 查询被控端已安装的常用桌面应用列表，供主控制台“快速启动 -> 添加应用”选择。
+    ListInstalledApps,
+    /// 被控端返回已安装的常用桌面应用列表。
+    InstalledAppsList {
+        apps: Vec<InstalledAppDescriptor>,
+    },
+    /// 在被控端活动用户桌面启动指定快速启动应用。
+    LaunchRemoteApp {
+        name: String,
+        executable_path: String,
+        args: Vec<String>,
     },
 }
 

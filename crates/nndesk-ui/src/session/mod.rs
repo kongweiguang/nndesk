@@ -16,7 +16,7 @@ use nndesk_application::{
     CursorShapeUpdate, MacKeyMapping, RemotePowerAction, ViewerSessionSnapshot,
     ports::media::{DecodedFrame, VirtualDisplaySpec},
 };
-use nndesk_domain::{AccessMode, SessionPhase};
+use nndesk_domain::{AccessMode, CursorMode, SessionPhase, StreamProfile};
 
 use crate::{
     bridge::{SessionCommandBridge, SystemControlAck},
@@ -36,11 +36,16 @@ use crate::{
     theme::ThemeTokens,
 };
 
+mod ack_tracker;
 mod actions;
+mod actions_controls;
+mod actions_display;
 pub mod capabilities;
 pub mod control_center;
-mod control_center_quality;
+mod control_center_display;
+pub mod control_center_quality;
 mod control_center_submenus;
+mod control_center_tools;
 pub mod fullscreen_hud;
 pub mod input_bridge;
 mod overlays;
@@ -48,6 +53,8 @@ pub mod telemetry_hud;
 pub mod topbar;
 mod topbar_popovers;
 pub mod video_canvas;
+
+pub use control_center_quality::BitrateChoice;
 
 /// 控制中心分辨率档位选择状态。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -75,6 +82,18 @@ pub struct RemoteSessionView {
     pub(crate) scale_mode: ScaleMode,
     pub(crate) resolution_preset: ResolutionPreset,
     pub(crate) pending_virtual_display_preset: Option<ResolutionPreset>,
+    pub(crate) adaptive_window_resolution: bool,
+    pub(crate) adaptive_resize_generation: u64,
+    pub(crate) last_adaptive_target: Option<(u32, u32)>,
+    pub(crate) display_modes_requested_for: Option<u16>,
+    pub(crate) bitrate_choice: BitrateChoice,
+    pub(crate) audio_volume: f32,
+    pub(crate) last_nonzero_volume: f32,
+    pub(crate) always_on_top: bool,
+    pub(crate) mini_window_mode: bool,
+    pub(crate) window_opacity: f32,
+    pub(crate) game_mode_active: bool,
+    pub(crate) pre_game_profile: Option<(StreamProfile, BitrateChoice)>,
     pub(crate) capture_system_combos: bool,
     pub(crate) granted_access_mode: AccessMode,
     pub(crate) local_view_only_override: bool,
@@ -93,6 +112,8 @@ pub struct RemoteSessionView {
     banner_generation: u64,
     started_at: Instant,
     frozen_elapsed_secs: Option<u64>,
+    last_hook_state: Option<(bool, bool)>,
+    last_pointer_lock_state: Option<bool>,
     pub(crate) focus_handle: FocusHandle,
     owner_window: AnyWindowHandle,
     _blur_sub: Subscription,
@@ -100,7 +121,7 @@ pub struct RemoteSessionView {
 }
 
 impl RemoteSessionView {
-    /// 创建独立远程桌面会话窗口，注册失焦自动 `ReleaseAllModifiers`、图集纹理回收与本地光标恢复订阅。
+    /// 创建独立远程桌面会话窗口，自动聚焦画布并注册失焦防卡键、OS 钩子回收、图集纹理回收与本地光标恢复订阅。
     pub fn new(
         device_name: impl Into<String>,
         snapshot: ViewerSessionSnapshot,
@@ -109,17 +130,26 @@ impl RemoteSessionView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle().tab_stop(true);
+        window.focus(&focus_handle, cx);
         let owner_window = window.window_handle();
         let window_scale_factor = window.scale_factor();
         let local_display_spec = resolve_window_local_display_spec(bridge.as_ref(), window, cx);
+        let initial_volume = bridge.audio_volume().clamp(0.0, 1.0);
+        let last_nonzero_volume = if initial_volume > 0.0 {
+            initial_volume
+        } else {
+            0.8
+        };
 
         let blur_sub = cx.on_blur(&focus_handle, window, |view, _window, cx| {
             view.local_pointer_canvas = None;
             view.sync_local_cursor_visibility();
+            view.reset_os_input_hooks();
             view.release_input_guard(cx);
         });
 
         let release_sub = cx.on_release(move |view: &mut Self, app| {
+            view.reset_os_input_hooks();
             if view.local_cursor_hidden {
                 view.local_cursor_hidden = false;
                 view.bridge.set_local_cursor_hidden(false);
@@ -158,6 +188,18 @@ impl RemoteSessionView {
             scale_mode: ScaleMode::Fit,
             resolution_preset: ResolutionPreset::Auto,
             pending_virtual_display_preset: None,
+            adaptive_window_resolution: false,
+            adaptive_resize_generation: 0,
+            last_adaptive_target: None,
+            display_modes_requested_for: None,
+            bitrate_choice: BitrateChoice::Auto,
+            audio_volume: initial_volume,
+            last_nonzero_volume,
+            always_on_top: false,
+            mini_window_mode: false,
+            window_opacity: 1.0,
+            game_mode_active: false,
+            pre_game_profile: None,
             capture_system_combos: true,
             granted_access_mode,
             local_view_only_override: false,
@@ -176,6 +218,8 @@ impl RemoteSessionView {
             banner_generation: 0,
             started_at: Instant::now(),
             frozen_elapsed_secs: None,
+            last_hook_state: None,
+            last_pointer_lock_state: None,
             focus_handle,
             owner_window,
             _blur_sub: blur_sub,
@@ -218,21 +262,21 @@ impl RemoteSessionView {
         if outcome.displays_restored {
             self.resolution_preset = ResolutionPreset::Auto;
             self.pending_virtual_display_preset = None;
+            self.adaptive_window_resolution = false;
+            self.last_adaptive_target = None;
         }
         self.show_banner_with_tone(outcome.tone, outcome.message, cx);
     }
 
-    /// 批量拉取并应用桥接队列中待处理的 `SystemControlAck` 回执，供外部 16ms 帧泵在非渲染期调用。
+    /// 批量拉取并应用桥接队列中待处理的 `SystemControlAck` 回执，并巡检 8 秒超时挂起项。
     ///
-    /// 当队列为空时立即返回且不产生任何状态变更或 `cx.notify()` 副作用。
+    /// 当队列为空且无超时项时立即返回且不产生任何状态变更或 `cx.notify()` 副作用。
     pub fn drain_and_apply_system_control_acks(&mut self, cx: &mut Context<Self>) {
         let polled_acks = self.bridge.poll_system_control_acks();
-        if polled_acks.is_empty() {
-            return;
-        }
         for ack in polled_acks {
             self.apply_system_control_ack(ack, cx);
         }
+        self.expire_stale_pending_acks(cx);
     }
 
     /// 热更新会话的跨平台 macOS 修饰键映射配置。
@@ -261,6 +305,7 @@ impl RemoteSessionView {
         let left_streaming =
             self.snapshot.phase == SessionPhase::Streaming && next.phase != SessionPhase::Streaming;
         if gen_changed || left_streaming {
+            self.reset_os_input_hooks();
             self.release_input_guard(cx);
         }
         if gen_changed {
@@ -268,6 +313,7 @@ impl RemoteSessionView {
             self.frozen_elapsed_secs = None;
             self.control_ack.reset_pending();
             self.pending_virtual_display_preset = None;
+            self.display_modes_requested_for = None;
         } else if next.phase.is_terminal() {
             if self.frozen_elapsed_secs.is_none() {
                 self.frozen_elapsed_secs = Some(self.started_at.elapsed().as_secs());
@@ -311,9 +357,53 @@ impl RemoteSessionView {
             && self.snapshot.access_mode == AccessMode::FullControl
     }
 
+    /// 返回当前画布是否存在遮挡型本地菜单或确认弹窗。
+    pub(crate) fn has_blocking_overlay(&self) -> bool {
+        self.control_center.open
+            || self.display_picker_open
+            || self.security_popover_open
+            || self.pending_power_confirm.is_some()
+    }
+
+    /// 判断画布当前是否处于可激活系统键盘钩子与游戏相对锁鼠的活跃聚焦控制态。
+    pub(crate) fn is_canvas_input_active(&self, window: &Window) -> bool {
+        self.can_control_remote()
+            && !self.has_blocking_overlay()
+            && self.focus_handle.is_focused(window)
+    }
+
+    /// 将当前画布活跃状态同步到底层 OS 键盘钩子与游戏相对锁鼠桥接，仅在状态变化时下发避免抖动。
+    pub(crate) fn sync_os_input_hooks(&mut self, window: &Window) {
+        let canvas_active = self.is_canvas_input_active(window);
+        let hook_state = (canvas_active, self.capture_system_combos);
+        if self.last_hook_state != Some(hook_state) {
+            self.last_hook_state = Some(hook_state);
+            self.bridge
+                .set_keyboard_hook_state(canvas_active, self.capture_system_combos);
+        }
+        let pointer_lock =
+            canvas_active && self.snapshot.profile.cursor_mode == CursorMode::GameRelativeLocked;
+        if self.last_pointer_lock_state != Some(pointer_lock) {
+            self.last_pointer_lock_state = Some(pointer_lock);
+            self.bridge.set_pointer_lock_active(pointer_lock);
+        }
+    }
+
+    /// 强制解除底层 OS 系统键盘钩子与指针锁定（失焦、断线或视图销毁时调用，彻底防止钩子泄漏）。
+    pub(crate) fn reset_os_input_hooks(&mut self) {
+        let off_hook = (false, self.capture_system_combos);
+        if self.last_hook_state != Some(off_hook) {
+            self.last_hook_state = Some(off_hook);
+            self.bridge
+                .set_keyboard_hook_state(false, self.capture_system_combos);
+        }
+        if self.last_pointer_lock_state != Some(false) {
+            self.last_pointer_lock_state = Some(false);
+            self.bridge.set_pointer_lock_active(false);
+        }
+    }
+
     /// 判断当前是否应在画布内叠加绘制 0ms 远端硬件光标并隐藏冗余本地系统光标。
-    ///
-    /// 若桥接表明当前平台无法可靠隐藏本地系统光标，则直接返回 `false` 杜绝双光标叠加。
     pub fn should_render_custom_cursor(&self) -> bool {
         if !self.bridge.supports_local_cursor_hiding() {
             return false;
@@ -323,10 +413,7 @@ impl RemoteSessionView {
             is_streaming: self.is_streaming(),
             cursor_mode: self.snapshot.profile.cursor_mode,
             cursor_overlay_active: self.cursor_overlay.is_active(),
-            has_blocking_overlay: self.control_center.open
-                || self.display_picker_open
-                || self.security_popover_open
-                || self.pending_power_confirm.is_some(),
+            has_blocking_overlay: self.has_blocking_overlay(),
             canvas_size: self
                 .canvas_bounds
                 .map(|b| (f32::from(b.size.width), f32::from(b.size.height))),
@@ -379,7 +466,7 @@ impl RemoteSessionView {
         format!("{hours:02}:{minutes:02}:{seconds:02}")
     }
 
-    /// 更新画布最新逻辑像素边界与 DPI 倍率并钳制 1:1 滚动偏移。
+    /// 更新画布最新逻辑像素边界与 DPI 倍率，钳制 1:1 滚动偏移并在开启自适应窗口时防抖同步远端分辨率。
     pub(crate) fn update_canvas_bounds(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -388,15 +475,18 @@ impl RemoteSessionView {
     ) {
         self.canvas_bounds = Some(bounds);
         self.window_scale_factor = scale_factor;
+        let logical_w = f32::from(bounds.size.width);
+        let logical_h = f32::from(bounds.size.height);
         let res = self.effective_resolution();
         self.native_scroll = ViewportGeometry::clamp_native_scroll_with_scale(
-            f32::from(bounds.size.width),
-            f32::from(bounds.size.height),
+            logical_w,
+            logical_h,
             res.0,
             res.1,
             scale_factor,
             self.native_scroll,
         );
+        self.schedule_adaptive_window_resize(logical_w, logical_h, scale_factor, cx);
         self.sync_local_cursor_visibility();
         cx.notify();
     }
@@ -513,7 +603,7 @@ fn resolve_window_local_display_spec(
 }
 
 impl Render for RemoteSessionView {
-    /// 绘制前回收退休视频/光标纹理、仅在 DPI 变化时刷新本机屏幕规格并兜底消费待处理 Ack，再组合整窗界面。
+    /// 绘制前回收退休视频/光标纹理、同步 DPI 与 OS 输入钩子、消费待处理 Ack，再组合整窗界面。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.frame_store.flush_retired(window);
         self.cursor_overlay.flush_retired(window);
@@ -537,6 +627,7 @@ impl Render for RemoteSessionView {
         self.drain_and_apply_system_control_acks(cx);
         self.sync_window_fullscreen(window.is_fullscreen(), cx);
         self.sync_local_cursor_visibility();
+        self.sync_os_input_hooks(window);
 
         let theme = ThemeTokens::current(window, cx);
         let fullscreen = self.fullscreen_hud.is_active();

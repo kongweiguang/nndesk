@@ -22,9 +22,10 @@ pub use host::{
 };
 pub use nndesk_protocol::{
     AuthMethod, AuthProof, BulkChannelKind, BulkFrame, ClipboardPayload, CodecCapabilities,
-    ControlMessage, CursorShapeUpdate, DisplayDescriptor, HostPlatformCapabilities, IdrReason,
-    KeyState, MacKeyMapping, MacKeyboardLayout, MacModifierTarget, ModifierFlags,
-    ModifierMappingPolicy, MouseButton, NormalizedCoord, ReliableInputEvent, RemotePowerAction,
+    ControlMessage, CursorShapeUpdate, DisplayDescriptor, DisplayModeDescriptor, FileBrowserFrame,
+    HostPlatformCapabilities, IdrReason, InstalledAppDescriptor, KeyState, MacKeyMapping,
+    MacKeyboardLayout, MacModifierTarget, ModifierFlags, ModifierMappingPolicy, MouseButton,
+    NormalizedCoord, ReliableInputEvent, RemoteFsEntry, RemoteFsEntryKind, RemotePowerAction,
     StreamNegotiation, SystemControlKind, WinScancode, hid,
 };
 pub use tools::{FileTransferService, PortForwardService, SendBytesOptions};

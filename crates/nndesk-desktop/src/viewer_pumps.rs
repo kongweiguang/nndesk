@@ -43,7 +43,7 @@ pub(crate) async fn start_viewer_pipelines(
         .ok_or_else(|| AppError::InvalidState("会话建链后缺少流协商参数".to_owned()))?;
 
     let (backend, decoder) =
-        DecoderFactory::create(negotiated.selected_codec, session.prefer_hardware_decoder)?;
+        DecoderFactory::create(negotiated.selected_codec, session.prefer_hardware_decoder())?;
     let hw_decoder = Arc::new(AtomicBool::new(backend.is_hardware()));
     let pool = FrameBufferPool::new(4, 16 * 1024 * 1024);
     let runner = ViewerMediaRunner::spawn(decoder, 4, Some(pool))?;
@@ -197,6 +197,7 @@ pub(crate) async fn start_viewer_pipelines(
                         player = CpalAudioPlayer::new().ok();
                     }
                     if let Some(player) = player.as_mut() {
+                        player.set_volume(session_dgram.audio_volume());
                         let _ = player.play(&AudioFrame {
                             seq,
                             timestamp_us,
@@ -438,6 +439,12 @@ fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<()> {
                 ControlMessage::CursorShape(shape) => {
                     args.session.record_cursor_shape(shape);
                 }
+                ControlMessage::DisplayModesList { display_id, modes } => {
+                    args.session.update_display_modes(display_id, modes);
+                }
+                ControlMessage::InstalledAppsList { apps } => {
+                    args.session.update_installed_apps(apps);
+                }
                 ControlMessage::SystemControlAck {
                     action,
                     accepted,
@@ -445,6 +452,16 @@ fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<()> {
                 } => {
                     if action == nndesk_application::SystemControlKind::MuteHostAudio {
                         args.session.apply_host_mute_ack(accepted);
+                    }
+                    if action == nndesk_application::SystemControlKind::MicPassthrough {
+                        if accepted && args.session.is_mic_requested() {
+                            args.session.confirm_and_start_mic_capture(detail).await;
+                            continue;
+                        }
+                        args.session.stop_mic_capture_stream();
+                        if !accepted {
+                            args.session.set_mic_requested(false);
+                        }
                     }
                     args.session
                         .push_system_control_ack(nndesk_ui::SystemControlAck {
@@ -484,6 +501,7 @@ fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<()> {
             && !args.cancel.is_cancelled()
         {
             args.cancel.cancel();
+            args.session.stop_mic_capture_stream();
             let cleanup_deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
             let runner = args
                 .runner_arc
@@ -541,12 +559,15 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
             .actual_height
             .store(next_neg.height, Ordering::Relaxed);
     }
+    args.session.sync_profile_from_negotiated(&next_neg);
     let _ = args
         .session
         .orchestrator
         .update_negotiated(args.generation, next_neg.clone());
 
-    if next_neg.selected_codec == prev_codec {
+    let prefer_hw = args.session.prefer_hardware_decoder();
+    let needs_sw_downgrade = !prefer_hw && args.hw_decoder.load(Ordering::Relaxed);
+    if next_neg.selected_codec == prev_codec && !needs_sw_downgrade {
         return;
     }
 
@@ -564,7 +585,6 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
     }
 
     let codec = next_neg.selected_codec;
-    let prefer_hw = args.session.prefer_hardware_decoder;
     let rebuilt = tokio::task::spawn_blocking(move || {
         let (backend, decoder) = DecoderFactory::create(codec, prefer_hw)?;
         let pool = FrameBufferPool::new(4, 16 * 1024 * 1024);

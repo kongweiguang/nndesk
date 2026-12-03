@@ -13,17 +13,28 @@
 //!
 //! @author kongweiguang
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashSet,
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use nndesk_application::{
     AppError,
     ports::system::{
-        HostPlatformCapabilities, HostPowerControlPort, PlatformPermissionPort, RemotePowerAction,
-        SleepInhibitPort,
+        HostPlatformCapabilities, HostPowerControlPort, InstalledAppDescriptor,
+        PlatformPermissionPort, RemotePowerAction, SleepInhibitPort,
     },
 };
 
-use crate::{error::InfraError, platform::linux_service::LinuxPermissionChecker};
+use crate::{
+    error::InfraError,
+    platform::{
+        linux_service::LinuxPermissionChecker,
+        win_apps::{MAX_DISCOVERED_APPS, infer_app_icon_key, validate_launch_path},
+    },
+};
 
 /// 构造 Linux 宿主机真实平台能力声明（诚实上报当前支持项与缺失权限）。
 pub fn linux_host_capabilities(missing_permissions: Vec<String>) -> HostPlatformCapabilities {
@@ -35,6 +46,10 @@ pub fn linux_host_capabilities(missing_permissions: Vec<String>) -> HostPlatform
         supports_ctrl_alt_del: false,
         supports_system_audio: true,
         supports_clipboard: true,
+        supports_mic_passthrough: false,
+        supports_display_mode_switch: false,
+        supports_display_scale_switch: false,
+        supports_quick_launch: true,
         missing_permissions,
     }
 }
@@ -395,6 +410,167 @@ impl HostPowerControlPort for LinuxPowerControl {
             }))
         }
     }
+
+    /// 断开会话时恢复连接前的 Linux 默认输出静音态（未接管时幂等成功）。
+    fn restore_host_audio_state(&self) -> Result<(), AppError> {
+        #[cfg(target_os = "linux")]
+        {
+            let original = {
+                let state = self.mute_state.lock().map_err(|_| {
+                    AppError::from(InfraError::SystemControl {
+                        action: "host_audio_mute",
+                        reason: "Linux 静音状态锁已中毒".to_owned(),
+                    })
+                })?;
+                state.original_muted
+            };
+            let Some(original_muted) = original else {
+                return Ok(());
+            };
+            linux_dbus::set_default_sink_muted(original_muted).map_err(AppError::from)?;
+            let mut state = self.mute_state.lock().map_err(|_| {
+                AppError::from(InfraError::SystemControl {
+                    action: "host_audio_mute",
+                    reason: "Linux 静音状态锁已中毒".to_owned(),
+                })
+            })?;
+            state.original_muted = None;
+            state.active = false;
+            Ok(())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Ok(())
+        }
+    }
+
+    /// 枚举 `/usr/share/applications` 与 `~/.local/share/applications` 中的 `.desktop` 常用桌面应用。
+    fn list_installed_apps(&self) -> Result<Vec<InstalledAppDescriptor>, AppError> {
+        let mut roots = vec![PathBuf::from("/usr/share/applications")];
+        if let Some(home) = dirs::home_dir() {
+            roots.push(home.join(".local").join("share").join("applications"));
+        }
+        let mut seen = HashSet::new();
+        let mut apps = Vec::new();
+        for root in roots {
+            let Ok(entries) = fs::read_dir(root) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_desktop = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("desktop"));
+                if !is_desktop {
+                    continue;
+                }
+                let Ok(content) = fs::read_to_string(&path) else {
+                    continue;
+                };
+                if let Some((name, exec_path)) = parse_linux_desktop_entry(&content)
+                    && seen.insert(name.to_ascii_lowercase())
+                {
+                    let icon_key = infer_app_icon_key(&name, &exec_path);
+                    apps.push(InstalledAppDescriptor {
+                        name,
+                        executable_path: exec_path,
+                        icon_key,
+                    });
+                }
+            }
+        }
+        apps.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        });
+        apps.truncate(MAX_DISCOVERED_APPS);
+        Ok(apps)
+    }
+
+    /// 在 Linux 桌面会话中非阻塞拉起指定可执行文件。
+    fn launch_remote_app(
+        &self,
+        name: &str,
+        executable_path: &str,
+        args: &[String],
+    ) -> Result<(), AppError> {
+        let trimmed = validate_launch_path(executable_path).map_err(AppError::from)?;
+        #[cfg(target_os = "linux")]
+        {
+            std::process::Command::new(trimmed)
+                .args(args)
+                .spawn()
+                .map(|_| ())
+                .map_err(|err| {
+                    AppError::from(InfraError::SystemControl {
+                        action: "launch_remote_app",
+                        reason: format!("Linux 启动应用 {name}（{trimmed}）失败：{err}"),
+                    })
+                })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (name, trimmed, args);
+            Err(AppError::from(InfraError::Unsupported {
+                feature: "quick_launch",
+                reason: "当前非 Linux 平台，无法执行 Linux 桌面应用启动".to_owned(),
+            }))
+        }
+    }
+}
+
+/// 从 XDG `.desktop` 文件的 `[Desktop Entry]` 段提取可读名称与首个可执行命令路径，自动跳过隐藏项。
+fn parse_linux_desktop_entry(content: &str) -> Option<(String, String)> {
+    let mut in_main_section = false;
+    let mut name: Option<String> = None;
+    let mut exec_raw: Option<String> = None;
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_main_section = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_main_section {
+            continue;
+        }
+        if let Some(val) = line.strip_prefix("NoDisplay=")
+            && val.trim().eq_ignore_ascii_case("true")
+        {
+            return None;
+        }
+        if let Some(val) = line.strip_prefix("Hidden=")
+            && val.trim().eq_ignore_ascii_case("true")
+        {
+            return None;
+        }
+        if name.is_none()
+            && let Some(val) = line.strip_prefix("Name=")
+        {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                name = Some(trimmed.to_owned());
+            }
+        }
+        if exec_raw.is_none()
+            && let Some(val) = line.strip_prefix("Exec=")
+        {
+            let cleaned = val
+                .split_whitespace()
+                .find(|token| !token.starts_with('%'))
+                .map(|token| token.trim_matches('"'));
+            if let Some(cmd) = cleaned
+                && !cmd.is_empty()
+            {
+                exec_raw = Some(cmd.to_owned());
+            }
+        }
+    }
+    Some((name?, exec_raw?))
 }
 
 impl Drop for LinuxPowerControl {

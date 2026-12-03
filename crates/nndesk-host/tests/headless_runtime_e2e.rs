@@ -255,6 +255,7 @@ fn isolated_host_config_with_io(
         prefer_hardware_encoder: false,
         prefer_vram_zero_copy: false,
         enable_audio_capture: false,
+        allow_file_transfer: true,
         assist_auth_mode: None,
         platform_capabilities_override: None,
         displays_override: Some(vec![DisplayInfo {
@@ -275,6 +276,7 @@ fn isolated_host_config_with_io(
             clipboard_backend,
         ))),
         system_control: Some(system_control),
+        power_control_override: None,
         capturer_factory: Some(capturer_factory),
         injector_factory: Some(injector_factory),
     }

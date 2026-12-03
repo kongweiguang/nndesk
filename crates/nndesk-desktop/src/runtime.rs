@@ -5,9 +5,10 @@
 //! @author kongweiguang
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -23,10 +24,14 @@ use nndesk_application::{
         media::{DisplayInfo, VirtualDisplayPort, VirtualDisplaySpec},
         storage::{AppSettings, DeviceRepository, SecretVault, SettingsStore, ThemePreference},
         system::{ClipboardPort, HostPowerControlPort, PlatformPermissionPort, WakeOnLanPort},
-        transport::{LanDiscovery, TransportEndpoint},
+        transport::{LanDiscovery, PeerAddress, PeerTransport, TransportEndpoint},
     },
+    viewer::handshake::{execute_viewer_auth, execute_viewer_stream_negotiation},
 };
-use nndesk_domain::{DeviceId, EndpointIdentity, PortMappingRule, SessionId};
+use nndesk_domain::{
+    AccessMode, Device, DeviceId, EndpointIdentity, PortMappingRule, QuickLaunchApp, SessionId,
+    StreamProfile,
+};
 use nndesk_infrastructure::{
     DataDirLayout, EncryptedSecretVault, NodeIdentityStore, SqliteDeviceRepository,
     SystemClipboardPort, SystemVirtualDisplayPort, TomlSettingsStore, UdpWakeOnLanPort,
@@ -35,11 +40,13 @@ use nndesk_infrastructure::{
 };
 use nndesk_media::{
     CaptureFactory, CodecProbeReport, has_audio_capture_endpoint, probe_local_codecs,
+    probe_virtual_mic_render_device,
 };
 use nndesk_transport::{
     EndpointConfig, IrohTransportEndpoint, LanDiscoveryConfig, MdnsLanDiscovery,
 };
 use nndesk_ui::{AssistAuthMode as UiAssistAuthMode, SessionLaunchRequest, UiAppBridge};
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::{
@@ -72,6 +79,9 @@ pub enum WindowCommand {
         session_id: SessionId,
     },
     FocusConsoleWindow,
+    OpenFileTransferWindow {
+        device_id: DeviceId,
+    },
     OpenConsoleFileDrawer {
         device_id: Option<DeviceId>,
     },
@@ -161,6 +171,14 @@ pub fn primary_local_display_spec(displays: &[DisplayInfo]) -> Option<VirtualDis
     })
 }
 
+/// 未打开远程桌面窗口时按设备缓存的轻量级已鉴权文件传输/浏览 P2P 连接句柄。
+struct CachedFileTransport {
+    generation: u64,
+    device_id: DeviceId,
+    transport: Arc<dyn PeerTransport>,
+    cancel: CancellationToken,
+}
+
 /// 桌面端唯一组合根：持有全部六层真实适配实例、共享执行器与活跃主控会话注册表。
 pub struct DesktopRuntime {
     pub layout: DataDirLayout,
@@ -193,6 +211,8 @@ pub struct DesktopRuntime {
     current_pin: Mutex<String>,
     cached_settings: Arc<Mutex<AppSettings>>,
     viewer_sessions: Mutex<Vec<Arc<LiveViewerSession>>>,
+    file_transports: Mutex<HashMap<EndpointIdentity, CachedFileTransport>>,
+    file_transport_generation: AtomicU64,
     window_cmd_tx: Sender<WindowCommand>,
     window_cmd_rx: Mutex<Option<Receiver<WindowCommand>>>,
 }
@@ -324,6 +344,7 @@ impl DesktopRuntime {
         )?);
         let mut platform_caps = power_control.capabilities();
         platform_caps.supports_system_audio = has_audio_capture_endpoint();
+        platform_caps.supports_mic_passthrough = probe_virtual_mic_render_device().is_some();
         platform_caps.supports_clipboard = true;
         if platform_caps.missing_permissions.is_empty() {
             platform_caps.missing_permissions =
@@ -425,6 +446,8 @@ impl DesktopRuntime {
             current_pin: Mutex::new(initial_pin.code().to_owned()),
             cached_settings,
             viewer_sessions: Mutex::new(Vec::new()),
+            file_transports: Mutex::new(HashMap::new()),
+            file_transport_generation: AtomicU64::new(1),
             window_cmd_tx,
             window_cmd_rx: Mutex::new(Some(window_cmd_rx)),
         }))
@@ -561,6 +584,15 @@ impl DesktopRuntime {
         self: &Arc<Self>,
         req: SessionLaunchRequest,
     ) -> Result<Arc<LiveViewerSession>, AppError> {
+        self.launch_viewer_session_with_app(req, None)
+    }
+
+    /// 启动一条主控端实时会话，可选附带鉴权成功后立即在被控端拉起的快速启动应用。
+    pub fn launch_viewer_session_with_app(
+        self: &Arc<Self>,
+        req: SessionLaunchRequest,
+        launch_app: Option<QuickLaunchApp>,
+    ) -> Result<Arc<LiveViewerSession>, AppError> {
         let mut ticket = self.directory.parse_connect_target(&req.target_input)?;
         if ticket.address.direct_addrs.is_empty()
             && ticket.address.relay_url.is_none()
@@ -617,6 +649,7 @@ impl DesktopRuntime {
         })?;
         session.set_preferred_display_id(req.preferred_display_id);
         session.set_fallback_auth_method(fallback_auth_method);
+        session.set_launch_app_on_connect(launch_app);
         session.set_local_display_spec(primary_local_display_spec(&self.displays));
         let prefs_for_mapping = Arc::clone(&self.prefs);
         session.set_mac_key_mapping_reader(Arc::new(move || {
@@ -646,11 +679,272 @@ impl DesktopRuntime {
         Ok(session)
     }
 
-    /// 按统一绝对 `ShutdownDeadline` 有界回收所有主控会话、账号心跳、端口映射、被控宿主服务、mDNS、Iroh 与虚拟屏。
+    /// 查找指定设备主键对应的设备记录（优先持久化设备簿，未命中时回退局域网 mDNS 合并列表）。
+    pub fn resolve_device_record(&self, device_id: DeviceId) -> Option<Device> {
+        if let Ok(Some(dev)) = self
+            .runtime_handle
+            .block_on(self.device_repo.get_device(device_id))
+        {
+            return Some(dev);
+        }
+        self.runtime_handle
+            .block_on(self.directory.list_merged_devices())
+            .ok()?
+            .into_iter()
+            .find(|dev| dev.id == device_id)
+    }
+
+    /// 按设备主键解析展示名称，用于独立文件传输窗口标题。
+    pub fn resolve_device_display_name(&self, device_id: DeviceId) -> String {
+        self.resolve_device_record(device_id)
+            .map(|dev| dev.name)
+            .unwrap_or_else(|| "远端设备".to_owned())
+    }
+
+    /// 驱逐并回收指定节点的缓存轻量文件传输连接（当对端重启或通道失效时触发重连）。
+    pub fn evict_file_transport(&self, endpoint_id: &EndpointIdentity) {
+        let removed = self
+            .file_transports
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(endpoint_id);
+        if let Some(entry) = removed {
+            entry.cancel.cancel();
+            let transport = entry.transport;
+            self.runtime_handle.spawn(async move {
+                let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
+                let _ = transport
+                    .close("evict file transport", deadline.as_instant())
+                    .await;
+            });
+        }
+    }
+
+    /// 按设备主键驱逐并有界关闭对应的独立缓存文件传输连接（绝不干扰活跃远程桌面会话持有的主传输通道）。
+    pub fn evict_file_transport_for_device(&self, device_id: DeviceId) {
+        let removed: Vec<CachedFileTransport> = {
+            let mut guard = self
+                .file_transports
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let matched_keys: Vec<EndpointIdentity> = guard
+                .iter()
+                .filter(|(_, entry)| entry.device_id == device_id)
+                .map(|(ep, _)| ep.clone())
+                .collect();
+            matched_keys
+                .into_iter()
+                .filter_map(|ep| guard.remove(&ep))
+                .collect()
+        };
+        for entry in removed {
+            entry.cancel.cancel();
+            let transport = entry.transport;
+            self.runtime_handle.spawn(async move {
+                let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
+                let _ = transport
+                    .close("file transfer window closed", deadline.as_instant())
+                    .await;
+            });
+        }
+    }
+
+    /// 返回当前缓存的独立轻量文件传输连接数量，供窗口关闭清理与并发替换测试观测。
+    pub fn cached_file_transport_count(&self) -> usize {
+        self.file_transports
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .len()
+    }
+
+    /// 获取目标设备的 Plane 3 文件传输/浏览传输句柄：优先复用活跃远程桌面会话连接，
+    /// 否则建立并缓存轻量级已鉴权 P2P 传输通道，支持不打开桌面窗口独立浏览与收发文件。
+    pub async fn get_or_connect_file_transport(
+        self: &Arc<Self>,
+        device_id: DeviceId,
+    ) -> Result<(EndpointIdentity, Arc<dyn PeerTransport>, bool), String> {
+        let device = match self.device_repo.get_device(device_id).await {
+            Ok(Some(dev)) => dev,
+            _ => self
+                .directory
+                .list_merged_devices()
+                .await
+                .map_err(|err| format!("查询目标设备失败：{err}"))?
+                .into_iter()
+                .find(|dev| dev.id == device_id)
+                .ok_or_else(|| "未找到目标设备记录，请刷新设备列表后重试".to_owned())?,
+        };
+        let endpoint_id = device.endpoint_id.clone();
+
+        if let Some(session) = self
+            .active_sessions_for_device(device_id, endpoint_id.as_str())
+            .into_iter()
+            .rev()
+            .find(|s| s.active_transport().is_some())
+            && let Some(transport) = session.active_transport()
+        {
+            return Ok((endpoint_id, transport, false));
+        }
+
+        if let Some(cached) = self
+            .file_transports
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&endpoint_id)
+            .filter(|entry| !entry.cancel.is_cancelled())
+            .map(|entry| Arc::clone(&entry.transport))
+        {
+            return Ok((endpoint_id, cached, true));
+        }
+
+        let mut peer_addr = PeerAddress::from_endpoint(endpoint_id.clone());
+        peer_addr.direct_addrs = device.lan_addresses.clone();
+        if peer_addr.direct_addrs.is_empty()
+            && peer_addr.relay_url.is_none()
+            && let Some(hint) = self.account_sync.peer_address_hint(endpoint_id.as_str())
+        {
+            peer_addr.direct_addrs = hint.direct_addrs;
+            peer_addr.relay_url = hint.relay_url;
+        }
+        if peer_addr.direct_addrs.is_empty()
+            && let Some(mdns) = &self.lan_discovery
+            && let Some(peer) = mdns
+                .discovered_peers_at(std::time::Instant::now())
+                .into_iter()
+                .find(|p| p.endpoint_id == endpoint_id)
+        {
+            peer_addr.direct_addrs = peer.addresses;
+        }
+
+        let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(12));
+        let endpoint_port: Arc<dyn TransportEndpoint> = self.endpoint.clone();
+        let transport: Arc<dyn PeerTransport> = Arc::from(
+            endpoint_port
+                .connect(peer_addr.clone(), deadline.as_instant())
+                .await
+                .map_err(|err| format!("连接远端文件传输通道失败：{err}"))?,
+        );
+
+        let settings = self.cached_settings();
+        let mut light_profile = StreamProfile::balanced();
+        light_profile.target_fps = 30;
+        light_profile.audio_enabled = false;
+        light_profile.clipboard_sync = false;
+        let connect_req = ViewerConnectRequest {
+            target: peer_addr,
+            device_id: Some(device_id),
+            access_mode: AccessMode::FullControl,
+            profile: light_profile,
+            auth_method: AuthMethod::TrustedPeerKey,
+            credential: b"trusted-peer".to_vec(),
+            capabilities: self.codec_report.viewer_capabilities(),
+            client_name: settings.device_name,
+            client_os: current_device_os(),
+        };
+
+        let handshake = async {
+            let granted = execute_viewer_auth(&transport, &connect_req, deadline).await?;
+            if granted != AccessMode::FullControl {
+                return Err(AppError::PermissionDenied(
+                    "对端仅授予观看权限，无法进行文件浏览与传输".to_owned(),
+                ));
+            }
+            let _ = execute_viewer_stream_negotiation(&transport, &connect_req, deadline).await?;
+            Ok::<_, AppError>(())
+        }
+        .await;
+
+        if let Err(err) = handshake {
+            let _ = transport
+                .close("file transport handshake failed", deadline.as_instant())
+                .await;
+            return Err(format!(
+                "文件传输通道鉴权失败（若未信任请先建立远控连接）：{err}"
+            ));
+        }
+
+        let cancel = CancellationToken::new();
+        let my_generation = self
+            .file_transport_generation
+            .fetch_add(1, Ordering::AcqRel);
+        let previous = self
+            .file_transports
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(
+                endpoint_id.clone(),
+                CachedFileTransport {
+                    generation: my_generation,
+                    device_id,
+                    transport: Arc::clone(&transport),
+                    cancel: cancel.clone(),
+                },
+            );
+        if let Some(old) = previous {
+            old.cancel.cancel();
+            let old_transport = old.transport;
+            self.runtime_handle.spawn(async move {
+                let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
+                let _ = old_transport
+                    .close("replaced file transport", deadline.as_instant())
+                    .await;
+            });
+        }
+
+        let drain_cancel = cancel;
+        let drain_transport = Arc::clone(&transport);
+        let rt_weak = Arc::downgrade(self);
+        let ep_for_drain = endpoint_id.clone();
+        self.runtime_handle.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = drain_cancel.cancelled() => break,
+                    res = drain_transport.recv_video_frame() => {
+                        if !matches!(res, Ok(Some(_))) {
+                            break;
+                        }
+                    }
+                    res = drain_transport.recv_control() => {
+                        if !matches!(res, Ok(Some(_))) {
+                            break;
+                        }
+                    }
+                }
+            }
+            drain_cancel.cancel();
+            if let Some(rt) = rt_weak.upgrade() {
+                let mut guard = rt.file_transports.lock().unwrap_or_else(|p| p.into_inner());
+                if guard
+                    .get(&ep_for_drain)
+                    .is_some_and(|entry| entry.generation == my_generation)
+                {
+                    guard.remove(&ep_for_drain);
+                }
+            }
+        });
+
+        Ok((endpoint_id, transport, true))
+    }
+
+    /// 按统一绝对 `ShutdownDeadline` 有界回收所有主控会话、缓存文件通道、账号心跳、端口映射、被控宿主服务、mDNS、Iroh 与虚拟屏。
     pub async fn shutdown(&self, deadline: ShutdownDeadline) -> Result<(), AppError> {
         self.account_sync.shutdown().await;
         self.port_forward_runtime.shutdown_all().await;
         self.prefs.reset_sleep_state();
+        let cached_files: Vec<CachedFileTransport> = {
+            let mut guard = self
+                .file_transports
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            guard.drain().map(|(_, entry)| entry).collect()
+        };
+        for entry in cached_files {
+            entry.cancel.cancel();
+            let _ = entry
+                .transport
+                .close("app exit", deadline.as_instant())
+                .await;
+        }
         let sessions = {
             let mut guard = self
                 .viewer_sessions

@@ -10,8 +10,9 @@ pub mod stream;
 pub mod transfer;
 
 pub use device::{
-    Device, DeviceDiscoverySource, DeviceId, DeviceOs, DeviceStatus, EndpointIdentity, MacAddress,
-    QuickLaunchPreset, WakeOnLanConfig,
+    Device, DeviceDiscoverySource, DeviceId, DeviceOs, DeviceStatus, EndpointIdentity,
+    MAX_QUICK_LAUNCH_APPS, MAX_QUICK_LAUNCH_PRESETS, MacAddress, QuickLaunchApp, QuickLaunchPreset,
+    WakeOnLanConfig,
 };
 pub use error::{DomainError, DomainErrorCode};
 pub use security::{
@@ -20,8 +21,8 @@ pub use security::{
 };
 pub use session::{RemoteSession, SessionGeneration, SessionId, SessionPhase, SessionTransition};
 pub use stream::{
-    AccessMode, ChromaSubsampling, ColorDepth, CursorMode, QualityPreset, StreamProfile,
-    TelemetrySnapshot, TransportPathKind, VideoCodecKind,
+    AccessMode, ChromaSubsampling, ColorDepth, CursorMode, PrivacyScreenMode, QualityPreset,
+    StreamProfile, TelemetrySnapshot, TransportPathKind, VideoCodecKind,
 };
 pub use transfer::{
     DEFAULT_TRANSFER_CHUNK_SIZE, MAX_TRANSFER_CHUNK_SIZE, PortForwardDirection, PortMappingRule,

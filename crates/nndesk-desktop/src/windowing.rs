@@ -17,11 +17,12 @@ use gpui_kit::{
     WindowOptions, component::TitleBar, px, size,
 };
 use nndesk_application::{
-    DefaultHostAuthVerifier, FileTransferService, HostSessionConfig, HostSessionOrchestrator,
-    ShutdownDeadline, ports::storage::ThemePreference,
+    ControlMessage, DefaultHostAuthVerifier, FileTransferService, HostSessionConfig,
+    HostSessionOrchestrator, RemotePowerAction, ShutdownDeadline, ports::storage::ThemePreference,
 };
 use nndesk_domain::{
-    AccessMode, AccessPolicy, Device, DeviceOs, EndpointIdentity, SessionId, StreamProfile,
+    AccessMode, AccessPolicy, Device, DeviceId, DeviceOs, EndpointIdentity, SessionId,
+    StreamProfile,
 };
 use nndesk_infrastructure::CONFIG_ROOT_ENV_VAR;
 use nndesk_media::{CaptureFactory, FrameBufferPool};
@@ -29,8 +30,8 @@ use nndesk_transport::{
     EndpointConfig, IrohTransportEndpoint, TransportEndpoint, build_share_ticket,
 };
 use nndesk_ui::{
-    MainConsoleView, RemoteSessionView, SessionLaunchRequest, application_title,
-    theme::apply_theme_preference,
+    ActiveThemePreferences, FileTransferView, MainConsoleView, RemoteSessionView,
+    SessionLaunchRequest, application_title, theme::apply_theme_preference,
 };
 use tracing::{info, warn};
 
@@ -52,15 +53,20 @@ const SESSION_WIDTH: f32 = 1280.0;
 const SESSION_HEIGHT: f32 = 760.0;
 const SESSION_MIN_WIDTH: f32 = 800.0;
 const SESSION_MIN_HEIGHT: f32 = 500.0;
+const FILE_TRANSFER_WIDTH: f32 = 1040.0;
+const FILE_TRANSFER_HEIGHT: f32 = 680.0;
+const FILE_TRANSFER_MIN_WIDTH: f32 = 860.0;
+const FILE_TRANSFER_MIN_HEIGHT: f32 = 540.0;
 
 /// 显式隔离验收环境变量名（仅当同时设置 `NNDESK_CONFIG_ROOT` 时生效，绝不侵入正常启动）。
 const ACCEPTANCE_MODE_ENV_VAR: &str = "NNDESK_ACCEPTANCE_MODE";
 
-/// GPUI 主线程窗口句柄注册表：支持聚焦主窗/会话窗、按设备批量关闭窗口与多窗主题广播。
+/// GPUI 主线程窗口句柄注册表：支持聚焦主窗/会话窗/文件传输窗、按设备批量关闭窗口与多窗主题广播。
 #[derive(Default)]
 struct WindowRegistry {
     console: Option<(AnyWindowHandle, WeakEntity<MainConsoleView>)>,
     sessions: HashMap<SessionId, (AnyWindowHandle, WeakEntity<RemoteSessionView>)>,
+    file_transfer_windows: HashMap<DeviceId, (AnyWindowHandle, WeakEntity<FileTransferView>)>,
 }
 
 /// 仅用于 `NNDESK_ACCEPTANCE_MODE=session-loopback` 隔离验收的独立本机被控对端句柄（避开 Iroh 禁止自连限制）。
@@ -407,6 +413,10 @@ fn handle_window_command(
             cx.activate(true);
             focus_or_reopen_console_window(desktop_runtime, registry, quitting, tray_active, cx);
         }
+        WindowCommand::OpenFileTransferWindow { device_id } => {
+            cx.activate(true);
+            open_or_focus_file_transfer_window(desktop_runtime, device_id, registry, cx);
+        }
         WindowCommand::OpenConsoleFileDrawer { device_id } => {
             cx.activate(true);
             focus_or_reopen_console_window(
@@ -461,7 +471,110 @@ fn handle_window_command(
     }
 }
 
-/// 将设置页提交的新主题偏好广播到主控制台与全部已打开的远程桌面会话窗口。
+/// 激活已有独立文件传输窗口；若尚未打开则按 `1040×680`（最小 `860×540`）居中创建新原生窗口。
+fn open_or_focus_file_transfer_window(
+    desktop_runtime: Arc<DesktopRuntime>,
+    device_id: DeviceId,
+    registry: &Rc<RefCell<WindowRegistry>>,
+    cx: &mut App,
+) {
+    let existing = registry
+        .borrow()
+        .file_transfer_windows
+        .get(&device_id)
+        .cloned();
+    if let Some((handle, weak_view)) = existing {
+        let ok = handle
+            .update(cx, |_, window, cx| {
+                window.activate_window();
+                let _ = weak_view.update(cx, |view, cx| view.refresh_transfers(cx));
+            })
+            .is_ok();
+        if ok {
+            return;
+        }
+        registry
+            .borrow_mut()
+            .file_transfer_windows
+            .remove(&device_id);
+    }
+
+    let device_name = desktop_runtime.resolve_device_display_name(device_id);
+    let settings = desktop_runtime.cached_settings();
+    let theme_prefs = ActiveThemePreferences {
+        preference: settings.theme,
+        reduce_motion: settings.reduce_motion,
+    };
+    let bridge = desktop_runtime.ui_bridge();
+    let title = format!("文件传输 · {device_name}");
+
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(FILE_TRANSFER_WIDTH), px(FILE_TRANSFER_HEIGHT)),
+            cx,
+        ))),
+        window_min_size: Some(size(
+            px(FILE_TRANSFER_MIN_WIDTH),
+            px(FILE_TRANSFER_MIN_HEIGHT),
+        )),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            ..TitleBar::title_bar_options()
+        }),
+        ..TitleBar::window_options()
+    };
+
+    let rt_for_close = Arc::clone(&desktop_runtime);
+    let reg_for_close = Rc::clone(registry);
+    let rt_for_release = Arc::clone(&desktop_runtime);
+    let reg_for_release = Rc::clone(registry);
+
+    match gpui_kit::open_window(window_options, cx, move |window, cx| {
+        let target_handle = window.window_handle();
+        window.on_window_should_close(cx, move |_window, _cx| {
+            let mut guard = reg_for_close.borrow_mut();
+            if guard
+                .file_transfer_windows
+                .get(&device_id)
+                .is_some_and(|(handle, _)| *handle == target_handle)
+            {
+                guard.file_transfer_windows.remove(&device_id);
+                rt_for_close.evict_file_transport_for_device(device_id);
+            }
+            true
+        });
+
+        let entity = cx.new(|cx| {
+            FileTransferView::new(device_id, device_name, bridge, theme_prefs, window, cx)
+        });
+        cx.observe_release(&entity, move |_view, _cx| {
+            let mut guard = reg_for_release.borrow_mut();
+            if guard
+                .file_transfer_windows
+                .get(&device_id)
+                .is_some_and(|(handle, _)| *handle == target_handle)
+            {
+                guard.file_transfer_windows.remove(&device_id);
+                rt_for_release.evict_file_transport_for_device(device_id);
+            }
+        })
+        .detach();
+        entity
+    }) {
+        Ok((any_handle, entity)) => {
+            registry
+                .borrow_mut()
+                .file_transfer_windows
+                .insert(device_id, (any_handle, entity.downgrade()));
+        }
+        Err(err) => {
+            warn!(%device_id, "打开独立双栏文件传输窗口失败：{err}");
+        }
+    }
+}
+
+/// 将设置页提交的新主题偏好广播到主控制台、全部远程桌面会话窗口与全部独立文件传输窗口。
 fn refresh_all_window_themes(
     registry: &Rc<RefCell<WindowRegistry>>,
     preference: ThemePreference,
@@ -492,6 +605,35 @@ fn refresh_all_window_themes(
         let mut guard = registry.borrow_mut();
         for sid in dead_ids {
             guard.sessions.remove(&sid);
+        }
+    }
+
+    let transfer_windows: Vec<(DeviceId, AnyWindowHandle, WeakEntity<FileTransferView>)> = registry
+        .borrow()
+        .file_transfer_windows
+        .iter()
+        .map(|(did, (handle, weak))| (*did, *handle, weak.clone()))
+        .collect();
+    let prefs = ActiveThemePreferences {
+        preference,
+        reduce_motion,
+    };
+    let mut dead_transfer_ids = Vec::new();
+    for (did, handle, weak) in transfer_windows {
+        let updated = handle.update(cx, |_, window, cx| {
+            let _ = weak.update(cx, |view, cx| {
+                view.sync_theme(prefs, window, cx);
+            });
+            window.refresh();
+        });
+        if updated.is_err() {
+            dead_transfer_ids.push(did);
+        }
+    }
+    if !dead_transfer_ids.is_empty() {
+        let mut guard = registry.borrow_mut();
+        for did in dead_transfer_ids {
+            guard.file_transfer_windows.remove(&did);
         }
     }
 }
@@ -586,6 +728,19 @@ fn open_remote_session_window(
                     rt_cleanup.remove_viewer_session(session_cleanup.session_id());
                     let rt_handle = session_cleanup.runtime.clone();
                     rt_handle.spawn(async move {
+                        if session_cleanup.take_lock_on_disconnect()
+                            && let Some(transport) = session_cleanup.active_transport()
+                        {
+                            let _ = tokio::time::timeout(Duration::from_millis(250), async {
+                                let _ = transport
+                                    .send_control(&ControlMessage::PowerAction(
+                                        RemotePowerAction::LockScreen,
+                                    ))
+                                    .await;
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                            })
+                            .await;
+                        }
                         let _ = session_cleanup
                             .disconnect_and_stop(
                                 "session window closed",
