@@ -9,7 +9,7 @@ pub mod host_orchestrator;
 mod incoming_handshake;
 
 pub use auth::{
-    ColorFormatArbitration, DefaultHostAuthVerifier, HostAuthVerifier,
+    ColorFormatArbitration, DefaultHostAuthVerifier, HostAuthVerifier, apply_software_codec_clamp,
     negotiate_stream_for_display, negotiate_stream_parameters, resolve_color_and_hdr_exclusivity,
     resolve_h264_profile_hint,
 };

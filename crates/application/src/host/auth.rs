@@ -248,6 +248,28 @@ pub fn negotiate_stream_for_display(
     }
 }
 
+/// 当会话显式关闭「使用硬件编解码」（强制软编模式）时，将流协商结果统一钳制为软件编解码器唯一稳定支持的
+/// `H.264 + Yuv420 + Bit8`，并在降级发生时追加明确中文说明供 UI 同步提示。
+pub fn apply_software_codec_clamp(negotiated: &mut StreamNegotiation, requested: &StreamProfile) {
+    let downgraded = negotiated.selected_codec != VideoCodecKind::H264
+        || negotiated.chroma != ChromaSubsampling::Yuv420
+        || negotiated.color_depth != ColorDepth::Bit8
+        || requested.preferred_codec != VideoCodecKind::H264
+        || requested.chroma != ChromaSubsampling::Yuv420
+        || requested.color_depth != ColorDepth::Bit8;
+    negotiated.selected_codec = VideoCodecKind::H264;
+    negotiated.chroma = ChromaSubsampling::Yuv420;
+    negotiated.color_depth = ColorDepth::Bit8;
+    if downgraded {
+        let msg =
+            "软编解码模式仅支持 H.264 常规 8-bit 色彩，请开启「使用硬件编解码」以启用 HEVC/真彩/HDR"
+                .to_owned();
+        if !negotiated.adjustment_reasons.contains(&msg) {
+            negotiated.adjustment_reasons.push(msg);
+        }
+    }
+}
+
 /// 根据对端解码能力推导 H.264 编码档次提示。
 pub const fn resolve_h264_profile_hint(peer_caps: &CodecCapabilities) -> H264ProfileHint {
     if peer_caps.prefers_constrained_baseline {

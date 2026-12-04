@@ -5,7 +5,7 @@
 use vte::{Params, Perform};
 
 use crate::tools::terminal_grid::{
-    TerminalCell, TerminalCellFlags, TerminalColor, TerminalGridState, char_display_width,
+    TerminalCell, TerminalColor, TerminalGridState, char_display_width,
 };
 
 pub(crate) struct GridPerformer<'a> {
@@ -81,81 +81,6 @@ impl GridPerformer<'_> {
         } else if row[col].flags.wide && col + 1 < row.len() {
             row[col + 1] = TerminalCell::blank_with_bg(bg);
         }
-    }
-
-    /// 处理 SGR（`CSI ... m`）样式、16 色、256 色与 24-bit RGB 真彩属性变更。
-    fn apply_sgr(&mut self, params: &Params) {
-        if params.is_empty() {
-            self.reset_pen();
-            return;
-        }
-        let flat: Vec<u16> = params
-            .iter()
-            .map(|sub| sub.first().copied().unwrap_or(0))
-            .collect();
-        let mut i = 0usize;
-        while i < flat.len() {
-            match flat[i] {
-                0 => self.reset_pen(),
-                1 => self.state.pen_flags.bold = true,
-                2 => self.state.pen_flags.dim = true,
-                3 => self.state.pen_flags.italic = true,
-                4 => self.state.pen_flags.underline = true,
-                7 => self.state.pen_flags.inverse = true,
-                9 => self.state.pen_flags.strikethrough = true,
-                22 => {
-                    self.state.pen_flags.bold = false;
-                    self.state.pen_flags.dim = false;
-                }
-                23 => self.state.pen_flags.italic = false,
-                24 => self.state.pen_flags.underline = false,
-                27 => self.state.pen_flags.inverse = false,
-                29 => self.state.pen_flags.strikethrough = false,
-                c @ 30..=37 => self.state.pen_fg = TerminalColor::Ansi((c - 30) as u8),
-                39 => self.state.pen_fg = TerminalColor::Default,
-                c @ 40..=47 => self.state.pen_bg = TerminalColor::Ansi((c - 40) as u8),
-                49 => self.state.pen_bg = TerminalColor::Default,
-                c @ 90..=97 => self.state.pen_fg = TerminalColor::Ansi((c - 90 + 8) as u8),
-                c @ 100..=107 => self.state.pen_bg = TerminalColor::Ansi((c - 100 + 8) as u8),
-                38 | 48 => {
-                    let is_fg = flat[i] == 38;
-                    if i + 2 < flat.len() && flat[i + 1] == 5 {
-                        let idx = flat[i + 2].min(255) as u8;
-                        let color = if idx < 16 {
-                            TerminalColor::Ansi(idx)
-                        } else {
-                            TerminalColor::Indexed(idx)
-                        };
-                        if is_fg {
-                            self.state.pen_fg = color;
-                        } else {
-                            self.state.pen_bg = color;
-                        }
-                        i += 2;
-                    } else if i + 4 < flat.len() && flat[i + 1] == 2 {
-                        let color = TerminalColor::Rgb(
-                            flat[i + 2].min(255) as u8,
-                            flat[i + 3].min(255) as u8,
-                            flat[i + 4].min(255) as u8,
-                        );
-                        if is_fg {
-                            self.state.pen_fg = color;
-                        } else {
-                            self.state.pen_bg = color;
-                        }
-                        i += 4;
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-    }
-
-    fn reset_pen(&mut self) {
-        self.state.pen_fg = TerminalColor::Default;
-        self.state.pen_bg = TerminalColor::Default;
-        self.state.pen_flags = TerminalCellFlags::default();
     }
 
     /// 处理 DEC 私有模式开关（如 `?25h`/`?25l` 光标显隐与 `?1049h`/`?1049l` 备用屏幕切换）。
@@ -421,6 +346,7 @@ impl Perform for GridPerformer<'_> {
                 match p0 {
                     0 => {
                         let (r, c) = (buf.cursor_row, buf.cursor_col);
+                        Self::clear_split_wide_char(&mut buf.lines[r], c, bg);
                         buf.lines[r][c..].fill(blank);
                         for row in &mut buf.lines[r + 1..] {
                             row.fill(blank);
@@ -431,7 +357,9 @@ impl Perform for GridPerformer<'_> {
                         for row in &mut buf.lines[..r] {
                             row.fill(blank);
                         }
-                        buf.lines[r][..=c.min(buf.cols - 1)].fill(blank);
+                        let end = c.min(buf.cols - 1);
+                        Self::clear_split_wide_char(&mut buf.lines[r], end, bg);
+                        buf.lines[r][..=end].fill(blank);
                     }
                     2 | 3 => {
                         for row in &mut buf.lines {
@@ -447,8 +375,15 @@ impl Perform for GridPerformer<'_> {
                 let (r, c, cols) = (buf.cursor_row, buf.cursor_col, buf.cols);
                 let blank = TerminalCell::blank_with_bg(bg);
                 match p0 {
-                    0 => buf.lines[r][c..].fill(blank),
-                    1 => buf.lines[r][..=c.min(cols - 1)].fill(blank),
+                    0 => {
+                        Self::clear_split_wide_char(&mut buf.lines[r], c, bg);
+                        buf.lines[r][c..].fill(blank);
+                    }
+                    1 => {
+                        let end = c.min(cols - 1);
+                        Self::clear_split_wide_char(&mut buf.lines[r], end, bg);
+                        buf.lines[r][..=end].fill(blank);
+                    }
                     2 => buf.lines[r].fill(blank),
                     _ => {}
                 }
@@ -457,6 +392,10 @@ impl Perform for GridPerformer<'_> {
                 let buf = self.state.active_buf_mut();
                 let (r, c, cols) = (buf.cursor_row, buf.cursor_col, buf.cols);
                 let del = n.min(cols - c);
+                Self::clear_split_wide_char(&mut buf.lines[r], c, bg);
+                if c + del < cols {
+                    Self::clear_split_wide_char(&mut buf.lines[r], c + del, bg);
+                }
                 for _ in 0..del {
                     buf.lines[r].remove(c);
                     buf.lines[r].push(TerminalCell::blank_with_bg(bg));
@@ -466,15 +405,23 @@ impl Perform for GridPerformer<'_> {
                 let buf = self.state.active_buf_mut();
                 let (r, c, cols) = (buf.cursor_row, buf.cursor_col, buf.cols);
                 let ins = n.min(cols - c);
+                Self::clear_split_wide_char(&mut buf.lines[r], c, bg);
                 for _ in 0..ins {
                     buf.lines[r].pop();
                     buf.lines[r].insert(c, TerminalCell::blank_with_bg(bg));
+                }
+                if buf.lines[r][cols - 1].flags.wide {
+                    buf.lines[r][cols - 1] = TerminalCell::blank_with_bg(bg);
                 }
             }
             'X' => {
                 let buf = self.state.active_buf_mut();
                 let (r, c, cols) = (buf.cursor_row, buf.cursor_col, buf.cols);
                 let end = (c + n).min(cols);
+                Self::clear_split_wide_char(&mut buf.lines[r], c, bg);
+                if end > 0 && end <= cols {
+                    Self::clear_split_wide_char(&mut buf.lines[r], end - 1, bg);
+                }
                 buf.lines[r][c..end].fill(TerminalCell::blank_with_bg(bg));
             }
             'L' => {

@@ -21,8 +21,8 @@ use crate::{
     error::AppError,
     executor::ShutdownDeadline,
     host::{
-        auth::HostAuthVerifier, display_slots::SessionVirtualDisplaySlots,
-        incoming_handshake::pin_params_for_policy,
+        auth::HostAuthVerifier, control_router::recompute_session_negotiation,
+        display_slots::SessionVirtualDisplaySlots, incoming_handshake::pin_params_for_policy,
     },
     ports::{
         media::{VirtualDisplayHandle, VirtualDisplayPort},
@@ -71,6 +71,7 @@ pub(crate) struct ActiveHostSession {
     pub record: HostSessionRecord,
     pub transport: Arc<dyn PeerTransport>,
     pub display_slots: SessionVirtualDisplaySlots,
+    pub prefer_hardware_codec: bool,
 }
 
 pub(crate) struct HostInternalState {
@@ -300,6 +301,31 @@ impl HostSessionOrchestrator {
             .values()
             .map(|entry| entry.record.clone())
             .collect()
+    }
+
+    /// 显式同步指定会话的硬/软编解码偏好（含软编重建失败回滚场景），并重算返回权威 `StreamNegotiation`。
+    pub fn set_session_hardware_codec(
+        &self,
+        session_id: SessionId,
+        enabled: bool,
+    ) -> Option<StreamNegotiation> {
+        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let host_caps = guard.config.capabilities.clone();
+        let displays = guard.config.displays.clone();
+        let entry = guard.sessions.get_mut(&session_id)?;
+        entry.prefer_hardware_codec = enabled;
+        recompute_session_negotiation(entry, None, &host_caps, &displays, None);
+        Some(entry.record.negotiated.clone())
+    }
+
+    /// 查询指定会话当前的硬/软编解码偏好（默认 `true`）。
+    pub fn session_prefers_hardware_codec(&self, session_id: SessionId) -> Option<bool> {
+        self.state
+            .lock()
+            .expect("host state mutex poisoned")
+            .sessions
+            .get(&session_id)
+            .map(|entry| entry.prefer_hardware_codec)
     }
 
     /// 断开并彻底回收单个入站会话：移出活跃表、在截止时间内关闭传输并还原该会话全部虚拟显示器槽位。

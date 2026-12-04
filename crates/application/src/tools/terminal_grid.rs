@@ -143,12 +143,12 @@ impl ScreenBuffer {
         }
     }
 
-    /// 调整屏幕缓冲尺寸并钳制光标与滚动边界。
+    /// 调整屏幕缓冲尺寸并钳制光标与滚动边界；当列宽收缩截断右边界上的双宽字符时自动清理残格。
     pub fn resize(&mut self, rows: usize, cols: usize) {
         let r = rows.max(1);
         let c = cols.max(2);
         for row in &mut self.lines {
-            row.resize(c, TerminalCell::blank());
+            resize_row_cells(row, c);
         }
         self.lines.resize_with(r, || vec![TerminalCell::blank(); c]);
         self.rows = r;
@@ -160,6 +160,15 @@ impl ScreenBuffer {
         self.scroll_top = 0;
         self.scroll_bottom = r - 1;
         self.wrap_pending = false;
+    }
+}
+
+/// 调整单行单元格宽度，若新右边缘恰好停在失去 `wide_spacer` 的宽字符主格上则清空为空格。
+fn resize_row_cells(row: &mut Vec<TerminalCell>, cols: usize) {
+    let shrunk = cols < row.len();
+    row.resize(cols, TerminalCell::blank());
+    if shrunk && cols > 0 && row[cols - 1].flags.wide {
+        row[cols - 1] = TerminalCell::blank_with_bg(row[cols - 1].bg);
     }
 }
 
@@ -232,10 +241,34 @@ impl TerminalScreenGrid {
         self.parser.advance(&mut performer, bytes);
     }
 
-    /// 调整终端视口行列尺寸，同步缩放主屏幕与备用屏幕缓冲。
+    /// 调整终端视口行列尺寸，同步缩放主屏幕与备用屏幕缓冲；
+    /// 当主屏幕高度缩小时自动将顶部行推入 `scrollback`，保护底部活动提示符行不被截断（兼容重连两阶段 resize）。
     pub fn resize(&mut self, rows: u16, cols: u16) {
         let r = usize::from(rows.max(1));
         let c = usize::from(cols.max(2));
+        if r < self.state.primary.rows && self.state.primary.cursor_row >= r {
+            let max_shift = self.state.primary.rows - r;
+            let needed_shift = (self.state.primary.cursor_row + 1 - r).min(max_shift);
+            for _ in 0..needed_shift {
+                let mut popped = self.state.primary.lines.remove(0);
+                resize_row_cells(&mut popped, c);
+                if self.state.max_scrollback > 0 {
+                    if self.state.scrollback.len() >= self.state.max_scrollback {
+                        self.state.scrollback.pop_front();
+                    }
+                    self.state.scrollback.push_back(popped);
+                }
+            }
+            self.state.primary.rows -= needed_shift;
+            self.state.primary.cursor_row =
+                self.state.primary.cursor_row.saturating_sub(needed_shift);
+            self.state.primary.saved_cursor.0 = self
+                .state
+                .primary
+                .saved_cursor
+                .0
+                .saturating_sub(needed_shift);
+        }
         self.state.primary.resize(r, c);
         self.state.alt.resize(r, c);
         self.state.scroll_offset = self.state.scroll_offset.min(self.scrollback_len());

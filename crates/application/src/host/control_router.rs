@@ -2,14 +2,15 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{AccessMode, SessionId, VirtualDisplayMode};
-use nndesk_protocol::ControlMessage;
+use nndesk_domain::{AccessMode, SessionId, StreamProfile, VirtualDisplayMode};
+use nndesk_protocol::{CodecCapabilities, ControlMessage, DisplayDescriptor};
 
 use crate::{
     error::AppError,
     host::{
-        auth::negotiate_stream_for_display, display_slots::AUTO_VIRTUAL_DISPLAY_SLOT,
-        host_orchestrator::HostSessionOrchestrator,
+        auth::{apply_software_codec_clamp, negotiate_stream_for_display},
+        display_slots::AUTO_VIRTUAL_DISPLAY_SLOT,
+        host_orchestrator::{ActiveHostSession, HostSessionOrchestrator},
     },
     ports::media::{InputInjector, VirtualDisplaySpec},
 };
@@ -64,26 +65,31 @@ impl HostSessionOrchestrator {
             }
             ControlMessage::SwitchDisplay { display_id } => {
                 entry.record.active_display_id = *display_id;
+                recompute_session_negotiation(entry, None, &host_caps, &displays_snapshot, None);
                 Ok(())
             }
             ControlMessage::UpdateProfile(profile) => {
                 profile.validate()?;
-                let negotiated = negotiate_stream_for_display(
-                    profile,
-                    Some(&entry.record.current_profile),
-                    &entry.record.peer_capabilities,
+                let prev = entry.record.current_profile.clone();
+                entry.record.current_profile = profile.clone();
+                recompute_session_negotiation(
+                    entry,
+                    Some(&prev),
                     &host_caps,
                     &displays_snapshot,
-                    Some(entry.record.active_display_id),
+                    None,
                 );
-                entry.record.current_profile = profile.clone();
-                entry.record.negotiated = negotiated;
                 let active_id = entry.record.active_display_id;
                 entry
                     .display_slots
                     .subscribe_display(active_id, profile.clone())?;
                 entry.record.subscribed_displays =
                     entry.display_slots.subscribed_displays().clone();
+                Ok(())
+            }
+            ControlMessage::SetHardwareCodec { enabled } => {
+                entry.prefer_hardware_codec = *enabled;
+                recompute_session_negotiation(entry, None, &host_caps, &displays_snapshot, None);
                 Ok(())
             }
             ControlMessage::SubscribeDisplay {
@@ -128,6 +134,13 @@ impl HostSessionOrchestrator {
                     },
                 )?;
                 entry.record.active_display_id = handle.display_id;
+                recompute_session_negotiation(
+                    entry,
+                    None,
+                    &host_caps,
+                    &displays_snapshot,
+                    Some((*width, *height)),
+                );
                 Ok(())
             }
             ControlMessage::DetachVirtualDisplay { display_id } => {
@@ -146,6 +159,13 @@ impl HostSessionOrchestrator {
                         .active_handles()
                         .last()
                         .map_or(fallback_primary_id, |h| h.display_id);
+                    recompute_session_negotiation(
+                        entry,
+                        None,
+                        &host_caps,
+                        &displays_snapshot,
+                        None,
+                    );
                 }
                 Ok(())
             }
@@ -177,6 +197,13 @@ impl HostSessionOrchestrator {
                     },
                 )?;
                 entry.record.active_display_id = handle.display_id;
+                recompute_session_negotiation(
+                    entry,
+                    None,
+                    &host_caps,
+                    &displays_snapshot,
+                    Some((*width, *height)),
+                );
                 Ok(())
             }
             ControlMessage::RestoreDisplays => {
@@ -186,6 +213,13 @@ impl HostSessionOrchestrator {
                     entry.record.subscribed_displays =
                         entry.display_slots.subscribed_displays().clone();
                     entry.record.active_display_id = fallback_primary_id;
+                    recompute_session_negotiation(
+                        entry,
+                        None,
+                        &host_caps,
+                        &displays_snapshot,
+                        None,
+                    );
                 }
                 Ok(())
             }
@@ -233,6 +267,42 @@ impl HostSessionOrchestrator {
             _ => Ok(()),
         }
     }
+}
+
+/// 统一重算并写回会话权威 `StreamNegotiation`：保证切屏/挂载虚拟屏后 `negotiated.display_id`
+/// 始终与 `active_display_id` 严格一致（绝不在拓扑尚未刷新时闪回 `0`），并在软编模式下强制钳制为 H.264 8-bit。
+pub(crate) fn recompute_session_negotiation(
+    entry: &mut ActiveHostSession,
+    previous_profile: Option<&StreamProfile>,
+    host_caps: &CodecCapabilities,
+    displays_snapshot: &[DisplayDescriptor],
+    explicit_geometry: Option<(u32, u32)>,
+) {
+    let active_id = entry.record.active_display_id;
+    let mut negotiated = negotiate_stream_for_display(
+        &entry.record.current_profile,
+        previous_profile,
+        &entry.record.peer_capabilities,
+        host_caps,
+        displays_snapshot,
+        Some(active_id),
+    );
+    let in_snapshot = displays_snapshot.iter().any(|d| d.id == active_id);
+    if !in_snapshot {
+        negotiated.display_id = active_id;
+        if let Some((w, h)) = explicit_geometry {
+            negotiated.width = w
+                .min(entry.record.peer_capabilities.max_width)
+                .min(host_caps.max_width);
+            negotiated.height = h
+                .min(entry.record.peer_capabilities.max_height)
+                .min(host_caps.max_height);
+        }
+    }
+    if !entry.prefer_hardware_codec {
+        apply_software_codec_clamp(&mut negotiated, &entry.record.current_profile);
+    }
+    entry.record.negotiated = negotiated;
 }
 
 /// 强制校验当前会话具有 `FullControl` 权限，拒绝 `ViewOnly` 修改被控端任何状态。

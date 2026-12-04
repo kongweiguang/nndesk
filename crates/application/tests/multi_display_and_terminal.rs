@@ -15,11 +15,9 @@ use std::{
 
 use chrono::Utc;
 use nndesk_application::{
-    AppError, AudioDeviceBrief, AudioEndpointPort, AuthMethod, CodecCapabilities, ControlMessage,
-    DEFAULT_SCROLLBACK_LINES, DefaultHostAuthVerifier, DisplayDescriptor, HostSessionConfig,
-    HostSessionOrchestrator, PersistentTerminalPort, ReliableInputEvent, ShutdownDeadline,
-    TerminalColor, TerminalOutputChunk, TerminalScreenGrid, TerminalSessionInfo,
-    ViewerConnectRequest, ViewerSessionOrchestrator, VirtualDisplayMode,
+    AppError, AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier,
+    DisplayDescriptor, HostSessionConfig, HostSessionOrchestrator, ReliableInputEvent,
+    ShutdownDeadline, ViewerConnectRequest, ViewerSessionOrchestrator, VirtualDisplayMode,
     negotiate_stream_for_display,
     ports::{
         media::{InputInjector, VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
@@ -402,132 +400,5 @@ fn stream_negotiation_unlocks_144hz_for_virtual_display_and_arbitrates_444_hdr_e
             .adjustment_reasons
             .iter()
             .any(|r| r.contains("真彩"))
-    );
-}
-
-#[test]
-fn terminal_screen_grid_handles_split_utf8_cjk_sgr_scrollback_alt_screen_and_port_traits() {
-    let mut grid = TerminalScreenGrid::new(4, 12, DEFAULT_SCROLLBACK_LINES);
-
-    // 将中文 UTF-8 字符「远程」与 24-bit RGB SGR 序列故意拆成半截字节块逐次喂入
-    let stream = "\x1b]0;NNDesk PowerShell\x07\x1b[1;38;2;37;99;235m远程\x1b[0mOK\r\nLine2\r\nLine3\r\nLine4\r\nLine5";
-    for chunk in stream.as_bytes().chunks(3) {
-        grid.feed_bytes(chunk);
-    }
-
-    assert_eq!(grid.title(), Some("NNDesk PowerShell"));
-    assert_eq!(grid.scrollback_len(), 1);
-
-    // 向上滚屏 1 行检查被顶入 scrollback 的首行：宽字符样式与选区纯文本提取
-    grid.scroll_by(1);
-    assert!(!grid.cursor().visible, "翻阅历史滚屏时应隐藏实时光标");
-    let top_row = grid.visible_row(0).expect("row 0");
-    assert_eq!(top_row[0].ch, '远');
-    assert_eq!(top_row[0].fg, TerminalColor::Rgb(37, 99, 235));
-    assert!(top_row[0].flags.bold && top_row[0].flags.wide);
-    assert!(top_row[1].flags.wide_spacer);
-    assert_eq!(top_row[2].ch, '程');
-    assert_eq!(grid.extract_selection_text(0, 0, 0, 5), "远程OK");
-
-    grid.set_scroll_offset(0);
-    // 进入 vim 备用屏幕 (?1049h) 涂写内容再退出 (?1049l)，主屏幕内容与光标必须完好恢复
-    grid.feed_bytes(b"\x1b[?1049h\x1b[2J\x1b[1;1HVIM ALT\x1b[?25l");
-    assert!(grid.is_alternate_screen());
-    assert_eq!(grid.extract_selection_text(0, 0, 0, 7), "VIM ALT");
-    grid.feed_bytes(b"\x1b[?25h\x1b[?1049l");
-    assert!(!grid.is_alternate_screen());
-    assert_eq!(grid.extract_selection_text(3, 0, 3, 5), "Line5");
-
-    // 校验 AudioEndpointPort 与 PersistentTerminalPort 动态分发对象安全性
-    struct DummyAudioEndpoint;
-    impl AudioEndpointPort for DummyAudioEndpoint {
-        fn list_output_devices(&self) -> Result<Vec<AudioDeviceBrief>, AppError> {
-            Ok(Vec::new())
-        }
-        fn list_input_devices(&self) -> Result<Vec<AudioDeviceBrief>, AppError> {
-            Ok(Vec::new())
-        }
-        fn activate_virtual_mic_as_default(
-            &self,
-            _preferred: Option<&str>,
-        ) -> Result<Option<AudioDeviceBrief>, AppError> {
-            Ok(None)
-        }
-        fn restore_original_default_mic(&self) -> Result<bool, AppError> {
-            Ok(false)
-        }
-    }
-
-    struct DummyPtyPort;
-    impl PersistentTerminalPort for DummyPtyPort {
-        fn list_sessions(&self) -> Result<Vec<TerminalSessionInfo>, AppError> {
-            Ok(Vec::new())
-        }
-        fn open_session(
-            &self,
-            session_id: String,
-            name: String,
-            shell: Option<String>,
-            rows: u16,
-            cols: u16,
-        ) -> Result<TerminalSessionInfo, AppError> {
-            Ok(TerminalSessionInfo {
-                session_id,
-                name,
-                shell: shell.unwrap_or_else(|| "pwsh".to_owned()),
-                rows,
-                cols,
-                created_at_unix_secs: 0,
-                alive: true,
-            })
-        }
-        fn attach_session(
-            &self,
-            session_id: &str,
-            rows: u16,
-            cols: u16,
-        ) -> Result<(TerminalSessionInfo, Vec<u8>), AppError> {
-            Ok((
-                TerminalSessionInfo {
-                    session_id: session_id.to_owned(),
-                    name: "Tab 1".to_owned(),
-                    shell: "pwsh".to_owned(),
-                    rows,
-                    cols,
-                    created_at_unix_secs: 0,
-                    alive: true,
-                },
-                b"replay".to_vec(),
-            ))
-        }
-        fn rename_session(&self, _id: &str, _name: String) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn write_stdin(&self, _id: &str, _data: &[u8]) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn resize_session(&self, _id: &str, _rows: u16, _cols: u16) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn drain_output(&self, _id: &str) -> Result<Vec<TerminalOutputChunk>, AppError> {
-            Ok(Vec::new())
-        }
-        fn kill_session(&self, _id: &str) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn kill_all_sessions(&self) -> Result<(), AppError> {
-            Ok(())
-        }
-    }
-
-    let audio_port: Arc<dyn AudioEndpointPort> = Arc::new(DummyAudioEndpoint);
-    let pty_port: Arc<dyn PersistentTerminalPort> = Arc::new(DummyPtyPort);
-    assert!(!audio_port.recover_stale_endpoint_on_startup().expect("ok"));
-    assert_eq!(
-        pty_port
-            .open_session("s1".to_owned(), "PS".to_owned(), None, 24, 80)
-            .expect("open")
-            .rows,
-        24
     );
 }

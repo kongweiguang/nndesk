@@ -220,6 +220,7 @@ impl HostSessionOrchestrator {
                 record: record.clone(),
                 transport,
                 display_slots,
+                prefer_hardware_codec: true,
             },
         );
         Ok(record)

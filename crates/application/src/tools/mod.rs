@@ -6,6 +6,7 @@ pub mod file_transfer;
 pub mod port_forward;
 mod terminal_ansi;
 pub mod terminal_grid;
+mod terminal_sgr;
 
 pub use file_transfer::{FileTransferService, SendBytesOptions};
 pub use port_forward::PortForwardService;
