@@ -209,36 +209,41 @@ fn run_viewer_loop(
                     pool.recycle(old.data);
                 }
             }
-            Ok(ViewerCommand::Packet(packet)) => match decoder.decode(&packet) {
-                Ok(Some(decoded)) => {
-                    consecutive_errors = 0;
-                    counters
-                        .last_decode_time_us
-                        .store(decoded.decode_time_us, Ordering::Relaxed);
-                    counters.decoded_frames.fetch_add(1, Ordering::Relaxed);
-                    if let Some(overwritten) = latest_slot.push(decoded) {
+            Ok(ViewerCommand::Packet(packet)) => {
+                match decoder.decode(&packet) {
+                    Ok(Some(decoded)) => {
+                        consecutive_errors = 0;
                         counters
-                            .overwritten_decoded_frames
-                            .fetch_add(1, Ordering::Relaxed);
-                        if let Some(pool) = &recycle_pool {
-                            pool.recycle(overwritten.data);
+                            .last_decode_time_us
+                            .store(decoded.decode_time_us, Ordering::Relaxed);
+                        counters.decoded_frames.fetch_add(1, Ordering::Relaxed);
+                        if let Some(overwritten) = latest_slot.push(decoded) {
+                            counters
+                                .overwritten_decoded_frames
+                                .fetch_add(1, Ordering::Relaxed);
+                            if let Some(pool) = &recycle_pool {
+                                pool.recycle(overwritten.data);
+                            }
                         }
                     }
-                }
-                Ok(None) => {
-                    consecutive_errors = 0;
-                }
-                Err(err) => {
-                    consecutive_errors = consecutive_errors.saturating_add(1);
-                    counters.decode_errors.fetch_add(1, Ordering::Relaxed);
-                    needs_idr.store(true, Ordering::Release);
-                    if consecutive_errors >= 2 {
-                        decoder.flush();
+                    Ok(None) => {
                         consecutive_errors = 0;
                     }
-                    warn!("主控端单帧解码失败：{err}");
+                    Err(err) => {
+                        consecutive_errors = consecutive_errors.saturating_add(1);
+                        counters.decode_errors.fetch_add(1, Ordering::Relaxed);
+                        needs_idr.store(true, Ordering::Release);
+                        if consecutive_errors >= 2 {
+                            decoder.flush();
+                            consecutive_errors = 0;
+                        }
+                        warn!("主控端单帧解码失败：{err}");
+                    }
                 }
-            },
+                if decoder.take_idr_request() {
+                    needs_idr.store(true, Ordering::Release);
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }

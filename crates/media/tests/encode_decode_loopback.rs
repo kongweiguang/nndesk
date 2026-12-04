@@ -856,3 +856,198 @@ fn hardware_hevc_desktop_clarity_psnr_and_dynamic_reconfigure_when_available() {
         "热重配拉高码率至 30Mbps 后滚屏码流应显著高于 4Mbps，证实热重配真实生效：low={low_bytes}B, high={high_bytes}B"
     );
 }
+
+/// 静态桌面回归采集器：只吐出 1 帧后持续返回 `Unchanged`，并在静止期间通过 `take_pending_cursor` 产生一次光标更新。
+struct StaticDesktopCapturer {
+    width: u32,
+    height: u32,
+    emitted: bool,
+    pending_cursor: Option<nndesk_application::ports::media::CursorInfo>,
+}
+
+impl ScreenCapturer for StaticDesktopCapturer {
+    fn displays(&self) -> Result<Vec<DisplayInfo>, AppError> {
+        Ok(vec![DisplayInfo {
+            id: 0,
+            name: "Static-Display".to_owned(),
+            width: self.width,
+            height: self.height,
+            refresh_hz: 60,
+            x: 0,
+            y: 0,
+            is_primary: true,
+            is_virtual: true,
+            scale_percent: 100,
+        }])
+    }
+
+    fn select_display(&mut self, _display_id: u16) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn capture_next(&mut self, timeout_ms: u32) -> Result<CaptureOutcome, AppError> {
+        if !self.emitted {
+            self.emitted = true;
+            return Ok(CaptureOutcome::Frame(make_synthetic_frame(
+                self.width,
+                self.height,
+                0,
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(u64::from(timeout_ms.min(5))));
+        Ok(CaptureOutcome::Unchanged)
+    }
+
+    fn take_pending_cursor(&mut self) -> Option<nndesk_application::ports::media::CursorInfo> {
+        if self.emitted {
+            self.pending_cursor.take()
+        } else {
+            None
+        }
+    }
+}
+
+/// 回归测试：
+/// 1) 静态桌面（持续 `CaptureOutcome::Unchanged`）上光标形状变更仍能即时下发；
+/// 2) 静帧收敛归于 0fps 静默后收到 `request_idr()`，必须立刻复用缓存静帧重编 IDR 关键帧，绝不永久冻结；
+/// 3) 重建 `HostMediaRunner` 时传入旧实例 `next_frame_seq()`，新实例首帧序号严格单调递增不倒退。
+#[test]
+fn host_runner_reencodes_idr_delivers_cursor_on_static_desktop_and_keeps_seq_monotonic() {
+    let width = 320u32;
+    let height = 192u32;
+    let cfg = EncoderConfig {
+        width,
+        height,
+        target_fps: 60,
+        bitrate_kbps: 2_000,
+        chroma: ChromaSubsampling::Yuv420,
+        color_depth: ColorDepth::Bit8,
+        intra_refresh: false,
+    };
+    let (_, encoder) = EncoderFactory::create(VideoCodecKind::H264, cfg.clone(), false)
+        .expect("static desktop OpenH264 encoder");
+    let capturer = Box::new(StaticDesktopCapturer {
+        width,
+        height,
+        emitted: false,
+        pending_cursor: Some(nndesk_application::ports::media::CursorInfo {
+            visible: true,
+            x: 120,
+            y: 80,
+            shape_update: Some(nndesk_protocol::CursorShapeUpdate {
+                shape_id: 0x1234_5678,
+                visible: true,
+                width: 2,
+                height: 2,
+                hotspot_x: 1,
+                hotspot_y: 1,
+                rgba_pixels: vec![255; 16],
+            }),
+        }),
+    });
+
+    let mut host = HostMediaRunner::spawn(
+        capturer,
+        encoder,
+        HostMediaConfig {
+            target_fps: 60,
+            capture_timeout_ms: 5,
+            ..HostMediaConfig::default()
+        },
+        None,
+    )
+    .expect("spawn static HostMediaRunner");
+
+    // 1) 验证静止画面上挂起的光标增量能够经 `Unchanged` 分支即时送达。
+    let cursor = host
+        .cursor_receiver()
+        .recv_timeout(Duration::from_secs(2))
+        .expect("静止画面上仅光标变更时必须通过 cursor_receiver 送达");
+    assert_eq!((cursor.x, cursor.y), (120, 80));
+
+    // 2) 排空首帧与静帧细化帧，直至管线进入完全 0fps 静默。
+    let mut last_seq = 0u64;
+    let mut saw_initial_kf = false;
+    let drain_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let mut quiet_polls = 0u32;
+    while std::time::Instant::now() < drain_deadline && quiet_polls < 10 {
+        match host
+            .encoded_receiver()
+            .recv_timeout(Duration::from_millis(30))
+        {
+            Ok(pkt) => {
+                if pkt.header.frame_flags().is_ok_and(FrameFlags::is_key_frame) {
+                    saw_initial_kf = true;
+                }
+                last_seq = pkt.header.frame_seq;
+                quiet_polls = 0;
+            }
+            Err(_) => {
+                if saw_initial_kf {
+                    quiet_polls += 1;
+                }
+            }
+        }
+    }
+    assert!(saw_initial_kf && last_seq >= 1, "应先产出首帧关键帧");
+
+    // 3) 此时桌面完全静止（采集器永远只返回 Unchanged），下发 request_idr() 必须立即吐出新 IDR！
+    host.request_idr();
+    let recovery_idr = host
+        .encoded_receiver()
+        .recv_timeout(Duration::from_secs(2))
+        .expect("静止桌面收到 request_idr 后必须立即重编并输出关键帧，绝不能永久卡死");
+    assert!(
+        recovery_idr
+            .header
+            .frame_flags()
+            .is_ok_and(FrameFlags::is_key_frame),
+        "静止桌面补发帧必须带有 KEY_FRAME 标志"
+    );
+    assert!(
+        recovery_idr.header.frame_seq > last_seq,
+        "补发 IDR 帧序号应严格递增"
+    );
+
+    let carry_seq = host.next_frame_seq();
+    assert!(
+        carry_seq > recovery_idr.header.frame_seq,
+        "next_frame_seq ({carry_seq}) 应大于最新已发帧序号 ({})",
+        recovery_idr.header.frame_seq
+    );
+    host.shutdown(ShutdownDeadline::from_timeout(Duration::from_secs(2)))
+        .expect("first host shutdown");
+
+    // 4) 使用 carry_seq 重建第二代 HostMediaRunner，验证首帧序号无倒退。
+    let (_, encoder2) =
+        EncoderFactory::create(VideoCodecKind::H264, cfg, false).expect("second OpenH264 encoder");
+    let capturer2 = Box::new(StaticDesktopCapturer {
+        width,
+        height,
+        emitted: false,
+        pending_cursor: None,
+    });
+    let mut host2 = HostMediaRunner::spawn(
+        capturer2,
+        encoder2,
+        HostMediaConfig {
+            target_fps: 60,
+            capture_timeout_ms: 5,
+            ..HostMediaConfig::default()
+        }
+        .with_initial_frame_seq(carry_seq),
+        None,
+    )
+    .expect("spawn second HostMediaRunner");
+    let first_after_rebuild = host2
+        .encoded_receiver()
+        .recv_timeout(Duration::from_secs(2))
+        .expect("rebuilt host must emit initial IDR");
+    assert_eq!(
+        first_after_rebuild.header.frame_seq, carry_seq,
+        "重建后的 HostMediaRunner 应严格从 carry_seq 续接帧序号"
+    );
+    host2
+        .shutdown(ShutdownDeadline::from_timeout(Duration::from_secs(2)))
+        .expect("second host shutdown");
+}

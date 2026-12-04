@@ -121,11 +121,12 @@ impl ActiveMdnsSession {
     }
 }
 
-/// 基于 `iroh-mdns-address-lookup` 的局域网零配置发现实现，支持自动过期清理与防自环过滤。
+/// 基于 `iroh-mdns-address-lookup` 的局域网零配置发现实现，支持自动过期清理、防自环过滤与中继切换后端点重挂。
 pub struct MdnsLanDiscovery {
     local_id: EndpointIdentity,
     local_raw_id: Option<EndpointId>,
-    endpoint: Option<Endpoint>,
+    endpoint: StdMutex<Option<Endpoint>>,
+    last_advertise: StdMutex<(bool, Option<UserData>)>,
     proxy: SwappableMdnsProxy,
     config: LanDiscoveryConfig,
     peers: Arc<StdMutex<BTreeMap<EndpointIdentity, PeerCacheEntry>>>,
@@ -133,6 +134,23 @@ pub struct MdnsLanDiscovery {
 }
 
 impl MdnsLanDiscovery {
+    /// 绑定到 `IrohTransportEndpoint` 并自动注册端点热替换钩子：
+    /// 无论上层何时调用 `apply_relay_policy_with_hint` 切换中继或“仅局域网模式”，均自动把 mDNS 代理重挂到新端点并刷新端口广播。
+    pub async fn attach_to_transport(
+        transport: &crate::endpoint::IrohTransportEndpoint,
+        config: LanDiscoveryConfig,
+    ) -> Result<Arc<Self>, AppError> {
+        let raw_endpoint = transport.current_endpoint()?;
+        let discovery = Arc::new(Self::attach_to_endpoint(raw_endpoint, config).await?);
+        let weak = Arc::downgrade(&discovery);
+        transport.set_endpoint_swap_hook(Arc::new(move |new_endpoint| {
+            if let Some(live) = weak.upgrade() {
+                live.reattach_endpoint(new_endpoint);
+            }
+        }));
+        Ok(discovery)
+    }
+
     /// 绑定到运行中的 `iroh::Endpoint` 并启动被动局域网监听（暂不对外广播设备名）。
     ///
     /// 注意：与 `EndpointConfig::enable_mdns` 二选一，使用本方法前应将 `enable_mdns` 设为 `false`，
@@ -151,7 +169,8 @@ impl MdnsLanDiscovery {
         let discovery = Self {
             local_id,
             local_raw_id: Some(local_raw_id),
-            endpoint: Some(endpoint),
+            endpoint: StdMutex::new(Some(endpoint)),
+            last_advertise: StdMutex::new((false, None)),
             proxy,
             config,
             peers: Arc::new(StdMutex::new(BTreeMap::new())),
@@ -161,12 +180,40 @@ impl MdnsLanDiscovery {
         Ok(discovery)
     }
 
+    /// 将当前 mDNS 代理热重挂到中继策略切换后新创建的 `iroh::Endpoint`，并立即按新端口刷新对外广播。
+    pub fn reattach_endpoint(&self, new_endpoint: Endpoint) {
+        if let Ok(services) = new_endpoint.address_lookup() {
+            services.add(self.proxy.clone());
+        }
+        let (advertise, user_data) = self
+            .last_advertise
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        new_endpoint.set_user_data_for_address_lookup(user_data.clone());
+        if advertise {
+            let mut data = EndpointData::from(new_endpoint.addr());
+            data.set_user_data(user_data);
+            self.proxy.publish(&data);
+        }
+        *self
+            .endpoint
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(new_endpoint);
+        debug!(
+            endpoint_id = %self.local_id.short_label(),
+            advertise,
+            "热切换中继端点后已自动重挂 MdnsLanDiscovery 并刷新局域网地址"
+        );
+    }
+
     /// 构造纯内存模式的局域网发现表（不打开组播套接字），用于离线与确定性过期测试。
     pub fn in_memory(local_id: EndpointIdentity, config: LanDiscoveryConfig) -> Self {
         Self {
             local_id,
             local_raw_id: None,
-            endpoint: None,
+            endpoint: StdMutex::new(None),
+            last_advertise: StdMutex::new((false, None)),
             proxy: SwappableMdnsProxy::default(),
             config,
             peers: Arc::new(StdMutex::new(BTreeMap::new())),
@@ -259,8 +306,17 @@ impl MdnsLanDiscovery {
             .build(raw_id)
             .map_err(|err| AppError::Transport(format!("启动局域网 mDNS 发现失败：{err}")))?;
 
+        *self
+            .last_advertise
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = (advertise, user_data.clone());
         let events = lookup.subscribe().await;
-        if let Some(endpoint) = &self.endpoint {
+        let current_endpoint = self
+            .endpoint
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(endpoint) = current_endpoint {
             endpoint.set_user_data_for_address_lookup(user_data.clone());
             if advertise {
                 let mut data = EndpointData::from(endpoint.addr());
@@ -311,7 +367,12 @@ impl LanDiscovery for MdnsLanDiscovery {
 
     /// 停止局域网广播并切回静默被动扫描模式（不再向同网段宣告本机设备信息）。
     async fn stop_advertising(&self) -> Result<(), AppError> {
-        if let Some(endpoint) = &self.endpoint {
+        let current_ep = self
+            .endpoint
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(endpoint) = current_ep {
             endpoint.set_user_data_for_address_lookup(None);
         }
         if self.local_raw_id.is_some() {

@@ -373,6 +373,7 @@ pub async fn spawn_session_pumps(
         capture_timeout_ms: 16,
         encoded_queue_depth: 4,
         cursor_queue_depth: 16,
+        ..HostMediaConfig::default()
     };
     let runner = start_host_media_runner(
         deps,

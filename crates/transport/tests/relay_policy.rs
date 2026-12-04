@@ -436,3 +436,31 @@ fn stun_rfc5389_request_response_and_cone_nat_selection() {
     let cgnat = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(100, 64, 1, 2)), port);
     assert_eq!(select_cone_external_addr(port, &[cgnat, cgnat]), None);
 }
+
+/// 回归测试：通过 `MdnsLanDiscovery::attach_to_transport` 挂载的 mDNS 发现服务，
+/// 在热切换 `RelayPolicy` 触发底层 `iroh::Endpoint` 重建后仍自动重挂至新端点并恢复广播，绝不与新端点失联。
+#[tokio::test]
+async fn mdns_attach_to_transport_survives_relay_policy_hot_swap()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ep = IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?;
+    let discovery =
+        MdnsLanDiscovery::attach_to_transport(&ep, LanDiscoveryConfig::default()).await?;
+    discovery
+        .start_advertising("HotSwap-Host", DeviceOs::Windows)
+        .await?;
+
+    // 热切换至 Custom 中继再切回 Disabled（仅局域网模式），两次均会重建底层 iroh::Endpoint。
+    let custom = RelayPolicy::Custom(vec!["https://relay.private.internal".to_owned()]);
+    ep.apply_relay_policy(custom).await?;
+    ep.apply_relay_policy(RelayPolicy::Disabled).await?;
+
+    // 热切换后 discovery 必须依然保持可用且能继续广播与停播而不返回“endpoint 已关闭”错误。
+    discovery
+        .start_advertising("HotSwap-Host-After", DeviceOs::Windows)
+        .await?;
+    let _ = discovery.discovered_peers().await?;
+    discovery.stop_advertising().await?;
+
+    ep.shutdown(Instant::now() + Duration::from_secs(5)).await?;
+    Ok(())
+}

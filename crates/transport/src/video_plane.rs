@@ -109,8 +109,15 @@ impl IncomingVideoQueue {
         let seq = frame.header.frame_seq;
         let is_keyframe = (frame.header.flags & FrameFlags::KEY_FRAME) != 0;
         if is_keyframe {
-            // 新关键帧刷新解码参考链，立即清理所有更旧的残余帧避免重复解码或倒序交付。
-            state.frames.retain(|existing_seq, _| *existing_seq >= seq);
+            // 新关键帧刷新解码参考链，立即清理所有更旧的残余帧避免重复解码或倒序交付；
+            // 若对端因编码器重建导致帧号回绕（seq <= last_delivered_seq），同步清空旧序号基线，
+            // 防止紧随其后的新 GoP P 帧被误判为“迟到旧帧”而永久冻屏。
+            if state.last_delivered_seq.is_some_and(|last| seq <= last) {
+                state.frames.clear();
+                state.last_delivered_seq = None;
+            } else {
+                state.frames.retain(|existing_seq, _| *existing_seq >= seq);
+            }
         } else if state.last_delivered_seq.is_some_and(|last| seq <= last) {
             trace!(
                 frame_seq = seq,

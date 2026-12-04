@@ -9,7 +9,8 @@ use std::ptr;
 use nndesk_application::{
     AppError,
     ports::media::{
-        CaptureOutcome, CapturedFrame, DirtyRect, DisplayInfo, PixelFormat, ScreenCapturer,
+        CaptureOutcome, CapturedFrame, CursorInfo, DirtyRect, DisplayInfo, PixelFormat,
+        ScreenCapturer,
     },
 };
 use tracing::{debug, warn};
@@ -481,5 +482,9 @@ impl ScreenCapturer for DxgiScreenCapturer {
             AcquiredStep::Unchanged => CaptureOutcome::Unchanged,
             AcquiredStep::AccessLost => CaptureOutcome::AccessLost,
         })
+    }
+
+    fn take_pending_cursor(&mut self) -> Option<CursorInfo> {
+        self.metadata.take_pending_cursor()
     }
 }

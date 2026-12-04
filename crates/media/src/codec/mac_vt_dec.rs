@@ -417,6 +417,10 @@ impl VideoDecoder for MacVtDecoder {
         self.recovery.reset();
         self.pending_idr_request = false;
     }
+
+    fn take_idr_request(&mut self) -> bool {
+        Self::take_idr_request(self)
+    }
 }
 
 /// 将 4 字节长度前缀 AVCC/HVCC 字节切片包装为 `CMSampleBuffer`（内含托管 `CMBlockBuffer`）。

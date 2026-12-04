@@ -37,6 +37,8 @@ pub struct HostMediaConfig {
     pub capture_timeout_ms: u32,
     pub encoded_queue_depth: usize,
     pub cursor_queue_depth: usize,
+    /// 首帧序号（默认 `1`）；热重建 `HostMediaRunner` 时延续旧实例的 `next_frame_seq()` 防止序号倒退。
+    pub initial_frame_seq: u64,
 }
 
 impl Default for HostMediaConfig {
@@ -47,7 +49,16 @@ impl Default for HostMediaConfig {
             capture_timeout_ms: 16,
             encoded_queue_depth: 4,
             cursor_queue_depth: 16,
+            initial_frame_seq: 1,
         }
+    }
+}
+
+impl HostMediaConfig {
+    /// 指定起始帧序号（下限钳制为 `1`），用于跨媒体运行器热重建保持单调递增序列号。
+    pub fn with_initial_frame_seq(mut self, seq: u64) -> Self {
+        self.initial_frame_seq = seq.max(1);
+        self
     }
 }
 
@@ -78,11 +89,12 @@ pub(crate) struct SharedHostCounters {
     pub(crate) access_lost_events: AtomicU64,
     pub(crate) dropped_encoded_packets: AtomicU64,
     pub(crate) last_encode_time_us: AtomicU32,
+    pub(crate) next_frame_seq: AtomicU64,
 }
 
 impl SharedHostCounters {
-    /// 创建零初始化的原子计数器集合。
-    pub(crate) fn new() -> Self {
+    /// 创建初始化完成的原子计数器集合，并记录起始帧序号供热重建续接。
+    pub(crate) fn new(initial_frame_seq: u64) -> Self {
         Self {
             encoded_frames: AtomicU64::new(0),
             keyframes: AtomicU64::new(0),
@@ -90,6 +102,7 @@ impl SharedHostCounters {
             access_lost_events: AtomicU64::new(0),
             dropped_encoded_packets: AtomicU64::new(0),
             last_encode_time_us: AtomicU32::new(0),
+            next_frame_seq: AtomicU64::new(initial_frame_seq.max(1)),
         }
     }
 
@@ -128,7 +141,7 @@ impl HostMediaRunner {
         let (encoded_tx, encoded_rx) = bounded::<EncodedFrame>(config.encoded_queue_depth.max(1));
         let (cursor_tx, cursor_rx) = bounded::<CursorInfo>(config.cursor_queue_depth.max(1));
         let stop_flag = Arc::new(AtomicBool::new(false));
-        let counters = Arc::new(SharedHostCounters::new());
+        let counters = Arc::new(SharedHostCounters::new(config.initial_frame_seq));
 
         let stop_for_thread = Arc::clone(&stop_flag);
         let counters_for_thread = Arc::clone(&counters);
@@ -216,6 +229,11 @@ impl HostMediaRunner {
         self.counters.snapshot()
     }
 
+    /// 返回下一次待分配的单调递增帧序号，供运行器热重建时无断层续接帧序号。
+    pub fn next_frame_seq(&self) -> u64 {
+        self.counters.next_frame_seq.load(Ordering::Acquire).max(1)
+    }
+
     /// 在给定 `ShutdownDeadline` 内优雅停止采集与编码线程并回收全部硬件资源。
     pub fn shutdown(&mut self, deadline: ShutdownDeadline) -> Result<(), AppError> {
         self.stop_flag.store(true, Ordering::Release);
@@ -273,6 +291,8 @@ struct HostLoopState {
     last_pipeline_shape: Option<EncoderPipelineShape>,
     still_frame: Option<nndesk_application::ports::media::CapturedFrame>,
     still_refinements_left: u8,
+    pending_idr_reencode: bool,
+    idr_reencode_non_keyframe_attempts: u8,
     last_encoded_at: Instant,
 }
 
@@ -317,17 +337,35 @@ impl HostLoopState {
                 );
                 self.frame_seq = self.frame_seq.saturating_add(1);
                 self.counters
+                    .next_frame_seq
+                    .store(self.frame_seq, Ordering::Release);
+                self.counters
                     .last_encode_time_us
                     .store(meta.encode_time_us, Ordering::Relaxed);
                 self.counters.encoded_frames.fetch_add(1, Ordering::Relaxed);
 
                 match self.encoded_tx.try_send(EncodedFrame { header, payload }) {
-                    Ok(()) => false,
+                    Ok(()) => {
+                        if meta.is_keyframe {
+                            self.pending_idr_reencode = false;
+                            self.idr_reencode_non_keyframe_attempts = 0;
+                        } else if self.pending_idr_reencode {
+                            self.idr_reencode_non_keyframe_attempts =
+                                self.idr_reencode_non_keyframe_attempts.saturating_add(1);
+                            if self.idr_reencode_non_keyframe_attempts >= 3 {
+                                self.pending_idr_reencode = false;
+                                self.idr_reencode_non_keyframe_attempts = 0;
+                            }
+                        }
+                        false
+                    }
                     Err(TrySendError::Full(_)) => {
                         self.counters
                             .dropped_encoded_packets
                             .fetch_add(1, Ordering::Relaxed);
                         self.encoder.request_keyframe();
+                        self.pending_idr_reencode = true;
+                        self.idr_reencode_non_keyframe_attempts = 0;
                         false
                     }
                     Err(TrySendError::Disconnected(_)) => {
@@ -340,6 +378,8 @@ impl HostLoopState {
             Err(err) => {
                 warn!("被控端单帧编码失败：{err}");
                 self.encoder.request_keyframe();
+                self.pending_idr_reencode = true;
+                self.idr_reencode_non_keyframe_attempts = 0;
                 false
             }
         }
@@ -351,6 +391,8 @@ impl HostLoopState {
             match cmd {
                 HostPipelineCommand::RequestIdr => {
                     self.encoder.request_keyframe();
+                    self.pending_idr_reencode = true;
+                    self.idr_reencode_non_keyframe_attempts = 0;
                 }
                 HostPipelineCommand::Reconfigure(cfg) => {
                     self.frame_interval = target_frame_interval(cfg.target_fps);
@@ -365,6 +407,8 @@ impl HostLoopState {
                     // 仅当分辨率/色度/位深变化时才补发 IDR；ABR 纯调码率与帧率不强插关键帧。
                     if shape_changed {
                         self.encoder.request_keyframe();
+                        self.pending_idr_reencode = true;
+                        self.idr_reencode_non_keyframe_attempts = 0;
                     }
                 }
                 HostPipelineCommand::SwitchDisplay(display_id) => {
@@ -373,6 +417,8 @@ impl HostLoopState {
                     } else {
                         self.active_display_id = display_id;
                         self.clear_still_frame();
+                        self.pending_idr_reencode = false;
+                        self.idr_reencode_non_keyframe_attempts = 0;
                         self.cursor_tracker.reset();
                         self.encoder.request_keyframe();
                     }
@@ -397,6 +443,7 @@ fn run_host_loop(ctx: HostLoopContext) {
         stop_flag,
         counters,
     } = ctx;
+    let initial_seq = config.initial_frame_seq.max(1);
     let mut state = HostLoopState {
         capturer,
         encoder,
@@ -404,13 +451,15 @@ fn run_host_loop(ctx: HostLoopContext) {
         encoded_tx,
         counters,
         active_display_id: config.initial_display_id,
-        frame_seq: 1,
+        frame_seq: initial_seq,
         encoded_scratch: Vec::with_capacity(256 * 1024),
         cursor_tracker: CursorStateTracker::new(),
         frame_interval: target_frame_interval(config.target_fps),
         last_pipeline_shape: None,
         still_frame: None,
         still_refinements_left: 0,
+        pending_idr_reencode: false,
+        idr_reencode_non_keyframe_attempts: 0,
         last_encoded_at: Instant::now(),
     };
 
@@ -426,7 +475,29 @@ fn run_host_loop(ctx: HostLoopContext) {
                     .counters
                     .unchanged_polls
                     .fetch_add(1, Ordering::Relaxed);
-                if state.still_refinements_left > 0
+                // 静止画面上仅光标移动或形状变更时仍即时推送光标增量，避免光标冻结。
+                if let Some(cursor) = state.capturer.take_pending_cursor()
+                    && let Some(delta) = state.cursor_tracker.filter_delta(cursor)
+                {
+                    let _ = cursor_tx.try_send(delta);
+                }
+                // 静止画面收到 RequestIdr（如主控端丢包/解码错误请求关键帧）时，
+                // 立即复用缓存的最近一帧重编 IDR 关键帧，根治静帧场景永久黑屏/卡死。
+                if state.pending_idr_reencode
+                    && let Some(cached) = state.still_frame.take()
+                {
+                    state.encoder.request_keyframe();
+                    let disconnected = state.encode_and_dispatch(&cached);
+                    state.last_encoded_at = Instant::now();
+                    if !disconnected {
+                        state.still_frame = Some(cached);
+                    } else if let Some(pool) = &state.recycle_pool {
+                        pool.recycle(cached.data);
+                    }
+                    if disconnected {
+                        break;
+                    }
+                } else if state.still_refinements_left > 0
                     && state.last_encoded_at.elapsed() >= STILL_FRAME_REFINEMENT_INTERVAL
                     && let Some(cached) = state.still_frame.take()
                 {
@@ -440,7 +511,8 @@ fn run_host_loop(ctx: HostLoopContext) {
                         state.still_refinements_left =
                             state.still_refinements_left.saturating_sub(1);
                     }
-                    if state.still_refinements_left > 0 && !disconnected {
+                    // 保留最近一帧静帧缓冲以响应后续静止桌面上的 RequestIdr，直至新帧/切屏/退出再回收。
+                    if !disconnected {
                         state.still_frame = Some(cached);
                     } else if let Some(pool) = &state.recycle_pool {
                         pool.recycle(cached.data);

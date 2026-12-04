@@ -268,12 +268,15 @@ struct ActiveEndpointState {
     relay_hint: CustomRelayHint,
 }
 
+type EndpointSwapHook = std::sync::Arc<dyn Fn(Endpoint) + Send + Sync>;
+
 /// 基于 Iroh 1.5 的生产级 P2P 传输端点，实现 `application::ports::transport::TransportEndpoint`。
 pub struct IrohTransportEndpoint {
     secret_key: SecretKey,
     local_id: EndpointIdentity,
     config: EndpointConfig,
     state: StdRwLock<ActiveEndpointState>,
+    endpoint_swap_hook: std::sync::Mutex<Option<EndpointSwapHook>>,
     policy_swap_lock: AsyncMutex<()>,
     closed: AtomicBool,
 }
@@ -311,9 +314,18 @@ impl IrohTransportEndpoint {
                 relay_policy: config.relay_policy,
                 relay_hint: config.custom_relay_hint,
             }),
+            endpoint_swap_hook: std::sync::Mutex::new(None),
             policy_swap_lock: AsyncMutex::new(()),
             closed: AtomicBool::new(false),
         })
+    }
+
+    /// 注册端点热替换回调（供 `MdnsLanDiscovery::attach_to_transport` 自动保持 mDNS 与最新端点同步）。
+    pub fn set_endpoint_swap_hook(&self, hook: EndpointSwapHook) {
+        *self
+            .endpoint_swap_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
     }
 
     /// 返回当前端点私钥的 32 字节原始种子，便于基础设施层加密持久化到 Vault。
@@ -380,6 +392,7 @@ impl IrohTransportEndpoint {
         )
         .await?;
 
+        let swapped_new_endpoint = new_endpoint.clone();
         let old_endpoint = {
             let mut guard = self
                 .state
@@ -394,6 +407,15 @@ impl IrohTransportEndpoint {
             guard.relay_hint = effective_hint;
             std::mem::replace(&mut guard.endpoint, new_endpoint)
         };
+
+        let swap_hook = self
+            .endpoint_swap_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(hook) = swap_hook {
+            hook(swapped_new_endpoint);
+        }
 
         debug!(
             endpoint_id = %self.local_id.short_label(),

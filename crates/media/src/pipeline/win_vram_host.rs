@@ -143,7 +143,7 @@ fn spawn_vram_runner_with_backend(
     let (encoded_tx, encoded_rx) = bounded::<EncodedFrame>(config.encoded_queue_depth.max(1));
     let (cursor_tx, cursor_rx) = bounded::<CursorInfo>(config.cursor_queue_depth.max(1));
     let stop_flag = Arc::new(AtomicBool::new(false));
-    let counters = Arc::new(SharedHostCounters::new());
+    let counters = Arc::new(SharedHostCounters::new(config.initial_frame_seq));
 
     let stop_for_thread = Arc::clone(&stop_flag);
     let counters_for_thread = Arc::clone(&counters);
@@ -207,6 +207,8 @@ struct VramLoopState {
     last_pipeline_shape: Option<EncoderPipelineShape>,
     still_cache: Option<StillFrameCache>,
     still_refinements_left: u8,
+    pending_idr_reencode: bool,
+    idr_reencode_non_keyframe_attempts: u8,
     last_encoded_at: Instant,
 }
 
@@ -258,17 +260,35 @@ impl VramLoopState {
                 );
                 self.frame_seq = self.frame_seq.saturating_add(1);
                 self.counters
+                    .next_frame_seq
+                    .store(self.frame_seq, Ordering::Release);
+                self.counters
                     .last_encode_time_us
                     .store(meta.encode_time_us, Ordering::Relaxed);
                 self.counters.encoded_frames.fetch_add(1, Ordering::Relaxed);
 
                 match self.encoded_tx.try_send(EncodedFrame { header, payload }) {
-                    Ok(()) => (false, device_changed),
+                    Ok(()) => {
+                        if meta.is_keyframe {
+                            self.pending_idr_reencode = false;
+                            self.idr_reencode_non_keyframe_attempts = 0;
+                        } else if self.pending_idr_reencode {
+                            self.idr_reencode_non_keyframe_attempts =
+                                self.idr_reencode_non_keyframe_attempts.saturating_add(1);
+                            if self.idr_reencode_non_keyframe_attempts >= 3 {
+                                self.pending_idr_reencode = false;
+                                self.idr_reencode_non_keyframe_attempts = 0;
+                            }
+                        }
+                        (false, device_changed)
+                    }
                     Err(TrySendError::Full(_)) => {
                         self.counters
                             .dropped_encoded_packets
                             .fetch_add(1, Ordering::Relaxed);
                         self.encoder.request_keyframe();
+                        self.pending_idr_reencode = true;
+                        self.idr_reencode_non_keyframe_attempts = 0;
                         (false, device_changed)
                     }
                     Err(TrySendError::Disconnected(_)) => {
@@ -281,6 +301,8 @@ impl VramLoopState {
             Err(err) => {
                 warn!("VRAM 零拷贝单帧编码失败：{err}");
                 self.encoder.request_keyframe();
+                self.pending_idr_reencode = true;
+                self.idr_reencode_non_keyframe_attempts = 0;
                 (false, device_changed)
             }
         }
@@ -291,7 +313,11 @@ impl VramLoopState {
     fn drain_commands(&mut self, cmd_rx: &Receiver<HostPipelineCommand>) -> bool {
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
-                HostPipelineCommand::RequestIdr => self.encoder.request_keyframe(),
+                HostPipelineCommand::RequestIdr => {
+                    self.encoder.request_keyframe();
+                    self.pending_idr_reencode = true;
+                    self.idr_reencode_non_keyframe_attempts = 0;
+                }
                 HostPipelineCommand::Reconfigure(cfg) => {
                     self.frame_interval = target_frame_interval(cfg.target_fps);
                     let next_shape = EncoderPipelineShape::from_config(&cfg);
@@ -318,6 +344,8 @@ impl VramLoopState {
                     // 仅当结构签名变化或底层 D3D11 设备重建时补发 IDR；ABR 纯调码率/帧率保持平滑 P 帧。
                     if shape_changed || device_changed {
                         self.encoder.request_keyframe();
+                        self.pending_idr_reencode = true;
+                        self.idr_reencode_non_keyframe_attempts = 0;
                     }
                 }
                 HostPipelineCommand::SwitchDisplay(display_id) => {
@@ -325,6 +353,8 @@ impl VramLoopState {
                         warn!("VRAM 采集切换显示器 #{display_id} 失败：{err}");
                     } else {
                         self.clear_still_cache();
+                        self.pending_idr_reencode = false;
+                        self.idr_reencode_non_keyframe_attempts = 0;
                         self.cursor_tracker.reset();
                         self.encoder.request_keyframe();
                     }
@@ -348,18 +378,21 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
         stop_flag,
         counters,
     } = ctx;
+    let initial_seq = config.initial_frame_seq.max(1);
     let mut state = VramLoopState {
         capturer,
         encoder,
         encoded_tx,
         counters,
-        frame_seq: 1,
+        frame_seq: initial_seq,
         encoded_scratch: Vec::with_capacity(256 * 1024),
         cursor_tracker: CursorStateTracker::new(),
         frame_interval: target_frame_interval(config.target_fps),
         last_pipeline_shape: None,
         still_cache: None,
         still_refinements_left: 0,
+        pending_idr_reencode: false,
+        idr_reencode_non_keyframe_attempts: 0,
         last_encoded_at: Instant::now(),
     };
 
@@ -375,12 +408,35 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                     .counters
                     .unchanged_polls
                     .fetch_add(1, Ordering::Relaxed);
-                // 画面刚停止变化时，补编最多 6 帧静止细化 P 帧把运动末帧残留模糊洗清；
-                // 当编码残差字节已收敛至 <= 2 KiB 时立即提前停帧恢复 0fps 静默。
-                if state.still_refinements_left > 0
+                // 静止画面上仅光标移动或形状变更时仍即时推送光标增量，避免光标冻结。
+                if let Some(cursor) = state.capturer.take_pending_cursor()
+                    && let Some(delta) = state.cursor_tracker.filter_delta(cursor)
+                {
+                    let _ = cursor_tx.try_send(delta);
+                }
+                // 静止桌面收到 RequestIdr 时直接重编缓存显存纹理为 IDR，根治静帧永久卡顿/黑屏。
+                if state.pending_idr_reencode
+                    && let Some(cached) = state.still_cache.as_ref()
+                {
+                    let texture = cached.texture.clone();
+                    let display_id = cached.display_id;
+                    let ts = cached.capture_timestamp_us;
+                    state.encoder.request_keyframe();
+                    let (disconnected, device_changed) =
+                        state.encode_and_dispatch(&texture, display_id, ts);
+                    state.last_encoded_at = Instant::now();
+                    if device_changed {
+                        state.clear_still_cache();
+                    }
+                    if disconnected {
+                        break;
+                    }
+                } else if state.still_refinements_left > 0
                     && state.last_encoded_at.elapsed() >= STILL_FRAME_REFINEMENT_INTERVAL
                     && let Some(cached) = state.still_cache.as_ref()
                 {
+                    // 画面刚停止变化时，补编最多 6 帧静止细化 P 帧把运动末帧残留模糊洗清；
+                    // 当编码残差字节已收敛至 <= 2 KiB 时立即提前停帧恢复 0fps 静默。
                     let texture = cached.texture.clone();
                     let display_id = cached.display_id;
                     let ts = cached.capture_timestamp_us;

@@ -564,3 +564,63 @@ async fn gop_ordered_stream_prevents_small_overtaking_large_and_idr_false_drops(
     host_ep.shutdown(close_deadline).await?;
     Ok(())
 }
+
+/// 回归测试：当被控端热重建媒体管线且发出序号回卷的新 IDR（例如 `10 -> 11 -> 12 -> 1(IDR) -> 2 -> 3`）时，
+/// 接收端 `IncomingVideoQueue` 必须在新 IDR 到来时重置已交付序号水位，绝不能把后续 `2, 3` 增量 P 帧误判为过期帧永久丢弃。
+#[tokio::test]
+async fn backward_idr_seq_resets_incoming_queue_cursor_for_subsequent_deltas()
+-> Result<(), Box<dyn std::error::Error>> {
+    let host_ep = IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?;
+    let viewer_ep = IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?;
+    let host_addr = host_ep.local_peer_address()?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+
+    let (viewer_res, host_res) = tokio::join!(
+        viewer_ep.connect_peer(host_addr, deadline),
+        host_ep.accept_peer()
+    );
+    let viewer = viewer_res?;
+    let host = host_res?;
+
+    let recv_task = tokio::spawn(async move {
+        let mut seqs = Vec::with_capacity(6);
+        for _ in 0..6 {
+            match tokio::time::timeout(Duration::from_secs(3), viewer.recv_video_frame()).await {
+                Ok(Ok(Some(frame))) => seqs.push(frame.header.frame_seq),
+                _ => break,
+            }
+        }
+        (viewer, seqs)
+    });
+
+    let payload = vec![0x7Au8; 4096];
+    let plan = [
+        (10u64, true),
+        (11, false),
+        (12, false),
+        (1, true),
+        (2, false),
+        (3, false),
+    ];
+    for (seq, is_kf) in plan {
+        let header = make_video_header(seq, is_kf, payload.len());
+        host.send_video_frame(&header, &payload).await?;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let (viewer, received_seqs) = recv_task.await?;
+    assert_eq!(
+        received_seqs,
+        vec![10, 11, 12, 1, 2, 3],
+        "回卷序号的新 IDR 后紧随的 P 帧 2, 3 必须全部完整送达，不能被误判为过期帧丢弃"
+    );
+
+    let close_deadline = Instant::now() + Duration::from_secs(5);
+    viewer
+        .close("backward seq test done", close_deadline)
+        .await?;
+    host.close("backward seq test done", close_deadline).await?;
+    viewer_ep.shutdown(close_deadline).await?;
+    host_ep.shutdown(close_deadline).await?;
+    Ok(())
+}

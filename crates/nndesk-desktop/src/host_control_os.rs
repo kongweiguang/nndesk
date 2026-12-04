@@ -572,6 +572,7 @@ async fn rebuild_desktop_media_runner(
         capture_timeout_ms: 16,
         encoded_queue_depth: 4,
         cursor_queue_depth: 16,
+        ..HostMediaConfig::default()
     };
     let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
     let h264_hint = resolve_h264_profile_hint(&ctx.peer_capabilities);

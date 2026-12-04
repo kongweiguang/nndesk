@@ -161,6 +161,11 @@ pub trait ScreenCapturer: Send {
 
     /// 非阻塞或带短超时抓取下一帧；无画面变化返回 `Ok(CaptureOutcome::Unchanged)` 以触发 0fps 节能。
     fn capture_next(&mut self, timeout_ms: u32) -> Result<CaptureOutcome, AppError>;
+
+    /// 拉取在 `Unchanged` 仅光标变化周期中缓存的最新光标形状更新，避免静态桌面上光标形状冻结不刷新。
+    fn take_pending_cursor(&mut self) -> Option<CursorInfo> {
+        None
+    }
 }
 
 /// 视频编码器策略端口（Windows MF MFT / Native NVENC / OpenH264 等实现）。
@@ -201,6 +206,11 @@ pub trait VideoDecoder: Send {
 
     /// 清空解码器内部参考帧缓冲，用于切屏或断线重连后立即接受新 IDR。
     fn flush(&mut self);
+
+    /// 消费一次底层解码器（如 macOS VideoToolbox）内部上报的急需 IDR 关键帧恢复信号。
+    fn take_idr_request(&mut self) -> bool {
+        false
+    }
 }
 
 /// 被控端系统音频采集端口（WASAPI Loopback 等）。
