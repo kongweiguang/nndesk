@@ -30,7 +30,7 @@ use nndesk_media::{AtomicLatestFrameSlot, AudioCapturerFactory, ViewerMediaRunne
 use nndesk_protocol::DatagramPacket;
 use nndesk_ui::{MacKeyMapping, SystemControlAck};
 use tokio::{
-    sync::{Mutex as AsyncMutex, mpsc, oneshot},
+    sync::{Mutex as AsyncMutex, Notify, mpsc, oneshot},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -130,6 +130,8 @@ pub struct LiveViewerSession {
     local_display_spec: Mutex<Option<VirtualDisplaySpec>>,
     mac_key_mapping_reader: Mutex<Option<MacKeyMappingReader>>,
     pub(crate) latest_slot: Mutex<Arc<AtomicLatestFrameSlot<DecodedFrame>>>,
+    ui_wakeup: Arc<Notify>,
+    last_rendered_image: Mutex<Option<Arc<gpui_pre::RenderImage>>>,
     last_rendered_frame: Mutex<Option<DecodedFrame>>,
     active_pipelines: AsyncMutex<Option<ActiveViewerPipelines>>,
 }
@@ -198,6 +200,8 @@ impl LiveViewerSession {
             local_display_spec: Mutex::new(None),
             mac_key_mapping_reader: Mutex::new(None),
             latest_slot: Mutex::new(Arc::new(AtomicLatestFrameSlot::new())),
+            ui_wakeup: Arc::new(Notify::new()),
+            last_rendered_image: Mutex::new(None),
             last_rendered_frame: Mutex::new(None),
             active_pipelines: AsyncMutex::new(None),
         }))
@@ -525,7 +529,7 @@ impl LiveViewerSession {
             .unwrap_or_default()
     }
 
-    /// 记录远端下发的光标形状增量并标记待推送给 GPUI 0ms 硬件光标叠加层。
+    /// 记录远端下发的光标形状增量并标记待推送给 GPUI 0ms 硬件光标叠加层，同时立即唤醒渲染泵。
     pub fn record_cursor_shape(&self, shape: CursorShapeUpdate) {
         *self
             .latest_cursor_shape
@@ -535,6 +539,7 @@ impl LiveViewerSession {
             .pending_cursor_shape
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(shape);
+        self.ui_wakeup.notify_one();
     }
 
     /// 消费一次尚未推入 GPUI 渲染层的最新光标形状更新（避免每 16ms 重复上传 GPU 纹理）。
@@ -545,7 +550,7 @@ impl LiveViewerSession {
             .take()
     }
 
-    /// 将被控端返回的真实 `SystemControlAck` 写入有界 FIFO 队列，供 UI 桥接轮询更新真实状态。
+    /// 将被控端返回的真实 `SystemControlAck` 写入有界 FIFO 队列，并立即唤醒渲染泵更新状态。
     pub fn push_system_control_ack(&self, ack: SystemControlAck) {
         let mut guard = self
             .system_control_acks
@@ -555,6 +560,8 @@ impl LiveViewerSession {
             guard.pop_front();
         }
         guard.push_back(ack);
+        drop(guard);
+        self.ui_wakeup.notify_one();
     }
 
     /// 原子排空自上次轮询以来收到的全部 `SystemControlAck` 回执。
@@ -687,8 +694,23 @@ impl LiveViewerSession {
         })
     }
 
-    /// 非阻塞拉取最新一帧已解码 BGRA 画面，并同步刷新真实解码分辨率用于 HUD 显示。
-    pub fn take_latest_decoded_frame(&self) -> Option<DecodedFrame> {
+    /// 绑定新的解码输出最新帧槽，并将事件唤醒回调接入 `ui_wakeup`，实现解码落槽瞬间零轮询触发 GPUI 渲染。
+    pub(crate) fn bind_latest_slot(&self, slot: Arc<AtomicLatestFrameSlot<DecodedFrame>>) {
+        let wakeup = Arc::clone(&self.ui_wakeup);
+        slot.set_wakeup_callback(Some(Arc::new(move || {
+            wakeup.notify_one();
+        })));
+        *self.latest_slot.lock().unwrap_or_else(|p| p.into_inner()) = slot;
+        self.ui_wakeup.notify_one();
+    }
+
+    /// 返回事件驱动 UI 渲染泵等待句柄（新帧落槽、光标变更或控制回执到达时即时唤醒）。
+    pub fn ui_wakeup(&self) -> Arc<Notify> {
+        Arc::clone(&self.ui_wakeup)
+    }
+
+    /// 零拷贝拉取最新一帧已解码 BGRA 画面供 GPUI 渲染所有权接管（不做每帧 33 MiB 整帧 clone）。
+    pub fn take_latest_decoded_frame_for_render(&self) -> Option<DecodedFrame> {
         let slot = self
             .latest_slot
             .lock()
@@ -699,6 +721,20 @@ impl LiveViewerSession {
             self.actual_width.store(frame.width, Ordering::Relaxed);
             self.actual_height.store(frame.height, Ordering::Relaxed);
         }
+        Some(frame)
+    }
+
+    /// 记录最近一次由画布零拷贝构造的 `Arc<RenderImage>` 句柄（仅 8 字节原子引用计数，按需截屏时才读像素）。
+    pub fn record_rendered_image(&self, image: Arc<gpui_pre::RenderImage>) {
+        *self
+            .last_rendered_image
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(image);
+    }
+
+    /// 非阻塞拉取最新一帧已解码 BGRA 画面并缓存末帧副本（供无窗口测试或旧调用路径使用）。
+    pub fn take_latest_decoded_frame(&self) -> Option<DecodedFrame> {
+        let frame = self.take_latest_decoded_frame_for_render()?;
         *self
             .last_rendered_frame
             .lock()
@@ -706,8 +742,33 @@ impl LiveViewerSession {
         Some(frame)
     }
 
-    /// 返回最近一帧画面快照（用于控制中心“截屏”功能导出真实 PNG）。
+    /// 返回最近一帧画面快照（用于控制中心“截屏”功能导出真实 PNG）：
+    /// 优先从画布共享的 `Arc<RenderImage>` 按需读取像素，避免渲染热路径每帧整帧克隆。
     pub fn last_frame_snapshot(&self) -> Option<DecodedFrame> {
+        let rendered_image = self
+            .last_rendered_image
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(image) = rendered_image
+            && let Some(bytes) = image.as_bytes(0)
+        {
+            let sz = image.size(0);
+            let width = u32::try_from(sz.width.0).unwrap_or(0);
+            let height = u32::try_from(sz.height.0).unwrap_or(0);
+            if width > 0 && height > 0 {
+                return Some(DecodedFrame {
+                    frame_seq: 0,
+                    capture_timestamp_us: 0,
+                    decode_time_us: 0,
+                    width,
+                    height,
+                    stride: width.saturating_mul(4),
+                    pixel_format: nndesk_application::ports::media::PixelFormat::Bgra8,
+                    data: bytes.to_vec(),
+                });
+            }
+        }
         self.last_rendered_frame
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -893,6 +954,10 @@ impl LiveViewerSession {
     ) -> Result<ViewerSessionSnapshot, AppError> {
         self.clear_remote_failure();
         self.stop_active_pipelines(deadline).await;
+        *self
+            .last_rendered_image
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
         *self
             .last_rendered_frame
             .lock()

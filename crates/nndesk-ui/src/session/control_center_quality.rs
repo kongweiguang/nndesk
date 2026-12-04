@@ -26,7 +26,7 @@ use crate::{
 /// 码率档位显式选择状态：与帧率、色度采样、位深解耦，确保切换其他画质项时不破坏「自动」高亮。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum BitrateChoice {
-    /// 自动（防冻动态码率，默认上限 25 Mbps）
+    /// 自动（防冻动态码率，默认上限 45 Mbps，适配 1440p/4K 局域网高清直连）
     #[default]
     Auto,
     /// 固定档位预设（kbps：30_000 / 14_000 / 8_000）
@@ -40,8 +40,8 @@ impl BitrateChoice {
     pub const MIN_CUSTOM_MBPS: u32 = 4;
     /// 自定义码率上限（Mbps）。
     pub const MAX_CUSTOM_MBPS: u32 = 120;
-    /// 自动防冻档位默认码率上限（kbps）。
-    pub const AUTO_MAX_KBPS: u32 = 25_000;
+    /// 自动防冻档位默认码率上限（kbps），与 `StreamProfile::balanced()` 保持一致。
+    pub const AUTO_MAX_KBPS: u32 = 45_000;
     /// 原画档位码率上限（kbps）。
     pub const ORIGINAL_KBPS: u32 = 30_000;
     /// 超清档位码率上限（kbps）。

@@ -437,10 +437,10 @@ fn negotiated_abr_uses_real_stream_profile_instead_of_balanced_default() {
     assert_eq!(abr.current_fps(), 144);
     assert_eq!(abr.current_bitrate_kbps(), 65_000);
 
-    // 模拟控制中心热切换为 balanced（60fps / 2..=25 Mbps）：ABR 立即收紧至新区间边界。
+    // 模拟控制中心热切换为 balanced（60fps / 2..=45 Mbps）：ABR 立即收紧至新区间边界。
     abr.reconfigure_from_profile(&StreamProfile::balanced());
     assert_eq!(abr.current_fps(), 60);
-    assert_eq!(abr.current_bitrate_kbps(), 25_000);
+    assert_eq!(abr.current_bitrate_kbps(), 45_000);
 }
 
 /// 验证端到端 250ms 剪贴板防回环发送泵、`UpdateProfile.clipboard_sync` 动态开关，

@@ -512,37 +512,34 @@ pub struct VideoFrameStore {
 }
 
 impl VideoFrameStore {
-    /// 接收一帧解码后的 BGRA8 画面：单次构造紧致像素缓冲并仅将已绘制过的旧帧移入退休队列。
+    /// 以所有权零拷贝方式接收一帧解码后的 BGRA8 画面：
+    /// 当 `stride == width * 4` 且字节长度精确匹配时直接接管 `frame.data` 构造 `RenderImage`（零整帧 memcpy），
+    /// 并返回共享 `Arc<RenderImage>` 供宿主层按需截屏复用，彻底消除 4K60/144Hz 渲染热路径每帧 33~66 MiB 堆拷贝。
+    pub fn push_decoded_frame_owned(
+        &mut self,
+        mut frame: DecodedFrame,
+    ) -> Result<Arc<RenderImage>, String> {
+        let (row_bytes, stride, compact_len) = validate_bgra_frame_layout(&frame)?;
+        let packed = if stride == row_bytes {
+            frame.data.truncate(compact_len);
+            frame.data
+        } else {
+            let mut buf = Vec::with_capacity(compact_len);
+            for row in 0..frame.height as usize {
+                let start = row * stride;
+                buf.extend_from_slice(&frame.data[start..start + row_bytes]);
+            }
+            buf
+        };
+        self.install_packed_bgra(frame.width, frame.height, frame.frame_seq, packed)
+    }
+
+    /// 接收一帧借用解码后的 BGRA8 画面（保留供无所有权调用方与历史测试使用）。
     ///
     /// 当窗口最小化或被遮挡、`render` 暂停时，未曾进入 `paint_image` 上传到 GPU 图集的中间帧会被
     /// 直接释放而不进入 `retired`，从而彻底杜绝高帧率后台推帧导致的内存无界堆积。
     pub fn push_decoded_frame(&mut self, frame: &DecodedFrame) -> Result<(), String> {
-        if frame.pixel_format != PixelFormat::Bgra8 {
-            return Err(format!(
-                "Phase 1 画布仅接收 BGRA8 像素帧，收到 {:?}",
-                frame.pixel_format
-            ));
-        }
-        if frame.width == 0 || frame.height == 0 {
-            return Err("解码帧分辨率不能为 0".to_owned());
-        }
-        let row_bytes = (frame.width as usize)
-            .checked_mul(4)
-            .ok_or_else(|| "视频帧行字节数计算溢出".to_owned())?;
-        let stride = (frame.stride as usize).max(row_bytes);
-        let required_src = stride
-            .checked_mul(frame.height as usize)
-            .ok_or_else(|| "视频帧总字节数计算溢出".to_owned())?;
-        if frame.data.len() < required_src {
-            return Err(format!(
-                "BGRA 帧数据不足：期望至少 {required_src} 字节，实际 {} 字节",
-                frame.data.len()
-            ));
-        }
-
-        let compact_len = row_bytes
-            .checked_mul(frame.height as usize)
-            .ok_or_else(|| "紧致帧字节数计算溢出".to_owned())?;
+        let (row_bytes, stride, compact_len) = validate_bgra_frame_layout(frame)?;
         let packed = if stride == row_bytes {
             frame.data[..compact_len].to_vec()
         } else {
@@ -553,19 +550,31 @@ impl VideoFrameStore {
             }
             buf
         };
+        let _ = self.install_packed_bgra(frame.width, frame.height, frame.frame_seq, packed)?;
+        Ok(())
+    }
 
-        let buffer = image::RgbaImage::from_raw(frame.width, frame.height, packed)
+    /// 将紧致 BGRA8 像素缓冲包装为 `Arc<RenderImage>` 并更新活帧/已绘退休队列。
+    fn install_packed_bgra(
+        &mut self,
+        width: u32,
+        height: u32,
+        frame_seq: u64,
+        packed: Vec<u8>,
+    ) -> Result<Arc<RenderImage>, String> {
+        let buffer = image::RgbaImage::from_raw(width, height, packed)
             .ok_or_else(|| "无法从 BGRA 缓冲构造图像帧".to_owned())?;
         let next = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
         let painted_flag = Arc::new(AtomicBool::new(false));
-        if let Some((previous, was_painted)) = self.current.replace((next, painted_flag))
+        if let Some((previous, was_painted)) =
+            self.current.replace((Arc::clone(&next), painted_flag))
             && was_painted.load(Ordering::Acquire)
         {
             self.retired.push(previous);
         }
-        self.resolution = (frame.width, frame.height);
-        self.last_frame_seq = frame.frame_seq;
-        Ok(())
+        self.resolution = (width, height);
+        self.last_frame_seq = frame_seq;
+        Ok(next)
     }
 
     /// 显式标记当前活帧已上传至 GPU 图集，用于测试与自定义绘制管线核验回收路径。
@@ -619,6 +628,36 @@ impl VideoFrameStore {
     pub const fn last_frame_seq(&self) -> u64 {
         self.last_frame_seq
     }
+}
+
+/// 校验解码后 BGRA8 帧的像素格式、尺寸、行步长与缓冲区边界，返回 `(row_bytes, stride, compact_len)`。
+fn validate_bgra_frame_layout(frame: &DecodedFrame) -> Result<(usize, usize, usize), String> {
+    if frame.pixel_format != PixelFormat::Bgra8 {
+        return Err(format!(
+            "Phase 1 画布仅接收 BGRA8 像素帧，收到 {:?}",
+            frame.pixel_format
+        ));
+    }
+    if frame.width == 0 || frame.height == 0 {
+        return Err("解码帧分辨率不能为 0".to_owned());
+    }
+    let row_bytes = (frame.width as usize)
+        .checked_mul(4)
+        .ok_or_else(|| "视频帧行字节数计算溢出".to_owned())?;
+    let stride = (frame.stride as usize).max(row_bytes);
+    let required_src = stride
+        .checked_mul(frame.height as usize)
+        .ok_or_else(|| "视频帧总字节数计算溢出".to_owned())?;
+    if frame.data.len() < required_src {
+        return Err(format!(
+            "BGRA 帧数据不足：期望至少 {required_src} 字节，实际 {} 字节",
+            frame.data.len()
+        ));
+    }
+    let compact_len = row_bytes
+        .checked_mul(frame.height as usize)
+        .ok_or_else(|| "紧致帧字节数计算溢出".to_owned())?;
+    Ok((row_bytes, stride, compact_len))
 }
 
 /// 渲染远端桌面视频画布：包含 DPI 校正 `canvas` 图像绘制、0ms 硬件光标叠加、坐标映射、键鼠桥接与文件拖拽。

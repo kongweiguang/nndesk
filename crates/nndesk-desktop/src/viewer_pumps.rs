@@ -28,6 +28,98 @@ use crate::{
     viewer_session::{ActiveViewerPipelines, LiveViewerSession},
 };
 
+/// 4K BGRA8（3840x2160x4 ≈ 33.2 MiB）帧缓冲池单块回收上限（40 MiB），避免 4K 解码帧无法入池被每帧重分配。
+const VIEWER_FRAME_POOL_MAX_BYTES: usize = 40 * 1024 * 1024;
+/// 主控端解码输入队列深度：留足 8 帧突发吸收余量，避免 60~144fps 微抖动误丢中间 P 帧破坏参考链。
+const VIEWER_DECODE_QUEUE_DEPTH: usize = 8;
+
+/// 主控端参考链断链保护门控输出决策：指导接收泵是否送入解码器以及是否发送 `RequestIdr`。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrameRecoveryDecision {
+    pub submit_to_decoder: bool,
+    pub request_idr: bool,
+}
+
+/// 主控端 `awaiting_idr` 参考链守卫状态机：
+/// - 正常连续 P 帧或任意 IDR 立即放行解码；
+/// - 发生序号跳变（`seq_gap`）或解码器输入队列满丢帧时进入 `awaiting_idr` 冻结上一张清晰画面，
+///   静默丢弃后续残缺 P 帧直至干净 IDR 到达，彻底消除断链灰块涂抹与解码器二次崩溃；
+/// - 按 RTT 自适应 250ms~2500ms 冷却请求 IDR，局域网 250ms 极速自愈、高延迟慢中继不发风暴。
+#[derive(Debug, Default)]
+pub struct ViewerFrameRecoveryGate {
+    last_seq: Option<u64>,
+    awaiting_idr: bool,
+    last_idr_req_at: Option<Instant>,
+}
+
+impl ViewerFrameRecoveryGate {
+    /// 创建初始就绪态的参考链守卫。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 返回当前是否正在等待干净 IDR 关键帧恢复参考链。
+    pub fn is_awaiting_idr(&self) -> bool {
+        self.awaiting_idr
+    }
+
+    /// 评估即将进入解码器的帧（序号、是否关键帧、当前 RTT 毫秒、采样时间）。
+    pub fn on_incoming_frame(
+        &mut self,
+        frame_seq: u64,
+        is_keyframe: bool,
+        rtt_ms: u64,
+        now: Instant,
+    ) -> FrameRecoveryDecision {
+        let seq_gap = self
+            .last_seq
+            .is_some_and(|prev| frame_seq > prev.saturating_add(1));
+        self.last_seq = Some(frame_seq);
+
+        if is_keyframe {
+            self.awaiting_idr = false;
+            return FrameRecoveryDecision {
+                submit_to_decoder: true,
+                request_idr: false,
+            };
+        }
+
+        if self.awaiting_idr || seq_gap {
+            self.awaiting_idr = true;
+            let request_idr = self.should_send_idr_request(rtt_ms, now);
+            return FrameRecoveryDecision {
+                submit_to_decoder: false,
+                request_idr,
+            };
+        }
+
+        FrameRecoveryDecision {
+            submit_to_decoder: true,
+            request_idr: false,
+        }
+    }
+
+    /// 当解码线程输入队列满导致本帧未能提交时，切入 `awaiting_idr` 并按冷却门控决定是否索要 IDR。
+    pub fn on_submit_dropped(&mut self, rtt_ms: u64, now: Instant) -> bool {
+        self.awaiting_idr = true;
+        self.should_send_idr_request(rtt_ms, now)
+    }
+
+    /// 校验自上次 `RequestIdr` 以来是否已度过 RTT 自适应冷却窗口（`clamp(rtt * 3, 250ms, 2500ms)`）。
+    fn should_send_idr_request(&mut self, rtt_ms: u64, now: Instant) -> bool {
+        let cooldown = Duration::from_millis((rtt_ms.saturating_mul(3)).clamp(250, 2_500));
+        let cooled_down = self
+            .last_idr_req_at
+            .is_none_or(|prev| now.saturating_duration_since(prev) >= cooldown);
+        if cooled_down {
+            self.last_idr_req_at = Some(now);
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// 启动单条主控端会话的解码线程及 Plane 0/1/2/剪贴板/遥测全部后台异步任务。
 pub(crate) async fn start_viewer_pipelines(
     session: &Arc<LiveViewerSession>,
@@ -45,13 +137,10 @@ pub(crate) async fn start_viewer_pipelines(
     let (backend, decoder) =
         DecoderFactory::create(negotiated.selected_codec, session.prefer_hardware_decoder())?;
     let hw_decoder = Arc::new(AtomicBool::new(backend.is_hardware()));
-    let pool = FrameBufferPool::new(4, 16 * 1024 * 1024);
-    let runner = ViewerMediaRunner::spawn(decoder, 4, Some(pool))?;
+    let pool = FrameBufferPool::new(4, VIEWER_FRAME_POOL_MAX_BYTES);
+    let runner = ViewerMediaRunner::spawn(decoder, VIEWER_DECODE_QUEUE_DEPTH, Some(pool))?;
     let slot = runner.latest_frame_slot();
-    *session
-        .latest_slot
-        .lock()
-        .unwrap_or_else(|p| p.into_inner()) = Arc::clone(&slot);
+    session.bind_latest_slot(slot);
 
     session.audio_enabled.store(
         negotiated.audio_enabled && session.enable_audio_playback,
@@ -89,8 +178,7 @@ pub(crate) async fn start_viewer_pipelines(
     let enc_us_video = Arc::clone(&last_encode_us);
     let c_video = cancel.clone();
     tasks.push(tokio::spawn(async move {
-        let mut last_seq: Option<u64> = None;
-        let mut last_idr_req_at: Option<Instant> = None;
+        let mut recovery_gate = ViewerFrameRecoveryGate::new();
         loop {
             let incoming = tokio::select! {
                 _ = c_video.cancelled() => break,
@@ -117,32 +205,33 @@ pub(crate) async fn start_viewer_pipelines(
                 }
             }
             let is_keyframe = (incoming.header.flags & FrameFlags::KEY_FRAME) != 0;
-            let seq_gap = last_seq.is_some_and(|prev| incoming.header.frame_seq > prev + 1);
-            last_seq = Some(incoming.header.frame_seq);
-            let submitted = r_video
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
-                .is_some_and(|runner| {
-                    runner.try_submit_encoded(EncodedFrame {
-                        header: incoming.header,
-                        payload: incoming.payload,
-                    })
-                });
-            // 收到的帧本身已是 IDR 时天然重置了参考链，无需再因序号跳变索要 IDR；
-            // 同时对 PacketLoss 触发的 IDR 请求施加随 RTT 自适应的 500ms–3s 冷却期：
-            // 56ms 低延迟中继偶发丢帧 0.5s 内极速自愈，高 RTT 慢中继仍彻底杜绝 IDR 死循环风暴。
-            let needs_idr = !submitted || (seq_gap && !is_keyframe);
-            if needs_idr {
-                let rtt_ms = rtt_video.load(Ordering::Relaxed) / 1000;
-                let cooldown = Duration::from_millis((rtt_ms.saturating_mul(4)).clamp(500, 3_000));
-                let now = Instant::now();
-                let cooled_down = last_idr_req_at
-                    .is_none_or(|prev| now.saturating_duration_since(prev) >= cooldown);
-                if cooled_down {
-                    last_idr_req_at = Some(now);
-                    let _ = orch_video.request_idr(IdrReason::PacketLoss).await;
+            let rtt_ms = rtt_video.load(Ordering::Relaxed) / 1000;
+            let now = Instant::now();
+            let decision = recovery_gate.on_incoming_frame(
+                incoming.header.frame_seq,
+                is_keyframe,
+                rtt_ms,
+                now,
+            );
+
+            let mut request_idr = decision.request_idr;
+            if decision.submit_to_decoder {
+                let submitted = r_video
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .as_ref()
+                    .is_some_and(|runner| {
+                        runner.try_submit_encoded(EncodedFrame {
+                            header: incoming.header,
+                            payload: incoming.payload,
+                        })
+                    });
+                if !submitted {
+                    request_idr |= recovery_gate.on_submit_dropped(rtt_ms, now);
                 }
+            }
+            if request_idr {
+                let _ = orch_video.request_idr(IdrReason::PacketLoss).await;
             }
         }
     }));
@@ -587,8 +676,8 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
     let codec = next_neg.selected_codec;
     let rebuilt = tokio::task::spawn_blocking(move || {
         let (backend, decoder) = DecoderFactory::create(codec, prefer_hw)?;
-        let pool = FrameBufferPool::new(4, 16 * 1024 * 1024);
-        let runner = ViewerMediaRunner::spawn(decoder, 4, Some(pool))?;
+        let pool = FrameBufferPool::new(4, VIEWER_FRAME_POOL_MAX_BYTES);
+        let runner = ViewerMediaRunner::spawn(decoder, VIEWER_DECODE_QUEUE_DEPTH, Some(pool))?;
         Ok::<_, AppError>((backend.is_hardware(), runner))
     })
     .await;
@@ -596,11 +685,7 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
     match rebuilt {
         Ok(Ok((is_hw, new_runner))) => {
             let new_slot = new_runner.latest_frame_slot();
-            *args
-                .session
-                .latest_slot
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = new_slot;
+            args.session.bind_latest_slot(new_slot);
             *args.runner_arc.lock().unwrap_or_else(|p| p.into_inner()) = Some(new_runner);
             args.hw_decoder.store(is_hw, Ordering::Relaxed);
             info!(from = ?prev_codec, to = ?codec, is_hw, "主控端已随热协商平滑重建解码器");

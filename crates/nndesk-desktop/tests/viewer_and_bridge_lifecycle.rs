@@ -405,3 +405,79 @@ fn desktop_runtime_session_registry_and_ui_bridge_settings_validation() {
         .block_on(desktop_rt.shutdown(ShutdownDeadline::from_timeout(Duration::from_secs(5))))
         .expect("shutdown desktop runtime");
 }
+
+/// 回归测试：`ViewerFrameRecoveryGate` 在发生 `seq_gap` 或解码器丢包时立即进入 `awaiting_idr`，
+/// 跳过后续残缺 P 帧冻结清晰画面防止灰块涂抹，按 250ms 局域网冷却索要 IDR，收到干净 IDR 后无缝恢复解码。
+#[test]
+fn viewer_frame_recovery_gate_freezes_on_gap_and_recovers_on_idr() {
+    use nndesk_desktop::viewer_pumps::{FrameRecoveryDecision, ViewerFrameRecoveryGate};
+
+    let mut gate = ViewerFrameRecoveryGate::new();
+    let t0 = Instant::now();
+
+    // 正常首帧 IDR 与连续 P 帧均直接放行解码。
+    assert_eq!(
+        gate.on_incoming_frame(1, true, 2, t0),
+        FrameRecoveryDecision {
+            submit_to_decoder: true,
+            request_idr: false,
+        }
+    );
+    assert_eq!(
+        gate.on_incoming_frame(2, false, 2, t0 + Duration::from_millis(16)),
+        FrameRecoveryDecision {
+            submit_to_decoder: true,
+            request_idr: false,
+        }
+    );
+    assert!(!gate.is_awaiting_idr());
+
+    // 丢掉 #3、收到 #4（非关键帧）：必须进入 awaiting_idr，跳过残缺 #4 避免花屏，并立即请求 IDR。
+    assert_eq!(
+        gate.on_incoming_frame(4, false, 2, t0 + Duration::from_millis(50)),
+        FrameRecoveryDecision {
+            submit_to_decoder: false,
+            request_idr: true,
+        }
+    );
+    assert!(gate.is_awaiting_idr());
+
+    // 100ms 后收到残缺 #5（仍在 250ms 冷却期内）：继续跳过不送解码器，不重复刷屏发 IDR。
+    assert_eq!(
+        gate.on_incoming_frame(5, false, 2, t0 + Duration::from_millis(150)),
+        FrameRecoveryDecision {
+            submit_to_decoder: false,
+            request_idr: false,
+        }
+    );
+
+    // 超过 250ms 局域网冷却期仍未收到 IDR：允许再次触发 IDR 请求自愈。
+    assert_eq!(
+        gate.on_incoming_frame(6, false, 2, t0 + Duration::from_millis(320)),
+        FrameRecoveryDecision {
+            submit_to_decoder: false,
+            request_idr: true,
+        }
+    );
+
+    // 收到干净 IDR #7：解除 awaiting_idr 并立即恢复解码，后续 #8 正常放行。
+    assert_eq!(
+        gate.on_incoming_frame(7, true, 2, t0 + Duration::from_millis(350)),
+        FrameRecoveryDecision {
+            submit_to_decoder: true,
+            request_idr: false,
+        }
+    );
+    assert!(!gate.is_awaiting_idr());
+    assert_eq!(
+        gate.on_incoming_frame(8, false, 2, t0 + Duration::from_millis(366)),
+        FrameRecoveryDecision {
+            submit_to_decoder: true,
+            request_idr: false,
+        }
+    );
+
+    // 解码输入队列满导致丢帧时，同样切入 awaiting_idr 保护参考链。
+    assert!(gate.on_submit_dropped(2, t0 + Duration::from_millis(700)));
+    assert!(gate.is_awaiting_idr());
+}

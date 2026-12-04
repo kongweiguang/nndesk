@@ -227,6 +227,24 @@ impl RemoteSessionView {
         }
     }
 
+    /// 以零拷贝所有权方式推送最新解码 BGRA 帧到画布缓存，并返回共享 `Arc<RenderImage>` 供按需截屏复用。
+    pub fn push_decoded_frame_owned(
+        &mut self,
+        frame: DecodedFrame,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<gpui_pre::RenderImage>> {
+        match self.frame_store.push_decoded_frame_owned(frame) {
+            Ok(image) => {
+                cx.notify();
+                Some(image)
+            }
+            Err(err) => {
+                self.show_error_banner(err, cx);
+                None
+            }
+        }
+    }
+
     /// 推送最新解码 BGRA 帧到画布缓存，旧帧自动排队等待下一帧 `window.drop_image(...)` 回收。
     pub fn push_decoded_frame(&mut self, frame: &DecodedFrame, cx: &mut Context<Self>) {
         if let Err(err) = self.frame_store.push_decoded_frame(frame) {

@@ -373,10 +373,7 @@ pub async fn spawn_session_pumps(
                 _ = interval.tick() => {
                     let stats = peer_abr.stats();
                     let qm = peer_abr.video_queue_metrics();
-                    let dropped = qm
-                        .dropped_backlog_frames
-                        .saturating_add(qm.dropped_expired_frames)
-                        .saturating_add(qm.reset_in_flight_streams);
+                    let dropped = qm.total_send_drops();
                     let decision = {
                         let mut guard = abr.lock().unwrap_or_else(|p| p.into_inner());
                         guard.observe(&AbrSample {

@@ -689,22 +689,35 @@ fn open_remote_session_window(
 
         let weak_view = entity.downgrade();
         let session_for_pump = Arc::clone(&session);
+        let ui_wakeup = session_for_pump.ui_wakeup();
         cx.spawn(async move |app| {
-            let mut tick_count: u64 = 0;
+            let mut last_snapshot_at = std::time::Instant::now()
+                .checked_sub(Duration::from_millis(240))
+                .unwrap_or_else(std::time::Instant::now);
             loop {
-                app.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
-                tick_count = tick_count.saturating_add(1);
-                let latest_frame = session_for_pump.take_latest_decoded_frame();
+                // 先注册事件唤醒 waiter 再检查最新帧槽，彻底消除唤醒丢失并告别 16ms 定时轮询卡顿；
+                // 支持 60/90/120/144Hz 满帧率即时上屏，静止画面下每 120ms 低功耗巡检遥测快照。
+                let notified = ui_wakeup.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+
+                let latest_frame = session_for_pump.take_latest_decoded_frame_for_render();
                 let pending_cursor = session_for_pump.take_pending_cursor_shape();
                 let has_pending_acks = session_for_pump.has_pending_system_control_acks();
-                let should_sync_snapshot = tick_count.is_multiple_of(15);
+                let should_sync_snapshot = last_snapshot_at.elapsed() >= Duration::from_millis(240);
                 if latest_frame.is_none()
                     && pending_cursor.is_none()
                     && !has_pending_acks
                     && !should_sync_snapshot
                 {
+                    let wait_for = Duration::from_millis(240)
+                        .saturating_sub(last_snapshot_at.elapsed())
+                        .clamp(Duration::from_millis(16), Duration::from_millis(120));
+                    tokio::select! {
+                        biased;
+                        _ = notified => {}
+                        _ = app.background_executor().timer(wait_for) => {}
+                    }
                     continue;
                 }
                 let pending_acks = if has_pending_acks {
@@ -712,12 +725,20 @@ fn open_remote_session_window(
                 } else {
                     Vec::new()
                 };
-                let next_snapshot = should_sync_snapshot.then(|| session_for_pump.snapshot());
+                let next_snapshot = if should_sync_snapshot {
+                    last_snapshot_at = std::time::Instant::now();
+                    Some(session_for_pump.snapshot())
+                } else {
+                    None
+                };
                 let uac_warning = session_for_pump.uac_warning();
+                let session_for_img = Arc::clone(&session_for_pump);
                 let alive = weak_view
                     .update(app, |view, cx| {
-                        if let Some(frame) = latest_frame {
-                            view.push_decoded_frame(&frame, cx);
+                        if let Some(frame) = latest_frame
+                            && let Some(rendered_img) = view.push_decoded_frame_owned(frame, cx)
+                        {
+                            session_for_img.record_rendered_image(rendered_img);
                         }
                         if let Some(cursor_shape) = pending_cursor {
                             view.push_cursor_shape(&cursor_shape, cx);

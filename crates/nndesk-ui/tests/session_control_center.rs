@@ -144,7 +144,7 @@ fn ack_tracker_commits_all_extended_control_kinds_and_prevents_in_flight_inversi
 fn bitrate_choice_auto_highlight_survives_fps_and_chroma_changes_and_custom_clamps() {
     let mut choice = BitrateChoice::default();
     assert!(choice.is_auto());
-    assert_eq!(choice.max_bitrate_kbps(), 25_000);
+    assert_eq!(choice.max_bitrate_kbps(), 45_000);
 
     // 模拟在自动码率下调整帧率与开启真彩 4:4:4 / 10-bit HDR：显式 BitrateChoice 保持 Auto 高亮不变
     let mut profile = StreamProfile::balanced();
@@ -314,4 +314,33 @@ fn ack_tracker_reset_for_new_session_clears_committed_and_pending_states() {
     assert!(!tracker.mic_passthrough_enabled);
     assert!(tracker.hardware_codec_enabled);
     assert!(tracker.restore_host_audio);
+}
+
+/// 回归测试：`VideoFrameStore::push_decoded_frame_owned` 直接接管紧致 BGRA 帧零拷贝构造 `RenderImage`，
+/// 并保留完整像素数据供按需截屏通过 `as_bytes(0)` 读取。
+#[test]
+fn video_frame_store_push_owned_zero_copy_preserves_bgra_pixels_for_screenshot() {
+    use nndesk_application::ports::media::{DecodedFrame, PixelFormat};
+    use nndesk_ui::VideoFrameStore;
+
+    let mut store = VideoFrameStore::default();
+    let pixels = vec![
+        10u8, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255,
+    ];
+    let frame = DecodedFrame {
+        frame_seq: 7,
+        capture_timestamp_us: 100_000,
+        decode_time_us: 500,
+        width: 2,
+        height: 2,
+        stride: 8,
+        pixel_format: PixelFormat::Bgra8,
+        data: pixels.clone(),
+    };
+    let rendered = store
+        .push_decoded_frame_owned(frame)
+        .expect("owned push must succeed");
+    assert_eq!(store.resolution(), (2, 2));
+    assert_eq!(store.last_frame_seq(), 7);
+    assert_eq!(rendered.as_bytes(0), Some(pixels.as_slice()));
 }
