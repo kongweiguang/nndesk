@@ -232,7 +232,7 @@ impl Drop for WaylandPortalCapturer {
         }
         let conn = self.shared_session.conn.clone();
         let path = self.shared_session.session_path.clone();
-        let _ = self.rt.block_on(async move {
+        self.rt.block_on(async move {
             let _ = close_portal_session(&conn, &path).await;
         });
     }

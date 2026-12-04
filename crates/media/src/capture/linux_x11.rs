@@ -539,7 +539,7 @@ fn copy_x11_zpixmap_to_bgra(src: &[u8], dst: &mut [u8], depth: u8) {
     let len = dst.len().min(src.len());
     dst[..len].copy_from_slice(&src[..len]);
     if depth <= 24 {
-        for px in dst[..len].chunks_exact_mut(4) {
+        for px in dst[..len].as_chunks_mut::<4>().0 {
             px[3] = 0xFF;
         }
     }

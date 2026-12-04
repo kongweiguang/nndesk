@@ -823,13 +823,18 @@ unsafe fn extract_bgra_frame_from_pw_buffer(
             }
             SPA_VIDEO_FORMAT_BGRX => {
                 dst_row.copy_from_slice(src_row);
-                for px in dst_row.chunks_exact_mut(4) {
+                for px in dst_row.as_chunks_mut::<4>().0 {
                     px[3] = 0xFF;
                 }
             }
             SPA_VIDEO_FORMAT_RGBA | SPA_VIDEO_FORMAT_RGBX => {
                 let opaque = format == SPA_VIDEO_FORMAT_RGBX;
-                for (s, d) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
+                for (s, d) in src_row
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+                {
                     d[0] = s[2];
                     d[1] = s[1];
                     d[2] = s[0];
@@ -1016,10 +1021,8 @@ impl SpaPodBuilder {
     fn finish(mut self) -> Vec<u64> {
         self.pad8();
         let mut words = Vec::with_capacity(self.buf.len() / 8);
-        for chunk in self.buf.chunks_exact(8) {
-            words.push(u64::from_ne_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]));
+        for chunk in self.buf.as_chunks::<8>().0 {
+            words.push(u64::from_ne_bytes(*chunk));
         }
         words
     }

@@ -540,7 +540,7 @@ impl CfDictBuilder {
     }
 
     /// 写入原始 `CFTypeRef` 键值（字典内部会自动 `CFRetain`）。
-    pub fn set_raw(&mut self, key: CfStringRef, value: CfTypeRef) {
+    pub(crate) fn set_raw(&mut self, key: CfStringRef, value: CfTypeRef) {
         // SAFETY: `self.dict` 有效且键值均为有效 CoreFoundation 对象。
         unsafe { cf_dictionary_set_value(self.dict, key, value) };
     }
@@ -616,7 +616,11 @@ pub const fn vt_codec_type(codec: VideoCodecKind) -> Option<u32> {
 }
 
 /// 为 VideoToolbox 会话写入 `CFTypeRef` 属性。
-pub fn vt_set_property(session: *mut c_void, key: CfStringRef, value: CfTypeRef) -> OsStatus {
+pub(crate) fn vt_set_property(
+    session: *mut c_void,
+    key: CfStringRef,
+    value: CfTypeRef,
+) -> OsStatus {
     // SAFETY: 调用方保证 `session`、`key`、`value` 为有效 CoreFoundation / VT 句柄。
     unsafe { vt_session_set_property(session, key, value) }
 }
@@ -934,7 +938,7 @@ fn probe_hardware_encoder_two_stage(codec_type: u32) -> bool {
     }
 
     // SAFETY: `session` 为本函数独占创建的有效 `VTCompressionSessionRef`。
-    let is_hw = unsafe {
+    unsafe {
         let prep_st = vt_compression_session_prepare_to_encode_frames(session);
         let mut hw = false;
         if prep_st == 0 {
@@ -954,6 +958,5 @@ fn probe_hardware_encoder_two_stage(codec_type: u32) -> bool {
         vt_compression_session_invalidate(session);
         cf_release(session as CfTypeRef);
         hw
-    };
-    is_hw
+    }
 }

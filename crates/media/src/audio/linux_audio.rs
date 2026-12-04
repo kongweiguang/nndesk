@@ -132,6 +132,7 @@ fn load_pulse_simple_api() -> Result<&'static PulseSimpleApi, AppError> {
 /// 1. `pactl get-default-sink` 对应的 `<default_sink>.monitor`（若在 `pactl list short sources` 中存在）；
 /// 2. `pactl list short sources` 中任意 `.monitor` 源；
 /// 3. `cpal` 输入设备列表中显式标注 `monitor` 的输入设备名。
+///
 /// 均不可用时返回 `None`，绝不虚报音频能力。
 pub fn detect_linux_monitor_source() -> Option<String> {
     if load_pulse_simple_api().is_ok() {
