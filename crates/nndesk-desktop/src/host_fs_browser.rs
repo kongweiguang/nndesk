@@ -194,6 +194,7 @@ pub fn list_directory_blocking(raw_path: &str) -> FileBrowserFrame {
     if target
         .components()
         .any(|comp| matches!(comp, Component::ParentDir))
+        || trimmed.split(['/', '\\']).any(|seg| seg == "..")
     {
         return FileBrowserFrame::DirListing {
             path: trimmed.to_owned(),

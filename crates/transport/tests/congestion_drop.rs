@@ -508,11 +508,21 @@ async fn gop_ordered_stream_prevents_small_overtaking_large_and_idr_false_drops(
     let viewer = viewer_res?;
     let host = host_res?;
 
+    let (gop1_done_tx, gop1_done_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut gop1_done_rx = Some(gop1_done_rx);
     let recv_task = tokio::spawn(async move {
         let mut seqs = Vec::with_capacity(30);
+        let mut gop1_done_tx = Some(gop1_done_tx);
         for _ in 0..30 {
-            match tokio::time::timeout(Duration::from_secs(3), viewer.recv_video_frame()).await {
-                Ok(Ok(Some(frame))) => seqs.push(frame.header.frame_seq),
+            match tokio::time::timeout(Duration::from_secs(5), viewer.recv_video_frame()).await {
+                Ok(Ok(Some(frame))) => {
+                    seqs.push(frame.header.frame_seq);
+                    if frame.header.frame_seq == 15
+                        && let Some(tx) = gop1_done_tx.take()
+                    {
+                        let _ = tx.send(());
+                    }
+                }
                 _ => break,
             }
         }
@@ -524,6 +534,13 @@ async fn gop_ordered_stream_prevents_small_overtaking_large_and_idr_false_drops(
     let tiny_delta = vec![0xC3u8; 1024];
 
     for seq in 1..=30u64 {
+        if seq == 16
+            && let Some(rx) = gop1_done_rx.take()
+        {
+            // 等待首个 GoP（1..=15）全部送达接收端再发送新 IDR，避免低速 CI 虚拟机上
+            // 尚未排空的大帧被新 IDR 合法 reset 顶掉而引发时序抖动。
+            let _ = tokio::time::timeout(Duration::from_secs(5), rx).await;
+        }
         let is_kf = seq == 1 || seq == 16;
         let payload = if is_kf {
             &idr

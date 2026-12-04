@@ -5,11 +5,11 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui_kit::{
-    AnyElement, Div, FontWeight, Image, ImageFormat, ObjectFit, Pixels, SharedString, Window,
+    AnyElement, Div, FontWeight, Hsla, Image, ImageFormat, ObjectFit, Pixels, SharedString, Window,
     assets::IconName, component::Icon, div, img, prelude::*, px,
 };
 #[cfg(not(target_os = "macos"))]
-use gpui_kit::{Hsla, Role, WindowControlArea, component::Sizable as _};
+use gpui_kit::{Role, WindowControlArea, component::Sizable as _};
 use nndesk_domain::DeviceOs;
 
 use crate::theme::ThemeTokens;
