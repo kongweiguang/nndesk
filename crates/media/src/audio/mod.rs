@@ -34,7 +34,7 @@ pub use devices::{
     AudioDeviceBrief, AudioDeviceInfo, deduplicate_audio_devices, enumerate_audio_input_devices,
     enumerate_audio_output_devices, is_virtual_mic_render_endpoint_name,
     is_virtual_speaker_endpoint_name, normalize_device_selector, probe_virtual_mic_render_device,
-    probe_virtual_speaker_output_device,
+    probe_virtual_speaker_output_device, try_open_with_default_fallback,
 };
 pub use jitter_buffer::{
     AdaptiveJitterBuffer, DECLICK_CROSSFADE_MS, DEFAULT_MAX_BUFFER_MS, DEFAULT_PREBUFFER_MS,

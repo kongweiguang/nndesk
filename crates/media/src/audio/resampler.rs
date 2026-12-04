@@ -235,10 +235,14 @@ pub fn resample_and_remix_f32(
     }
 }
 
-/// 按源声道与目标声道拓扑提取或混音单个样本：
-/// - 单声道转多声道：复制到各声道；
-/// - 双/多声道转单声道（如立体声麦克风下混至单声道 Opus/AEC3）：对前两声道做等权均值，防止单边拾音丢失；
-/// - 多声道转双声道：保留前两主声道。
+use std::f32::consts::FRAC_1_SQRT_2;
+
+/// 按源声道与目标声道拓扑提取或混音单个样本（符合 ITU-R BS.775 环绕声标准矩阵）：
+/// - `5.1 (6ch)` / `7.1 (8ch)` / `4.0` 下混至双声道：保留前置左右主声道，并将中置 `FC`（`-3 dB`）与
+///   后/侧环绕 `BL/BR/SL/SR`（`-3 dB`）混入对应声道（跳过 `LFE` 防止次低频相消），根治 5.1/7.1 电影人声丢失；
+/// - 单/双声道上混至 `5.1 (6ch)` / `7.1 (8ch)` 播放端点：仅驱动前置 `FL (ch0)` 与 `FR (ch1)`，
+///   其余 `FC / LFE / 环绕` 严格置 `0.0`，杜绝左声道串入低音炮轰头与声像偏斜；
+/// - 多声道下混至单声道（Opus 麦克风 / AEC3 参考）：融合全部有效声道求均值，杜绝单边麦或中置人声哑音。
 #[inline]
 pub(crate) fn remix_channel_sample(
     input: &[f32],
@@ -248,14 +252,103 @@ pub(crate) fn remix_channel_sample(
     dst_ch: usize,
 ) -> f32 {
     let base = frame * src_channels;
-    if src_channels == 1 {
-        input[base]
-    } else if dst_channels == 1 {
-        // 多声道下混单声道：对左右主声道求均值，避免仅左/仅右声道输入的声卡出现无声故障。
-        0.5 * (input[base] + input[base + 1])
-    } else if dst_ch < src_channels {
+    if dst_channels == 1 {
+        return downmix_frame_to_mono(&input[base..base + src_channels]);
+    }
+    if dst_channels == 2 {
+        let (left, right) = downmix_or_upmix_frame_to_stereo(&input[base..base + src_channels]);
+        return if dst_ch == 0 { left } else { right };
+    }
+    // 目标为多声道（4ch / 5.1 6ch / 7.1 8ch 等）：
+    if src_channels == dst_channels {
+        return input[base + dst_ch];
+    }
+    if src_channels <= 2 {
+        return match dst_ch {
+            0 => input[base],
+            1 => {
+                if src_channels == 2 {
+                    input[base + 1]
+                } else {
+                    input[base]
+                }
+            }
+            _ => 0.0,
+        };
+    }
+    if dst_ch < src_channels {
         input[base + dst_ch]
     } else {
-        input[base]
+        0.0
+    }
+}
+
+/// 将单帧任意声道切片按 ITU-R BS.775 规范转换为立体声 `(L, R)` 并做防削波限幅。
+#[inline]
+fn downmix_or_upmix_frame_to_stereo(frame_samples: &[f32]) -> (f32, f32) {
+    match frame_samples.len() {
+        0 => (0.0, 0.0),
+        1 => (frame_samples[0], frame_samples[0]),
+        2 => (frame_samples[0], frame_samples[1]),
+        3 => {
+            // 3.0: [FL, FR, FC]
+            let c = frame_samples[2] * FRAC_1_SQRT_2;
+            (
+                (frame_samples[0] + c).clamp(-1.0, 1.0),
+                (frame_samples[1] + c).clamp(-1.0, 1.0),
+            )
+        }
+        4 => {
+            // 4.0 Quad: [FL, FR, BL, BR]
+            (
+                (frame_samples[0] + frame_samples[2] * FRAC_1_SQRT_2).clamp(-1.0, 1.0),
+                (frame_samples[1] + frame_samples[3] * FRAC_1_SQRT_2).clamp(-1.0, 1.0),
+            )
+        }
+        5 => {
+            // 5.0: [FL, FR, FC, BL, BR]
+            let c = frame_samples[2] * FRAC_1_SQRT_2;
+            (
+                (frame_samples[0] + c + frame_samples[3] * FRAC_1_SQRT_2).clamp(-1.0, 1.0),
+                (frame_samples[1] + c + frame_samples[4] * FRAC_1_SQRT_2).clamp(-1.0, 1.0),
+            )
+        }
+        6 => {
+            // 5.1 Surround (WAVEFORMATEXTENSIBLE): [FL, FR, FC, LFE, BL, BR]
+            let c = frame_samples[2] * FRAC_1_SQRT_2;
+            (
+                (frame_samples[0] + c + frame_samples[4] * FRAC_1_SQRT_2).clamp(-1.0, 1.0),
+                (frame_samples[1] + c + frame_samples[5] * FRAC_1_SQRT_2).clamp(-1.0, 1.0),
+            )
+        }
+        7 => {
+            // 6.1 Surround: [FL, FR, FC, LFE, BC, SL, SR]
+            let mid = (frame_samples[2] + frame_samples[4] * FRAC_1_SQRT_2) * FRAC_1_SQRT_2;
+            (
+                (frame_samples[0] + mid + frame_samples[5] * FRAC_1_SQRT_2).clamp(-1.0, 1.0),
+                (frame_samples[1] + mid + frame_samples[6] * FRAC_1_SQRT_2).clamp(-1.0, 1.0),
+            )
+        }
+        _ => {
+            // 7.1 Surround 及更高阶: [FL, FR, FC, LFE, BL, BR, SL, SR, ...]
+            let c = frame_samples[2] * FRAC_1_SQRT_2;
+            let l = frame_samples[0] + c + (frame_samples[4] + frame_samples[6]) * FRAC_1_SQRT_2;
+            let r = frame_samples[1] + c + (frame_samples[5] + frame_samples[7]) * FRAC_1_SQRT_2;
+            (l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0))
+        }
+    }
+}
+
+/// 将单帧任意声道切片下混为单声道样本（保留立体声与 5.1/7.1 中置及环绕声能量）。
+#[inline]
+pub(crate) fn downmix_frame_to_mono(frame_samples: &[f32]) -> f32 {
+    match frame_samples.len() {
+        0 => 0.0,
+        1 => frame_samples[0],
+        2 => 0.5 * (frame_samples[0] + frame_samples[1]),
+        _ => {
+            let (l, r) = downmix_or_upmix_frame_to_stereo(frame_samples);
+            (0.5 * (l + r)).clamp(-1.0, 1.0)
+        }
     }
 }

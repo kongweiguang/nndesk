@@ -73,11 +73,13 @@ struct RawPropVariantBlob {
     p_blob_data: *const u8,
 }
 
-/// WASAPI 底层样本编码格式。
+/// WASAPI 底层样本编码格式（全面覆盖 16/24/32-bit 整型与 32-bit 浮点设备）。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WasapiSampleEncoding {
     Float32,
     Pcm16,
+    Pcm24Packed,
+    Pcm32,
 }
 
 /// 已激活并完成 `Initialize` + `SetEventHandle` 的捕获客户端组。
@@ -425,13 +427,19 @@ unsafe fn parse_waveformat(
     let encoding = match (tag, bits) {
         (WAVE_FORMAT_IEEE_FLOAT_TAG, 32) => WasapiSampleEncoding::Float32,
         (t, 16) if u32::from(t) == WAVE_FORMAT_PCM => WasapiSampleEncoding::Pcm16,
-        (WAVE_FORMAT_EXTENSIBLE_TAG, 32 | 16) => {
+        (t, 24) if u32::from(t) == WAVE_FORMAT_PCM => WasapiSampleEncoding::Pcm24Packed,
+        (t, 32) if u32::from(t) == WAVE_FORMAT_PCM => WasapiSampleEncoding::Pcm32,
+        (WAVE_FORMAT_EXTENSIBLE_TAG, 32 | 24 | 16) => {
             let sub =
                 unsafe { ptr::read_unaligned(fmt_ptr.cast::<WAVEFORMATEXTENSIBLE>()) }.SubFormat;
             if sub == SUBTYPE_IEEE_FLOAT && bits == 32 {
                 WasapiSampleEncoding::Float32
             } else if sub == SUBTYPE_PCM && bits == 16 {
                 WasapiSampleEncoding::Pcm16
+            } else if sub == SUBTYPE_PCM && bits == 24 {
+                WasapiSampleEncoding::Pcm24Packed
+            } else if sub == SUBTYPE_PCM && bits == 32 {
+                WasapiSampleEncoding::Pcm32
             } else {
                 return Err(AppError::Media(format!(
                     "不支持的 WASAPI Extensible 子格式：bits={bits}"

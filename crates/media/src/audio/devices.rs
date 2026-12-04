@@ -344,6 +344,32 @@ where
     name_fallback.ok_or_else(|| AppError::NotFound(format!("未找到指定{kind_label}：{target}")))
 }
 
+/// 带选定设备离线优雅回退的音频流打开策略：
+/// - 若 `selected_device` 为 `Some(dev)` 且 `allow_default_fallback == true`（常规播放/环回/麦克风），
+///   当选定 USB 耳机/外置声卡中途拔出导致打开失败时，自动回退打开系统默认端点（`None`）并返回 `(opened, true)`；
+/// - 若 `allow_default_fallback == false`（如被控端固定虚拟麦克风 `CABLE Input` 注入器），严禁回退默认物理扬声器。
+pub fn try_open_with_default_fallback<T, F>(
+    selected_device: Option<&str>,
+    allow_default_fallback: bool,
+    mut opener: F,
+) -> Result<(T, bool), AppError>
+where
+    F: FnMut(Option<&str>) -> Result<T, AppError>,
+{
+    match opener(selected_device) {
+        Ok(opened) => Ok((opened, false)),
+        Err(primary_err) => {
+            if selected_device.is_some()
+                && allow_default_fallback
+                && let Ok(fallback_opened) = opener(None)
+            {
+                return Ok((fallback_opened, true));
+            }
+            Err(primary_err)
+        }
+    }
+}
+
 /// 压缩首尾及连续内部空白字符，统一不同驱动返回的名称空格格式。
 fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")

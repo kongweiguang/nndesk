@@ -17,15 +17,12 @@ use std::{
     time::Instant,
 };
 
-use cpal::{
-    SampleFormat, Stream, StreamConfig,
-    traits::{DeviceTrait, StreamTrait},
-};
+use cpal::{Stream, StreamConfig, traits::DeviceTrait};
 use nndesk_application::{
     AppError,
     ports::media::{AudioFrame, AudioPlayer},
 };
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 pub use crate::audio::devices::{
     is_virtual_mic_render_endpoint_name, probe_virtual_mic_render_device,
@@ -33,9 +30,13 @@ pub use crate::audio::devices::{
 use crate::audio::{
     AdaptiveJitterBuffer, AudioDeviceBrief, AudioHotRebindTracker, AudioRenderReferenceTap,
     DEFAULT_AUDIO_REBIND_BACKOFF, JitterBufferStats, STREAM_AUDIO_CHANNELS,
-    STREAM_AUDIO_SAMPLE_RATE, StatefulResampler, default_playback_reference_tap,
-    devices::{enumerate_audio_output_devices, normalize_device_selector, resolve_output_device},
-    is_stream_device_invalidated,
+    STREAM_AUDIO_SAMPLE_RATE, StatefulResampler,
+    cpal_stream::build_f32_output_stream_from_device,
+    default_playback_reference_tap,
+    devices::{
+        enumerate_audio_output_devices, normalize_device_selector, resolve_output_device,
+        try_open_with_default_fallback,
+    },
     opus_codec::PlayerPacketDecoder,
 };
 
@@ -262,7 +263,9 @@ impl CpalAudioPlayer {
         })
     }
 
-    /// 运行时无缝热切换本地播放输出设备（继承当前静音、音量与 AEC 参考流绑定；目标无效时保留原播放流不中断）。
+    /// 运行时无缝热切换本地播放输出设备：
+    /// 先只读验证目标设备存在（无效时不打断原流），随后显式先释放旧流句柄再启动新流（内置新重采样器与 5ms 淡入斜坡），
+    /// 并递增 `AudioRenderReferenceTap` 代数通知本地麦克风 AEC3 重置声学参考延迟状态。
     pub fn select_device(&mut self, device_selector: Option<&str>) -> Result<(), AppError> {
         if self.strict_fixed_endpoint && device_selector.is_none_or(|s| s.trim().is_empty()) {
             return Err(AppError::Media(
@@ -270,17 +273,26 @@ impl CpalAudioPlayer {
             ));
         }
         let normalized = normalize_device_selector(device_selector);
+        {
+            let host = cpal::default_host();
+            let _ = resolve_output_device(&host, normalized.as_deref())?;
+        }
         let muted = self.state.muted.load(Ordering::Relaxed);
         let volume = f32::from_bits(self.state.volume_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0);
         let tap = self.state.reference_tap.clone();
 
+        // 先显式停止并关闭旧播放流句柄，防止同一声卡子端点句柄独占冲突。
+        self.stream = None;
         let (new_stream, new_state) = build_playback_stream(
             normalized.as_deref(),
             muted,
             volume,
-            tap,
+            tap.clone(),
             self.rebind.invalidated_flag(),
         )?;
+        if let Some(t) = &tap {
+            t.notify_render_device_changed(new_state.dst_rate);
+        }
         self.stream = Some(new_stream);
         self.state = new_state;
         self.selected_device = normalized;
@@ -332,14 +344,24 @@ impl CpalAudioPlayer {
         let tap = self.state.reference_tap.clone();
         self.stream = None;
 
-        match build_playback_stream(
+        let allow_fallback = !self.strict_fixed_endpoint;
+        let flag = self.rebind.invalidated_flag();
+        match try_open_with_default_fallback(
             self.selected_device.as_deref(),
-            muted,
-            volume,
-            tap,
-            self.rebind.invalidated_flag(),
+            allow_fallback,
+            |target| build_playback_stream(target, muted, volume, tap.clone(), Arc::clone(&flag)),
         ) {
-            Ok((new_stream, new_state)) => {
+            Ok(((new_stream, new_state), fell_back_to_default)) => {
+                if fell_back_to_default {
+                    info!(
+                        previous = self.selected_device.as_deref().unwrap_or(""),
+                        "已选定的播放输出设备已拔出离线，播放器已优雅回退至系统默认输出设备"
+                    );
+                    self.selected_device = None;
+                }
+                if let Some(t) = &tap {
+                    t.notify_render_device_changed(new_state.dst_rate);
+                }
                 self.stream = Some(new_stream);
                 self.state = new_state;
                 self.rebind.record_rebind_success(now);
@@ -401,7 +423,7 @@ impl AudioPlayer for CpalAudioPlayer {
     }
 }
 
-/// 在目标输出设备上构建并启动 `cpal` 实时播放流（支持 `F32`/`I16`/`U16` 设备格式）。
+/// 在目标输出设备上构建并启动 `cpal` 实时播放流（支持 `F32`/`I16`/`U16`/`I32` 及 `1ch/2ch/5.1/7.1` 格式）。
 fn build_playback_stream(
     target_device: Option<&str>,
     muted: bool,
@@ -424,64 +446,12 @@ fn build_playback_stream(
         reference_tap,
     )?);
     let state_for_cb = Arc::clone(&state);
-
-    let err_cb = move |err: cpal::Error| {
-        if is_stream_device_invalidated(&err) {
-            invalidated.store(true, Ordering::Release);
-            warn!("检测到音频播放设备失效/切换，已触发热重绑：{err}");
-        } else {
-            warn!("cpal 音频播放流回调异常：{err}");
-        }
-    };
-
-    let stream = match sample_format {
-        SampleFormat::F32 => device.build_output_stream(
-            stream_config,
-            move |data: &mut [f32], _| state_for_cb.render_into_f32(data),
-            err_cb,
-            None,
-        ),
-        SampleFormat::I16 => {
-            let mut tmp = Vec::new();
-            device.build_output_stream(
-                stream_config,
-                move |data: &mut [i16], _| {
-                    tmp.resize(data.len(), 0.0);
-                    state_for_cb.render_into_f32(&mut tmp);
-                    for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
-                        *dst = (src.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
-                    }
-                },
-                err_cb,
-                None,
-            )
-        }
-        SampleFormat::U16 => {
-            let mut tmp = Vec::new();
-            device.build_output_stream(
-                stream_config,
-                move |data: &mut [u16], _| {
-                    tmp.resize(data.len(), 0.0);
-                    state_for_cb.render_into_f32(&mut tmp);
-                    for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
-                        let norm = (src.clamp(-1.0, 1.0) + 1.0) * 0.5;
-                        *dst = (norm * f32::from(u16::MAX)).round() as u16;
-                    }
-                },
-                err_cb,
-                None,
-            )
-        }
-        other => {
-            return Err(AppError::Media(format!(
-                "不支持的音频输出采样格式：{other:?}"
-            )));
-        }
-    }
-    .map_err(|err| AppError::Media(format!("构建 cpal 音频播放流失败：{err}")))?;
-
-    stream
-        .play()
-        .map_err(|err| AppError::Media(format!("启动 cpal 音频播放流失败：{err}")))?;
+    let stream = build_f32_output_stream_from_device(
+        &device,
+        sample_format,
+        stream_config,
+        invalidated,
+        move |data| state_for_cb.render_into_f32(data),
+    )?;
     Ok((stream, state))
 }

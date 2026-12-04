@@ -100,11 +100,8 @@ impl LockFreeAudioRingBuffer {
             let buf = &mut *self.storage.get();
             for i in 0..to_write {
                 let base = i * ch;
-                let mono = if ch == 1 {
-                    interleaved[base]
-                } else {
-                    0.5 * (interleaved[base] + interleaved[base + 1])
-                };
+                let mono =
+                    crate::audio::resampler::downmix_frame_to_mono(&interleaved[base..base + ch]);
                 buf[(w.wrapping_add(i)) & self.mask] = mono;
             }
         }

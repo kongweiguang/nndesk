@@ -8,7 +8,7 @@
 
 use std::sync::{
     Arc, OnceLock,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 
 use nndesk_application::AppError;
@@ -43,6 +43,7 @@ pub fn default_playback_reference_tap() -> Arc<AudioRenderReferenceTap> {
 pub struct AudioRenderReferenceTap {
     ring: LockFreeAudioRingBuffer,
     sample_rate: AtomicU32,
+    device_epoch: AtomicU64,
     active: AtomicBool,
 }
 
@@ -58,8 +59,22 @@ impl AudioRenderReferenceTap {
         Self {
             ring: LockFreeAudioRingBuffer::with_min_capacity(RENDER_TAP_CAPACITY_SAMPLES),
             sample_rate: AtomicU32::new(STREAM_AUDIO_SAMPLE_RATE),
+            device_epoch: AtomicU64::new(0),
             active: AtomicBool::new(false),
         }
+    }
+
+    /// 通知播放端已切换输出声卡或采样率，唤醒订阅侧 `MicrophoneAecProcessor` 自动重置参考延迟对齐状态。
+    pub fn notify_render_device_changed(&self, new_sample_rate: u32) {
+        if new_sample_rate > 0 {
+            self.sample_rate.store(new_sample_rate, Ordering::Release);
+        }
+        self.device_epoch.fetch_add(1, Ordering::Release);
+    }
+
+    /// 返回当前输出设备切换代数。
+    pub fn device_epoch(&self) -> u64 {
+        self.device_epoch.load(Ordering::Acquire)
     }
 
     /// 在实时播放回调中无锁推入即将送往扬声器渲染的交错 `f32` 样本（自动求均值下混为单声道，零锁零分配）。
@@ -93,6 +108,7 @@ impl AudioRenderReferenceTap {
 pub struct MicrophoneAecProcessor {
     apm: AudioProcessing,
     reference_tap: Option<Arc<AudioRenderReferenceTap>>,
+    observed_render_epoch: u64,
     render_resampler: StatefulResampler,
     raw_render_scratch: Vec<f32>,
     resampled_render_scratch: Vec<f32>,
@@ -105,6 +121,7 @@ pub struct MicrophoneAecProcessor {
 impl MicrophoneAecProcessor {
     /// 创建绑定可选远端播放参考旁路句柄的 WebRTC AEC3 处理器（采样率 48kHz，单声道 10ms = 480 samples）。
     pub fn new(reference_tap: Option<Arc<AudioRenderReferenceTap>>) -> Self {
+        let observed_render_epoch = reference_tap.as_ref().map_or(0, |tap| tap.device_epoch());
         if let Some(tap) = &reference_tap {
             tap.set_subscriber_active(true);
         }
@@ -130,6 +147,7 @@ impl MicrophoneAecProcessor {
         Self {
             apm,
             reference_tap,
+            observed_render_epoch,
             render_resampler: StatefulResampler::new(
                 STREAM_AUDIO_SAMPLE_RATE,
                 1,
@@ -143,6 +161,21 @@ impl MicrophoneAecProcessor {
             render_frame_out: [0.0; OPUS_FRAME_SAMPLES_PER_CHANNEL],
             capture_frame_out: [0.0; OPUS_FRAME_SAMPLES_PER_CHANNEL],
         }
+    }
+
+    /// 在麦克风或本地扬声器发生设备热切换后重置参考队列、重采样相位与 AEC3 自适应延迟滤波器。
+    pub fn reset_for_device_change(&mut self) {
+        if let Some(tap) = &self.reference_tap {
+            self.raw_render_scratch.clear();
+            let _ = tap.pop_mono_samples(&mut self.raw_render_scratch, RENDER_TAP_CAPACITY_SAMPLES);
+            self.observed_render_epoch = tap.device_epoch();
+        }
+        self.raw_render_scratch.clear();
+        self.resampled_render_scratch.clear();
+        self.render_48k_fifo.clear();
+        self.render_resampler.reset();
+        let cfg = StreamConfig::new(STREAM_AUDIO_SAMPLE_RATE, 1);
+        self.apm.initialize(cfg, cfg, cfg, cfg);
     }
 
     /// 显式喂入一帧已知为 48kHz 单声道 10ms（480 samples）的远端参考信号（供离线回声消除单测与精确管线调用）。
@@ -206,9 +239,13 @@ impl MicrophoneAecProcessor {
 
     /// 从绑定的 `AudioRenderReferenceTap` 同步拉取远端播放样本并按 10ms 帧喂入 `process_render_f32`。
     fn pump_reference_tap_before_capture(&mut self) -> Result<(), AppError> {
-        let Some(tap) = &self.reference_tap else {
+        let Some(tap_arc) = self.reference_tap.clone() else {
             return Ok(());
         };
+        if tap_arc.device_epoch() != self.observed_render_epoch {
+            self.reset_for_device_change();
+        }
+        let tap = &tap_arc;
         let tap_rate = tap.current_sample_rate();
         self.render_resampler
             .ensure_format(tap_rate, 1, STREAM_AUDIO_SAMPLE_RATE, 1);

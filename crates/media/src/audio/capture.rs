@@ -25,10 +25,11 @@ use nndesk_application::{
     AppError,
     ports::media::{AudioCapturer, AudioFrame},
 };
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 pub(crate) use crate::audio::cpal_stream::{
-    RawPcmCaptureChunk, build_raw_pcm_input_stream_from_device,
+    HOTSWAP_FADE_IN_FRAMES_48K, RawPcmCaptureChunk, apply_hotswap_fade_in,
+    build_raw_pcm_input_stream_from_device,
 };
 pub use crate::audio::mic::CpalMicrophoneCapturer;
 use crate::audio::{
@@ -36,7 +37,7 @@ use crate::audio::{
     OPUS_AUDIO_FRAME_MS, OpusAudioEncoder, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE,
     devices::{
         enumerate_audio_output_devices, normalize_device_selector,
-        probe_virtual_speaker_output_device, resolve_output_device,
+        probe_virtual_speaker_output_device, resolve_output_device, try_open_with_default_fallback,
     },
     samples_per_frame,
 };
@@ -128,6 +129,7 @@ pub struct CpalAudioCapturer {
     seq: Arc<AtomicU32>,
     rebind: AudioHotRebindTracker,
     selected_device: Option<String>,
+    fade_in_remaining: usize,
     #[cfg(windows)]
     _wasapi_watcher: Option<crate::audio::win_wasapi_notify::WasapiDefaultDeviceWatcher>,
     sample_rate: u32,
@@ -173,6 +175,7 @@ impl CpalAudioCapturer {
             seq: Arc::new(AtomicU32::new(1)),
             rebind,
             selected_device: normalized,
+            fade_in_remaining: HOTSWAP_FADE_IN_FRAMES_48K,
             #[cfg(windows)]
             _wasapi_watcher: wasapi_watcher,
             sample_rate: STREAM_AUDIO_SAMPLE_RATE,
@@ -180,14 +183,21 @@ impl CpalAudioCapturer {
         })
     }
 
-    /// 运行时热切换环回采集的目标输出设备（`None` 或 `"default"` 恢复跟随系统默认扬声器）。
+    /// 运行时热切换环回采集的目标输出设备（`None` 或 `"default"` 恢复跟随系统默认扬声器）：
+    /// 先只读校验目标输出端点存在（无效时不打断当前流），随后显式先释放旧流句柄再启动新流并触发 5ms 线性淡入防爆音。
     pub fn select_device(&mut self, device_selector: Option<&str>) -> Result<(), AppError> {
         let normalized = normalize_device_selector(device_selector);
-        // 先验证新目标设备可正常打开，成功后再原子替换旧流，避免输入错误设备名把原正常采集流打断。
+        if let Some(target) = normalized.as_deref() {
+            let host = cpal::default_host();
+            let _ = resolve_output_device(&host, Some(target))?;
+        }
+        // 先干净关闭旧流释放底层 WASAPI/CPAL 句柄，再在新端点上启动采集流。
+        self.backend = None;
         let new_backend =
             open_loopback_backend(normalized.as_deref(), self.rebind.invalidated_flag())?;
         self.backend = Some(new_backend);
         self.selected_device = normalized;
+        self.fade_in_remaining = HOTSWAP_FADE_IN_FRAMES_48K;
         self.rebind.record_rebind_success(Instant::now());
         Ok(())
     }
@@ -233,12 +243,20 @@ impl CpalAudioCapturer {
             return;
         }
         self.backend = None;
-        match open_loopback_backend(
-            self.selected_device.as_deref(),
-            self.rebind.invalidated_flag(),
-        ) {
-            Ok(new_backend) => {
+        let flag = self.rebind.invalidated_flag();
+        match try_open_with_default_fallback(self.selected_device.as_deref(), true, |target| {
+            open_loopback_backend(target, Arc::clone(&flag))
+        }) {
+            Ok((new_backend, fell_back_to_default)) => {
+                if fell_back_to_default {
+                    info!(
+                        previous = self.selected_device.as_deref().unwrap_or(""),
+                        "已选定的音频输出设备已拔出离线，系统环回采集已优雅回退至默认输出端点"
+                    );
+                    self.selected_device = None;
+                }
                 self.backend = Some(new_backend);
+                self.fade_in_remaining = HOTSWAP_FADE_IN_FRAMES_48K;
                 self.rebind.record_rebind_success(now);
                 debug!(
                     rebind_count = self.rebind.rebind_count(),
@@ -288,7 +306,12 @@ impl AudioCapturer for CpalAudioCapturer {
         };
 
         match recv_result {
-            Ok(chunk) => {
+            Ok(mut chunk) => {
+                apply_hotswap_fade_in(
+                    &mut chunk.samples,
+                    usize::from(STREAM_AUDIO_CHANNELS),
+                    &mut self.fade_in_remaining,
+                );
                 self.encoder
                     .encode_10ms_frame(&chunk.samples, &mut self.opus_payload_scratch)?;
                 Ok(Some(AudioFrame {

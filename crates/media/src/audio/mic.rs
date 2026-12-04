@@ -21,15 +21,21 @@ use nndesk_application::{
     AppError,
     ports::media::{AudioCapturer, AudioFrame},
 };
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::audio::{
     AudioDeviceBrief, AudioHotRebindTracker, AudioRenderReferenceTap, DEFAULT_AUDIO_REBIND_BACKOFF,
     MIC_AUDIO_CHANNELS, MicrophoneAecProcessor, OPUS_AUDIO_FRAME_MS,
     OPUS_FRAME_SAMPLES_PER_CHANNEL, OpusAudioEncoder, STREAM_AUDIO_SAMPLE_RATE,
-    capture::{RawPcmCaptureChunk, build_raw_pcm_input_stream_from_device},
+    capture::{
+        HOTSWAP_FADE_IN_FRAMES_48K, RawPcmCaptureChunk, apply_hotswap_fade_in,
+        build_raw_pcm_input_stream_from_device,
+    },
     default_playback_reference_tap,
-    devices::{enumerate_audio_input_devices, normalize_device_selector, resolve_input_device},
+    devices::{
+        enumerate_audio_input_devices, normalize_device_selector, resolve_input_device,
+        try_open_with_default_fallback,
+    },
 };
 
 /// 集成 WebRTC AEC3 回声消除、真 Opus 超低延迟编码与热切换能力的麦克风采集器。
@@ -43,6 +49,7 @@ pub struct CpalMicrophoneCapturer {
     seq: Arc<AtomicU32>,
     rebind: AudioHotRebindTracker,
     selected_device: Option<String>,
+    fade_in_remaining: usize,
     #[cfg(windows)]
     _wasapi_watcher: Option<crate::audio::win_wasapi_notify::WasapiDefaultDeviceWatcher>,
     sample_rate: u32,
@@ -104,6 +111,7 @@ impl CpalMicrophoneCapturer {
             seq: Arc::new(AtomicU32::new(1)),
             rebind,
             selected_device: normalized,
+            fade_in_remaining: HOTSWAP_FADE_IN_FRAMES_48K,
             #[cfg(windows)]
             _wasapi_watcher: wasapi_watcher,
             sample_rate: STREAM_AUDIO_SAMPLE_RATE,
@@ -111,11 +119,19 @@ impl CpalMicrophoneCapturer {
         })
     }
 
-    /// 运行时无缝热切换目标麦克风输入设备（保持 AEC3 滤波器状态与 Opus 编码器连续运行；目标无效时保留原流）。
+    /// 运行时无缝热切换目标麦克风输入设备：
+    /// 先只读校验目标麦克风存在（无效时不打断当前流），随后显式关闭旧流句柄、重置 AEC3 声学延迟滤波器并施加 5ms 淡入防爆音。
     pub fn select_device(&mut self, device_selector: Option<&str>) -> Result<(), AppError> {
         let normalized = normalize_device_selector(device_selector);
+        {
+            let host = cpal::default_host();
+            let _ = resolve_input_device(&host, normalized.as_deref())?;
+        }
+        self.stream = None;
         let (new_stream, new_rx) =
             build_microphone_capture_stream(normalized.as_deref(), self.rebind.invalidated_flag())?;
+        self.aec.reset_for_device_change();
+        self.fade_in_remaining = HOTSWAP_FADE_IN_FRAMES_48K;
         self.stream = Some(new_stream);
         self.rx = new_rx;
         self.selected_device = normalized;
@@ -153,11 +169,20 @@ impl CpalMicrophoneCapturer {
             return;
         }
         self.stream = None;
-        match build_microphone_capture_stream(
-            self.selected_device.as_deref(),
-            self.rebind.invalidated_flag(),
-        ) {
-            Ok((new_stream, new_rx)) => {
+        let flag = self.rebind.invalidated_flag();
+        match try_open_with_default_fallback(self.selected_device.as_deref(), true, |target| {
+            build_microphone_capture_stream(target, Arc::clone(&flag))
+        }) {
+            Ok(((new_stream, new_rx), fell_back_to_default)) => {
+                if fell_back_to_default {
+                    info!(
+                        previous = self.selected_device.as_deref().unwrap_or(""),
+                        "已选定的麦克风设备已拔出离线，麦克风采集已优雅回退至系统默认输入设备"
+                    );
+                    self.selected_device = None;
+                }
+                self.aec.reset_for_device_change();
+                self.fade_in_remaining = HOTSWAP_FADE_IN_FRAMES_48K;
                 self.stream = Some(new_stream);
                 self.rx = new_rx;
                 self.rebind.record_rebind_success(now);
@@ -205,6 +230,11 @@ impl AudioCapturer for CpalMicrophoneCapturer {
             Ok(chunk) => {
                 self.aec
                     .process_capture_frame_48k_mono(&chunk.samples, &mut self.clean_pcm_scratch)?;
+                apply_hotswap_fade_in(
+                    &mut self.clean_pcm_scratch,
+                    usize::from(MIC_AUDIO_CHANNELS),
+                    &mut self.fade_in_remaining,
+                );
                 self.encoder
                     .encode_10ms_frame(&self.clean_pcm_scratch, &mut self.opus_payload_scratch)?;
                 Ok(Some(AudioFrame {

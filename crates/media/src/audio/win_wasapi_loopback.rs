@@ -430,6 +430,24 @@ fn decode_wasapi_buffer_to_f32(
                 out.push(f32::from(s) / f32::from(i16::MAX));
             }
         }
+        WasapiSampleEncoding::Pcm24Packed => {
+            // 24-bit 小端紧凑有符号整数：符号扩展至 32-bit 后按 `2^23 - 1` 归一化。
+            for i in 0..total_samples {
+                let off = i * 3;
+                let b0 = unsafe { *data_ptr.add(off) };
+                let b1 = unsafe { *data_ptr.add(off + 1) };
+                let b2 = unsafe { *data_ptr.add(off + 2) };
+                let raw = ((i32::from(b2 as i8)) << 16) | (i32::from(b1) << 8) | i32::from(b0);
+                out.push(((raw as f64) / 8_388_607.0).clamp(-1.0, 1.0) as f32);
+            }
+        }
+        WasapiSampleEncoding::Pcm32 => {
+            let i_ptr = data_ptr.cast::<i32>();
+            for i in 0..total_samples {
+                let s = unsafe { ptr::read_unaligned(i_ptr.add(i)) };
+                out.push(((s as f64) / f64::from(i32::MAX)).clamp(-1.0, 1.0) as f32);
+            }
+        }
     }
 }
 
