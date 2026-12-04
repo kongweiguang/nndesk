@@ -524,7 +524,7 @@ fn render_security_submenu(
     }
 }
 
-/// 渲染子菜单内带可选说明副标题的 `Switch` 开关行。
+/// 渲染子菜单内带可选说明副标题的整行可点击 `Switch` 开关行（点行内任意位置均可切换，不再局限于微小滑块）。
 pub(crate) fn submenu_switch_row(
     id: &'static str,
     label: &'static str,
@@ -534,7 +534,12 @@ pub(crate) fn submenu_switch_row(
     theme: ThemeTokens,
     on_toggle: impl Fn(&bool, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> AnyElement {
+    let toggle_cb = std::rc::Rc::new(on_toggle);
+    let row_cb = std::rc::Rc::clone(&toggle_cb);
+    let next_checked = !checked;
+
     div()
+        .id(SharedString::from(format!("{id}-row")))
         .flex_shrink_0()
         .px(px(8.0))
         .py(px(6.0))
@@ -544,7 +549,14 @@ pub(crate) fn submenu_switch_row(
         .justify_between()
         .gap(px(10.0))
         .when(disabled, |row| row.opacity(0.55))
-        .hover(move |style| style.bg(theme.hover))
+        .when(!disabled, |row| {
+            row.hover(move |style| style.bg(theme.hover))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    row_cb(&next_checked, window, cx);
+                })
+        })
         .child(
             div()
                 .flex()
@@ -563,10 +575,18 @@ pub(crate) fn submenu_switch_row(
                 }),
         )
         .child(
-            Switch::new(SharedString::from(id))
-                .checked(checked)
-                .disabled(disabled)
-                .on_click(on_toggle),
+            div()
+                .id(SharedString::from(format!("{id}-switch-host")))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(
+                    Switch::new(SharedString::from(id))
+                        .checked(checked)
+                        .disabled(disabled)
+                        .on_click(move |val, window, cx| {
+                            toggle_cb(val, window, cx);
+                        }),
+                ),
         )
         .into_any_element()
 }

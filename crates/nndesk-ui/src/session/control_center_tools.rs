@@ -212,6 +212,7 @@ pub(crate) fn render_tools_submenu(
         .child(
             submenu_option_row("sub-tool-restart", theme, "重启被控端…", false, false)
                 .text_color(theme.danger)
+                .hover(move |style| style.bg(theme.danger_hover).text_color(theme.danger))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|view, _, window, cx| {
                     view.open_power_confirm(RemotePowerAction::Restart, window, cx);
@@ -275,6 +276,7 @@ pub(crate) fn render_more_submenu(
         .child(
             submenu_option_row("sub-more-shutdown", theme, "关闭远端设备…", false, false)
                 .text_color(theme.danger)
+                .hover(move |style| style.bg(theme.danger_hover).text_color(theme.danger))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|view, _, window, cx| {
                     view.open_power_confirm(RemotePowerAction::Shutdown, window, cx);

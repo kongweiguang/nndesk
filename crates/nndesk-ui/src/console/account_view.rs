@@ -20,8 +20,8 @@ use gpui_kit::{
 
 use crate::{
     console::{
-        ConsoleNav, MainConsoleView, NoticeKind, actions::relay_policy_matches_url,
-        settings_view::SettingsTab,
+        AccountBusyState, ConsoleNav, MainConsoleView, NoticeKind,
+        actions::relay_policy_matches_url, settings_view::SettingsTab,
     },
     theme::{
         ThemeTokens,
@@ -84,7 +84,7 @@ fn render_signed_out_card(
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
     let register_mode = view.account_register_mode;
-    let busy = view.account_busy;
+    let busy = view.account_busy.is_busy();
     let error_text = view.account_error.clone();
 
     panel_card(theme)
@@ -232,7 +232,9 @@ fn render_signed_in_card(
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
     let account = &view.account_snapshot;
-    let busy = view.account_busy;
+    let busy = view.account_busy.is_busy();
+    let syncing = view.account_busy == AccountBusyState::Syncing;
+    let signing_out = view.account_busy == AccountBusyState::SigningOut;
     let relay_busy = view.relay_switch_busy;
     let username = account
         .username
@@ -314,12 +316,16 @@ fn render_signed_in_card(
                         .ghost()
                         .small()
                         .disabled(busy)
-                        .label("退出登录")
+                        .label(if signing_out {
+                            "退出中…"
+                        } else {
+                            "退出登录"
+                        })
                         .on_click(cx.listener(|view, _, _, cx| {
-                            if view.account_busy {
+                            if view.account_busy.is_busy() {
                                 return;
                             }
-                            view.account_busy = true;
+                            view.account_busy = AccountBusyState::SigningOut;
                             cx.notify();
                             let bridge = Arc::clone(&view.bridge);
                             cx.spawn(async move |this, cx| {
@@ -328,7 +334,7 @@ fn render_signed_in_card(
                                     .spawn(async move { bridge.logout_account() })
                                     .await;
                                 let _ = this.update(cx, |view, cx| {
-                                    view.account_busy = false;
+                                    view.account_busy = AccountBusyState::Idle;
                                     match res {
                                         Ok(()) => {
                                             view.account_snapshot = view.bridge.account_snapshot();
@@ -368,16 +374,16 @@ fn render_signed_in_card(
                         .small()
                         .disabled(busy)
                         .icon(IconName::RefreshCw)
-                        .label(if busy {
+                        .label(if syncing {
                             "同步中…"
                         } else {
                             "立即同步设备"
                         })
                         .on_click(cx.listener(|view, _, _, cx| {
-                            if view.account_busy {
+                            if view.account_busy.is_busy() {
                                 return;
                             }
-                            view.account_busy = true;
+                            view.account_busy = AccountBusyState::Syncing;
                             cx.notify();
                             let bridge = Arc::clone(&view.bridge);
                             cx.spawn(async move |this, cx| {
@@ -386,7 +392,7 @@ fn render_signed_in_card(
                                     .spawn(async move { bridge.sync_account_devices() })
                                     .await;
                                 let _ = this.update(cx, |view, cx| {
-                                    view.account_busy = false;
+                                    view.account_busy = AccountBusyState::Idle;
                                     match res {
                                         Ok(count) => {
                                             view.account_snapshot = view.bridge.account_snapshot();
@@ -599,7 +605,7 @@ pub(crate) fn submit_account_auth(
     window: &mut Window,
     cx: &mut Context<MainConsoleView>,
 ) {
-    if view.account_busy {
+    if view.account_busy.is_busy() {
         return;
     }
     let input_server = view.server_url_input.read(cx).value().trim().to_owned();
@@ -622,7 +628,7 @@ pub(crate) fn submit_account_auth(
     let register_mode = view.account_register_mode;
     let bridge = Arc::clone(&view.bridge);
 
-    view.account_busy = true;
+    view.account_busy = AccountBusyState::Submitting;
     view.account_error = None;
     cx.notify();
 
@@ -638,7 +644,7 @@ pub(crate) fn submit_account_auth(
             })
             .await;
         let _ = this.update_in(cx, |view, window, cx| {
-            view.account_busy = false;
+            view.account_busy = AccountBusyState::Idle;
             match result {
                 Ok(snapshot) => {
                     view.account_snapshot = snapshot;

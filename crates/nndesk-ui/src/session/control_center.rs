@@ -335,13 +335,41 @@ fn render_main_entry(
     )
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
-        if *hovered {
+        if !*hovered {
+            return;
+        }
+        // 首次打开子菜单时 0ms 即时响应；已在展开某二级菜单时施加 90ms 悬停意图缓冲，
+        // 消除斜向移动鼠标进入左侧二级菜单途中擦过相邻主项引发的子菜单闪烁误切。
+        view.cc_hover_generation = view.cc_hover_generation.wrapping_add(1);
+        let hover_gen = view.cc_hover_generation;
+        let already_open_other = view
+            .control_center
+            .open_submenu
+            .is_some_and(|open| open != entry);
+        if !already_open_other {
             view.control_center.active_index = idx;
             view.control_center.open_submenu = entry.has_submenu().then_some(entry);
             if entry == ControlCenterEntry::VirtualDisplay {
                 view.request_display_modes_if_needed();
             }
             cx.notify();
+        } else {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(90))
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    if view.control_center.open && view.cc_hover_generation == hover_gen {
+                        view.control_center.active_index = idx;
+                        view.control_center.open_submenu = entry.has_submenu().then_some(entry);
+                        if entry == ControlCenterEntry::VirtualDisplay {
+                            view.request_display_modes_if_needed();
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
     }))
     .on_click(cx.listener(move |view, _, window, cx| match entry {

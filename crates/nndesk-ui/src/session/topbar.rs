@@ -146,7 +146,6 @@ pub fn render(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .cursor_pointer()
                             .text_color(theme.muted)
                             .hover(move |s| s.bg(theme.hover).text_color(theme.foreground))
                             .tooltip(|window, cx| Tooltip::new("关闭虚拟屏").build(window, cx))
@@ -176,7 +175,6 @@ pub fn render(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .text_color(if picker_open {
                         theme.accent
                     } else {
@@ -191,16 +189,7 @@ pub fn render(
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|view, _, window, cx| {
-                        view.display_picker_open = !view.display_picker_open;
-                        if view.display_picker_open {
-                            view.security_popover_open = false;
-                            view.close_control_center(cx);
-                            view.sync_os_input_hooks(window);
-                        } else {
-                            window.focus(&view.focus_handle, cx);
-                            view.sync_os_input_hooks(window);
-                            cx.notify();
-                        }
+                        view.toggle_display_picker_popover(window, cx);
                         cx.stop_propagation();
                     }))
                     .child(Icon::new(IconName::Plus).size(px(14.0))),
@@ -267,7 +256,6 @@ pub fn render(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .cursor_pointer()
                                 .text_color(if security_protected {
                                     theme.success
                                 } else {
@@ -282,16 +270,7 @@ pub fn render(
                                 })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(|view, _, window, cx| {
-                                    view.security_popover_open = !view.security_popover_open;
-                                    if view.security_popover_open {
-                                        view.display_picker_open = false;
-                                        view.close_control_center(cx);
-                                        view.sync_os_input_hooks(window);
-                                    } else {
-                                        window.focus(&view.focus_handle, cx);
-                                        view.sync_os_input_hooks(window);
-                                        cx.notify();
-                                    }
+                                    view.toggle_security_popover(window, cx);
                                     cx.stop_propagation();
                                 }))
                                 .child(Icon::new(IconName::Shield).size(px(14.0))),

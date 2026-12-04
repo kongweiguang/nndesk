@@ -73,9 +73,8 @@ impl RemoteSessionView {
         }
     }
 
-    /// 显式切换码率档位并更新 `bitrate_choice`，不影响帧率与色彩配置。
+    /// 显式切换码率档位并更新 `bitrate_choice`；仅在桥接成功提交后落库状态，失败自动回滚不失真。
     pub(crate) fn select_bitrate_choice(&mut self, choice: BitrateChoice, cx: &mut Context<Self>) {
-        self.bitrate_choice = choice;
         let mut next = self.snapshot.profile.clone();
         choice.apply_to_profile(&mut next);
         let note = match choice {
@@ -83,7 +82,19 @@ impl RemoteSessionView {
             BitrateChoice::Preset(kbps) => format!("码率档位：{} Mbps", kbps / 1_000),
             BitrateChoice::Custom(kbps) => format!("自定义码率：{} Mbps", kbps / 1_000),
         };
-        self.apply_profile_with_note(next, note, cx);
+        let cursor_changed = self.snapshot.profile.cursor_mode != next.cursor_mode;
+        match self.bridge.update_profile(next.clone()) {
+            Ok(()) => {
+                self.bitrate_choice = choice;
+                self.snapshot.profile = next;
+                if cursor_changed {
+                    self.input_bridge.reset_relative_anchor();
+                    self.sync_local_cursor_visibility();
+                }
+                self.show_banner_note(note, cx);
+            }
+            Err(err) => self.show_error_banner(err, cx),
+        }
     }
 
     /// 按给定 Mbps 步进调整自定义码率并立即热更新串流配置。
@@ -265,15 +276,20 @@ impl RemoteSessionView {
         }
     }
 
-    /// 切换小窗悬浮模式（`Ctrl+Alt+U` / `⌃⌥U`），仅在平台桥接返回成功时提交状态并同步 `always_on_top`。
-    ///
-    /// 平台端进入小窗时设置 `HWND_TOPMOST`、退出时恢复 `HWND_NOTOPMOST`，同步该标志可保证控制中心「窗口置顶」勾选态与真实窗口层级一致。
+    /// 切换小窗悬浮模式（`Ctrl+Alt+U` / `⌃⌥U`）：进入前记录用户原有 `always_on_top` 偏好，
+    /// 退出小窗时完整恢复先前置顶状态，避免退出小窗后无故丢失用户主动开启的窗口置顶。
     pub(crate) fn toggle_mini_window_mode(&mut self, cx: &mut Context<Self>) {
         let next = !self.mini_window_mode;
         match self.bridge.set_mini_window_mode(next) {
             Ok(()) => {
                 self.mini_window_mode = next;
-                self.always_on_top = next;
+                if next {
+                    self.pre_mini_always_on_top = Some(self.always_on_top);
+                    self.always_on_top = true;
+                } else {
+                    let restore_top = self.pre_mini_always_on_top.take().unwrap_or(false);
+                    self.always_on_top = restore_top && self.bridge.set_always_on_top(true).is_ok();
+                }
                 self.show_banner_note(
                     if next {
                         "已切换至小窗模式"

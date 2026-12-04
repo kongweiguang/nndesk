@@ -5,10 +5,7 @@
 use gpui_kit::{
     AnyElement, Context, FontWeight, SharedString,
     assets::IconName,
-    component::{
-        Sizable as _,
-        button::{Button, ButtonVariants as _},
-    },
+    component::{Sizable as _, button::Button},
     div,
     prelude::*,
     px,
@@ -33,7 +30,7 @@ pub fn render_lan_discovery_card(
     let peer_count = view.lan_peers.len();
     let mut card = panel_card(theme)
         .flex_1()
-        .min_w_0()
+        .min_w(px(330.0))
         .bg(if theme.is_dark() {
             theme.surface
         } else {
@@ -160,7 +157,6 @@ pub fn render_lan_discovery_card(
                                         "lan-connect-{}",
                                         peer.endpoint_id
                                     )))
-                                    .primary()
                                     .xsmall()
                                     .label("连接")
                                     .on_click(cx.listener(move |view, _, _, cx| {

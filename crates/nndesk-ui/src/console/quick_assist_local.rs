@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, Context, FontWeight,
     assets::IconName,
     component::{
-        Icon, Sizable as _,
+        Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
         switch::Switch,
     },
@@ -74,10 +74,19 @@ pub fn render_local_device_card(
     let relay_ready = view.node_status.ready;
     let relay_summary = view.node_status.path_summary.clone();
     let permission_banner = permission_banner_summary(&view.permission_state);
+    let pin_rotation_note = match view.settings_draft.access_policy.pin_rotation {
+        nndesk_domain::PinRotationPolicy::EveryMinutes(mins) => {
+            format!("每 {mins} 分钟自动轮换 · 端到端加密")
+        }
+        nndesk_domain::PinRotationPolicy::PerSession => {
+            "单次连接后自动轮换 · 端到端加密".to_owned()
+        }
+        nndesk_domain::PinRotationPolicy::Disabled => "手动刷新轮换 · 端到端加密".to_owned(),
+    };
 
     panel_card(theme)
         .flex_1()
-        .min_w_0()
+        .min_w(px(330.0))
         .justify_between()
         .bg(if theme.is_dark() {
             theme.surface
@@ -318,6 +327,7 @@ pub fn render_local_device_card(
                                             Button::new("assist-copy-ticket")
                                                 .ghost()
                                                 .xsmall()
+                                                .disabled(!allow_assist)
                                                 .icon(IconName::Copy)
                                                 .tooltip("复制完整协助票据")
                                                 .on_click(cx.listener(|view, _, _, cx| {
@@ -353,7 +363,7 @@ pub fn render_local_device_card(
                                             div()
                                                 .text_size(theme.text_xs)
                                                 .text_color(theme.subtle)
-                                                .child("15 分钟轮换 · 端到端加密"),
+                                                .child(pin_rotation_note),
                                         ),
                                 )
                                 .child(
@@ -381,6 +391,24 @@ pub fn render_local_device_card(
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(2.0))
+                                                .child(
+                                                    Button::new("assist-copy-pin")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .disabled(!allow_assist)
+                                                        .icon(IconName::Copy)
+                                                        .tooltip("复制 6 位临时验证码")
+                                                        .on_click(cx.listener(|view, _, _, cx| {
+                                                            let latest_pin =
+                                                                view.bridge.local_temporary_pin();
+                                                            view.temporary_pin = latest_pin.clone();
+                                                            view.copy_text(
+                                                                &latest_pin,
+                                                                "已复制最新 6 位临时验证码",
+                                                                cx,
+                                                            );
+                                                        })),
+                                                )
                                                 .child(
                                                     Button::new("assist-toggle-pin-visibility")
                                                         .ghost()
@@ -438,12 +466,15 @@ pub fn render_local_device_card(
             Button::new("assist-copy-and-share")
                 .w_full()
                 .small()
+                .disabled(!allow_assist)
                 .icon(IconName::Share2)
                 .label("复制分享口令")
                 .on_click(cx.listener(|view, _, _, cx| {
                     let latest = view.bridge.local_share_ticket();
                     view.share_ticket = latest.clone();
-                    let pin = format_pin(&view.temporary_pin);
+                    let latest_pin = view.bridge.local_temporary_pin();
+                    view.temporary_pin = latest_pin.clone();
+                    let pin = format_pin(&latest_pin);
                     let bundle = format!("nnDesk 远程协助\n票据：{latest}\n验证码：{pin}");
                     view.copy_text(&bundle, "已复制最新分享口令，可直接发送至微信或飞书", cx);
                 })),

@@ -137,7 +137,7 @@ pub fn apply_kit_palette(theme: &mut KitTheme, tokens: ThemeTokens) {
     theme.radius = tokens.radius_ctrl;
     theme.radius_lg = tokens.radius_panel;
     theme.motion.duration_normal = UI_TRANSITION_DURATION;
-    theme.focus_ring = false;
+    theme.focus_ring = true;
 
     #[cfg(target_os = "windows")]
     if theme.font_family != "Segoe UI" {

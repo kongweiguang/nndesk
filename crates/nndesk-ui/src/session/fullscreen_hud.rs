@@ -231,6 +231,12 @@ pub fn render(
                     .xsmall()
                     .icon(IconName::Minimize2)
                     .label("退出全屏")
+                    .tooltip(format!(
+                        "退出全屏 ({})",
+                        crate::session::input_bridge::format_local_shortcut(
+                            crate::session::input_bridge::LocalShortcutAction::ToggleFullscreen,
+                        )
+                    ))
                     .on_click(cx.listener(|view, _, window, cx| {
                         view.toggle_fullscreen(window, cx);
                     })),
@@ -247,7 +253,7 @@ pub fn render(
         }
     } else {
         let show_strip = view.fullscreen_hud.should_render_trigger_strip();
-        hud = hud.w(px(220.0)).h(px(10.0)).when(show_strip, |strip_host| {
+        hud = hud.w(px(300.0)).h(px(12.0)).when(show_strip, |strip_host| {
             strip_host.child(
                 div()
                     .w(px(88.0))

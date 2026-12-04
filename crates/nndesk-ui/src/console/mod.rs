@@ -58,6 +58,23 @@ pub enum ConsoleNav {
     Settings,
 }
 
+/// 账号页正在执行的后台请求分类，精确驱动对应按钮的加载文案与禁用态。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum AccountBusyState {
+    #[default]
+    Idle,
+    Submitting,
+    Syncing,
+    SigningOut,
+}
+
+impl AccountBusyState {
+    /// 判断当前是否有任意账号网络请求在途。
+    pub(crate) const fn is_busy(self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+}
+
 /// 控制台底部轻提示条语义级别，不阻塞操作也不引起正文重排。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NoticeKind {
@@ -87,7 +104,7 @@ pub struct MainConsoleView {
     pub(crate) port_forward_rules: Vec<PortForwardRuleView>,
     pub(crate) account_snapshot: AccountSessionSnapshot,
     pub(crate) account_register_mode: bool,
-    pub(crate) account_busy: bool,
+    pub(crate) account_busy: AccountBusyState,
     pub(crate) account_error: Option<String>,
     pub(crate) account_username_input: Entity<InputState>,
     pub(crate) account_password_input: Entity<InputState>,
@@ -346,7 +363,7 @@ impl MainConsoleView {
             port_forward_rules,
             account_snapshot,
             account_register_mode: false,
-            account_busy: false,
+            account_busy: AccountBusyState::Idle,
             account_error: None,
             account_username_input,
             account_password_input,
@@ -490,10 +507,25 @@ impl Render for MainConsoleView {
                 ))
             })
             .when_some(self.notice.clone(), |root, notice| {
-                let border_color = match notice.kind {
-                    NoticeKind::Info => theme.border_strong,
-                    NoticeKind::Success => theme.success,
-                    NoticeKind::Error => theme.danger,
+                let (icon, bg, fg, border) = match notice.kind {
+                    NoticeKind::Success => (
+                        gpui_kit::assets::IconName::CircleCheck,
+                        theme.success_pill_bg,
+                        theme.primary_foreground,
+                        theme.success_pill_border,
+                    ),
+                    NoticeKind::Error => (
+                        gpui_kit::assets::IconName::CircleAlert,
+                        theme.danger,
+                        theme.foreground_on(theme.danger),
+                        theme.danger,
+                    ),
+                    NoticeKind::Info => (
+                        gpui_kit::assets::IconName::Info,
+                        theme.popup_surface,
+                        theme.foreground,
+                        theme.border_strong,
+                    ),
                 };
                 root.child(
                     div()
@@ -503,19 +535,14 @@ impl Render for MainConsoleView {
                         .right_0()
                         .flex()
                         .justify_center()
-                        .child(
-                            div()
-                                .px(px(16.0))
-                                .py(px(8.0))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(border_color)
-                                .bg(theme.success_pill_bg)
-                                .text_color(theme.primary_foreground)
-                                .text_size(theme.text_xs)
-                                .shadow_lg()
-                                .child(notice.text),
-                        ),
+                        .child(crate::theme::ui_surface::toast_pill(
+                            theme,
+                            icon,
+                            bg,
+                            fg,
+                            border,
+                            notice.text,
+                        )),
                 )
             })
     }

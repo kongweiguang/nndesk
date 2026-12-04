@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, MouseButton,
     assets::IconName,
     component::{
-        Icon, Sizable as _,
+        Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
         tooltip::Tooltip,
     },
@@ -38,7 +38,6 @@ pub fn render_phase_overlay(
         SessionPhase::Streaming if view.frame_store.current_image().is_none() => {
             Some(render_waiting_first_frame_card(view, theme))
         }
-        SessionPhase::Reconnecting { attempt } => Some(render_reconnecting_bar(attempt, theme, cx)),
         SessionPhase::Failed => Some(render_failed_card(view, "连接失败", theme, cx)),
         SessionPhase::Closed if view.snapshot.last_error.is_some() => {
             Some(render_failed_card(view, "会话已中断", theme, cx))
@@ -92,32 +91,31 @@ fn render_waiting_first_frame_card(view: &RemoteSessionView, theme: ThemeTokens)
         .into_any_element()
 }
 
-/// 渲染被控端进入 UAC 安全桌面且未以系统服务运行时的顶缘轻量引导提示。
+/// 渲染被控端进入 UAC 安全桌面且未以系统服务运行时的顶缘轻量引导提示胶囊（由父级堆栈统一定位避免重叠）。
 pub fn render_uac_warning_bar(theme: ThemeTokens) -> AnyElement {
     div()
-        .absolute()
-        .top(px(10.0))
-        .left_0()
-        .right_0()
+        .id("session-uac-warning-bar")
+        .occlude()
+        .px(px(14.0))
+        .py(px(6.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme.warning)
+        .bg(theme.popup_surface)
+        .text_size(theme.text_xs)
+        .text_color(theme.foreground)
+        .shadow_md()
         .flex()
-        .justify_center()
+        .items_center()
+        .gap(px(6.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
-            div()
-                .id("session-uac-warning-bar")
-                .occlude()
-                .px(px(14.0))
-                .py(px(6.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme.warning)
-                .bg(theme.popup_surface)
-                .text_size(theme.text_xs)
-                .text_color(theme.foreground)
-                .shadow_md()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child("远端处于安全桌面 (UAC)，需安装并启用系统服务以继续控制"),
+            Icon::new(IconName::Shield)
+                .size(px(14.0))
+                .text_color(theme.warning),
         )
+        .child("远端处于安全桌面 (UAC)，需安装并启用系统服务以继续控制")
         .into_any_element()
 }
 
@@ -349,63 +347,52 @@ fn render_connecting_card(
         .into_any_element()
 }
 
-/// 渲染断线重连中顶缘非破坏条：保留最后一帧画面，支持手动立即重试或安全退出。
-fn render_reconnecting_bar(
+/// 渲染断线重连中顶缘非破坏胶囊（由父级顶缘垂直容器统一定位，不与 UAC 提示或全屏悬浮栏重叠）。
+pub fn render_reconnecting_bar(
     attempt: u32,
     theme: ThemeTokens,
     cx: &mut Context<RemoteSessionView>,
 ) -> AnyElement {
     div()
-        .absolute()
-        .top(px(10.0))
-        .left_0()
-        .right_0()
+        .id("session-reconnecting-bar")
+        .occlude()
+        .px(px(14.0))
+        .py(px(8.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme.warning)
+        .bg(theme.popup_surface)
+        .shadow_md()
         .flex()
-        .justify_center()
+        .items_center()
+        .gap(px(10.0))
+        .text_size(theme.text_xs)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(format!(
+            "连接中断，正在第 {attempt} 次重连（已保留最后一帧）"
+        ))
         .child(
-            div()
-                .id("session-reconnecting-bar")
-                .occlude()
-                .px(px(14.0))
-                .py(px(8.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme.warning)
-                .bg(theme.popup_surface)
-                .shadow_md()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .text_size(theme.text_xs)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child(format!(
-                    "连接中断，正在第 {attempt} 次重连（已保留最后一帧）"
-                ))
-                .child(
-                    Button::new("session-reconnect-now")
-                        .xsmall()
-                        .label("立即重试")
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            if let Err(err) = view.bridge.reconnect() {
-                                view.show_error_banner(err, cx);
-                            }
-                        })),
-                )
-                .child(
-                    Button::new("session-reconnect-exit")
-                        .xsmall()
-                        .ghost()
-                        .label("退出")
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.disconnect_session("用户在重连期间退出", cx);
-                        })),
-                ),
+            Button::new("session-reconnect-now")
+                .xsmall()
+                .label("立即重试")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.trigger_reconnect_from_overlay(cx);
+                })),
+        )
+        .child(
+            Button::new("session-reconnect-exit")
+                .xsmall()
+                .ghost()
+                .label("退出")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.disconnect_session("用户在重连期间退出", cx);
+                })),
         )
         .into_any_element()
 }
 
-/// 渲染认证失败、远端拒绝接入或异常关闭后的明确中文错误与重试/退出卡片。
+/// 渲染认证失败、远端拒绝接入或异常关闭后的明确中文错误与重试/退出卡片（限高防小窗按钮裁切）。
 fn render_failed_card(
     view: &RemoteSessionView,
     title: &'static str,
@@ -417,12 +404,18 @@ fn render_failed_card(
         .last_error
         .clone()
         .unwrap_or_else(|| "远端拒绝接入或认证失败，请检查 PIN/密码后重试".to_owned());
+    let is_auth_error = reason.contains("鉴权")
+        || reason.contains("PIN")
+        || reason.contains("密码")
+        || reason.contains("验证码");
+    let retrying = view.reconnect_in_flight;
 
     div()
         .id("session-failed-overlay")
         .occlude()
         .absolute()
         .inset_0()
+        .p(px(16.0))
         .bg(theme.scrim)
         .flex()
         .items_center()
@@ -432,6 +425,8 @@ fn render_failed_card(
         .child(
             div()
                 .w(px(380.0))
+                .max_w_full()
+                .max_h(px(300.0))
                 .p(px(20.0))
                 .rounded(theme.radius_panel)
                 .border_1()
@@ -443,6 +438,7 @@ fn render_failed_card(
                 .gap(px(10.0))
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
                         .gap(px(8.0))
@@ -454,12 +450,25 @@ fn render_failed_card(
                 )
                 .child(
                     div()
+                        .id("session-failed-reason-scroll")
+                        .max_h(px(120.0))
+                        .overflow_y_scroll()
                         .text_size(theme.text_sm)
                         .text_color(theme.foreground)
                         .child(reason),
                 )
+                .when(is_auth_error, |card| {
+                    card.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(theme.text_xs)
+                            .text_color(theme.muted)
+                            .child("提示：如需更换临时验证码或无人值守密码，请点击退出后在主控台重新发起连接。"),
+                    )
+                })
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .justify_end()
                         .gap(px(8.0))
@@ -476,11 +485,14 @@ fn render_failed_card(
                             Button::new("session-failed-retry")
                                 .primary()
                                 .small()
-                                .label("重试连接")
+                                .disabled(retrying)
+                                .label(if retrying {
+                                    "正在重试…"
+                                } else {
+                                    "重试连接"
+                                })
                                 .on_click(cx.listener(|view, _, _, cx| {
-                                    if let Err(err) = view.bridge.reconnect() {
-                                        view.show_error_banner(err, cx);
-                                    }
+                                    view.trigger_reconnect_from_overlay(cx);
                                 })),
                         ),
                 ),

@@ -13,7 +13,7 @@ use gpui_kit::{
     px,
 };
 use nndesk_application::RemotePowerAction;
-use nndesk_domain::{AccessMode, Device, DeviceId, DeviceStatus, StreamProfile};
+use nndesk_domain::{Device, DeviceId, DeviceStatus};
 
 use crate::{
     console::{
@@ -151,7 +151,6 @@ fn render_device_header(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .cursor_pointer()
                                 .text_color(theme.muted)
                                 .when(view.device_menu_open, |btn| btn.bg(theme.hover))
                                 .hover(move |style| {
@@ -177,6 +176,7 @@ fn render_device_header(
                                             .child(render_device_context_menu(
                                                 device_id,
                                                 menu_device_name,
+                                                device.favorite,
                                                 active_sessions,
                                                 theme,
                                                 cx,
@@ -191,10 +191,11 @@ fn render_device_header(
         .into_any_element()
 }
 
-/// 渲染紧贴设备标题旁 `⋮` 按钮的干净三项弹出菜单（经 `deferred + anchored` 置于最顶层）：`刷新` / `重命名` / `删除设备`。
+/// 渲染紧贴设备标题旁 `⋮` 按钮的弹出菜单（经 `deferred + anchored` 置于最顶层）：`刷新` / `收藏` / `重命名` / `删除设备`。
 fn render_device_context_menu(
     device_id: DeviceId,
     device_name: String,
+    favorite: bool,
     active_sessions: usize,
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
@@ -224,6 +225,39 @@ fn render_device_context_menu(
                         view.device_menu_open = false;
                         view.refresh_snapshots(cx);
                         view.show_notice(NoticeKind::Info, "已刷新设备与局域网列表", cx);
+                    })),
+                )
+                .child(
+                    menu_item_row(
+                        "dev-menu-favorite",
+                        theme,
+                        IconName::Star,
+                        if favorite {
+                            "取消收藏"
+                        } else {
+                            "收藏设备"
+                        },
+                        None,
+                        false,
+                        false,
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.device_menu_open = false;
+                        match view.bridge.toggle_favorite(device_id) {
+                            Ok(updated) => {
+                                view.refresh_snapshots(cx);
+                                view.show_notice(
+                                    NoticeKind::Success,
+                                    if updated.favorite {
+                                        "已添加至收藏设备"
+                                    } else {
+                                        "已取消设备收藏"
+                                    },
+                                    cx,
+                                );
+                            }
+                            Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+                        }
                     })),
                 )
                 .child(
@@ -279,11 +313,10 @@ fn render_device_context_menu(
         .into_any_element()
 }
 
-/// 渲染 Hero 第 4 格 `⊞ 更多` 实用设备操作菜单；重启/关机危险操作必经二次确认浮层后才执行。
+/// 渲染 Hero 第 4 格 `⊞ 更多` 实用电源与唤醒菜单（去除与前 3 格重复项，重启/关机必经二次确认浮层）。
 pub(crate) fn render_more_actions_popover(
     device_id: DeviceId,
     device_name: String,
-    default_profile: StreamProfile,
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
@@ -296,59 +329,7 @@ pub(crate) fn render_more_actions_popover(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(
-            popup_surface(theme, px(216.0))
-                .child(
-                    menu_item_row(
-                        "hero-more-files",
-                        theme,
-                        IconName::FolderOpen,
-                        "文件传输",
-                        None,
-                        false,
-                        false,
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.more_actions_open = false;
-                        view.open_file_transfer_for(device_id, cx);
-                    })),
-                )
-                .child(
-                    menu_item_row(
-                        "hero-more-viewonly",
-                        theme,
-                        IconName::Eye,
-                        "观看模式",
-                        None,
-                        false,
-                        false,
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.more_actions_open = false;
-                        view.launch_device_session(
-                            device_id,
-                            AccessMode::ViewOnly,
-                            default_profile.clone(),
-                            None,
-                            cx,
-                        );
-                    })),
-                )
-                .child(
-                    menu_item_row(
-                        "hero-more-port",
-                        theme,
-                        IconName::Network,
-                        "端口映射",
-                        None,
-                        false,
-                        false,
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.more_actions_open = false;
-                        view.open_port_forward_drawer_for(Some(device_id), cx);
-                    })),
-                )
-                .child(popup_divider(theme))
+            popup_surface(theme, px(196.0))
                 .child(
                     menu_item_row(
                         "hero-more-wol",
@@ -369,6 +350,7 @@ pub(crate) fn render_more_actions_popover(
                         }
                     })),
                 )
+                .child(popup_divider(theme))
                 .child(
                     menu_item_row(
                         "hero-more-restart",

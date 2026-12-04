@@ -136,18 +136,15 @@ pub fn render(
                                             .xsmall()
                                             .label("清除已完结")
                                             .on_click(cx.listener(|view, _, _, cx| {
-                                                for item in &view.transfers {
-                                                    if matches!(
-                                                        item.task.state,
-                                                        TransferState::Completed
-                                                            | TransferState::Cancelled
-                                                            | TransferState::Failed
-                                                    ) {
-                                                        view.hidden_finished_transfers
-                                                            .insert(item.task.id);
+                                                match view.bridge.clear_finished_transfers() {
+                                                    Ok(()) => {
+                                                        view.hidden_finished_transfers.clear();
+                                                        view.refresh_snapshots(cx);
+                                                    }
+                                                    Err(err) => {
+                                                        view.show_notice(NoticeKind::Error, err, cx);
                                                     }
                                                 }
-                                                cx.notify();
                                             })),
                                     )
                                 })

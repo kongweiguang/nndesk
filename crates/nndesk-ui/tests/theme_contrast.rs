@@ -403,4 +403,36 @@ fn in_memory_bridge_tracks_active_sessions_recent_targets_and_account_lifecycle(
         .remove_port_forward_rule(created.rule.id)
         .expect("remove rule");
     assert!(bridge.port_forward_rules().is_empty());
+
+    // 设备收藏菜单闭环（收藏 <-> 取消收藏持久化切换）
+    let fav_on = bridge.toggle_favorite(device_id).expect("favorite on");
+    assert!(fav_on.favorite);
+    let fav_off = bridge.toggle_favorite(device_id).expect("favorite off");
+    assert!(!fav_off.favorite);
+}
+
+/// 回归测试：浅色/深色模式下系统关闭按钮悬停与按压底色及语义 Toast 胶囊对比度均达到高可读性要求。
+#[test]
+fn close_button_active_and_semantic_toast_contrast_are_legible_in_both_themes() {
+    for dark in [false, true] {
+        let tokens = ThemeTokens::from_dark(dark, px(16.0));
+        let mode = if dark { "dark" } else { "light" };
+        // 关闭按钮悬停与按压均保持红底配高对比白字，杜绝浅色模式按压时回落灰底白字看不清。
+        let close_hover_ratio =
+            contrast_ratio(tokens.primary_foreground, tokens.window_close_hover);
+        assert!(
+            close_hover_ratio >= 4.0,
+            "{mode}: 关闭按钮悬停对比度不足 ({close_hover_ratio:.2})"
+        );
+        // Error Toast 使用 foreground_on(danger) 确保深浅模式下均达到 WCAG AA (>= 4.5)，
+        // Info Toast 浮层底配深/浅主字清晰可读。
+        assert!(
+            contrast_ratio(tokens.foreground_on(tokens.danger), tokens.danger) >= 4.5,
+            "{mode}: Error Toast 对比度不足"
+        );
+        assert!(
+            contrast_ratio(tokens.foreground, tokens.popup_surface) >= 10.0,
+            "{mode}: Info Toast 对比度不足"
+        );
+    }
 }

@@ -201,7 +201,6 @@ fn device_nav_item(
         .on_click(cx.listener(move |view, _, _, cx| {
             view.select_nav(ConsoleNav::Device(device_id), cx);
         }))
-        .when(selected, |item| item.child(selected_indicator_bar(theme)))
         .child(status_dot(theme, online))
         .child(os_badge(theme, device.os, online))
         .child(div().flex_1().min_w_0().truncate().child(label))
@@ -245,7 +244,6 @@ fn static_nav_item(
         .flex()
         .items_center()
         .gap(px(9.0))
-        .cursor_pointer()
         .text_size(theme.text_sm)
         .text_color(theme.foreground)
         .when(selected, |item| {
@@ -255,21 +253,7 @@ fn static_nav_item(
             item.hover(move |style| style.bg(theme.hover))
         })
         .on_click(on_click)
-        .when(selected, |item| item.child(selected_indicator_bar(theme)))
         .child(Icon::new(icon).small().text_color(theme.accent))
         .child(div().flex_1().min_w_0().truncate().child(title))
-        .into_any_element()
-}
-
-/// 渲染选中态左侧 `3px` 圆角强调竖条。
-fn selected_indicator_bar(theme: ThemeTokens) -> AnyElement {
-    div()
-        .absolute()
-        .left_0()
-        .top(px(8.0))
-        .bottom(px(8.0))
-        .w(px(3.0))
-        .rounded_r(px(3.0))
-        .bg(theme.accent)
         .into_any_element()
 }

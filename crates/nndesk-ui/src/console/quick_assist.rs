@@ -69,6 +69,7 @@ pub fn render(
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_stretch()
                 .gap(px(14.0))
                 .child(render_local_device_card(view, theme, cx))

@@ -90,6 +90,7 @@ pub struct RemoteSessionView {
     pub(crate) audio_volume: f32,
     pub(crate) last_nonzero_volume: f32,
     pub(crate) always_on_top: bool,
+    pub(crate) pre_mini_always_on_top: Option<bool>,
     pub(crate) mini_window_mode: bool,
     pub(crate) window_opacity: f32,
     pub(crate) game_mode_active: bool,
@@ -100,6 +101,7 @@ pub struct RemoteSessionView {
     pub(crate) native_scroll: (f32, f32),
     pub(crate) canvas_bounds: Option<Bounds<Pixels>>,
     pub(crate) control_center: ControlCenterState,
+    pub(crate) cc_hover_generation: u64,
     pub(crate) display_picker_open: bool,
     pub(crate) security_popover_open: bool,
     pub(crate) fullscreen_hud: FullscreenHudState,
@@ -108,6 +110,7 @@ pub struct RemoteSessionView {
     pub(crate) lock_on_disconnect: bool,
     pub(crate) pending_power_confirm: Option<RemotePowerAction>,
     pub(crate) uac_secure_desktop_warning: bool,
+    pub(crate) reconnect_in_flight: bool,
     pub(crate) banner_note: Option<(u64, BannerTone, String)>,
     banner_generation: u64,
     started_at: Instant,
@@ -116,7 +119,9 @@ pub struct RemoteSessionView {
     last_pointer_lock_state: Option<bool>,
     pub(crate) focus_handle: FocusHandle,
     owner_window: AnyWindowHandle,
+    _focus_sub: Subscription,
     _blur_sub: Subscription,
+    _appearance_sub: Subscription,
     _release_sub: Subscription,
 }
 
@@ -141,11 +146,19 @@ impl RemoteSessionView {
             0.8
         };
 
+        let focus_sub = cx.on_focus(&focus_handle, window, |view, window, cx| {
+            view.restore_canvas_capture_state(window, cx);
+        });
+
         let blur_sub = cx.on_blur(&focus_handle, window, |view, _window, cx| {
             view.local_pointer_canvas = None;
             view.sync_local_cursor_visibility();
             view.reset_os_input_hooks();
             view.release_input_guard(cx);
+        });
+
+        let appearance_sub = cx.observe_window_appearance(window, |_, _, cx| {
+            cx.notify();
         });
 
         let release_sub = cx.on_release(move |view: &mut Self, app| {
@@ -196,6 +209,7 @@ impl RemoteSessionView {
             audio_volume: initial_volume,
             last_nonzero_volume,
             always_on_top: false,
+            pre_mini_always_on_top: None,
             mini_window_mode: false,
             window_opacity: 1.0,
             game_mode_active: false,
@@ -206,6 +220,7 @@ impl RemoteSessionView {
             native_scroll: (0.0, 0.0),
             canvas_bounds: None,
             control_center: ControlCenterState::default(),
+            cc_hover_generation: 0,
             display_picker_open: false,
             security_popover_open: false,
             fullscreen_hud: FullscreenHudState::default(),
@@ -214,6 +229,7 @@ impl RemoteSessionView {
             lock_on_disconnect: false,
             pending_power_confirm: None,
             uac_secure_desktop_warning: false,
+            reconnect_in_flight: false,
             banner_note: None,
             banner_generation: 0,
             started_at: Instant::now(),
@@ -222,7 +238,9 @@ impl RemoteSessionView {
             last_pointer_lock_state: None,
             focus_handle,
             owner_window,
+            _focus_sub: focus_sub,
             _blur_sub: blur_sub,
+            _appearance_sub: appearance_sub,
             _release_sub: release_sub,
         }
     }
@@ -343,6 +361,9 @@ impl RemoteSessionView {
             self.frozen_elapsed_secs = None;
         }
         self.granted_access_mode = next.access_mode;
+        if next.phase != self.snapshot.phase || gen_changed {
+            self.reconnect_in_flight = false;
+        }
         self.snapshot = next;
         if self.local_view_only_override {
             self.snapshot.access_mode = AccessMode::ViewOnly;
@@ -654,6 +675,11 @@ impl Render for RemoteSessionView {
         let fullscreen = self.fullscreen_hud.is_active();
         let elapsed_text = self.formatted_elapsed();
         let phase_overlay = render_phase_overlay(self, theme, cx);
+        let reconnecting_attempt = match self.snapshot.phase {
+            SessionPhase::Reconnecting { attempt } => Some(attempt),
+            _ => None,
+        };
+        let has_top_status_bars = self.uac_secure_desktop_warning || reconnecting_attempt.is_some();
 
         div()
             .id("nndesk-session-window")
@@ -664,6 +690,47 @@ impl Render for RemoteSessionView {
             .overflow_hidden()
             .bg(theme.hero_canvas_bg)
             .text_color(theme.foreground)
+            .on_key_down(
+                cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    let key = event.keystroke.key.as_str();
+                    if key == "escape" {
+                        if view.pending_power_confirm.is_some() {
+                            view.pending_power_confirm = None;
+                            view.restore_canvas_capture_state(window, cx);
+                            cx.stop_propagation();
+                            window.prevent_default();
+                        } else if view.control_center.open {
+                            view.close_control_center_with_focus(window, cx);
+                            cx.stop_propagation();
+                            window.prevent_default();
+                        } else if view.display_picker_open || view.security_popover_open {
+                            view.display_picker_open = false;
+                            view.security_popover_open = false;
+                            view.restore_canvas_capture_state(window, cx);
+                            cx.stop_propagation();
+                            window.prevent_default();
+                        } else if matches!(
+                            view.snapshot.phase,
+                            SessionPhase::ResolvingPeer
+                                | SessionPhase::ConnectingTransport
+                                | SessionPhase::Authenticating
+                                | SessionPhase::NegotiatingStream
+                        ) {
+                            view.disconnect_session("用户按 Esc 取消连接", cx);
+                            cx.stop_propagation();
+                            window.prevent_default();
+                        }
+                    } else if (key == "enter" || key == "return")
+                        && (view.snapshot.phase == SessionPhase::Failed
+                            || (view.snapshot.phase == SessionPhase::Closed
+                                && view.snapshot.last_error.is_some()))
+                    {
+                        view.trigger_reconnect_from_overlay(cx);
+                        cx.stop_propagation();
+                        window.prevent_default();
+                    }
+                }),
+            )
             .when(!fullscreen, |win| {
                 win.child(topbar::render(self, theme, window, cx))
             })
@@ -683,8 +750,26 @@ impl Render for RemoteSessionView {
                             theme,
                         ))
                     })
-                    .when(self.uac_secure_desktop_warning, |vp| {
-                        vp.child(render_uac_warning_bar(theme))
+                    .when(has_top_status_bars, |vp| {
+                        vp.child(
+                            div()
+                                .absolute()
+                                .top(if fullscreen { px(48.0) } else { px(10.0) })
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(6.0))
+                                .when(self.uac_secure_desktop_warning, |stack| {
+                                    stack.child(render_uac_warning_bar(theme))
+                                })
+                                .when_some(reconnecting_attempt, |stack, attempt| {
+                                    stack.child(overlays::render_reconnecting_bar(
+                                        attempt, theme, cx,
+                                    ))
+                                }),
+                        )
                     })
                     .when_some(phase_overlay, |vp, overlay| vp.child(overlay)),
             )
@@ -698,16 +783,25 @@ impl Render for RemoteSessionView {
                 win.child(render_power_confirm_overlay(self, action, theme, cx))
             })
             .when_some(self.banner_note.clone(), |win, (_, tone, text)| {
-                let (bg, fg, border) = match tone {
+                let (icon, bg, fg, border) = match tone {
                     BannerTone::Success => (
+                        gpui_kit::assets::IconName::CircleCheck,
                         theme.success_pill_bg,
                         theme.primary_foreground,
                         theme.success_pill_border,
                     ),
-                    BannerTone::Error => (theme.danger, theme.primary_foreground, theme.danger),
-                    BannerTone::Info => {
-                        (theme.popup_surface, theme.foreground, theme.border_strong)
-                    }
+                    BannerTone::Error => (
+                        gpui_kit::assets::IconName::CircleAlert,
+                        theme.danger,
+                        theme.foreground_on(theme.danger),
+                        theme.danger,
+                    ),
+                    BannerTone::Info => (
+                        gpui_kit::assets::IconName::Info,
+                        theme.popup_surface,
+                        theme.foreground,
+                        theme.border_strong,
+                    ),
                 };
                 win.child(
                     div()
@@ -717,19 +811,9 @@ impl Render for RemoteSessionView {
                         .right_0()
                         .flex()
                         .justify_center()
-                        .child(
-                            div()
-                                .px(px(14.0))
-                                .py(px(6.0))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(border)
-                                .bg(bg)
-                                .text_color(fg)
-                                .text_size(theme.text_xs)
-                                .shadow_lg()
-                                .child(text),
-                        ),
+                        .child(crate::theme::ui_surface::toast_pill(
+                            theme, icon, bg, fg, border, text,
+                        )),
                 )
             })
     }

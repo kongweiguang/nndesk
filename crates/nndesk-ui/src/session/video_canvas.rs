@@ -825,16 +825,21 @@ pub fn render(
             .on_mouse_down(
                 mouse_button,
                 cx.listener(|view, event: &MouseDownEvent, window, cx| {
-                    window.focus(&view.focus_handle, cx);
-                    if view.control_center.open {
-                        view.close_control_center_with_focus(window, cx);
-                    }
-                    if view.display_picker_open || view.security_popover_open {
+                    // 若存在任何打开的顶栏浮层或控制中心菜单，首次点击画布仅收起浮层并归还焦点，
+                    // 绝不把点击穿透发送给远端桌面造成误点！
+                    if view.control_center.open
+                        || view.display_picker_open
+                        || view.security_popover_open
+                    {
+                        view.control_center.close_menu();
+                        view.fullscreen_hud.set_menu_open(false);
                         view.display_picker_open = false;
                         view.security_popover_open = false;
-                        view.sync_local_cursor_visibility();
-                        cx.notify();
+                        view.restore_canvas_capture_state(window, cx);
+                        cx.stop_propagation();
+                        return;
                     }
+                    window.focus(&view.focus_handle, cx);
                     view.sync_os_input_hooks(window);
                     view.handle_mouse_button(event.button, KeyState::Pressed, event.position, cx);
                 }),

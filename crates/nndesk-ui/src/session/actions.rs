@@ -54,15 +54,79 @@ impl RemoteSessionView {
         cx.notify();
     }
 
-    /// 关闭控制中心菜单、将键盘焦点安全归还远程画布并立即恢复底层 OS 键鼠钩子。
+    /// 关闭控制中心菜单、将键盘焦点安全归还远程画布并立即恢复键盘捕获与底层 OS 键鼠钩子。
     pub(crate) fn close_control_center_with_focus(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_control_center(cx);
+        self.restore_canvas_capture_state(window, cx);
+    }
+
+    /// 统一恢复远程画布焦点、键盘系统热键捕获与底层 OS 钩子状态；
+    /// 仅在推流中、完全控制模式且无任何遮挡弹窗/菜单时重新开启捕获，避免关闭菜单后系统快捷键永久失灵。
+    pub(crate) fn restore_canvas_capture_state(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let should_capture = self.capture_system_combos
+            && self.is_streaming()
+            && self.snapshot.access_mode == AccessMode::FullControl
+            && !self.has_blocking_overlay();
+        self.input_bridge.set_capturing(should_capture);
         window.focus(&self.focus_handle, cx);
+        self.sync_local_cursor_visibility();
         self.sync_os_input_hooks(window);
+        cx.notify();
+    }
+
+    /// 统一开关顶栏显示器选择器浮层：打开时释放输入守卫并关闭其余浮层，关闭时归还画布焦点与输入捕获。
+    pub(crate) fn toggle_display_picker_popover(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = !self.display_picker_open;
+        self.display_picker_open = next;
+        if next {
+            self.security_popover_open = false;
+            self.close_control_center(cx);
+            self.release_input_guard(cx);
+            self.sync_os_input_hooks(window);
+            cx.notify();
+        } else {
+            self.restore_canvas_capture_state(window, cx);
+        }
+    }
+
+    /// 统一开关顶栏安全状态浮层：打开时释放输入守卫并关闭其余浮层，关闭时归还画布焦点与输入捕获。
+    pub(crate) fn toggle_security_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = !self.security_popover_open;
+        self.security_popover_open = next;
+        if next {
+            self.display_picker_open = false;
+            self.close_control_center(cx);
+            self.release_input_guard(cx);
+            self.sync_os_input_hooks(window);
+            cx.notify();
+        } else {
+            self.restore_canvas_capture_state(window, cx);
+        }
+    }
+
+    /// 从失败/中断覆盖层触发单次防重入重连请求，避免连续点击或连按回车重复派发重连任务。
+    pub(crate) fn trigger_reconnect_from_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.reconnect_in_flight {
+            return;
+        }
+        self.reconnect_in_flight = true;
+        cx.notify();
+        if let Err(err) = self.bridge.reconnect() {
+            self.reconnect_in_flight = false;
+            self.show_error_banner(err, cx);
+        }
     }
 
     /// 切换独占全屏模式并启动携带 `generation` 的 `2500ms` 顶部悬浮栏自动淡出计时器。

@@ -471,6 +471,11 @@ fn window_control_button(
     } else {
         theme.hover
     };
+    let active_bg: Hsla = if is_close {
+        theme.window_close_hover.opacity(0.85)
+    } else {
+        theme.selected
+    };
     let hover_fg: Hsla = if is_close {
         theme.primary_foreground
     } else {
@@ -490,7 +495,35 @@ fn window_control_button(
         .aria_label(aria_label)
         .window_control_area(area)
         .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
-        .active(move |style| style.bg(theme.selected).text_color(hover_fg))
+        .active(move |style| style.bg(active_bg).text_color(hover_fg))
         .child(Icon::new(icon).small())
+        .into_any_element()
+}
+
+/// 渲染全局统一的语义浮层提示胶囊（带语义图标、清晰背景对比度与最大宽度防溢出）。
+pub fn toast_pill(
+    theme: ThemeTokens,
+    icon: IconName,
+    bg: Hsla,
+    fg: Hsla,
+    border: Hsla,
+    text: impl Into<SharedString>,
+) -> AnyElement {
+    div()
+        .max_w(px(520.0))
+        .px(px(14.0))
+        .py(px(8.0))
+        .rounded_full()
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_color(fg)
+        .text_size(theme.text_xs)
+        .shadow_lg()
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .child(div().flex_shrink_0().child(Icon::new(icon).size(px(14.0))))
+        .child(div().min_w_0().truncate().child(text.into()))
         .into_any_element()
 }
