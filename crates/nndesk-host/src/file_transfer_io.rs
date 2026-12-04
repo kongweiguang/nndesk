@@ -1,9 +1,12 @@
-//! 被控端 Plane 3 双向流式文件传输引擎：
-//! - 上传（主控端 → 被控端）：尊重 `Offer.remote_path` 目标目录，支持 `.nndesk.part` 真实断点续传与 64 KiB 增量 BLAKE3 校验；
-//! - 下载（被控端 → 主控端）：响应 `DownloadRequest`，流式计算 BLAKE3 后执行 `Offer -> Accept -> Chunk -> Complete -> Ack`；
-//! - 全链路恒定 64 KiB 堆缓冲，杜绝 GB 级大文件整包载入内存导致的 OOM。
+//! 无头被控端 Plane 3 双向 64 KiB 流式文件传输引擎（分流入口与流式上传接收）：
+//! - 上传（主控端 → 被控端）：尊重 `Offer.remote_path` 目标目录，支持 `.{transfer_id}.nndesk.part`
+//!   真实断点续传与增量 BLAKE3 校验，校验通过后原子重命名落盘并回发 `Ack`；
+//! - 下载（被控端 → 主控端）：委派 `file_transfer_download` 执行零预读断点续传与尾包 BLAKE3。
 //!
 //! @author kongweiguang
+
+#[path = "file_transfer_download.rs"]
+mod download;
 
 use std::{
     io::SeekFrom,
@@ -19,12 +22,14 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+pub(crate) use download::send_file_for_download_request;
+
 use crate::{
     bulk_handler::{STREAMING_FILE_CHUNK_BYTES, sanitize_safe_file_name},
     streaming_blake3::StreamingBlake3Hasher,
 };
 
-/// 上传 `Offer` 帧解析出的核心传输元数据。
+/// 上传 `Offer` 帧提取出的关键元数据。
 pub(crate) struct IncomingFileOffer {
     pub(crate) transfer_id: TransferId,
     pub(crate) file_name: String,
@@ -33,9 +38,8 @@ pub(crate) struct IncomingFileOffer {
     pub(crate) blake3_hash: [u8; 32],
 }
 
-/// 根据 `Offer.remote_path`、已清洗文件名与默认下载目录解析实际落盘目录与目标文件路径。
-/// 非空且非历史 `/incoming/` 占位路径时优先尊重目标目录（指向已有目录则拼入 `safe_name`，绝对路径父目录存在则落盘其下），
-/// 同时严格拒绝包含 `..` 的路径穿越，传统相对占位路径则兼容回落至 `download_dir`。
+/// 根据 `Offer.remote_path`、清洗后文件名与默认下载目录解析目标落盘目录与最终文件路径；
+/// 拦截任何含 `..` 的路径穿越，传统 `/incoming/` 占位路径自动回落至默认 `download_dir`。
 pub fn resolve_upload_target_path(
     remote_path: &str,
     safe_name: &str,
@@ -92,7 +96,7 @@ pub fn resolve_upload_target_path(
     Ok((download_dir.to_path_buf(), download_dir.join(safe_name)))
 }
 
-/// 处理单条 `BulkChannelKind::FileTransfer` 流：根据首帧自动分流上传接收（`Offer`）或下载回传（`DownloadRequest`）。
+/// 分流单条 `BulkChannelKind::FileTransfer` 子流：首帧为 `Offer` 时走流式接收，首帧为 `DownloadRequest` 时走流式发送。
 pub(crate) async fn dispatch_file_transfer_stream(
     stream: &dyn BulkStream,
     download_dir: &Path,
@@ -140,8 +144,7 @@ pub(crate) async fn dispatch_file_transfer_stream(
     }
 }
 
-/// 64 KiB 分块流式接收上传文件：尊重 `Offer.remote_path`、支持同目录 `.nndesk.part` 真实断点续传，
-/// 续传前先流式重算已落盘前缀的 BLAKE3，校验全文件长度与摘要通过后再原子重命名落盘并回发 `Ack`。
+/// 64 KiB 分块流式接收上传文件：尊重 `Offer.remote_path`、支持 `.{transfer_id}.nndesk.part` 断点续传与增量 BLAKE3 终验。
 pub(crate) async fn receive_file_from_offer(
     stream: &dyn BulkStream,
     download_dir: &Path,
@@ -159,7 +162,6 @@ pub(crate) async fn receive_file_from_offer(
             return Err(err);
         }
     };
-
     let (dest_dir, dest_path) =
         match resolve_upload_target_path(&offer.remote_path, &safe_name, download_dir) {
             Ok(resolved) => resolved,
@@ -168,7 +170,6 @@ pub(crate) async fn receive_file_from_offer(
                 return Err(err);
             }
         };
-
     if let Err(err) = tokio::fs::create_dir_all(&dest_dir).await {
         let reason = format!("创建目标接收目录失败：{err}");
         send_file_reject(stream, transfer_id, reason.clone()).await;
@@ -233,18 +234,15 @@ pub(crate) async fn receive_file_from_offer(
                     send_file_reject(stream, transfer_id, reason.clone()).await;
                     break Err(AppError::Transport(reason));
                 }
-                let mut write_err = None;
                 for piece in data.chunks(STREAMING_FILE_CHUNK_BYTES) {
                     if let Err(err) = writer.write_all(piece).await {
-                        write_err = Some(err);
-                        break;
+                        let reason = format!("流式写入临时文件失败：{err}");
+                        send_file_reject(stream, transfer_id, reason.clone()).await;
+                        drop(writer);
+                        let _ = tokio::fs::remove_file(&part_path).await;
+                        return Err(AppError::Storage(reason));
                     }
                     hasher.update(piece);
-                }
-                if let Some(err) = write_err {
-                    let reason = format!("流式写入临时文件失败：{err}");
-                    send_file_reject(stream, transfer_id, reason.clone()).await;
-                    break Err(AppError::Storage(reason));
                 }
                 received_bytes = end_offset.expect("checked end offset");
             }
@@ -259,7 +257,8 @@ pub(crate) async fn receive_file_from_offer(
                     break Err(AppError::Transport(reason));
                 }
                 let actual_hash = hasher.finalize();
-                if actual_hash != expected_hash || complete_hash != expected_hash {
+                let offer_matches = expected_hash == [0u8; 32] || actual_hash == expected_hash;
+                if !offer_matches || actual_hash != complete_hash {
                     let reason = "接收文件增量 BLAKE3 完整性校验不匹配".to_owned();
                     send_file_reject(stream, transfer_id, reason.clone()).await;
                     break Err(AppError::Transport(reason));
@@ -288,10 +287,9 @@ pub(crate) async fn receive_file_from_offer(
         }
     };
 
-    if outcome.is_err() && keep_part_for_resume {
+    if keep_part_for_resume {
         let _ = writer.flush().await;
     }
-    // Windows 要求先释放文件句柄再执行原子重命名或删除清理。
     drop(writer);
 
     if let Err(err) = outcome {
@@ -317,171 +315,7 @@ pub(crate) async fn receive_file_from_offer(
     Ok(dest_path)
 }
 
-/// 响应主控端 `DownloadRequest`：校验目标为存在的普通文件、64 KiB 流式计算 BLAKE3 后发送 `Offer`，
-/// 等待 `Accept { resume_offset }` 并定位偏移逐块回传 64 KiB `Chunk`，最终发送 `Complete` 并等待 `Ack`。
-pub(crate) async fn send_file_for_download_request(
-    stream: &dyn BulkStream,
-    transfer_id: TransferId,
-    remote_path: String,
-    _requested_resume_offset: u64,
-    cancel: CancellationToken,
-) -> Result<PathBuf, AppError> {
-    let trimmed = remote_path.trim();
-    if trimmed.is_empty() {
-        let reason = "下载文件路径不能为空".to_owned();
-        send_file_reject(stream, transfer_id, reason.clone()).await;
-        return Err(AppError::PermissionDenied(reason));
-    }
-
-    let source_path = PathBuf::from(trimmed);
-    if source_path
-        .components()
-        .any(|comp| matches!(comp, Component::ParentDir))
-    {
-        let reason = format!("下载路径包含非法相对回溯组件：{trimmed}");
-        send_file_reject(stream, transfer_id, reason.clone()).await;
-        return Err(AppError::PermissionDenied(reason));
-    }
-
-    let meta = match tokio::fs::metadata(&source_path).await {
-        Ok(meta) if meta.is_file() => meta,
-        Ok(_) => {
-            let reason = format!("目标路径不是普通文件，无法直接下载：{trimmed}");
-            send_file_reject(stream, transfer_id, reason.clone()).await;
-            return Err(AppError::PermissionDenied(reason));
-        }
-        Err(err) => {
-            let reason = format!("无法访问待下载文件 {trimmed}：{err}");
-            send_file_reject(stream, transfer_id, reason.clone()).await;
-            return Err(AppError::NotFound(reason));
-        }
-    };
-
-    let Some(file_name) = source_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .map(ToOwned::to_owned)
-    else {
-        let reason = format!("无法提取待下载文件名：{trimmed}");
-        send_file_reject(stream, transfer_id, reason.clone()).await;
-        return Err(AppError::PermissionDenied(reason));
-    };
-
-    let total_bytes = meta.len();
-    let blake3_hash = match compute_file_blake3_streaming(&source_path, &cancel).await {
-        Ok(hash) => hash,
-        Err(err) => {
-            send_file_reject(stream, transfer_id, err.to_string()).await;
-            return Err(err);
-        }
-    };
-
-    stream
-        .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Offer {
-            transfer_id,
-            file_name,
-            remote_path: trimmed.to_owned(),
-            total_bytes,
-            chunk_size: STREAMING_FILE_CHUNK_BYTES as u32,
-            blake3_hash,
-        }))
-        .await?;
-
-    let start_offset = match tokio::select! {
-        _ = cancel.cancelled() => return Err(AppError::Cancelled("下载任务因会话结束被取消".to_owned())),
-        res = stream.recv_frame() => res?,
-    } {
-        Some(BulkFrame::FileTransfer(FileTransferFrame::Accept {
-            transfer_id: id,
-            resume_offset,
-        })) if id == transfer_id => {
-            if resume_offset > total_bytes {
-                let reason = format!(
-                    "下载续传偏移超出文件总长度：offset={resume_offset}，total={total_bytes}"
-                );
-                send_file_reject(stream, transfer_id, reason.clone()).await;
-                return Err(AppError::Transport(reason));
-            }
-            resume_offset
-        }
-        Some(BulkFrame::FileTransfer(FileTransferFrame::Reject { reason, .. })) => {
-            return Err(AppError::PermissionDenied(reason));
-        }
-        Some(BulkFrame::FileTransfer(FileTransferFrame::Cancel { reason, .. })) => {
-            return Err(AppError::Cancelled(reason));
-        }
-        other => {
-            return Err(AppError::Transport(format!(
-                "等待下载 Accept 失败，收到 {other:?}"
-            )));
-        }
-    };
-
-    let mut file = File::open(&source_path)
-        .await
-        .map_err(|err| AppError::Storage(format!("打开待下载文件失败：{err}")))?;
-    if start_offset > 0 {
-        file.seek(SeekFrom::Start(start_offset))
-            .await
-            .map_err(|err| AppError::Storage(format!("定位下载续传偏移失败：{err}")))?;
-    }
-
-    let mut offset = start_offset;
-    let mut buf = vec![0u8; STREAMING_FILE_CHUNK_BYTES];
-    while offset < total_bytes {
-        if cancel.is_cancelled() {
-            return Err(AppError::Cancelled(
-                "下载分块发送因会话结束被取消".to_owned(),
-            ));
-        }
-        let read_len = file
-            .read(&mut buf)
-            .await
-            .map_err(|err| AppError::Storage(format!("流式读取待下载文件失败：{err}")))?;
-        if read_len == 0 {
-            let reason =
-                format!("待下载文件在发送期间被截断：期望 {total_bytes}，实际读取 {offset}");
-            send_file_reject(stream, transfer_id, reason.clone()).await;
-            return Err(AppError::Storage(reason));
-        }
-        stream
-            .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Chunk {
-                transfer_id,
-                offset,
-                data: buf[..read_len].to_vec(),
-            }))
-            .await?;
-        offset = offset.saturating_add(read_len as u64);
-    }
-
-    stream
-        .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Complete {
-            transfer_id,
-            blake3_hash,
-        }))
-        .await?;
-
-    tokio::select! {
-        _ = cancel.cancelled() => Err(AppError::Cancelled("等待下载 Ack 因会话结束被取消".to_owned())),
-        res = stream.recv_frame() => match res? {
-            Some(BulkFrame::FileTransfer(FileTransferFrame::Ack {
-                transfer_id: id, ..
-            })) if id == transfer_id => Ok(source_path),
-            Some(BulkFrame::FileTransfer(FileTransferFrame::Reject { reason, .. })) => {
-                Err(AppError::Transport(reason))
-            }
-            Some(BulkFrame::FileTransfer(FileTransferFrame::Cancel { reason, .. })) => {
-                Err(AppError::Cancelled(reason))
-            }
-            other => Err(AppError::Transport(format!(
-                "等待下载最终 Ack 失败，收到 {other:?}"
-            ))),
-        },
-    }
-}
-
-/// 准备 `.nndesk.part` 临时文件：若同 `transfer_id` 的历史 `.part` 存在且长度不超过 `total_bytes`，
-/// 则按 64 KiB 分块流式补算前缀 BLAKE3 并定位到文件末尾实现断点续传，否则截断新建。
+/// 准备 `.nndesk.part` 临时文件：存在有效前缀时按 64 KiB 流式补算前缀 BLAKE3 并定位到文件末尾续传。
 async fn prepare_part_file_for_resume(
     part_path: &Path,
     total_bytes: u64,
@@ -537,32 +371,6 @@ async fn prepare_part_file_for_resume(
         .await
         .map_err(|err| AppError::Storage(format!("创建流式接收临时文件失败：{err}")))?;
     Ok((file, 0, hasher))
-}
-
-/// 以恒定 64 KiB 缓冲流式计算本地文件完整 BLAKE3 摘要，供下载 `Offer` 与完整性核验复用。
-async fn compute_file_blake3_streaming(
-    path: &Path,
-    cancel: &CancellationToken,
-) -> Result<[u8; 32], AppError> {
-    let mut file = File::open(path)
-        .await
-        .map_err(|err| AppError::Storage(format!("打开文件计算 BLAKE3 失败：{err}")))?;
-    let mut hasher = StreamingBlake3Hasher::new();
-    let mut buf = vec![0u8; STREAMING_FILE_CHUNK_BYTES];
-    loop {
-        if cancel.is_cancelled() {
-            return Err(AppError::Cancelled("计算文件 BLAKE3 摘要被取消".to_owned()));
-        }
-        let n = file
-            .read(&mut buf)
-            .await
-            .map_err(|err| AppError::Storage(format!("读取文件计算 BLAKE3 失败：{err}")))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher.finalize())
 }
 
 /// 尽力向对端回发 `FileTransferFrame::Reject`，避免对端长时间等待确认。

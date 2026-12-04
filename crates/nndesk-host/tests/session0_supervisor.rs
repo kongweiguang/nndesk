@@ -38,6 +38,8 @@ impl VirtualDisplayPort for CountingVirtualDisplay {
     ) -> Result<VirtualDisplayHandle, AppError> {
         Ok(VirtualDisplayHandle {
             display_id: 1,
+            slot: 0,
+            mode: nndesk_domain::VirtualDisplayMode::Extend,
             token: "mock".to_owned(),
         })
     }

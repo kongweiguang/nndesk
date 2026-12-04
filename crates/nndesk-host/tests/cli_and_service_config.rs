@@ -37,6 +37,8 @@ impl VirtualDisplayPort for CountingRestorePort {
     ) -> Result<VirtualDisplayHandle, AppError> {
         Ok(VirtualDisplayHandle {
             display_id: 1,
+            slot: 0,
+            mode: nndesk_domain::VirtualDisplayMode::Extend,
             token: "mock-vdd".to_owned(),
         })
     }

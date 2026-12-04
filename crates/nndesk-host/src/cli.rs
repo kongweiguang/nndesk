@@ -4,6 +4,7 @@
 //! - `--run-console`：前台调试与 Linux systemd 服务运行模式；
 //! - `--run-service`：Windows SCM 服务控制分发模式；
 //! - `--worker`：由 Session 0 服务派生在活跃控制台会话中的交互式采集/输入子进程模式；
+//! - `--terminal-helper`：仅在真实非 `SYSTEM` 登录用户会话内常驻托管持久化 PTY 池的守护进程模式；
 //! - `--install-service` / `--uninstall-service`：Windows SCM 服务注册与卸载。
 //!
 //! @author kongweiguang
@@ -11,6 +12,8 @@
 use std::path::PathBuf;
 
 use nndesk_infrastructure::NNDESK_SERVICE_NAME;
+
+use crate::terminal_security::is_non_system_interactive_user_sid;
 
 /// 无头被控端进程运行模式。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -23,6 +26,12 @@ pub enum HostRunMode {
     RunWorker {
         session_id: Option<u32>,
         desktop: Option<String>,
+    },
+    /// 登录用户会话持久化终端守护进程模式（跨 UAC/锁屏常驻，严禁在 SYSTEM 令牌下启动）。
+    RunTerminalHelper {
+        session_id: u32,
+        pipe_name: String,
+        user_sid: String,
     },
     /// 向 Windows SCM 注册自启动宿主服务。
     InstallService,
@@ -39,6 +48,7 @@ pub struct HostCliOptions {
     pub config_root: Option<PathBuf>,
     pub service_name: String,
     pub loopback_only: bool,
+    pub terminal_pipe: Option<String>,
 }
 
 impl Default for HostCliOptions {
@@ -48,49 +58,52 @@ impl Default for HostCliOptions {
             config_root: None,
             service_name: NNDESK_SERVICE_NAME.to_owned(),
             loopback_only: false,
+            terminal_pipe: None,
         }
     }
 }
 
-/// 解析命令行参数列表（不含 `argv[0]`），拒绝未知选项、重复互斥模式及非法会话编号。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PendingModeTag {
+    ShowHelp,
+    RunConsole,
+    RunService,
+    RunWorker,
+    RunTerminalHelper,
+    InstallService,
+    UninstallService,
+}
+
+/// 解析命令行参数列表（不含 `argv[0]`），拒绝未知选项、重复互斥模式、SYSTEM SID 及非法会话编号。
 pub fn parse_cli_args<I, S>(args: I) -> Result<HostCliOptions, String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let mut mode: Option<HostRunMode> = None;
+    let mut mode_tag: Option<PendingModeTag> = None;
     let mut config_root: Option<PathBuf> = None;
     let mut service_name = NNDESK_SERVICE_NAME.to_owned();
     let mut loopback_only = false;
-    let mut worker_session_id: Option<u32> = None;
+    let mut session_id: Option<u32> = None;
     let mut worker_desktop: Option<String> = None;
+    let mut terminal_pipe: Option<String> = None;
+    let mut helper_user_sid: Option<String> = None;
 
     let mut iter = args.into_iter().map(|s| s.as_ref().to_owned());
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "-h" | "--help" => {
-                set_exclusive_mode(&mut mode, HostRunMode::ShowHelp)?;
-            }
-            "--run-console" => {
-                set_exclusive_mode(&mut mode, HostRunMode::RunConsole)?;
-            }
-            "--run-service" => {
-                set_exclusive_mode(&mut mode, HostRunMode::RunService)?;
-            }
-            "--worker" => {
-                set_exclusive_mode(
-                    &mut mode,
-                    HostRunMode::RunWorker {
-                        session_id: None,
-                        desktop: None,
-                    },
-                )?;
+            "-h" | "--help" => set_exclusive_tag(&mut mode_tag, PendingModeTag::ShowHelp)?,
+            "--run-console" => set_exclusive_tag(&mut mode_tag, PendingModeTag::RunConsole)?,
+            "--run-service" => set_exclusive_tag(&mut mode_tag, PendingModeTag::RunService)?,
+            "--worker" => set_exclusive_tag(&mut mode_tag, PendingModeTag::RunWorker)?,
+            "--terminal-helper" => {
+                set_exclusive_tag(&mut mode_tag, PendingModeTag::RunTerminalHelper)?;
             }
             "--install-service" => {
-                set_exclusive_mode(&mut mode, HostRunMode::InstallService)?;
+                set_exclusive_tag(&mut mode_tag, PendingModeTag::InstallService)?;
             }
             "--uninstall-service" => {
-                set_exclusive_mode(&mut mode, HostRunMode::UninstallService)?;
+                set_exclusive_tag(&mut mode_tag, PendingModeTag::UninstallService)?;
             }
             "--loopback-only" => {
                 loopback_only = true;
@@ -119,7 +132,7 @@ where
                 let parsed = raw
                     .parse::<u32>()
                     .map_err(|_| format!("`--session-id` 必须为非负整数：{raw}"))?;
-                worker_session_id = Some(parsed);
+                session_id = Some(parsed);
             }
             "--desktop" => {
                 let raw = iter
@@ -130,22 +143,78 @@ where
                 }
                 worker_desktop = Some(raw);
             }
+            "--terminal-pipe" => {
+                let raw = iter
+                    .next()
+                    .ok_or_else(|| "参数 `--terminal-pipe` 缺少命名管道路径".to_owned())?;
+                if raw.trim().is_empty() {
+                    return Err("参数 `--terminal-pipe` 不能为空".to_owned());
+                }
+                terminal_pipe = Some(raw);
+            }
+            "--user-sid" => {
+                let raw = iter
+                    .next()
+                    .ok_or_else(|| "参数 `--user-sid` 缺少交互登录用户 SID".to_owned())?;
+                if !is_non_system_interactive_user_sid(&raw) {
+                    return Err(format!(
+                        "拒绝非法的或特权系统 `--user-sid`（严禁 SYSTEM 提权）：{raw}"
+                    ));
+                }
+                helper_user_sid = Some(raw);
+            }
             other => {
                 return Err(format!("未知命令行参数：{other}（使用 `--help` 查看用法）"));
             }
         }
     }
 
-    let resolved_mode = match mode.unwrap_or(HostRunMode::RunConsole) {
-        HostRunMode::RunWorker { .. } => HostRunMode::RunWorker {
-            session_id: worker_session_id,
-            desktop: worker_desktop,
-        },
-        other => {
-            if worker_session_id.is_some() || worker_desktop.is_some() {
-                return Err("`--session-id` 与 `--desktop` 仅可配合 `--worker` 使用".to_owned());
+    let resolved_mode = match mode_tag.unwrap_or(PendingModeTag::RunConsole) {
+        PendingModeTag::RunWorker => {
+            if helper_user_sid.is_some() {
+                return Err("`--user-sid` 仅可配合 `--terminal-helper` 使用".to_owned());
             }
-            other
+            HostRunMode::RunWorker {
+                session_id,
+                desktop: worker_desktop,
+            }
+        }
+        PendingModeTag::RunTerminalHelper => {
+            if worker_desktop.is_some() {
+                return Err("`--desktop` 仅可配合 `--worker` 使用".to_owned());
+            }
+            let sid = session_id
+                .ok_or_else(|| "`--terminal-helper` 必须同时指定 `--session-id`".to_owned())?;
+            let pipe = terminal_pipe
+                .take()
+                .ok_or_else(|| "`--terminal-helper` 必须同时指定 `--terminal-pipe`".to_owned())?;
+            let user_sid = helper_user_sid.ok_or_else(|| {
+                "`--terminal-helper` 必须同时指定非 SYSTEM `--user-sid`".to_owned()
+            })?;
+            HostRunMode::RunTerminalHelper {
+                session_id: sid,
+                pipe_name: pipe,
+                user_sid,
+            }
+        }
+        other => {
+            if session_id.is_some()
+                || worker_desktop.is_some()
+                || helper_user_sid.is_some()
+                || terminal_pipe.is_some()
+            {
+                return Err(
+                    "`--session-id`、`--desktop`、`--terminal-pipe` 与 `--user-sid` 仅可配合 `--worker` 或 `--terminal-helper` 使用".to_owned(),
+                );
+            }
+            match other {
+                PendingModeTag::ShowHelp => HostRunMode::ShowHelp,
+                PendingModeTag::RunConsole => HostRunMode::RunConsole,
+                PendingModeTag::RunService => HostRunMode::RunService,
+                PendingModeTag::InstallService => HostRunMode::InstallService,
+                PendingModeTag::UninstallService => HostRunMode::UninstallService,
+                PendingModeTag::RunWorker | PendingModeTag::RunTerminalHelper => unreachable!(),
+            }
         }
     };
 
@@ -154,6 +223,7 @@ where
         config_root,
         service_name,
         loopback_only,
+        terminal_pipe,
     })
 }
 
@@ -163,13 +233,16 @@ pub fn format_usage() -> &'static str {
 用法：\n\
   nndesk-host --run-console [--config-root <DIR>] [--loopback-only]\n\
   nndesk-host --run-service [--service-name <NAME>] [--config-root <DIR>]\n\
-  nndesk-host --worker [--session-id <ID>] [--desktop <NAME>] [--config-root <DIR>]\n\
+  nndesk-host --worker [--session-id <ID>] [--desktop <NAME>] [--terminal-pipe <PIPE>] [--config-root <DIR>]\n\
+  nndesk-host --terminal-helper --session-id <ID> --terminal-pipe <PIPE> --user-sid <SID> [--config-root <DIR>]\n\
   nndesk-host --install-service [--service-name <NAME>] [--config-root <DIR>]\n\
   nndesk-host --uninstall-service [--service-name <NAME>]\n"
 }
 
-/// 确保一次启动只指定一种互斥运行模式，避免 `--run-console` 与 `--run-service` 混用。
-fn set_exclusive_mode(slot: &mut Option<HostRunMode>, next: HostRunMode) -> Result<(), String> {
+fn set_exclusive_tag(
+    slot: &mut Option<PendingModeTag>,
+    next: PendingModeTag,
+) -> Result<(), String> {
     if let Some(existing) = slot {
         return Err(format!(
             "检测到互斥的运行模式参数：已指定 {existing:?}，无法同时指定 {next:?}"

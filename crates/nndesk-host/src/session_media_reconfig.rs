@@ -1,6 +1,7 @@
-//! 无头被控端单会话媒体管线热重配器：
-//! 负责 `UpdateProfile` 能力交集钳制、H.264 ↔ HEVC 编码器热重建、会话级硬软编切换（`SetHardwareCodec`）
-//! 与音视频桥接热挂接，通过 `runner_op_lock` 串行化以消除并发重建竞态且不阻塞 Plane 0。
+//! 无头被控端单会话媒体热重配、单连接副屏订阅与虚拟麦克风自动路由执行器：
+//! - `UpdateProfile` 始终回发权威 `NegotiateStream`；
+//! - `SubscribeDisplay` / `UnsubscribeDisplay` 在同一会话内去重启停从属 `HostMediaRunner`；
+//! - `SetMicPassthrough` 连接 `AudioEndpointPort` 默认录音端点切换并在无虚拟声卡时提供扬声器对讲外放兜底。
 //!
 //! @author kongweiguang
 
@@ -10,22 +11,172 @@ use std::{
 };
 
 use nndesk_application::{
-    AppError, ControlMessage, ShutdownDeadline, StreamNegotiation, negotiate_stream_parameters,
+    AppError, ControlMessage, ShutdownDeadline, StreamNegotiation, negotiate_stream_for_display,
     ports::{media::EncoderConfig, transport::PeerTransport},
 };
 use nndesk_domain::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
-use nndesk_media::{FrameBufferPool, HostMediaConfig};
+use nndesk_media::{
+    CpalAudioPlayer, FrameBufferPool, HostMediaConfig, probe_virtual_mic_render_device,
+};
 use nndesk_protocol::SystemControlKind;
 use tracing::{info, warn};
 
 use crate::{
     session_control::{ControlContext, send_system_control_ack},
-    session_pumps::{spawn_runner_bridges, start_host_media_runner},
+    session_control_os::run_blocking_bounded,
+    session_pumps::{SubscribeDisplayRequest, spawn_runner_bridges, start_host_media_runner},
 };
 
-/// 异步执行 `SetHardwareCodec`：更新本会话硬件编码偏好并串行热重建 `HostMediaRunner`。
-/// 关闭硬件加速且当前编码器为 HEVC 时自动平滑回退至 H.264 4:2:0 8-bit 并回发权威 `NegotiateStream`，
-/// 避免因缺少 HEVC 软编导致整路视频流永久停摆；若重建失败自动恢复原偏好并尝试拉回旧管线。
+/// 异步处理单连接副屏订阅 `SubscribeDisplay`。
+pub(crate) fn spawn_subscribe_display_op(
+    ctx: Arc<ControlContext>,
+    display_id: u16,
+    profile: StreamProfile,
+) {
+    tokio::spawn(async move {
+        let _runner_guard = ctx.runner_op_lock.lock().await;
+        if ctx.cancel.is_cancelled() {
+            return;
+        }
+        if ctx.orchestrator.active_display_id(ctx.session_id) == Some(display_id) {
+            if let Some(runner) = ctx
+                .media_runner
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+            {
+                runner.request_idr();
+            }
+            return;
+        }
+        let codec = *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner());
+        let base_cfg = ctx
+            .active_enc_cfg
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let displays = ctx.orchestrator.displays();
+        let prefer_hw = ctx
+            .control_state
+            .prefer_hardware_codec
+            .load(Ordering::SeqCst);
+        if let Err(err) = ctx
+            .subordinate_runners
+            .subscribe_display(
+                &ctx.deps,
+                &ctx.peer,
+                &ctx.cancel,
+                SubscribeDisplayRequest {
+                    display_id,
+                    codec,
+                    profile: Some(&profile),
+                    base_cfg: &base_cfg,
+                    peer_caps: &ctx.peer_capabilities,
+                    displays: &displays,
+                    prefer_hw,
+                },
+            )
+            .await
+        {
+            warn!(session_id = %ctx.session_id, display_id, "启动从属副屏编码管线失败：{err}");
+        }
+    });
+}
+
+/// 异步处理独立副屏窗口关闭退订 `UnsubscribeDisplay`（绝不断主会话）。
+pub(crate) fn spawn_unsubscribe_display_op(ctx: Arc<ControlContext>, display_id: u16) {
+    tokio::spawn(async move {
+        ctx.subordinate_runners
+            .unsubscribe_display(display_id)
+            .await;
+    });
+}
+
+/// 异步执行 `SetMicPassthrough`：优先虚拟麦克风自动路由，未装虚拟声卡时回退扬声器语音对讲外放。
+pub(crate) fn spawn_mic_passthrough_op(ctx: Arc<ControlContext>, enabled: bool) {
+    tokio::spawn(async move {
+        if !enabled {
+            ctx.mic_passthrough_enabled.store(false, Ordering::SeqCst);
+            *ctx.mic_player.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            if let Some(ref ep) = ctx.deps.audio_endpoint {
+                let _ = ep.restore_original_default_mic();
+            }
+            send_system_control_ack(&ctx.peer, SystemControlKind::MicPassthrough, true, None).await;
+            return;
+        }
+
+        let preferred_input = ctx
+            .selected_input_device
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let audio_ep = ctx.deps.audio_endpoint.clone();
+
+        let open_res = run_blocking_bounded("打开反向语音注入通道", move || {
+            if let Some(device_name) = probe_virtual_mic_render_device() {
+                let player = CpalAudioPlayer::new_for_device_name(&device_name)?;
+                let mut detail = format!("虚拟麦克风直通已激活：{device_name}");
+                if let Some(ep) = audio_ep
+                    && let Ok(Some(switched)) =
+                        ep.activate_virtual_mic_as_default(preferred_input.as_deref())
+                {
+                    detail = format!("已自动切换默认麦克风至虚拟声卡：{}", switched.name);
+                }
+                return Ok((player, detail));
+            }
+
+            let fallback = CpalAudioPlayer::new_with_reference_tap(None, None).map_err(|err| {
+                AppError::Media(format!(
+                    "被控端未检测到虚拟声卡且无可用扬声器外放对讲端点：{err}"
+                ))
+            })?;
+            Ok((
+                fallback,
+                "未检测到虚拟声卡，已启用扬声器语音对讲外放兜底".to_owned(),
+            ))
+        })
+        .await;
+
+        match open_res {
+            Ok((player, detail)) => {
+                {
+                    let mut guard = ctx.mic_player.lock().unwrap_or_else(|p| p.into_inner());
+                    if ctx.cancel.is_cancelled() {
+                        drop(guard);
+                        drop(player);
+                        ctx.mic_passthrough_enabled.store(false, Ordering::SeqCst);
+                        if let Some(ref ep) = ctx.deps.audio_endpoint {
+                            let _ = ep.restore_original_default_mic();
+                        }
+                        return;
+                    }
+                    *guard = Some(Box::new(player));
+                }
+                ctx.mic_passthrough_enabled.store(true, Ordering::SeqCst);
+                info!(session_id = %ctx.session_id, %detail, "无头被控端反向麦克风已就绪");
+                send_system_control_ack(
+                    &ctx.peer,
+                    SystemControlKind::MicPassthrough,
+                    true,
+                    Some(detail),
+                )
+                .await;
+            }
+            Err(reason) => {
+                ctx.mic_passthrough_enabled.store(false, Ordering::SeqCst);
+                send_system_control_ack(
+                    &ctx.peer,
+                    SystemControlKind::MicPassthrough,
+                    false,
+                    Some(reason),
+                )
+                .await;
+            }
+        }
+    });
+}
+
+/// 异步执行 `SetHardwareCodec`。
 pub(crate) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlContext>, enabled: bool) {
     tokio::spawn(async move {
         let _runner_guard = ctx.runner_op_lock.lock().await;
@@ -62,6 +213,7 @@ pub(crate) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlContext>, enabled: 
                 *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner()) = target_codec;
                 *ctx.active_enc_cfg.lock().unwrap_or_else(|p| p.into_inner()) = target_cfg.clone();
                 if target_codec != prev_codec {
+                    let audio_on = ctx.audio_enabled.load(Ordering::SeqCst);
                     let next_neg = StreamNegotiation {
                         selected_codec: target_codec,
                         display_id,
@@ -71,7 +223,9 @@ pub(crate) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlContext>, enabled: 
                         initial_bitrate_kbps: target_cfg.bitrate_kbps,
                         chroma: target_cfg.chroma,
                         color_depth: target_cfg.color_depth,
-                        audio_enabled: ctx.audio_enabled.load(Ordering::SeqCst),
+                        audio_enabled: audio_on,
+                        true_opus_enabled: audio_on,
+                        adjustment_reasons: Vec::new(),
                     };
                     let _ = ctx
                         .peer
@@ -101,8 +255,7 @@ pub(crate) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlContext>, enabled: 
     });
 }
 
-/// 异步串行执行 `UpdateProfile` 能力交集热重配：支持 H.264 ↔ HEVC 编码器热重建、
-/// 会话中音频热开关与回发权威 `NegotiateStream`，不阻塞 Plane 0 控制循环。
+/// 异步串行执行 `UpdateProfile` 能力交集热重配并始终回发权威 `NegotiateStream`。
 pub(crate) fn spawn_hot_profile_update_op(ctx: Arc<ControlContext>, profile: StreamProfile) {
     tokio::spawn(async move {
         let _runner_guard = ctx.runner_op_lock.lock().await;
@@ -110,17 +263,29 @@ pub(crate) fn spawn_hot_profile_update_op(ctx: Arc<ControlContext>, profile: Str
     });
 }
 
-/// 按双方能力矩阵求交集执行 `UpdateProfile` 热重配，确保不支持的色度/位深/编码器自动钳制而非黑屏。
 async fn apply_hot_profile_update(ctx: &ControlContext, profile: &StreamProfile) {
     ctx.clipboard_sync_enabled
         .store(profile.clipboard_sync, Ordering::SeqCst);
-    let host_caps = ctx.orchestrator.host_capabilities();
-    let displays = ctx.orchestrator.displays();
-    let mut clamped =
-        negotiate_stream_parameters(profile, &ctx.peer_capabilities, &host_caps, &displays);
-    if let Some(active_id) = ctx.orchestrator.active_display_id(ctx.session_id) {
-        clamped.display_id = active_id;
-    }
+
+    let clamped = ctx
+        .orchestrator
+        .active_sessions()
+        .into_iter()
+        .find(|r| r.session_id == ctx.session_id)
+        .map(|r| r.negotiated)
+        .unwrap_or_else(|| {
+            let host_caps = ctx.orchestrator.host_capabilities();
+            let displays = ctx.orchestrator.displays();
+            let active_id = ctx.orchestrator.active_display_id(ctx.session_id);
+            negotiate_stream_for_display(
+                profile,
+                None,
+                &ctx.peer_capabilities,
+                &host_caps,
+                &displays,
+                active_id,
+            )
+        });
 
     let next_audio = clamped.audio_enabled && ctx.deps.enable_audio_capture;
     let prev_audio = ctx.audio_enabled.swap(next_audio, Ordering::SeqCst);
@@ -135,13 +300,12 @@ async fn apply_hot_profile_update(ctx: &ControlContext, profile: &StreamProfile)
     clamped_profile.color_depth = clamped.color_depth;
     clamped_profile.audio_enabled = next_audio;
 
-    let (prev_codec, prev_chroma, prev_depth, prev_fps, next_cfg) = {
+    let (prev_codec, prev_chroma, prev_depth, next_cfg) = {
         let mut abr_guard = ctx.abr.lock().unwrap_or_else(|p| p.into_inner());
         abr_guard.reconfigure_from_profile(&clamped_profile);
         let mut cfg = ctx.active_enc_cfg.lock().unwrap_or_else(|p| p.into_inner());
         let prev_chroma = cfg.chroma;
         let prev_depth = cfg.color_depth;
-        let prev_fps = cfg.target_fps;
         cfg.width = clamped.width;
         cfg.height = clamped.height;
         cfg.target_fps = clamped.target_fps;
@@ -152,7 +316,7 @@ async fn apply_hot_profile_update(ctx: &ControlContext, profile: &StreamProfile)
         cfg.chroma = clamped.chroma;
         cfg.color_depth = clamped.color_depth;
         let prev_codec = *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner());
-        (prev_codec, prev_chroma, prev_depth, prev_fps, cfg.clone())
+        (prev_codec, prev_chroma, prev_depth, cfg.clone())
     };
 
     if clamped.selected_codec != prev_codec {
@@ -161,22 +325,12 @@ async fn apply_hot_profile_update(ctx: &ControlContext, profile: &StreamProfile)
             Ok(()) => {
                 *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner()) =
                     clamped.selected_codec;
-                info!(
-                    session_id = %ctx.session_id,
-                    from = ?prev_codec,
-                    to = ?clamped.selected_codec,
-                    chroma = ?clamped.chroma,
-                    depth = ?clamped.color_depth,
-                    "无头被控端热切视频编码器完成，回发最新 NegotiateStream"
-                );
                 let _ = ctx
                     .peer
                     .send_control(&ControlMessage::NegotiateStream(clamped))
                     .await;
             }
-            Err(err) => {
-                warn!(session_id = %ctx.session_id, "无头被控端热切编码器失败：{err}");
-            }
+            Err(err) => warn!(session_id = %ctx.session_id, "无头被控端热切编码器失败：{err}"),
         }
         return;
     }
@@ -193,22 +347,12 @@ async fn apply_hot_profile_update(ctx: &ControlContext, profile: &StreamProfile)
         }
     }
 
-    let negotiated_changed = clamped.chroma != prev_chroma
-        || clamped.color_depth != prev_depth
-        || clamped.target_fps != prev_fps
-        || prev_audio != next_audio
-        || clamped.chroma != profile.chroma
-        || clamped.color_depth != profile.color_depth
-        || clamped.selected_codec != profile.preferred_codec;
-    if negotiated_changed {
-        let _ = ctx
-            .peer
-            .send_control(&ControlMessage::NegotiateStream(clamped))
-            .await;
-    }
+    let _ = ctx
+        .peer
+        .send_control(&ControlMessage::NegotiateStream(clamped))
+        .await;
 }
 
-/// 停止旧媒体运行器并按会话当前硬软编偏好热重建 `HostMediaRunner` 与帧桥接任务（由调用方持有 `runner_op_lock`）。
 async fn rebuild_media_runner(
     ctx: &ControlContext,
     codec: VideoCodecKind,
@@ -240,9 +384,7 @@ async fn rebuild_media_runner(
         .await;
     }
     if ctx.cancel.is_cancelled() {
-        return Err(AppError::Cancelled(
-            "会话已断开，取消媒体管线热重建".to_owned(),
-        ));
+        return Err(AppError::Cancelled("会话已断开".to_owned()));
     }
 
     let prefer_hw = ctx
@@ -278,9 +420,7 @@ async fn rebuild_media_runner(
             let _ = new_runner.shutdown(stop_deadline);
         })
         .await;
-        return Err(AppError::Cancelled(
-            "会话已断开，回收刚创建的媒体管线".to_owned(),
-        ));
+        return Err(AppError::Cancelled("会话已断开".to_owned()));
     }
     new_runner.request_idr();
 

@@ -1,0 +1,166 @@
+//! 无头被控端 DXGI 虚拟屏轮询匹配、测试覆盖拓扑合成与 `DisplayTopology` 广播辅助（`session_control_os` 子模块）。
+//!
+//! @author kongweiguang
+
+use std::{collections::HashSet, time::Duration};
+
+use nndesk_application::{
+    ControlMessage,
+    ports::{media::DisplayInfo, transport::PeerTransport},
+};
+use nndesk_media::CaptureFactory;
+use nndesk_protocol::SystemControlKind;
+
+use crate::{
+    session_control::{ControlContext, send_system_control_ack},
+    shared_peer::display_infos_to_descriptors,
+};
+
+const VIRTUAL_DISPLAY_POLL_STEP: Duration = Duration::from_millis(100);
+const VIRTUAL_DISPLAY_POLL_MAX_STEPS: usize = 15;
+
+pub(super) async fn poll_dxgi_virtual_display(
+    prev_names: &HashSet<String>,
+    fallback_id: u16,
+    target_w: u32,
+    target_h: u32,
+) -> (u16, Vec<DisplayInfo>) {
+    let mut latest = Vec::new();
+    for step in 0..VIRTUAL_DISPLAY_POLL_MAX_STEPS {
+        if step > 0 {
+            tokio::time::sleep(VIRTUAL_DISPLAY_POLL_STEP).await;
+        }
+        latest = tokio::task::spawn_blocking(|| {
+            CaptureFactory::enumerate_displays().unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default();
+        if let Some(found) = find_activated_virtual_display(&latest, prev_names, target_w, target_h)
+        {
+            return (found.id, latest);
+        }
+    }
+    let resolved_id = latest
+        .iter()
+        .find(|d| d.is_virtual)
+        .or_else(|| latest.iter().find(|d| d.id == fallback_id))
+        .map(|d| d.id)
+        .unwrap_or(fallback_id);
+    (resolved_id, latest)
+}
+
+fn find_activated_virtual_display<'a>(
+    displays: &'a [DisplayInfo],
+    prev_names: &HashSet<String>,
+    target_w: u32,
+    target_h: u32,
+) -> Option<&'a DisplayInfo> {
+    if let Some(exact) = displays
+        .iter()
+        .find(|d| d.is_virtual && d.width == target_w && d.height == target_h)
+    {
+        return Some(exact);
+    }
+    if let Some(vdisp) = displays
+        .iter()
+        .find(|d| d.is_virtual && !prev_names.contains(&d.name))
+    {
+        return Some(vdisp);
+    }
+    displays.iter().find(|d| {
+        !prev_names.contains(&d.name) && {
+            let lower = d.name.to_ascii_lowercase();
+            lower.contains("virtual")
+                || lower.contains("idd")
+                || lower.contains("nndesk")
+                || lower.contains("parsec")
+                || lower.contains("indirect")
+        }
+    })
+}
+
+pub(super) fn synthesize_virtual_display_list(
+    base_displays: &[DisplayInfo],
+    target_display: u16,
+    width: u32,
+    height: u32,
+    refresh_hz: u16,
+    make_primary: bool,
+) -> Vec<DisplayInfo> {
+    let mut list = base_displays.to_vec();
+    if make_primary {
+        for item in &mut list {
+            item.is_primary = false;
+        }
+    }
+    let next_x = list
+        .iter()
+        .map(|d| d.x.saturating_add(d.width as i32))
+        .max()
+        .unwrap_or(0);
+    list.retain(|d| d.id != target_display);
+    list.push(DisplayInfo {
+        id: target_display,
+        name: format!("NNDesk Virtual Display #{target_display}"),
+        model_name: Some("nnDesk Virtual".to_owned()),
+        width,
+        height,
+        refresh_hz,
+        x: next_x,
+        y: 0,
+        is_primary: make_primary,
+        is_virtual: true,
+        scale_percent: 100,
+        dpi_scale_percent: 100,
+    });
+    list
+}
+
+pub(super) async fn enumerate_displays_or_override(ctx: &ControlContext) -> Vec<DisplayInfo> {
+    match &ctx.deps.displays_override {
+        Some(base) => base.clone(),
+        None => {
+            tokio::task::spawn_blocking(|| CaptureFactory::enumerate_displays().unwrap_or_default())
+                .await
+                .unwrap_or_default()
+        }
+    }
+}
+
+pub(super) async fn apply_runner_and_broadcast_topology(
+    ctx: &ControlContext,
+    switch_to_display: Option<u16>,
+    refreshed: Vec<DisplayInfo>,
+) {
+    if let Some(runner) = ctx
+        .media_runner
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+    {
+        if let Some(display_id) = switch_to_display {
+            let _ = runner.switch_display(display_id);
+        }
+        runner.request_idr();
+    }
+    ctx.injector
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .update_displays(refreshed.clone());
+    let descriptors = display_infos_to_descriptors(&refreshed);
+    ctx.orchestrator.update_displays(descriptors.clone());
+    let _ = ctx
+        .peer
+        .send_control(&ControlMessage::DisplayTopology(descriptors))
+        .await;
+}
+
+pub(super) async fn switch_runner_and_broadcast_topology(
+    ctx: &ControlContext,
+    switch_to_display: Option<u16>,
+    refreshed: Vec<DisplayInfo>,
+    ack_kind: SystemControlKind,
+) {
+    apply_runner_and_broadcast_topology(ctx, switch_to_display, refreshed).await;
+    send_system_control_ack(&ctx.peer, ack_kind, true, None).await;
+}

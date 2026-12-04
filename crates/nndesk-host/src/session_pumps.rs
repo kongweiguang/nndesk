@@ -1,7 +1,15 @@
-//! 无头被控端单会话四平面任务泵（Windows VRAM 零拷贝编码管线、视频发送、光标同步、控制消息、
-//! 双向剪贴板、Datagram 输入、Plane 3 批量通道、ABR 与会话中可热开关的系统音频采集）。
+//! 无头被控端单会话四平面任务泵总装入口。
 //!
 //! @author kongweiguang
+
+#[path = "session_pumps_media.rs"]
+mod media;
+#[path = "session_pumps_subordinate.rs"]
+pub(crate) mod subordinate;
+
+use media::{spawn_abr_task, spawn_audio_tx_task};
+pub(crate) use media::{spawn_runner_bridges, start_host_media_runner};
+pub(crate) use subordinate::SubscribeDisplayRequest;
 
 use std::{
     path::PathBuf,
@@ -9,55 +17,45 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use nndesk_application::{
-    AppError, CodecCapabilities, ControlMessage, FileTransferService, HostSessionOrchestrator,
+    AppError, AudioEndpointPort, ControlMessage, FileTransferService, HostSessionOrchestrator,
     HostSessionRecord, ShutdownDeadline, StreamNegotiation,
     ports::{
-        media::{
-            AudioFrame, AudioPlayer, CursorInfo, DisplayInfo, EncodedFrame, EncoderConfig,
-            InputInjector, ScreenCapturer,
-        },
+        media::{AudioPlayer, DisplayInfo, EncoderConfig, InputInjector, ScreenCapturer},
         system::HostPowerControlPort,
         transport::PeerTransport,
     },
-    resolve_h264_profile_hint,
 };
-use nndesk_domain::{AccessMode, SessionId, StreamProfile, VideoCodecKind};
+use nndesk_domain::{AccessMode, SessionId, StreamProfile};
 use nndesk_infrastructure::SystemClipboardPort;
-use nndesk_media::{
-    AudioCapturerFactory, EncoderFactory, FrameBufferPool, HostMediaConfig, HostMediaRunner,
-    STREAM_AUDIO_SAMPLE_RATE, has_audio_capture_endpoint,
-};
-use nndesk_protocol::DatagramPacket;
-use nndesk_transport::{
-    AbrConfig, AbrController, AbrSample, IrohPeerTransport, initial_bitrate_for_path,
-};
+use nndesk_media::{FrameBufferPool, HostMediaConfig, HostMediaRunner};
+use nndesk_transport::{AbrConfig, AbrController, IrohPeerTransport, initial_bitrate_for_path};
 use tokio::{
     sync::{Notify, mpsc},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
-#[cfg(windows)]
-use tracing::{info, warn};
+
+use subordinate::{NoopInputInjector, SubordinateDisplayMap, spawn_datagram_rx_task};
 
 use crate::{
-    bulk_handler::spawn_bulk_rx_task,
+    bulk_handler::{BulkRxDeps, spawn_bulk_rx_task},
     session_control::{
         ControlRxArgs, SessionControlState, restore_system_control_bounded,
         spawn_clipboard_tx_task, spawn_control_rx_task,
     },
-    shared_peer::now_unix_us,
+    terminal_ipc::RemoteTerminalBackend,
 };
 
-/// 允许测试注入观测型屏幕采集器工厂，生产环境默认使用真实 `CaptureFactory`。
+/// 允许测试注入观测型屏幕采集器工厂。
 pub type CapturerFactoryFn =
     Arc<dyn Fn(u16, FrameBufferPool) -> Result<Box<dyn ScreenCapturer>, AppError> + Send + Sync>;
 
-/// 允许测试注入观测型输入注入器工厂以避免污染宿主机真实键鼠，生产默认使用 `InputInjectorFactory`。
+/// 允许测试注入观测型输入注入器工厂。
 pub type InjectorFactoryFn =
     Arc<dyn Fn(Vec<DisplayInfo>) -> Result<Box<dyn InputInjector>, AppError> + Send + Sync>;
 
@@ -68,6 +66,8 @@ pub struct SessionPumpDeps {
     pub file_transfer: Arc<FileTransferService>,
     pub clipboard: Option<Arc<SystemClipboardPort>>,
     pub system_control: Arc<dyn HostPowerControlPort>,
+    pub audio_endpoint: Option<Arc<dyn AudioEndpointPort>>,
+    pub terminal_backend: RemoteTerminalBackend,
     pub default_profile: StreamProfile,
     pub displays: Vec<DisplayInfo>,
     pub displays_override: Option<Vec<DisplayInfo>>,
@@ -80,14 +80,16 @@ pub struct SessionPumpDeps {
     pub injector_factory: InjectorFactoryFn,
 }
 
-/// 单个正在推流的被控端入站会话运行句柄，负责按统一截止时间回收媒体线程、修饰键、系统安全锁与后台协程。
+/// 单个入站会话运行句柄。
 pub struct RunningHostSession {
     session_id: SessionId,
     granted_mode: AccessMode,
     cancel: CancellationToken,
     media_runner: Arc<Mutex<Option<HostMediaRunner>>>,
+    subordinate_runners: SubordinateDisplayMap,
     injector: Arc<Mutex<Box<dyn InputInjector>>>,
     system_control: Arc<dyn HostPowerControlPort>,
+    audio_endpoint: Option<Arc<dyn AudioEndpointPort>>,
     control_state: Arc<SessionControlState>,
     mic_passthrough_enabled: Arc<AtomicBool>,
     mic_player: Arc<Mutex<Option<Box<dyn AudioPlayer>>>>,
@@ -95,29 +97,28 @@ pub struct RunningHostSession {
 }
 
 impl RunningHostSession {
-    /// 返回该会话的领域 `SessionId`。
     pub fn session_id(&self) -> SessionId {
         self.session_id
     }
 
-    /// 克隆该会话的取消令牌，供外层无头宿主服务监听控制流结束并立即回收资源。
     pub fn cancel_token(&self) -> CancellationToken {
         self.cancel.clone()
     }
 
-    /// 判断该会话是否已进入退出/取消状态。
     pub fn is_cancelled(&self) -> bool {
         self.cancel.is_cancelled()
     }
 
-    /// 按 `ShutdownDeadline` 优雅停止媒体编码线程、停用反向麦克风播放、按脏标记精准恢复系统控制并回收后台协程。
     pub async fn shutdown(self, deadline: ShutdownDeadline) {
         self.cancel.cancel();
-        self.mic_passthrough_enabled.store(false, Ordering::SeqCst);
+        let was_mic = self.mic_passthrough_enabled.swap(false, Ordering::SeqCst);
         *self
             .mic_player
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        if was_mic && let Some(ref ep) = self.audio_endpoint {
+            let _ = ep.restore_original_default_mic();
+        }
         if self.granted_mode == AccessMode::FullControl {
             {
                 let mut inj = self
@@ -132,6 +133,7 @@ impl RunningHostSession {
             )
             .await;
         }
+        self.subordinate_runners.shutdown_all(deadline).await;
         let runner = self
             .media_runner
             .lock()
@@ -160,8 +162,7 @@ impl RunningHostSession {
     }
 }
 
-/// 根据宿主机基础 `StreamProfile` 与本次握手真实协商出的 `StreamNegotiation`，合成会话初始有效配置。
-/// 保证码率区间完整包络协商初始码率，帧率/编码/色度/音频开关与握手结果严格一致。
+/// 根据宿主机基础 `StreamProfile` 与真实协商出的 `StreamNegotiation` 合成会话初始有效配置。
 pub fn build_negotiated_stream_profile(
     base: &StreamProfile,
     negotiated: &StreamNegotiation,
@@ -181,7 +182,7 @@ pub fn build_negotiated_stream_profile(
     profile
 }
 
-/// 使用协商后的真实 `StreamProfile` 与初始码率构造 `AbrController`，取代写死的 `balanced()` 默认值。
+/// 使用协商后的真实 `StreamProfile` 与初始码率构造 `AbrController`。
 pub fn build_negotiated_abr_controller(
     base: &StreamProfile,
     negotiated: &StreamNegotiation,
@@ -194,148 +195,7 @@ pub fn build_negotiated_abr_controller(
     AbrController::new(cfg)
 }
 
-/// 在后台阻塞线程拉起无头被控端媒体运行器：
-/// Windows 生产路径按 `Native NVENC VRAM 零拷贝 → MF Hardware MFT VRAM 零拷贝 → 标准采集/编码工厂`
-/// 三级透明回退，同时按对端能力透传 `H264ProfileHint` 保证跨平台 OpenH264 软解兼容。
-pub(crate) async fn start_host_media_runner(
-    deps: &SessionPumpDeps,
-    codec: VideoCodecKind,
-    enc_cfg: EncoderConfig,
-    media_config: HostMediaConfig,
-    pool: FrameBufferPool,
-    peer_capabilities: &CodecCapabilities,
-) -> Result<HostMediaRunner, AppError> {
-    let prefer_hw = deps.prefer_hardware_encoder;
-    #[cfg(windows)]
-    let prefer_vram = deps.prefer_vram_zero_copy;
-    let capturer_factory = Arc::clone(&deps.capturer_factory);
-    let h264_hint = resolve_h264_profile_hint(peer_capabilities);
-
-    tokio::task::spawn_blocking(move || {
-        #[cfg(windows)]
-        if prefer_vram && prefer_hw {
-            if nndesk_media::is_native_nvenc_dll_available() {
-                match nndesk_media::NvencNativeEncoder::new_with_profile_hint(
-                    codec,
-                    enc_cfg.clone(),
-                    h264_hint,
-                ) {
-                    Ok(native_encoder) => {
-                        match HostMediaRunner::spawn_native_nvenc_zero_copy(
-                            native_encoder,
-                            media_config.clone(),
-                            pool.clone(),
-                        ) {
-                            Ok(runner) => {
-                                info!(
-                                    ?codec,
-                                    ?h264_hint,
-                                    width = enc_cfg.width,
-                                    height = enc_cfg.height,
-                                    fps = enc_cfg.target_fps,
-                                    "无头被控端已启用原生 NVIDIA NVENC 显存零拷贝编码管线"
-                                );
-                                return Ok(runner);
-                            }
-                            Err(err) => {
-                                warn!(
-                                    "原生 NVENC 显存零拷贝管线启动失败，回退 MF 硬件零拷贝：{err}"
-                                );
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        warn!("原生 NVENC 初始化失败，回退 MF 硬件零拷贝：{err}");
-                    }
-                }
-            }
-
-            match nndesk_media::MfHardwareEncoder::new_with_profile_hint(
-                codec,
-                enc_cfg.clone(),
-                h264_hint,
-            ) {
-                Ok(hw_encoder) => {
-                    match HostMediaRunner::spawn_vram_zero_copy(
-                        hw_encoder,
-                        media_config.clone(),
-                        pool.clone(),
-                    ) {
-                        Ok(runner) => {
-                            info!(
-                                ?codec,
-                                ?h264_hint,
-                                width = enc_cfg.width,
-                                height = enc_cfg.height,
-                                fps = enc_cfg.target_fps,
-                                "无头被控端已启用 Windows MF 硬件 MFT 显存零拷贝编码管线"
-                            );
-                            return Ok(runner);
-                        }
-                        Err(err) => {
-                            warn!("MF 硬件 MFT 零拷贝管线启动失败，回退标准采集编码路径：{err}");
-                        }
-                    }
-                }
-                Err(err) => {
-                    warn!("Media Foundation 硬件编码器初始化失败，回退标准编码工厂路径：{err}");
-                }
-            }
-        }
-
-        let capturer = (capturer_factory)(media_config.initial_display_id, pool.clone())?;
-        let (_, mut encoder) = EncoderFactory::create(codec, enc_cfg, prefer_hw)?;
-        encoder.set_h264_profile_hint(h264_hint);
-        HostMediaRunner::spawn(capturer, encoder, media_config, Some(pool))
-    })
-    .await
-    .map_err(|err| AppError::Internal(format!("后台启动无头被控端媒体管线异常：{err}")))?
-}
-
-/// 为单个 `HostMediaRunner` 挂载编码帧与光标增量桥接任务，供初始启动与 H.264↔HEVC 热切换无缝复用同一发送管道。
-pub(crate) fn spawn_runner_bridges(
-    runner: &HostMediaRunner,
-    video_tx: mpsc::Sender<EncodedFrame>,
-    cursor_tx: mpsc::Sender<CursorInfo>,
-    bridge_cancel: CancellationToken,
-) -> (JoinHandle<()>, JoinHandle<()>) {
-    let encoded_rx = runner.encoded_receiver().clone();
-    let cursor_rx = runner.cursor_receiver().clone();
-    let video_cancel = bridge_cancel.clone();
-    let video_bridge = tokio::task::spawn_blocking(move || {
-        while !video_cancel.is_cancelled() {
-            match encoded_rx.recv_timeout(Duration::from_millis(25)) {
-                Ok(frame) => {
-                    if video_tx.blocking_send(frame).is_err() {
-                        break;
-                    }
-                }
-                Err(err) if err.is_timeout() => {}
-                Err(_) => break,
-            }
-        }
-    });
-
-    let cursor_bridge = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_millis(20));
-        loop {
-            tokio::select! {
-                _ = bridge_cancel.cancelled() => break,
-                _ = interval.tick() => {
-                    while let Ok(cursor) = cursor_rx.try_recv() {
-                        if cursor_tx.send(cursor).await.is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-    });
-
-    (video_bridge, cursor_bridge)
-}
-
-/// 为通过鉴权的单条入站连接拉起 `HostMediaRunner` 与 Plane 0/1/2/3、双向剪贴板、ABR 及可热开关音频泵。
+/// 为通过鉴权的单条入站连接拉起受管任务（自动识别 `supported_codecs.is_empty()` 免视频轻量会话）。
 pub async fn spawn_session_pumps(
     deps: &SessionPumpDeps,
     parent_cancel: &CancellationToken,
@@ -343,7 +203,7 @@ pub async fn spawn_session_pumps(
     peer: Arc<IrohPeerTransport>,
 ) -> Result<RunningHostSession, AppError> {
     let session_cancel = parent_cancel.child_token();
-    let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
+    let video_free = record.peer_capabilities.supported_codecs.is_empty();
     let negotiated_profile =
         build_negotiated_stream_profile(&deps.default_profile, &record.negotiated);
     let initial_stats = peer.stats();
@@ -367,93 +227,126 @@ pub async fn spawn_session_pumps(
         color_depth: record.negotiated.color_depth,
         intra_refresh: true,
     };
-    let media_config = HostMediaConfig {
-        initial_display_id: record.negotiated.display_id,
-        target_fps: record.negotiated.target_fps,
-        capture_timeout_ms: 16,
-        encoded_queue_depth: 4,
-        cursor_queue_depth: 16,
-        ..HostMediaConfig::default()
-    };
-    let runner = start_host_media_runner(
-        deps,
-        record.negotiated.selected_codec,
-        enc_cfg.clone(),
-        media_config,
-        pool,
-        &record.peer_capabilities,
-    )
-    .await?;
-    runner.request_idr();
 
     let (video_tx, mut video_rx) = mpsc::channel(4);
     let (cursor_tx, mut cursor_rx) = mpsc::channel(16);
     let initial_bridge_cancel = session_cancel.child_token();
-    let (video_bridge, cursor_bridge) = spawn_runner_bridges(
-        &runner,
-        video_tx.clone(),
-        cursor_tx.clone(),
-        initial_bridge_cancel.clone(),
-    );
-    let runner_bridge_cancel = Arc::new(Mutex::new(initial_bridge_cancel));
-    let media_runner = Arc::new(Mutex::new(Some(runner)));
+    let mut tasks = Vec::new();
 
-    let injector = Arc::new(Mutex::new((deps.injector_factory)(deps.displays.clone())?));
+    let (media_runner, injector) = if video_free {
+        (
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(
+                Box::new(NoopInputInjector) as Box<dyn InputInjector>
+            )),
+        )
+    } else {
+        let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
+        let media_config = HostMediaConfig {
+            initial_display_id: record.negotiated.display_id,
+            target_fps: record.negotiated.target_fps,
+            capture_timeout_ms: 16,
+            encoded_queue_depth: 4,
+            cursor_queue_depth: 16,
+            ..HostMediaConfig::default()
+        };
+        let runner = start_host_media_runner(
+            deps,
+            record.negotiated.selected_codec,
+            enc_cfg.clone(),
+            media_config,
+            pool,
+            &record.peer_capabilities,
+        )
+        .await?;
+        runner.request_idr();
+        let (video_bridge, cursor_bridge) = spawn_runner_bridges(
+            &runner,
+            video_tx.clone(),
+            cursor_tx.clone(),
+            initial_bridge_cancel.clone(),
+        );
+        tasks.push(video_bridge);
+        tasks.push(cursor_bridge);
+        let inj = Arc::new(Mutex::new((deps.injector_factory)(deps.displays.clone())?));
+        (Arc::new(Mutex::new(Some(runner))), inj)
+    };
+
+    let subordinate_runners = SubordinateDisplayMap::new();
+    if !video_free {
+        let primary_idr = Arc::clone(&media_runner);
+        let sub_idr = subordinate_runners.clone();
+        peer.set_on_idr_needed(Arc::new(move || {
+            if let Some(runner) = primary_idr
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+            {
+                runner.request_idr();
+            }
+            sub_idr.request_idr_all();
+        }));
+    }
+
+    let runner_bridge_cancel = Arc::new(Mutex::new(initial_bridge_cancel));
     let abr = Arc::new(Mutex::new(AbrController::new(abr_cfg)));
-    let clipboard_sync_enabled = Arc::new(AtomicBool::new(negotiated_profile.clipboard_sync));
-    let audio_enabled = Arc::new(AtomicBool::new(
-        record.negotiated.audio_enabled && deps.enable_audio_capture,
+    let clipboard_sync_enabled = Arc::new(AtomicBool::new(
+        !video_free && negotiated_profile.clipboard_sync,
     ));
+    let audio_enabled = Arc::new(AtomicBool::new(
+        !video_free && record.negotiated.audio_enabled && deps.enable_audio_capture,
+    ));
+    let selected_output_device = Arc::new(Mutex::new(None::<String>));
+    let selected_input_device = Arc::new(Mutex::new(None::<String>));
     let audio_notify = Arc::new(Notify::new());
     let control_state = Arc::new(SessionControlState::new(deps.prefer_hardware_encoder));
     let mic_passthrough_enabled = Arc::new(AtomicBool::new(false));
     let mic_player: Arc<Mutex<Option<Box<dyn AudioPlayer>>>> = Arc::new(Mutex::new(None));
     let active_enc_cfg = Arc::new(Mutex::new(enc_cfg));
     let active_codec = Arc::new(Mutex::new(record.negotiated.selected_codec));
-    let mut tasks = vec![video_bridge, cursor_bridge];
 
-    // 1. Plane 2 视频发送泵（热切编码器时通过桥接任务无缝喂入同一 `video_rx`）。
-    let peer_video = Arc::clone(&peer);
-    let cancel_video = session_cancel.clone();
-    tasks.push(tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = cancel_video.cancelled() => break,
-                maybe_frame = video_rx.recv() => match maybe_frame {
-                    Some(frame) => {
-                        if let Err(err) = peer_video.send_video_frame(&frame.header, &frame.payload).await {
-                            debug!("无头被控端视频发送流结束：{err}");
-                            break;
+    if !video_free {
+        let peer_video = Arc::clone(&peer);
+        let seq_video = subordinate_runners.clone();
+        let cancel_video = session_cancel.clone();
+        tasks.push(tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = cancel_video.cancelled() => break,
+                    maybe_frame = video_rx.recv() => match maybe_frame {
+                        Some(frame) => {
+                            if let Err(err) = seq_video.send_sequenced_video_frame(&peer_video, frame.header, &frame.payload).await {
+                                debug!("无头被控端视频发送流结束：{err}");
+                                break;
+                            }
                         }
+                        None => break,
                     }
-                    None => break,
                 }
             }
-        }
-    }));
+        }));
 
-    // 2. 光标增量形状同步泵（Plane 0 可靠流）。
-    let peer_cursor = Arc::clone(&peer);
-    let cancel_cursor = session_cancel.clone();
-    tasks.push(tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = cancel_cursor.cancelled() => break,
-                maybe_cursor = cursor_rx.recv() => match maybe_cursor {
-                    Some(cursor) => {
-                        if let Some(shape) = cursor.shape_update
-                            && peer_cursor.send_control(&ControlMessage::CursorShape(shape)).await.is_err()
-                        {
-                            break;
+        let peer_cursor = Arc::clone(&peer);
+        let cancel_cursor = session_cancel.clone();
+        tasks.push(tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = cancel_cursor.cancelled() => break,
+                    maybe_cursor = cursor_rx.recv() => match maybe_cursor {
+                        Some(cursor) => {
+                            if let Some(shape) = cursor.shape_update
+                                && peer_cursor.send_control(&ControlMessage::CursorShape(shape)).await.is_err()
+                            {
+                                break;
+                            }
                         }
+                        None => break,
                     }
-                    None => break,
                 }
             }
-        }
-    }));
+        }));
+    }
 
-    // 3. Plane 0 非阻塞控制消息接收泵（含系统控制异步超时派发、虚拟屏 DXGI 匹配与全量真实 SystemControlAck）。
     tasks.push(spawn_control_rx_task(ControlRxArgs {
         deps: deps.clone(),
         peer: Arc::clone(&peer),
@@ -461,12 +354,15 @@ pub async fn spawn_session_pumps(
         clipboard: deps.clipboard.clone(),
         clipboard_sync_enabled: Arc::clone(&clipboard_sync_enabled),
         audio_enabled: Arc::clone(&audio_enabled),
+        selected_output_device: Arc::clone(&selected_output_device),
+        selected_input_device,
         audio_notify: Arc::clone(&audio_notify),
         mic_passthrough_enabled: Arc::clone(&mic_passthrough_enabled),
         mic_player: Arc::clone(&mic_player),
         control_state: Arc::clone(&control_state),
         system_control: deps.system_control.clone(),
         media_runner: Arc::clone(&media_runner),
+        subordinate_runners: subordinate_runners.clone(),
         runner_bridge_cancel,
         video_tx,
         cursor_tx,
@@ -477,11 +373,12 @@ pub async fn spawn_session_pumps(
         peer_capabilities: record.peer_capabilities,
         session_id: record.session_id,
         granted_mode: record.granted_mode,
+        video_free,
         cancel: session_cancel.clone(),
     }));
 
-    // 4. 250ms 双向剪贴板防回环发送泵（仅 FullControl 启用，受 `profile.clipboard_sync` 动态控制）。
-    if record.granted_mode == AccessMode::FullControl
+    if !video_free
+        && record.granted_mode == AccessMode::FullControl
         && let Some(clip) = &deps.clipboard
     {
         tasks.push(spawn_clipboard_tx_task(
@@ -492,43 +389,44 @@ pub async fn spawn_session_pumps(
         ));
     }
 
-    // 5. Plane 1 Datagram 接收泵（高频鼠标移动 + 相对游戏位移 + 反向麦克风透传 + RTT Pong）。
     tasks.push(spawn_datagram_rx_task(
         Arc::clone(&peer),
         Arc::clone(&injector),
+        Arc::clone(&media_runner),
         Arc::clone(&mic_passthrough_enabled),
         Arc::clone(&mic_player),
         record.granted_mode,
         session_cancel.clone(),
     ));
 
-    // 6. Plane 3 批量通道接收泵（远端文件浏览器 + 双向 64 KiB 流式文件传输 + 真实 TCP 端口转发）。
-    tasks.push(spawn_bulk_rx_task(
-        Arc::clone(&peer),
-        Arc::clone(&deps.file_transfer),
-        deps.download_dir.clone(),
-        record.granted_mode,
-        deps.allow_file_transfer,
-        session_cancel.clone(),
-    ));
+    tasks.push(spawn_bulk_rx_task(BulkRxDeps {
+        peer: Arc::clone(&peer),
+        file_transfer: Arc::clone(&deps.file_transfer),
+        download_dir: deps.download_dir.clone(),
+        terminal_backend: deps.terminal_backend.clone(),
+        granted_mode: record.granted_mode,
+        allow_file_transfer: deps.allow_file_transfer,
+        cancel: session_cancel.clone(),
+    }));
 
-    // 7. 250ms ABR 自适应码率调节泵。
-    tasks.push(spawn_abr_task(
-        Arc::clone(&peer),
-        Arc::clone(&media_runner),
-        Arc::clone(&abr),
-        Arc::clone(&active_enc_cfg),
-        session_cancel.clone(),
-    ));
-
-    // 8. 支持会话中 `UpdateProfile.audio_enabled` 热开关的系统音频环回采集发送泵。
-    if deps.enable_audio_capture {
-        tasks.push(spawn_audio_tx_task(
+    if !video_free {
+        tasks.push(spawn_abr_task(
             Arc::clone(&peer),
-            audio_enabled,
-            audio_notify,
+            Arc::clone(&media_runner),
+            Arc::clone(&abr),
+            Arc::clone(&active_enc_cfg),
             session_cancel.clone(),
         ));
+
+        if deps.enable_audio_capture {
+            tasks.push(spawn_audio_tx_task(
+                Arc::clone(&peer),
+                audio_enabled,
+                selected_output_device,
+                audio_notify,
+                session_cancel.clone(),
+            ));
+        }
     }
 
     Ok(RunningHostSession {
@@ -536,241 +434,13 @@ pub async fn spawn_session_pumps(
         granted_mode: record.granted_mode,
         cancel: session_cancel,
         media_runner,
+        subordinate_runners,
         injector,
         system_control: Arc::clone(&deps.system_control),
+        audio_endpoint: deps.audio_endpoint.clone(),
         control_state,
         mic_passthrough_enabled,
         mic_player,
         tasks,
-    })
-}
-
-/// 生成 Plane 1 Datagram 接收任务，按 `granted_mode` 过滤鼠标输入与反向麦克风音频包并响应 RTT Ping。
-fn spawn_datagram_rx_task(
-    peer: Arc<IrohPeerTransport>,
-    injector: Arc<Mutex<Box<dyn InputInjector>>>,
-    mic_passthrough_enabled: Arc<AtomicBool>,
-    mic_player: Arc<Mutex<Option<Box<dyn AudioPlayer>>>>,
-    granted_mode: AccessMode,
-    cancel: CancellationToken,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            let pkt = tokio::select! {
-                _ = cancel.cancelled() => break,
-                received = peer.recv_datagram() => match received {
-                    Ok(Some(pkt)) => pkt,
-                    Ok(None) | Err(_) => break,
-                }
-            };
-            match pkt {
-                DatagramPacket::MouseMove {
-                    display_id,
-                    x_norm,
-                    y_norm,
-                    ..
-                } if granted_mode == AccessMode::FullControl => {
-                    let mut inj = injector.lock().unwrap_or_else(|p| p.into_inner());
-                    let _ = inj.inject_mouse_move(display_id, x_norm, y_norm);
-                }
-                DatagramPacket::MouseRelative { dx, dy, .. }
-                    if granted_mode == AccessMode::FullControl =>
-                {
-                    let mut inj = injector.lock().unwrap_or_else(|p| p.into_inner());
-                    let _ = inj.inject_mouse_relative(dx, dy);
-                }
-                DatagramPacket::MicAudio {
-                    seq,
-                    timestamp_us,
-                    channels,
-                    frame_ms,
-                    payload,
-                } if granted_mode == AccessMode::FullControl
-                    && mic_passthrough_enabled.load(Ordering::Relaxed) =>
-                {
-                    let frame = AudioFrame {
-                        seq,
-                        timestamp_us,
-                        sample_rate: STREAM_AUDIO_SAMPLE_RATE,
-                        channels,
-                        frame_ms,
-                        payload,
-                    };
-                    let mut guard = mic_player.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(player) = guard.as_mut() {
-                        let _ = player.play(&frame);
-                    }
-                }
-                DatagramPacket::TelemetryPing { seq, client_ts_us } => {
-                    let _ = peer
-                        .send_datagram(&DatagramPacket::TelemetryPong {
-                            seq,
-                            client_ts_us,
-                            host_rx_us: now_unix_us(),
-                        })
-                        .await;
-                }
-                _ => {}
-            }
-        }
-    })
-}
-
-/// 生成 250ms 周期的 ABR 码率/帧率自适应调节任务。
-fn spawn_abr_task(
-    peer: Arc<IrohPeerTransport>,
-    media_runner: Arc<Mutex<Option<HostMediaRunner>>>,
-    abr: Arc<Mutex<AbrController>>,
-    active_enc_cfg: Arc<Mutex<EncoderConfig>>,
-    cancel: CancellationToken,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_millis(250));
-        let mut last_abr_idr_at: Option<Instant> = None;
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                _ = interval.tick() => {
-                    let stats = peer.stats();
-                    let qm = peer.video_queue_metrics();
-                    let dropped = qm.total_send_drops();
-                    let decision = {
-                        let mut guard = abr.lock().unwrap_or_else(|p| p.into_inner());
-                        guard.observe(&AbrSample {
-                            stats,
-                            dropped_video_frames: dropped,
-                            sampled_at: Instant::now(),
-                        })
-                    };
-                    let maybe_cfg = {
-                        let mut cfg = active_enc_cfg.lock().unwrap_or_else(|p| p.into_inner());
-                        let diff = cfg.bitrate_kbps.abs_diff(decision.recommended_bitrate_kbps);
-                        let min_diff = (cfg.bitrate_kbps / 12).clamp(250, 1_500);
-                        if diff >= min_diff || cfg.target_fps != decision.recommended_fps {
-                            cfg.bitrate_kbps = decision.recommended_bitrate_kbps;
-                            cfg.target_fps = decision.recommended_fps;
-                            Some(cfg.clone())
-                        } else {
-                            None
-                        }
-                    };
-                    let trigger_idr = decision.should_request_idr
-                        && last_abr_idr_at.is_none_or(|prev| {
-                            prev.elapsed() >= Duration::from_millis(1_500)
-                        });
-                    if (maybe_cfg.is_some() || trigger_idr)
-                        && let Some(runner) = media_runner
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .as_ref()
-                    {
-                        if let Some(new_cfg) = maybe_cfg {
-                            let _ = runner.reconfigure(new_cfg);
-                        }
-                        if trigger_idr {
-                            last_abr_idr_at = Some(Instant::now());
-                            runner.request_idr();
-                        }
-                    }
-                }
-            }
-        }
-    })
-}
-
-/// 生成支持会话中 `UpdateProfile.audio_enabled` 热启停的系统音频环回采集发送任务：
-/// 关闭时零占用挂起等待通知，开启时即时打开环回采集，关闭或退出时有界回收阻塞采集线程。
-fn spawn_audio_tx_task(
-    peer_audio: Arc<IrohPeerTransport>,
-    audio_enabled: Arc<AtomicBool>,
-    audio_notify: Arc<Notify>,
-    session_cancel: CancellationToken,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        if !has_audio_capture_endpoint() {
-            debug!("当前平台无可用系统环回音频采集端点，跳过无头宿主音频发送泵");
-            return;
-        }
-        loop {
-            if session_cancel.is_cancelled() {
-                break;
-            }
-            if !audio_enabled.load(Ordering::SeqCst) {
-                // 先注册并 enable Notify 等待者再二次检查原子状态，彻底消除通知丢失死等窗口。
-                let notified = audio_notify.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-                if !audio_enabled.load(Ordering::SeqCst) {
-                    tokio::select! {
-                        _ = session_cancel.cancelled() => break,
-                        _ = notified => continue,
-                    }
-                }
-            }
-
-            let Ok(mut capturer) = AudioCapturerFactory::create_system_loopback() else {
-                tokio::select! {
-                    _ = session_cancel.cancelled() => break,
-                    _ = tokio::time::sleep(Duration::from_secs(2)) => continue,
-                }
-            };
-            let audio_stop = session_cancel.child_token();
-            let (tx, mut rx) = mpsc::channel(8);
-            let c_audio = audio_stop.clone();
-            let enabled_cap = Arc::clone(&audio_enabled);
-            let cap_handle = tokio::task::spawn_blocking(move || {
-                while !c_audio.is_cancelled() && enabled_cap.load(Ordering::SeqCst) {
-                    match capturer.capture_next(20) {
-                        Ok(Some(frame)) => {
-                            if tx.blocking_send(frame).is_err() {
-                                break;
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(_) => break,
-                    }
-                }
-            });
-
-            let mut transport_closed = false;
-            loop {
-                let notified = audio_notify.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-                if !audio_enabled.load(Ordering::SeqCst) {
-                    break;
-                }
-                tokio::select! {
-                    _ = audio_stop.cancelled() => break,
-                    _ = notified => {
-                        if !audio_enabled.load(Ordering::SeqCst) {
-                            break;
-                        }
-                    }
-                    maybe = rx.recv() => match maybe {
-                        Some(frame) => {
-                            let pkt = DatagramPacket::OpusAudio {
-                                seq: frame.seq,
-                                timestamp_us: frame.timestamp_us,
-                                channels: frame.channels,
-                                frame_ms: frame.frame_ms,
-                                payload: frame.payload,
-                            };
-                            if peer_audio.send_datagram(&pkt).await.is_err() {
-                                transport_closed = true;
-                                break;
-                            }
-                        }
-                        None => break,
-                    }
-                }
-            }
-            audio_stop.cancel();
-            drop(rx);
-            let _ = tokio::time::timeout(Duration::from_millis(500), cap_handle).await;
-            if transport_closed {
-                break;
-            }
-        }
     })
 }
