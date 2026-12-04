@@ -136,6 +136,30 @@ impl SenderIdrDemandState {
     }
 }
 
+/// 将 `read_exact` 错误精确判定为正常流尾（`false`）或流重置/半截截断（`true`）。
+pub fn is_read_exact_stream_reset(
+    err: &iroh::endpoint::ReadExactError,
+    at_frame_boundary: bool,
+) -> bool {
+    use iroh::endpoint::{ReadError, ReadExactError};
+    match err {
+        ReadExactError::FinishedEarly(0) if at_frame_boundary => false,
+        ReadExactError::FinishedEarly(_) => true,
+        ReadExactError::ReadError(ReadError::Reset(_)) => true,
+        ReadExactError::ReadError(ReadError::ConnectionLost(_)) => false,
+        ReadExactError::ReadError(_) => true,
+    }
+}
+
+/// 等待可选延迟：为 `None` 时挂起等待，供 `tokio::select!` 条件分支安全复用。
+pub(crate) async fn wait_optional_delay(delay: Option<Duration>) {
+    if let Some(d) = delay {
+        tokio::time::sleep(d).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// 单帧视频流发送阶段所需上下文，聚合抢占通知、时效预算与取消令牌避免过长参数列表。
 pub struct VideoWriteGuard<'a> {
     pub budget: Duration,

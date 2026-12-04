@@ -409,3 +409,82 @@ async fn real_iroh_receiver_surfaces_stream_reset_on_truncated_gop_stream()
     host_ep.shutdown(deadline).await?;
     Ok(())
 }
+
+/// 验证接收端遭遇半截 `StreamReset` 后：
+/// 1. 即使 `set_on_recv_stream_reset` 在流重置之后才晚绑定，也会立即补触发首轮 IDR 请求消除竞态；
+/// 2. 若被控端迟迟未发来 `KEY_FRAME`（如首条 `RequestIdr` 处于冷却窗口被抑制），接收队列满 `500ms` 自动再次上报
+///    `VideoRecvEvent::StreamReset` 并再次触发回调，直至收到真正的关键帧后彻底停止催促。
+#[tokio::test]
+async fn receiver_stream_reset_late_bind_and_500ms_periodic_reminder_until_keyframe()
+-> Result<(), Box<dyn std::error::Error>> {
+    let host_ep = IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?;
+    let viewer_ep = IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?;
+    let host_addr = host_ep.local_peer_address()?;
+
+    let accept_task = tokio::spawn(async move {
+        let incoming = host_ep.accept_peer().await?;
+        Ok::<_, nndesk_application::AppError>((host_ep, incoming))
+    });
+    let viewer_conn = viewer_ep
+        .connect_peer(host_addr, Instant::now() + Duration::from_secs(5))
+        .await?;
+    let (host_ep, host_conn) = accept_task.await??;
+
+    let mut raw_uni = host_conn.connection().open_uni().await?;
+    let truncated_hdr = VideoFrameHeader::new(
+        1,
+        10_000,
+        2,
+        WireVideoCodec::Hevc,
+        FrameFlags::empty()
+            .with(FrameFlags::KEY_FRAME)
+            .with(FrameFlags::END_OF_ACCESS_UNIT),
+        16_384,
+    );
+    raw_uni.write_all(&truncated_hdr.to_bytes()?).await?;
+    raw_uni.write_all(&[0xCC; 512]).await?;
+    let _ = raw_uni.reset(VarInt::from_u32(VIDEO_RESET_ERROR_CODE));
+
+    let first_ev =
+        tokio::time::timeout(Duration::from_secs(2), viewer_conn.recv_video_event()).await??;
+    assert!(matches!(first_ev, Some(VideoRecvEvent::StreamReset { .. })));
+
+    let reset_hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = Arc::clone(&reset_hits);
+    viewer_conn.set_on_recv_stream_reset(Arc::new(move || {
+        hits_clone.fetch_add(1, Ordering::SeqCst);
+    }));
+    assert_eq!(reset_hits.load(Ordering::SeqCst), 1);
+
+    let remind_ev =
+        tokio::time::timeout(Duration::from_millis(850), viewer_conn.recv_video_event()).await??;
+    assert!(matches!(
+        remind_ev,
+        Some(VideoRecvEvent::StreamReset { .. })
+    ));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(reset_hits.load(Ordering::SeqCst) >= 2);
+
+    let kf_payload = [0x00u8, 0x00, 0x00, 0x01, 0x65, 0x88];
+    let kf_hdr = VideoFrameHeader::new(
+        2,
+        550_000,
+        2,
+        WireVideoCodec::H264,
+        FrameFlags::empty()
+            .with(FrameFlags::KEY_FRAME)
+            .with(FrameFlags::END_OF_ACCESS_UNIT),
+        kf_payload.len() as u32,
+    );
+    host_conn.send_video_frame(&kf_hdr, &kf_payload).await?;
+    let frame_ev =
+        tokio::time::timeout(Duration::from_secs(2), viewer_conn.recv_video_event()).await??;
+    assert!(matches!(frame_ev, Some(VideoRecvEvent::Frame(f)) if f.header.frame_seq == 2));
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    viewer_conn.close("done", deadline).await?;
+    host_conn.close("done", deadline).await?;
+    viewer_ep.shutdown(deadline).await?;
+    host_ep.shutdown(deadline).await?;
+    Ok(())
+}

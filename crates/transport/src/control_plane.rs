@@ -259,3 +259,33 @@ impl AbrMetricsCursor {
         (d_reg, d_ka, d_rst)
     }
 }
+
+/// 组装带 `150ms` 节流合并保护的接收端 `StreamReset` 回调钩子：仅在外部回调已注册时才刷新节流时间戳，
+/// 防止建链初期回调尚未挂载时吞掉首个节流窗口。
+pub(crate) fn build_throttled_recv_reset_hook(
+    recv_cb_slot: Arc<std::sync::RwLock<Option<crate::video_sender::IdrNeededCallback>>>,
+) -> crate::video_sender::IdrNeededCallback {
+    let recv_last_fire = Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
+    Arc::new(move || {
+        let maybe_cb = recv_cb_slot
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let Some(cb) = maybe_cb else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        {
+            let mut guard = recv_last_fire
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.is_some_and(|prev| {
+                now.saturating_duration_since(prev) < crate::video_sender::IDR_CALLBACK_THROTTLE
+            }) {
+                return;
+            }
+            *guard = Some(now);
+        }
+        cb();
+    })
+}

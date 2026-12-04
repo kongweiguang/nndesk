@@ -1,10 +1,4 @@
-//! Plane 2 视频 GoP 保序 Uni-Stream 接收引擎、有界重排队列与 `StreamReset` 断链信号上报模块。
-//!
-//! 根因级防死锁保证：
-//! - `read_video_gop_stream` 读到 `ReadError::Reset` 或在帧头/载荷中途遭遇半截 EOF（`FinishedEarly`）时，
-//!   不再静默吞没返回空，而是显式返回 `VideoGopStreamOutcome::StreamReset`；
-//! - 入站队列同步置位 `VideoRecvEvent::StreamReset` 唤醒接收泵并触发 `on_stream_reset` 回调，
-//!   确保即使最后一帧关键帧在半途 Reset 且对端随后进入静置，主控端也能 0ms 立即发送 `RequestIdr` 自愈！
+//! Plane 2 视频 GoP 保序 Uni-Stream 接收引擎、有界重排队列与 `StreamReset` 500ms 周期催促自愈模块。
 //!
 //! @author kongweiguang
 
@@ -14,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iroh::endpoint::{Connection, ReadError, ReadExactError, RecvStream, VarInt};
+use iroh::endpoint::{Connection, RecvStream, VarInt};
 use nndesk_application::ports::transport::IncomingVideoFrame;
 use nndesk_protocol::{FrameFlags, VIDEO_FRAME_HEADER_SIZE, VideoFrameHeader};
 use tokio::{
@@ -24,9 +18,11 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, trace, warn};
 
+pub use crate::video_idr_demand::is_read_exact_stream_reset;
 use crate::{
+    video_idr_demand::wait_optional_delay,
     video_queue::VideoFrameBacklog,
-    video_sender::{IdrNeededCallback, VIDEO_RESET_ERROR_CODE},
+    video_sender::{IDR_STALL_REMINDER_INTERVAL, IdrNeededCallback, VIDEO_RESET_ERROR_CODE},
 };
 
 const MAX_CONCURRENT_VIDEO_RECEIVERS: usize = 16;
@@ -53,7 +49,7 @@ pub enum VideoGopStreamOutcome {
 pub enum VideoRecvEvent {
     /// 一帧已通过重排校验的完整视频包。
     Frame(IncomingVideoFrame),
-    /// 入站 GoP 视频流被对端 `reset()` 或半截截断，且队列尚无更新的 IDR 关键帧到达。
+    /// 入站 GoP 视频流被对端 `reset()`、半截截断或持续等待 IDR 超时催促。
     StreamReset { display_id: Option<u16> },
 }
 
@@ -66,10 +62,13 @@ struct IncomingVideoState {
     frames: BTreeMap<u64, BufferedIncomingFrame>,
     last_delivered_seq: Option<u64>,
     pending_stream_reset: Option<Option<u16>>,
+    awaiting_idr_after_reset: bool,
+    reset_display_id: Option<u16>,
+    next_reset_reminder_at: Option<Instant>,
     closed: bool,
 }
 
-/// 接收端有界保序视频帧与 `StreamReset` 事件队列。
+/// 接收端有界保序视频帧与 `StreamReset` 自愈事件队列。
 pub struct IncomingVideoQueue {
     state: StdMutex<IncomingVideoState>,
     notify: Notify,
@@ -83,13 +82,16 @@ impl IncomingVideoQueue {
                 frames: BTreeMap::new(),
                 last_delivered_seq: None,
                 pending_stream_reset: None,
+                awaiting_idr_after_reset: false,
+                reset_display_id: None,
+                next_reset_reminder_at: None,
                 closed: false,
             }),
             notify: Notify::new(),
         })
     }
 
-    /// 推入完整解码输入帧：新 IDR 清空旧帧及过时的 `StreamReset` 挂起信号、丢弃迟到旧序号、满队优先淘汰非关键帧。
+    /// 推入完整解码输入帧：新 IDR 清空旧帧及 `StreamReset` 等待态、丢弃迟到旧序号、满队优先淘汰非关键帧。
     pub fn push(&self, frame: IncomingVideoFrame) {
         let mut state = self
             .state
@@ -98,11 +100,14 @@ impl IncomingVideoQueue {
         if state.closed {
             return;
         }
+        let now = Instant::now();
         let seq = frame.header.frame_seq;
         let is_keyframe = (frame.header.flags & FrameFlags::KEY_FRAME) != 0;
         if is_keyframe {
-            // 新关键帧已抵达，自动消解此前旧 GoP 流的 StreamReset 告警，避免重复请求 IDR。
             state.pending_stream_reset = None;
+            state.awaiting_idr_after_reset = false;
+            state.reset_display_id = None;
+            state.next_reset_reminder_at = None;
             if state.last_delivered_seq.is_some_and(|last| seq <= last) {
                 state.frames.clear();
                 state.last_delivered_seq = None;
@@ -122,10 +127,11 @@ impl IncomingVideoQueue {
             seq,
             BufferedIncomingFrame {
                 frame,
-                arrived_at: Instant::now(),
+                arrived_at: now,
             },
         );
 
+        let mut evicted_display: Option<u16> = None;
         while state.frames.len() > MAX_BUFFERED_INCOMING_VIDEO_FRAMES {
             let evict_seq = state
                 .frames
@@ -134,16 +140,30 @@ impl IncomingVideoQueue {
                 .map(|(k, _)| *k)
                 .or_else(|| state.frames.keys().next().copied());
             if let Some(evict_seq) = evict_seq {
-                let _ = state.frames.remove(&evict_seq);
+                if let Some(removed) = state.frames.remove(&evict_seq) {
+                    evicted_display = Some(removed.frame.header.display_id);
+                }
             } else {
                 break;
+            }
+        }
+        if let Some(disp_id) = evicted_display {
+            let has_kf = state
+                .frames
+                .values()
+                .any(|e| (e.frame.header.flags & FrameFlags::KEY_FRAME) != 0);
+            if !has_kf {
+                state.awaiting_idr_after_reset = true;
+                state.reset_display_id = Some(disp_id);
+                state.pending_stream_reset = Some(Some(disp_id));
+                state.next_reset_reminder_at = Some(now + IDR_STALL_REMINDER_INTERVAL);
             }
         }
         drop(state);
         self.notify.notify_waiters();
     }
 
-    /// 记录一次入站视频 GoP 流被 `reset()` 或半截断开事件，若队列内尚无待交付 IDR 则立即唤醒接收方。
+    /// 记录一次入站视频 GoP 流被 `reset()` 或半截断开事件，开启 `500ms` 周期催促定时器直至新 IDR 到达。
     pub fn record_stream_reset(&self, display_id: Option<u16>) {
         let mut state = self
             .state
@@ -159,18 +179,81 @@ impl IncomingVideoQueue {
         if has_ready_idr {
             return;
         }
-        state.pending_stream_reset = Some(display_id.or(state.pending_stream_reset.flatten()));
+        let now = Instant::now();
+        let merged = display_id
+            .or(state.reset_display_id)
+            .or(state.pending_stream_reset.flatten());
+        state.awaiting_idr_after_reset = true;
+        state.reset_display_id = merged;
+        state.pending_stream_reset = Some(merged);
+        state.next_reset_reminder_at = Some(now + IDR_STALL_REMINDER_INTERVAL);
         drop(state);
         self.notify.notify_waiters();
     }
 
-    /// 非阻塞原子取出挂起的 `StreamReset` 信号（供仅调用 `recv_video_frame` 的上层轮询补充观测）。
+    /// 返回当前入站队列是否因 `StreamReset` 或满队溢出正处于等待全新 IDR 恢复状态。
+    pub fn is_awaiting_idr_after_reset(&self) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.awaiting_idr_after_reset && !state.closed
+    }
+
+    /// 暴露内部唤醒通知器，供 `run_video_receiver` 在新流重置挂载时即时重算 `500ms` 催促倒计时。
+    pub(crate) fn notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.notify.notified()
+    }
+
+    /// 非阻塞原子取出挂起的 `StreamReset` 信号。
     pub fn take_stream_reset(&self) -> Option<Option<u16>> {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.pending_stream_reset.take()
+    }
+
+    /// 计算距离下一次 `500ms` 未收到 IDR 周期催促还需等待的时长。
+    pub(crate) fn next_reset_reminder_delay(&self, now: Instant) -> Option<Duration> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.closed || !state.awaiting_idr_after_reset {
+            return None;
+        }
+        state
+            .next_reset_reminder_at
+            .map(|due| due.saturating_duration_since(now))
+    }
+
+    /// 检查并推进 `500ms` 周期催促计时器：到期时重挂 `pending_stream_reset`、唤醒 `pop_event` 并返回 `true`。
+    pub(crate) fn poll_reset_reminder(&self, now: Instant) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.closed || !state.awaiting_idr_after_reset {
+            return false;
+        }
+        let has_ready_idr = state
+            .frames
+            .values()
+            .any(|entry| (entry.frame.header.flags & FrameFlags::KEY_FRAME) != 0);
+        if has_ready_idr {
+            state.awaiting_idr_after_reset = false;
+            state.next_reset_reminder_at = None;
+            return false;
+        }
+        if state.next_reset_reminder_at.is_some_and(|due| now >= due) {
+            state.next_reset_reminder_at = Some(now + IDR_STALL_REMINDER_INTERVAL);
+            state.pending_stream_reset = Some(state.reset_display_id);
+            drop(state);
+            self.notify.notify_waiters();
+            return true;
+        }
+        false
     }
 
     /// 标记入站队列关闭并唤醒所有已注册的等待者。
@@ -197,7 +280,6 @@ impl IncomingVideoQueue {
         }
     }
 
-    /// 内部共享弹出逻辑：`emit_reset_events = true` 时立即向调用方交付 `VideoRecvEvent::StreamReset`。
     async fn pop_internal(&self, emit_reset_events: bool) -> Option<VideoRecvEvent> {
         loop {
             let notified = self.notify.notified();
@@ -205,6 +287,7 @@ impl IncomingVideoQueue {
             notified.as_mut().enable();
 
             let wait_for: Option<Duration> = {
+                let now = Instant::now();
                 let mut state = self
                     .state
                     .lock()
@@ -226,7 +309,7 @@ impl IncomingVideoQueue {
                         .last_delivered_seq
                         .is_none_or(|last| min_seq <= last.saturating_add(1));
                     let buffer_full = state.frames.len() >= MAX_BUFFERED_INCOMING_VIDEO_FRAMES;
-                    let elapsed = entry.arrived_at.elapsed();
+                    let elapsed = now.saturating_duration_since(entry.arrived_at);
                     let grace_expired = elapsed >= INCOMING_REORDER_GRACE;
                     if is_keyframe || in_order || buffer_full || grace_expired || state.closed {
                         (min_seq, None)
@@ -269,22 +352,8 @@ impl IncomingVideoQueue {
     }
 }
 
-/// 将 `read_exact` 错误精确判定为正常流尾（`false`）或流重置/半截截断（`true`）。
-///
-/// 设计原因：仅当帧头第 0 字节遇到 `FinishedEarly(0)` 时才代表上一帧结束后对端正常关闭 GoP 流；
-/// 任何 `ReadError::Reset`、帧头读了半截（`FinishedEarly(n > 0)`）或载荷读了半截均意味着帧数据残缺、
-/// 参考链断裂，必须归类为 `StreamReset` 以驱动主控端立即请求 IDR。
-pub fn is_read_exact_stream_reset(err: &ReadExactError, at_frame_boundary: bool) -> bool {
-    match err {
-        ReadExactError::FinishedEarly(0) if at_frame_boundary => false,
-        ReadExactError::FinishedEarly(_) => true,
-        ReadExactError::ReadError(ReadError::Reset(_)) => true,
-        ReadExactError::ReadError(ReadError::ConnectionLost(_)) => false,
-        ReadExactError::ReadError(_) => true,
-    }
-}
-
-/// 后台 Plane 2 视频帧接收循环：通过 `JoinSet` 监管所有入站 Uni-Stream 读取任务，并在检测到 `StreamReset` 时即时通知。
+/// 后台 Plane 2 视频帧接收循环：通过 `JoinSet` 监管所有入站 Uni-Stream 读取任务，
+/// 在检测到 `StreamReset` 时即时通知，并在未收到关键帧期间按 `500ms` 周期催促 `on_stream_reset` 自愈。
 pub async fn run_video_receiver(
     conn: Connection,
     incoming_video: Arc<IncomingVideoQueue>,
@@ -296,10 +365,21 @@ pub async fn run_video_receiver(
     let mut active_readers = JoinSet::new();
 
     loop {
+        let queue_wake = incoming_video.notified();
+        tokio::pin!(queue_wake);
+        queue_wake.as_mut().enable();
+        let reminder_delay = incoming_video.next_reset_reminder_delay(Instant::now());
         let accepted = tokio::select! {
             biased;
             _ = shutdown.cancelled() => break,
             Some(_) = active_readers.join_next(), if !active_readers.is_empty() => continue,
+            _ = wait_optional_delay(reminder_delay), if reminder_delay.is_some() => {
+                if incoming_video.poll_reset_reminder(Instant::now()) {
+                    on_stream_reset();
+                }
+                continue;
+            }
+            _ = &mut queue_wake, if reminder_delay.is_none() => continue,
             res = conn.accept_uni() => res,
         };
         let recv = match accepted {
@@ -343,7 +423,7 @@ pub async fn run_video_receiver(
     incoming_video.close();
 }
 
-/// 读取单条入站视频 GoP Uni-Stream：循环解码 `[24B 帧头][载荷]` 直至对端正常结束（EOF），
+/// 读取单条入站视频 GoP Uni-Stream：循环解码 `[28B 帧头][载荷]` 直至对端正常结束（EOF），
 /// 遇到 `ReadError::Reset` 或半截流断开时明确返回 `VideoGopStreamOutcome::StreamReset`！
 pub async fn read_video_gop_stream(
     mut recv: RecvStream,

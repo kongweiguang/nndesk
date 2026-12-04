@@ -38,12 +38,13 @@ use crate::{
     bulk_stream::{IrohBulkStream, read_length_prefixed_frame},
     control_plane::{
         AbrMetricsCursor, BULK_STREAM_PRIORITY, CONTROL_STREAM_PRIORITY, ControlPlane,
-        STREAM_TAG_CONTROL, await_or_abort_tasks, run_bi_stream_router, truncate_utf8_bytes,
+        STREAM_TAG_CONTROL, await_or_abort_tasks, build_throttled_recv_reset_hook,
+        run_bi_stream_router, truncate_utf8_bytes,
     },
     stats::ConnectionStatsTracker,
     video_queue::{QueuedVideoFrame, VideoFrameBacklog, VideoQueueConfig, VideoQueueMetrics},
     video_receiver::{IncomingVideoQueue, VideoRecvEvent, run_video_receiver},
-    video_sender::{IDR_CALLBACK_THROTTLE, IdrNeededCallback, run_video_sender_with_flag},
+    video_sender::{IdrNeededCallback, run_video_sender_with_flag},
 };
 
 const BULK_ACCEPT_QUEUE_CAPACITY: usize = 32;
@@ -154,29 +155,7 @@ impl IrohPeerTransport {
             shutdown.clone(),
         ));
 
-        let recv_cb_slot = Arc::clone(&receiver_reset_cb);
-        let recv_last_fire = Arc::new(StdMutex::new(None::<Instant>));
-        let recv_hook: IdrNeededCallback = Arc::new(move || {
-            let now = Instant::now();
-            {
-                let mut guard = recv_last_fire
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if guard
-                    .is_some_and(|prev| now.saturating_duration_since(prev) < IDR_CALLBACK_THROTTLE)
-                {
-                    return;
-                }
-                *guard = Some(now);
-            }
-            let maybe_cb = recv_cb_slot
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
-            if let Some(cb) = maybe_cb {
-                cb();
-            }
-        });
+        let recv_hook = build_throttled_recv_reset_hook(Arc::clone(&receiver_reset_cb));
         let video_recv_task = tokio::spawn(run_video_receiver(
             conn.clone(),
             Arc::clone(&incoming_video),
@@ -220,12 +199,17 @@ impl IrohPeerTransport {
         }
     }
 
-    /// 绑定接收端入站视频流 `StreamReset` / 半截断开即时回调，供主控端 0ms 下发 `RequestIdr`。
+    /// 绑定接收端入站视频流 `StreamReset` / 半截断开即时回调，供主控端 0ms 下发 `RequestIdr`；
+    /// 若绑定瞬间接收队列已因早先流重置处于等待 IDR 状态，将立即触发一次回调消除建链竞态。
     pub fn set_on_recv_stream_reset(&self, callback: IdrNeededCallback) {
+        let immediate = Arc::clone(&callback);
         *self
             .receiver_reset_cb
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(callback);
+        if self.incoming_video.is_awaiting_idr_after_reset() {
+            immediate();
+        }
     }
 
     /// 接收下一条强类型 Plane 2 视频事件（区分正常 `Frame` 与流中断 `StreamReset`）。
