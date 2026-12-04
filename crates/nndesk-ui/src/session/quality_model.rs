@@ -165,3 +165,26 @@ pub fn resolve_chroma_hdr_transition(
 
     (next, "画质配置已生效".to_owned())
 }
+
+/// 关闭「使用硬件编解码」处于软编解码模式时的能力限制统一提示文案。
+pub const SOFTWARE_CODEC_LIMIT_NOTE: &str =
+    "软编解码模式仅支持 H.264 常规 8-bit 色彩，请先开启「使用硬件编解码」";
+
+/// 校验软编解码模式（`!hardware_codec_enabled`）下对 `HEVC`/`AV1`、`真彩 4:4:4` 或 `HDR` 的请求：
+/// 若当前处于软编解码模式且请求超出 H.264 + YUV420 + 8-bit 能力范围，返回明确引导文案以拦截乐观假切换。
+pub fn guard_software_codec_profile_change(
+    hardware_codec_enabled: bool,
+    target_codec: Option<VideoCodecKind>,
+    target_chroma: Option<ChromaSubsampling>,
+    target_hdr: Option<bool>,
+) -> Option<&'static str> {
+    if hardware_codec_enabled {
+        return None;
+    }
+    let disallowed = matches!(
+        target_codec,
+        Some(VideoCodecKind::Hevc | VideoCodecKind::Av1)
+    ) || target_chroma == Some(ChromaSubsampling::Yuv444)
+        || target_hdr == Some(true);
+    disallowed.then_some(SOFTWARE_CODEC_LIMIT_NOTE)
+}

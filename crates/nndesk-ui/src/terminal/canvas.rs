@@ -145,7 +145,13 @@ pub(super) fn render_terminal_canvas(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|view, ev: &MouseDownEvent, window, cx| {
-                view.shell_menu_open = false;
+                if view.shell_menu_open {
+                    view.shell_menu_open = false;
+                    window.focus(&view.focus_handle, cx);
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 view.commit_or_cancel_rename(window, cx);
                 window.focus(&view.focus_handle, cx);
                 if let Some((r, c)) = view.point_to_grid_coord(ev.position) {
@@ -175,7 +181,14 @@ pub(super) fn render_terminal_canvas(
         )
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(|view, _, _, cx| {
+            cx.listener(|view, _, window, cx| {
+                if view.shell_menu_open {
+                    view.shell_menu_open = false;
+                    window.focus(&view.focus_handle, cx);
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 if !view.copy_active_selection(cx) {
                     view.paste_from_clipboard(cx);
                 }

@@ -32,6 +32,7 @@ use crate::{
 mod submit;
 use submit::render_rule_card;
 pub(crate) use submit::submit_add_port_forward;
+pub use submit::{resolve_port_forward_add_feedback, resolve_port_forward_toggle_feedback};
 
 /// 端口映射抽屉顶部的常用开发与运维服务快捷模板描述符。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

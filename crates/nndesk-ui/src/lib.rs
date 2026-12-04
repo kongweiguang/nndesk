@@ -50,6 +50,7 @@ pub use session::{
 pub use terminal::{
     InMemoryTerminalBridge, RemoteTerminalView, TerminalSelection, TerminalSessionBridge,
     TerminalView, compute_terminal_grid_dimensions, encode_terminal_keystroke,
+    should_consume_terminal_escape,
 };
 pub use theme::{
     ActiveThemePreferences, ThemePalette, ThemeTokens, UI_TRANSITION_DURATION, UiMetrics,

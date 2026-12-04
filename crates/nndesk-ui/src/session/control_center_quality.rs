@@ -6,15 +6,18 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, MouseButton, SharedString, component::slider::Slider,
-    div, prelude::*, px,
-};
+use gpui_kit::{AnyElement, Context, Div, MouseButton, SharedString, div, prelude::*, px};
 use nndesk_domain::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
 
+#[path = "control_center_quality_flyout.rs"]
+mod flyout;
 #[path = "quality_model.rs"]
 mod model;
-pub use model::{BitrateChoice, resolve_bitrate_slider_event, resolve_chroma_hdr_transition};
+pub use flyout::render_custom_bitrate_flyout;
+pub use model::{
+    BitrateChoice, SOFTWARE_CODEC_LIMIT_NOTE, guard_software_codec_profile_change,
+    resolve_bitrate_slider_event, resolve_chroma_hdr_transition,
+};
 
 use crate::{
     session::{RemoteSessionView, capabilities::BannerTone, control_center::ControlCenterFlyout},
@@ -103,6 +106,19 @@ pub fn render_quality_submenu(
             cx,
         ));
 
+    let hw_enabled = view.control_ack.hardware_codec_enabled;
+    let eff_chroma = if hw_enabled {
+        profile.chroma
+    } else {
+        ChromaSubsampling::Yuv420
+    };
+    let eff_codec = if hw_enabled {
+        profile.preferred_codec
+    } else {
+        VideoCodecKind::H264
+    };
+    let eff_hdr = hw_enabled && profile.color_depth == ColorDepth::Bit10;
+
     let chroma_row = div()
         .flex_shrink_0()
         .px(px(6.0))
@@ -110,25 +126,40 @@ pub fn render_quality_submenu(
         .flex()
         .items_center()
         .gap(px(4.0))
-        .child(compact_pill(
-            "sub-chroma-444",
-            "真彩",
-            profile.chroma == ChromaSubsampling::Yuv444,
-            theme,
-            cx.listener(|view, _, _, cx| {
-                let (next, note) = resolve_chroma_hdr_transition(
-                    &view.snapshot.profile,
-                    Some(ChromaSubsampling::Yuv444),
-                    None,
-                    true,
-                );
-                view.apply_profile_with_note(next, note, cx);
-            }),
-        ))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .when(!hw_enabled, |w| w.opacity(0.6))
+                .child(compact_pill(
+                    "sub-chroma-444",
+                    "真彩",
+                    eff_chroma == ChromaSubsampling::Yuv444,
+                    theme,
+                    cx.listener(|view, _, _, cx| {
+                        if let Some(reason) = guard_software_codec_profile_change(
+                            view.control_ack.hardware_codec_enabled,
+                            None,
+                            Some(ChromaSubsampling::Yuv444),
+                            None,
+                        ) {
+                            view.show_banner_with_tone(BannerTone::Info, reason, cx);
+                            return;
+                        }
+                        let (next, note) = resolve_chroma_hdr_transition(
+                            &view.snapshot.profile,
+                            Some(ChromaSubsampling::Yuv444),
+                            None,
+                            true,
+                        );
+                        view.apply_profile_with_note(next, note, cx);
+                    }),
+                )),
+        )
         .child(compact_pill(
             "sub-chroma-420",
             "常规色彩",
-            profile.chroma == ChromaSubsampling::Yuv420,
+            eff_chroma == ChromaSubsampling::Yuv420,
             theme,
             cx.listener(|view, _, _, cx| {
                 let (next, note) = resolve_chroma_hdr_transition(
@@ -148,19 +179,25 @@ pub fn render_quality_submenu(
         .flex()
         .items_center()
         .gap(px(4.0))
-        .child(codec_pill(
-            "sub-codec-hevc",
-            "HEVC",
-            VideoCodecKind::Hevc,
-            profile.preferred_codec,
-            theme,
-            cx,
-        ))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .when(!hw_enabled, |w| w.opacity(0.6))
+                .child(codec_pill(
+                    "sub-codec-hevc",
+                    "HEVC",
+                    VideoCodecKind::Hevc,
+                    eff_codec,
+                    theme,
+                    cx,
+                )),
+        )
         .child(codec_pill(
             "sub-codec-h264",
             "H.264",
             VideoCodecKind::H264,
-            profile.preferred_codec,
+            eff_codec,
             theme,
             cx,
         ));
@@ -235,13 +272,23 @@ pub fn render_quality_submenu(
             PopupSwitchRowSpec {
                 id: "sub-q-hdr10",
                 label: SharedString::from("HDR"),
-                subtitle: None,
-                checked: profile.color_depth == ColorDepth::Bit10,
-                disabled: false,
+                subtitle: (!hw_enabled)
+                    .then(|| SharedString::from("需开启硬件编解码支持 10-bit HDR")),
+                checked: eff_hdr,
+                disabled: !hw_enabled,
                 border_bottom: false,
             },
             theme,
             cx.listener(|view, checked: &bool, _, cx| {
+                if let Some(reason) = guard_software_codec_profile_change(
+                    view.control_ack.hardware_codec_enabled,
+                    None,
+                    None,
+                    Some(*checked),
+                ) {
+                    view.show_banner_with_tone(BannerTone::Info, reason, cx);
+                    return;
+                }
                 let (next, note) = resolve_chroma_hdr_transition(
                     &view.snapshot.profile,
                     None,
@@ -250,7 +297,9 @@ pub fn render_quality_submenu(
                 );
                 view.apply_profile_with_note(next, note, cx);
             }),
-            None,
+            Some(Box::new(cx.listener(|view, _, _, cx| {
+                view.show_banner_with_tone(BannerTone::Info, SOFTWARE_CODEC_LIMIT_NOTE, cx);
+            }))),
         ))
         .child(codec_row)
         .child(popup_switch_row(
@@ -296,89 +345,6 @@ pub fn render_quality_submenu(
             }),
             None,
         ))
-}
-
-/// 渲染`自定义 ›`三级飞出面板：`[✓] 启用自定义码率` + `1~500 Mbps` 可拖拽连续滑块。
-pub fn render_custom_bitrate_flyout(
-    panel: Div,
-    view: &RemoteSessionView,
-    theme: ThemeTokens,
-    cx: &mut Context<RemoteSessionView>,
-) -> Div {
-    let enabled = view.custom_bitrate_enabled;
-    let preview_mbps = view.custom_bitrate_preview_mbps;
-
-    panel
-        .child(submenu_group_title(theme, "自定义码率上限"))
-        .child(popup_switch_row(
-            PopupSwitchRowSpec {
-                id: "flyout-br-enable",
-                label: SharedString::from("启用自定义码率"),
-                subtitle: None,
-                checked: enabled,
-                disabled: false,
-                border_bottom: false,
-            },
-            theme,
-            cx.listener(|view, checked: &bool, window, cx| {
-                view.toggle_custom_bitrate_mode(*checked, Some(window), cx);
-            }),
-            None,
-        ))
-        .child(popup_divider(theme))
-        .child(
-            div()
-                .flex_shrink_0()
-                .px(px(8.0))
-                .py(px(6.0))
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .when(!enabled, |box_el| box_el.opacity(0.5))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(theme.muted)
-                                .child("目标上限"),
-                        )
-                        .child(
-                            div()
-                                .font_family(ThemeTokens::mono_font_family())
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if enabled {
-                                    theme.accent
-                                } else {
-                                    theme.foreground
-                                })
-                                .child(format!("{preview_mbps} Mbps")),
-                        ),
-                )
-                .child(Slider::new(&view.custom_bitrate_slider).disabled(!enabled))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .font_family(ThemeTokens::mono_font_family())
-                        .text_size(px(10.5))
-                        .text_color(theme.subtle)
-                        .child("1 Mbps")
-                        .child("250 Mbps")
-                        .child("500 Mbps"),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(theme.muted)
-                        .child("拖动实时预览数值，松手后立即热切换码率"),
-                ),
-        )
 }
 
 /// 渲染码率档位单选行。
@@ -437,6 +403,15 @@ fn codec_pill(
         current == codec,
         theme,
         cx.listener(move |view, _, _, cx| {
+            if let Some(reason) = guard_software_codec_profile_change(
+                view.control_ack.hardware_codec_enabled,
+                Some(codec),
+                None,
+                None,
+            ) {
+                view.show_banner_with_tone(BannerTone::Info, reason, cx);
+                return;
+            }
             let mut next = view.snapshot.profile.clone();
             next.preferred_codec = codec;
             let mut note = "编码器已热切换生效";

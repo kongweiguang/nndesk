@@ -11,8 +11,26 @@ use nndesk_application::KeyState;
 use nndesk_domain::CursorMode;
 
 use crate::session::{
-    RemoteSessionView, input_bridge::KeyDispatchOutcome, video_canvas::map_window_point,
+    RemoteSessionView, control_center::ControlCenterState, input_bridge::KeyDispatchOutcome,
+    video_canvas::map_window_point,
 };
+
+impl ControlCenterState {
+    /// 按栈顶到栈底顺序逐层收起控制中心（三级飞出 → 二级子菜单 → 一级主菜单），返回本次是否消费并收起了某层。
+    pub fn dismiss_top_layer(&mut self) -> bool {
+        if !self.open {
+            return false;
+        }
+        if self.open_flyout.take().is_some() {
+            return true;
+        }
+        if self.open_submenu.take().is_some() {
+            return true;
+        }
+        self.close_menu();
+        true
+    }
+}
 
 impl RemoteSessionView {
     /// 响应画布悬停进入/离开：离开画布立即清空本地指针并恢复系统光标，避免光标永久消失。
@@ -123,40 +141,61 @@ impl RemoteSessionView {
         }
     }
 
-    /// 处理键盘按下：弹层展开时优先服务本地交互，否则先检保留快捷键再透传远端并阻止本地默认焦点/菜单导航。
+    /// 统一处理会话窗口 `Esc` 逐层收起逻辑（电源二次确认 → 控制中心三级/二级/一级 → 顶栏浮层/右键菜单）：
+    /// 仅收起最顶层本地弹层，绝不改动 `CursorMode::GameRelativeLocked` 鼠标锁定状态，也绝不向远端误发 `Esc`。
+    pub(crate) fn dismiss_top_overlay_on_escape(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.pending_power_confirm.take().is_some() {
+            self.restore_canvas_capture_state(window, cx);
+            return true;
+        }
+        if self.control_center.dismiss_top_layer() {
+            if !self.control_center.open {
+                self.fullscreen_hud.set_menu_open(false);
+                self.restore_canvas_capture_state(window, cx);
+            } else {
+                cx.notify();
+            }
+            return true;
+        }
+        if self.display_picker_open
+            || self.security_popover_open
+            || self.tab_context_menu_for.is_some()
+        {
+            self.display_picker_open = false;
+            self.security_popover_open = false;
+            self.tab_context_menu_for = None;
+            self.restore_canvas_capture_state(window, cx);
+            return true;
+        }
+        false
+    }
+
+    /// 处理键盘按下：弹层展开时优先服务本地交互并彻底阻断远端透传，否则先检保留快捷键再透传远端。
     pub(crate) fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pending_power_confirm.is_some() {
-            let key = event.keystroke.key.to_ascii_lowercase();
-            if matches!(key.as_str(), "escape" | "esc") {
-                self.pending_power_confirm = None;
-                self.restore_canvas_capture_state(window, cx);
-            }
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
-        }
-        if (self.display_picker_open
-            || self.security_popover_open
-            || self.tab_context_menu_for.is_some())
-            && matches!(
-                event.keystroke.key.to_ascii_lowercase().as_str(),
-                "escape" | "esc"
-            )
-        {
-            self.display_picker_open = false;
-            self.security_popover_open = false;
-            self.tab_context_menu_for = None;
-            self.restore_canvas_capture_state(window, cx);
+        let is_esc = matches!(
+            event.keystroke.key.to_ascii_lowercase().as_str(),
+            "escape" | "esc"
+        );
+        if is_esc && self.dismiss_top_overlay_on_escape(window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             return;
         }
         if self.control_center.open && self.handle_control_center_key(event, window, cx) {
+            return;
+        }
+        if self.has_blocking_overlay() {
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         match self.input_bridge.on_key_down(
@@ -195,7 +234,7 @@ impl RemoteSessionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_streaming() {
+        if !self.is_streaming() || self.has_blocking_overlay() {
             return;
         }
         if let Some(released) = self

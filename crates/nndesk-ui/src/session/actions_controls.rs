@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Window};
-use nndesk_domain::StreamProfile;
+use nndesk_domain::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
 
 use crate::session::{
     RemoteSessionView,
@@ -143,7 +143,12 @@ impl RemoteSessionView {
     pub(crate) fn toggle_game_mode(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if !self.game_mode_active {
             let prev = (self.snapshot.profile.clone(), self.bitrate_choice);
-            let game = StreamProfile::high_refresh_game();
+            let mut game = StreamProfile::high_refresh_game();
+            if !self.control_ack.hardware_codec_enabled {
+                game.preferred_codec = VideoCodecKind::H264;
+                game.chroma = ChromaSubsampling::Yuv420;
+                game.color_depth = ColorDepth::Bit8;
+            }
             match self.bridge.update_profile(game.clone()) {
                 Ok(()) => {
                     self.pre_game_profile = Some(prev);

@@ -164,29 +164,9 @@ impl Render for RemoteSessionView {
             .text_color(theme.foreground)
             .on_key_down(
                 cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    let key = event.keystroke.key.as_str();
-                    if key == "escape" {
-                        if view.pending_power_confirm.is_some() {
-                            view.pending_power_confirm = None;
-                            view.restore_canvas_capture_state(window, cx);
-                            cx.stop_propagation();
-                            window.prevent_default();
-                        } else if view.control_center.open {
-                            if view.control_center.open_flyout.take().is_some() {
-                                cx.notify();
-                            } else {
-                                view.close_control_center_with_focus(window, cx);
-                            }
-                            cx.stop_propagation();
-                            window.prevent_default();
-                        } else if view.display_picker_open
-                            || view.security_popover_open
-                            || view.tab_context_menu_for.is_some()
-                        {
-                            view.display_picker_open = false;
-                            view.security_popover_open = false;
-                            view.tab_context_menu_for = None;
-                            view.restore_canvas_capture_state(window, cx);
+                    let key = event.keystroke.key.to_ascii_lowercase();
+                    if matches!(key.as_str(), "escape" | "esc") {
+                        if view.dismiss_top_overlay_on_escape(window, cx) {
                             cx.stop_propagation();
                             window.prevent_default();
                         } else if matches!(
@@ -200,7 +180,7 @@ impl Render for RemoteSessionView {
                             cx.stop_propagation();
                             window.prevent_default();
                         }
-                    } else if (key == "enter" || key == "return")
+                    } else if matches!(key.as_str(), "enter" | "return")
                         && (view.snapshot.phase == SessionPhase::Failed
                             || (view.snapshot.phase == SessionPhase::Closed
                                 && view.snapshot.last_error.is_some()))

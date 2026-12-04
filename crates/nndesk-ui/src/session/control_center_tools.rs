@@ -282,8 +282,9 @@ pub(crate) fn render_tools_submenu(
     panel = panel.child(submenu_group_title(theme, "会话工具")).child(
         submenu_option_row("sub-tool-files", theme, "文件传输", false, false)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.close_control_center_with_focus(window, cx);
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.close_control_center(cx);
+                view.reset_os_input_hooks();
                 match view.bridge.open_file_transfer() {
                     Ok(()) => view.show_banner_note("已打开文件传输窗口", cx),
                     Err(err) => view.show_error_banner(err, cx),
@@ -318,8 +319,9 @@ pub(crate) fn render_tools_submenu(
         .child(
             submenu_option_row("sub-tool-port", theme, "端口映射", false, false)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.close_control_center_with_focus(window, cx);
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.close_control_center(cx);
+                    view.reset_os_input_hooks();
                     match view.bridge.open_port_forward() {
                         Ok(()) => view.show_banner_note("已打开端口映射面板", cx),
                         Err(err) => view.show_error_banner(err, cx),

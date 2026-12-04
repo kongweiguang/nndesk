@@ -326,26 +326,25 @@ impl Render for FileTransferView {
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.to_ascii_lowercase();
                 if matches!(key.as_str(), "escape" | "esc") {
-                    let mut handled = false;
+                    let mut handled = true;
                     if view.local_quick_jump_open || view.remote_quick_jump_open {
                         view.close_quick_jump(cx);
-                        handled = true;
-                    }
-                    if view.confirming_cancel_transfer.take().is_some()
+                    } else if view.confirming_cancel_transfer.take().is_some()
                         || std::mem::take(&mut view.confirming_cancel_all)
                     {
                         cx.notify();
-                        handled = true;
-                    }
-                    if view.local_pane.creating_folder && !view.local_pane.creating_folder_busy {
+                    } else if view.local_pane.creating_folder
+                        && !view.local_pane.creating_folder_busy
+                    {
                         view.local_pane.creating_folder = false;
                         cx.notify();
-                        handled = true;
-                    }
-                    if view.remote_pane.creating_folder && !view.remote_pane.creating_folder_busy {
+                    } else if view.remote_pane.creating_folder
+                        && !view.remote_pane.creating_folder_busy
+                    {
                         view.remote_pane.creating_folder = false;
                         cx.notify();
-                        handled = true;
+                    } else {
+                        handled = false;
                     }
                     if handled {
                         window.focus(&view.focus_handle, cx);

@@ -8,7 +8,6 @@ use std::{sync::Arc, time::Duration};
 
 use gpui_kit::Context;
 use nndesk_domain::{AccessMode, Device, DeviceId, StreamProfile, TransferId};
-use uuid::Uuid;
 
 pub use super::actions_settings::relay_policy_matches_url;
 use crate::{
@@ -78,8 +77,11 @@ impl MainConsoleView {
         cx.notify();
     }
 
-    /// 供会话控制中心「配置快捷键」跨窗直达主控台「设置 → 键盘」分页。
+    /// 供会话控制中心「配置快捷键」跨窗直达主控台「设置 → 键盘」分页，同时收起残留弹窗并归还控制台焦点。
     pub fn open_keyboard_settings_tab(&mut self, cx: &mut Context<Self>) {
+        self.active_modal = None;
+        self.pending_root_focus = true;
+        self.update_status = self.bridge.update_status();
         self.settings_tab = crate::console::settings_view::SettingsTab::Keyboard;
         self.select_nav(ConsoleNav::Settings, cx);
     }
@@ -366,96 +368,6 @@ impl MainConsoleView {
         self.port_forward_error = None;
         self.pending_root_focus = true;
         cx.notify();
-    }
-
-    /// 在后台线程启停指定端口映射规则，避免远端隧道启停阻塞 UI。
-    pub(crate) fn toggle_port_forward_rule_async(
-        &mut self,
-        device_id: DeviceId,
-        rule_id: Uuid,
-        next_enabled: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.port_forward_busy {
-            return;
-        }
-        self.port_forward_busy = true;
-        cx.notify();
-        let bridge = Arc::clone(&self.bridge);
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    bridge.toggle_port_forward_rule(device_id, rule_id, next_enabled)?;
-                    Ok::<_, String>(bridge.port_forward_rules_for(device_id))
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.port_forward_busy = false;
-                match res {
-                    Ok(rules) => {
-                        view.port_forward_rules = rules;
-                        view.port_forward_error = None;
-                        view.show_notice(
-                            NoticeKind::Info,
-                            if next_enabled {
-                                "端口映射隧道已启动"
-                            } else {
-                                "端口映射隧道已停止"
-                            },
-                            cx,
-                        );
-                    }
-                    Err(err) => {
-                        view.port_forward_error = Some(err.clone());
-                        view.show_notice(NoticeKind::Error, err, cx);
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// 在后台线程移除指定端口映射规则。
-    pub(crate) fn remove_port_forward_rule_async(
-        &mut self,
-        device_id: Option<DeviceId>,
-        rule_id: Uuid,
-        cx: &mut Context<Self>,
-    ) {
-        if self.port_forward_busy {
-            return;
-        }
-        self.port_forward_busy = true;
-        cx.notify();
-        let bridge = Arc::clone(&self.bridge);
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    bridge.remove_port_forward_rule(rule_id)?;
-                    Ok::<_, String>(match device_id {
-                        Some(id) => bridge.port_forward_rules_for(id),
-                        None => bridge.port_forward_rules(),
-                    })
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.port_forward_busy = false;
-                match res {
-                    Ok(rules) => {
-                        view.port_forward_rules = rules;
-                        view.port_forward_error = None;
-                        view.show_notice(NoticeKind::Info, "已移除端口映射规则", cx);
-                    }
-                    Err(err) => {
-                        view.port_forward_error = Some(err.clone());
-                        view.show_notice(NoticeKind::Error, err, cx);
-                    }
-                }
-            });
-        })
-        .detach();
     }
 
     /// 在后台线程取消进行中的文件传输并刷新任务列表。

@@ -177,14 +177,11 @@ impl RemoteSessionView {
     /// 打开绑定当前会话的独立原生 GPUI 远程终端窗口（对应 `Ctrl+Alt+T` 与工具菜单）。
     pub(crate) fn open_remote_terminal_window(
         &mut self,
-        window: Option<&mut Window>,
+        _window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(window) = window {
-            self.close_control_center_with_focus(window, cx);
-        } else {
-            self.close_control_center(cx);
-        }
+        self.close_control_center(cx);
+        self.reset_os_input_hooks();
         let decision = self.feature_capability(SessionFeature::RemoteTerminal);
         if !decision.enabled {
             self.show_error_banner(
@@ -201,13 +198,14 @@ impl RemoteSessionView {
         }
     }
 
-    /// 从控制中心外设菜单跳转打开主控台「设置 → 键盘」快捷键页。
+    /// 从控制中心外设菜单跳转打开主控台「设置 → 键盘」快捷键页，并主动释放钩子避免跨窗抢夺光标。
     pub(crate) fn open_shortcut_settings_from_menu(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_control_center_with_focus(window, cx);
+        self.close_control_center(cx);
+        self.reset_os_input_hooks();
         match self.bridge.open_shortcut_settings() {
             Ok(()) => self.show_banner_note("已打开主控台快捷键配置页", cx),
             Err(err) => self.show_error_banner(err, cx),
@@ -391,11 +389,7 @@ impl RemoteSessionView {
     ) -> bool {
         match event.keystroke.key.to_ascii_lowercase().as_str() {
             "escape" | "esc" => {
-                if self.control_center.open_flyout.take().is_some() {
-                    cx.notify();
-                } else {
-                    self.close_control_center_with_focus(window, cx);
-                }
+                let _ = self.dismiss_top_overlay_on_escape(window, cx);
             }
             "up" | "arrowup" => {
                 self.control_center.move_selection(-1);

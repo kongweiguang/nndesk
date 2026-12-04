@@ -11,7 +11,7 @@ use gpui_kit::{
     Bounds, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Pixels, Render, Subscription,
     Window,
     component::input::{InputEvent, InputState},
-    div,
+    deferred, div,
     prelude::*,
     px,
 };
@@ -300,6 +300,11 @@ impl TerminalView {
     }
 }
 
+/// 判定远程终端窗口在收到 `Esc` 时是否应由本地浮层/重命名状态消费（避免误向远端 PTY 发送 `\x1b`）。
+pub const fn should_consume_terminal_escape(renaming: bool, shell_menu_open: bool) -> bool {
+    renaming || shell_menu_open
+}
+
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);
@@ -314,17 +319,32 @@ impl Render for TerminalView {
             .bg(theme.term_bg)
             .text_color(theme.term_fg)
             .on_key_down(cx.listener(|view, ev: &KeyDownEvent, window, cx| {
-                if view.renaming_session_id.is_some() {
-                    if ev.keystroke.key.eq_ignore_ascii_case("escape") {
-                        view.renaming_session_id = None;
-                        window.focus(&view.focus_handle, cx);
+                let key = ev.keystroke.key.to_ascii_lowercase();
+                let is_esc = matches!(key.as_str(), "escape" | "esc");
+                if should_consume_terminal_escape(
+                    view.renaming_session_id.is_some(),
+                    view.shell_menu_open,
+                ) {
+                    if is_esc {
+                        if view.renaming_session_id.take().is_some() {
+                            window.focus(&view.focus_handle, cx);
+                        } else if view.shell_menu_open {
+                            view.shell_menu_open = false;
+                            window.focus(&view.focus_handle, cx);
+                        }
                         cx.notify();
                         cx.stop_propagation();
+                        window.prevent_default();
+                    } else if view.renaming_session_id.is_some() {
+                        return;
+                    } else {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        return;
                     }
                     return;
                 }
                 let m = ev.keystroke.modifiers;
-                let key = ev.keystroke.key.to_ascii_lowercase();
                 if (m.control || m.platform)
                     && key == "c"
                     && (m.shift || view.copy_active_selection(cx))
@@ -370,16 +390,19 @@ impl Render for TerminalView {
                     ),
                 };
                 win.child(
-                    div()
-                        .absolute()
-                        .bottom(px(14.0))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(crate::theme::ui_surface::toast_pill(
-                            theme, icon, bg, fg, border, text,
-                        )),
+                    deferred(
+                        div()
+                            .absolute()
+                            .bottom(px(14.0))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(crate::theme::ui_surface::toast_pill(
+                                theme, icon, bg, fg, border, text,
+                            )),
+                    )
+                    .with_priority(10),
                 )
             })
     }

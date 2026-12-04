@@ -53,8 +53,8 @@ mod topbar_tabs;
 pub mod video_canvas;
 
 pub use control_center_quality::{
-    BitrateChoice, resolve_bitrate_slider_event as evaluate_bitrate_slider_event,
-    resolve_chroma_hdr_transition,
+    BitrateChoice, SOFTWARE_CODEC_LIMIT_NOTE, guard_software_codec_profile_change,
+    resolve_bitrate_slider_event as evaluate_bitrate_slider_event, resolve_chroma_hdr_transition,
 };
 
 /// 顶栏弹出层（安全卡片、虚拟屏选择器、页签右键菜单）的 `deferred` 绘制优先级，严格高于基础画布与遥测 HUD。
