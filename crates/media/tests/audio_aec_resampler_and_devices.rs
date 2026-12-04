@@ -1,0 +1,274 @@
+//! 有状态相位连续重采样器（`StatefulResampler`）、主控端麦克风 WebRTC AEC3 回声消除
+//! （`MicrophoneAecProcessor` + `AudioRenderReferenceTap`）以及音频设备枚举与隐私防偷采回归测试。
+//!
+//! @author kongweiguang
+
+use std::{f32::consts::TAU, sync::Arc};
+
+use nndesk_media::audio::{
+    AudioRenderReferenceTap, MicrophoneAecProcessor, OPUS_FRAME_SAMPLES_PER_CHANNEL,
+    STREAM_AUDIO_SAMPLE_RATE, StatefulResampler,
+    devices::{
+        enumerate_audio_input_devices, enumerate_audio_output_devices,
+        is_virtual_speaker_endpoint_name, normalize_device_selector, resolve_input_device,
+        resolve_output_device,
+    },
+};
+
+/// 计算信号均方根（RMS）。
+fn rms(buf: &[f32]) -> f32 {
+    if buf.is_empty() {
+        return 0.0;
+    }
+    let energy: f64 = buf.iter().map(|&x| f64::from(x) * f64::from(x)).sum();
+    (energy / (buf.len() as f64)).sqrt() as f32
+}
+
+/// 验证 `StatefulResampler` 在 `44.1kHz -> 48kHz` 跨数百次不规则细碎回调块时保持严格相位连续，
+/// 与整段一次性重采样结果逐样本误差 `< 1e-5`，彻底消除旧版无状态重采样每秒百次的回调边界底噪。
+#[test]
+fn stateful_resampler_preserves_phase_continuity_across_chunk_boundaries() {
+    let src_rate = 44_100u32;
+    let dst_rate = STREAM_AUDIO_SAMPLE_RATE;
+    let total_src_frames = 44_100usize; // 完整 1 秒双声道测试信号
+
+    let mut full_input = Vec::with_capacity(total_src_frames * 2);
+    for i in 0..total_src_frames {
+        let t = (i as f32) / (src_rate as f32);
+        full_input.push((TAU * 440.0 * t).sin() * 0.8);
+        full_input.push((TAU * 1_000.0 * t).cos() * 0.6);
+    }
+
+    // 基准参考：整段 1 秒连续送入单次 `StatefulResampler`。
+    let mut one_shot_resampler = StatefulResampler::new(src_rate, 2, dst_rate, 2);
+    let mut reference_out = Vec::new();
+    one_shot_resampler.process(&full_input, &mut reference_out);
+
+    // 流式分块：使用包含极短块（1 帧、7 帧）与非整除 WASAPI 常见块（441、448、137 帧）循环切分输入。
+    let chunk_frame_sizes = [1usize, 7, 441, 448, 13, 220, 99, 512, 3];
+    let mut chunked_resampler = StatefulResampler::new(src_rate, 2, dst_rate, 2);
+    let mut chunked_out = Vec::with_capacity(reference_out.len());
+    let mut scratch = Vec::new();
+
+    let mut cursor_frames = 0usize;
+    let mut pattern_idx = 0usize;
+    while cursor_frames < total_src_frames {
+        let take_frames = chunk_frame_sizes[pattern_idx % chunk_frame_sizes.len()]
+            .min(total_src_frames - cursor_frames);
+        pattern_idx += 1;
+        let slice = &full_input[cursor_frames * 2..(cursor_frames + take_frames) * 2];
+        chunked_resampler.process(slice, &mut scratch);
+        chunked_out.extend_from_slice(&scratch);
+        cursor_frames += take_frames;
+    }
+
+    assert_eq!(
+        chunked_out.len(),
+        reference_out.len(),
+        "跨百次分块重采样输出样本总数必须与整段连续重采样严格一致"
+    );
+
+    let max_diff = chunked_out
+        .iter()
+        .zip(reference_out.iter())
+        .map(|(&a, &b)| (a - b).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_diff < 1e-5,
+        "跨回调边界有状态重采样与连续参考波形最大偏差必须 < 1e-5，实测 {max_diff}"
+    );
+
+    // 验证相邻帧斜率无跳变尖峰（1000Hz 余弦波 @ 48kHz 理论最大单步差分 = 0.6 * 2π * 1000 / 48000 ≈ 0.0785）。
+    let max_right_step = chunked_out
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|f| f[1])
+        .collect::<Vec<f32>>()
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_right_step < 0.085,
+        "1kHz 信号重采样后不得存在回调边界相位突变尖峰，实测最大步进 {max_right_step}"
+    );
+
+    // 验证双声道麦克风（左声道静音、仅右声道有声）下混为单声道时等权保留信号而非丢弃右声道。
+    let mut stereo_to_mono = StatefulResampler::new(48_000, 2, 48_000, 1);
+    let right_only = [0.0_f32, 0.8, 0.0, -0.8, 0.0, 0.4];
+    let mut mono_out = Vec::new();
+    stereo_to_mono.process(&right_only, &mut mono_out);
+    assert_eq!(mono_out.len(), 3);
+    assert!((mono_out[0] - 0.4).abs() < 1e-6);
+    assert!((mono_out[1] + 0.4).abs() < 1e-6);
+}
+
+/// 验证主控端外放扬声器参考流（`AudioRenderReferenceTap`）桥接至 `MicrophoneAecProcessor`（WebRTC AEC3）后，
+/// 在模拟声卡 20ms 批量回调抖动与 50ms 空间声学延迟下，能够精准对齐参考流并将扬声器回声抑制 `>= 15 dB`。
+#[test]
+fn microphone_aec3_cancels_speaker_playback_echo_via_reference_tap() {
+    let tap = Arc::new(AudioRenderReferenceTap::new());
+    let mut aec = MicrophoneAecProcessor::new(Some(Arc::clone(&tap)));
+
+    // 模拟 3 秒宽带调制信号（全频带辅音噪声 + 语音包络，匹配真实外放会议频谱激励）。
+    let total_frames = 300usize;
+    let total_samples = total_frames * OPUS_FRAME_SAMPLES_PER_CHANNEL;
+    let echo_delay_samples = 2_400usize; // 50ms 典型外放扬声器到麦克风环路延迟
+    let echo_gain = 0.35_f32;
+
+    let mut prng: u64 = 0x9E37_79B9_7F4A_7C15;
+    let far_end_mono: Vec<f32> = (0..total_samples)
+        .map(|n| {
+            prng ^= prng << 13;
+            prng ^= prng >> 7;
+            prng ^= prng << 17;
+            let white = ((prng >> 40) as f32 / ((1u64 << 24) as f32)) - 0.5;
+            let t = (n as f32) / 48_000.0;
+            let envelope = 0.65 + 0.35 * (TAU * 4.0 * t).sin();
+            white * 0.8 * envelope
+        })
+        .collect();
+
+    let mut clean_out = Vec::new();
+    let mut tail_input_echo = Vec::new();
+    let mut tail_residual_out = Vec::new();
+
+    for frame_idx in 0..total_frames {
+        // 模拟真实声卡每 20ms（偶数拍推 2 帧 = 960 帧双声道，奇数拍不推）的异步块回调抖动，
+        // 同步验证 `MicrophoneAecProcessor` 的 1:1 参考帧解抖动锁相不会插入假零洞。
+        if frame_idx % 2 == 0 && frame_idx + 2 <= total_frames {
+            let chunk_start = frame_idx * OPUS_FRAME_SAMPLES_PER_CHANNEL;
+            let chunk_end = (frame_idx + 2) * OPUS_FRAME_SAMPLES_PER_CHANNEL;
+            let mut stereo_20ms = Vec::with_capacity((chunk_end - chunk_start) * 2);
+            for &s in &far_end_mono[chunk_start..chunk_end] {
+                stereo_20ms.push(s);
+                stereo_20ms.push(s);
+            }
+            tap.push_rendered_interleaved(&stereo_20ms, STREAM_AUDIO_SAMPLE_RATE, 2);
+        }
+
+        let start = frame_idx * OPUS_FRAME_SAMPLES_PER_CHANNEL;
+        let mic_echo: Vec<f32> = (start..start + OPUS_FRAME_SAMPLES_PER_CHANNEL)
+            .map(|n| {
+                if n >= echo_delay_samples {
+                    far_end_mono[n - echo_delay_samples] * echo_gain
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+
+        aec.process_capture_frame_48k_mono(&mic_echo, &mut clean_out)
+            .expect("AEC3 处理麦克风帧成功");
+        assert_eq!(clean_out.len(), OPUS_FRAME_SAMPLES_PER_CHANNEL);
+
+        // 统计最后 1 秒（匹配滤波器与自适应 FIR 收敛稳态期）的输入回声与输出残余能量。
+        if frame_idx >= 200 {
+            tail_input_echo.extend_from_slice(&mic_echo);
+            tail_residual_out.extend_from_slice(&clean_out);
+        }
+    }
+
+    let in_rms = rms(&tail_input_echo);
+    let out_rms = rms(&tail_residual_out);
+    let attenuation_db = 20.0 * (in_rms / out_rms.max(1e-6)).log10();
+    assert!(
+        attenuation_db >= 15.0,
+        "WebRTC AEC3 收敛后对扬声器外放回声的抑制量必须 >= 15 dB，实测 in_rms={in_rms:.4}, out_rms={out_rms:.4}, 衰减={attenuation_db:.1} dB"
+    );
+}
+
+/// 验证音频输入/输出枚举、选择器归一化，以及输出选择器严格隔离输入流向（杜绝回退偷采物理麦克风）。
+#[test]
+fn audio_device_selectors_isolate_output_from_microphone_and_enumerate_cleanly() {
+    assert_eq!(normalize_device_selector(None), None);
+    assert_eq!(normalize_device_selector(Some("   ")), None);
+    assert_eq!(normalize_device_selector(Some("Default")), None);
+    assert_eq!(
+        normalize_device_selector(Some(" Speakers (USB) ")),
+        Some("Speakers (USB)".to_owned())
+    );
+
+    assert!(is_virtual_speaker_endpoint_name("NNDesk Virtual Speaker"));
+    assert!(is_virtual_speaker_endpoint_name(
+        "CABLE Input (VB-Audio Virtual Cable)"
+    ));
+    assert!(!is_virtual_speaker_endpoint_name(
+        "Microphone Array (Realtek Audio)"
+    ));
+
+    let outputs = enumerate_audio_output_devices();
+    let inputs = enumerate_audio_input_devices();
+    if outputs.len() > 1 {
+        assert!(
+            outputs[0].is_default || outputs.iter().all(|d| !d.is_default),
+            "若存在默认输出设备，枚举列表首位应为默认设备"
+        );
+    }
+
+    let host = cpal::default_host();
+    // 传入不存在的输出设备标识符必须报错，严禁静默回退。
+    assert!(resolve_output_device(&host, Some("__nonexistent_output_endpoint_id__")).is_err());
+    assert!(resolve_input_device(&host, Some("__nonexistent_mic_endpoint_id__")).is_err());
+
+    // 若本机存在物理麦克风输入设备，将其名称/ID 传给 `resolve_output_device` 必须被拒绝（除非同名虚拟线同时存在于输出列表）。
+    for mic in &inputs {
+        let same_in_outputs = outputs
+            .iter()
+            .any(|o| o.id.eq_ignore_ascii_case(&mic.id) || o.name.eq_ignore_ascii_case(&mic.name));
+        if !same_in_outputs {
+            assert!(
+                resolve_output_device(&host, Some(&mic.id)).is_err(),
+                "纯麦克风输入端点 `{}` 绝不允许通过输出/环回设备选择器打开",
+                mic.name
+            );
+        }
+    }
+}
+
+/// Windows 真机冒烟：验证原生 WASAPI Loopback 在静音环境下依靠静默保活 + 10ms 超时补零可持续产出真 Opus 帧不断流。
+#[cfg(windows)]
+#[test]
+fn windows_wasapi_loopback_emits_continuous_10ms_opus_frames_even_when_silent() {
+    use nndesk_application::ports::media::AudioCapturer;
+    use nndesk_media::{CpalAudioCapturer, audio::has_audio_capture_endpoint};
+
+    if !has_audio_capture_endpoint() {
+        eprintln!(
+            "skip: 当前 Windows 环境无可用音频输出端点，跳过 WASAPI Loopback 连续出帧冒烟测试"
+        );
+        return;
+    }
+
+    let mut capturer =
+        CpalAudioCapturer::new_system_loopback().expect("打开 Windows 原生 WASAPI Loopback 成功");
+    assert!(
+        capturer.wasapi_loopback_mode().is_some(),
+        "Windows 环回采集器应激活原生 WASAPI Loopback 引擎"
+    );
+
+    let mut frames_collected = 0usize;
+    for _ in 0..8 {
+        if let Some(frame) = capturer
+            .capture_next(60)
+            .expect("WASAPI 静音保活采集不应报错")
+        {
+            assert_eq!(frame.sample_rate, 48_000);
+            assert_eq!(frame.channels, 2);
+            assert_eq!(frame.frame_ms, 10);
+            assert!(
+                !frame.payload.is_empty() && frame.payload.len() < 400,
+                "环回采集必须产出紧凑真 Opus 压缩帧，实际 {} 字节",
+                frame.payload.len()
+            );
+            frames_collected += 1;
+            if frames_collected >= 3 {
+                break;
+            }
+        }
+    }
+    assert!(
+        frames_collected >= 3,
+        "即使桌面无应用播放声音，WASAPI Loopback 也必须在 10ms 保活驱动下连续产出帧（实得 {frames_collected} 帧）"
+    );
+}

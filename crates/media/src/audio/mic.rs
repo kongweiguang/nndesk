@@ -1,22 +1,21 @@
-//! 基于 `cpal 0.18.2` 的控制端低延迟麦克风输入采集器：
-//! 打开系统默认输入设备（`default_input_device()`），支持 `F32`/`I16`/`U16` 与单/双声道线性重采样，
-//! 固定输出 48kHz 双声道 5ms PCM16 LE 帧（240 帧 = 960 字节，加 17 字节 `MicAudio` 帧头共 977 字节，
-//! 稳定适配 `MAX_DATAGRAM_BYTES = 1200` 单包直传），并在 `Drop` 时干净释放底层流句柄与设备监听线程。
+//! 主控端超低延迟麦克风采集、WebRTC AEC3 回声消除与单声道真 Opus 编码引擎（`CpalMicrophoneCapturer`）：
+//! 1. 通过有状态 `StatefulResampler` 将任意采样率与单/双声道麦克风输入平滑转换为 48kHz 单声道 10ms（480 samples）帧；
+//! 2. 实时桥接本地 `CpalAudioPlayer` 播放参考音频流（`AudioRenderReferenceTap`），经纯 Rust `sonora` + `sonora-aec3`
+//!    消除外放扬声器回声与啸叫；
+//! 3. 经 `OpusAudioEncoder::new_microphone_mono()`（`RestrictedLowDelay`、48kHz、1ch、56 kbps、In-band FEC）
+//!    压缩为约 70 字节的紧凑 `MicAudio` 载荷，并支持按设备 ID/名称热切换麦克风。
 //!
 //! @author kongweiguang
 
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, AtomicU64},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use cpal::{
-    Stream,
-    traits::{DeviceTrait, HostTrait},
-};
+use cpal::{Stream, traits::DeviceTrait};
 use crossbeam_channel::Receiver;
 use nndesk_application::{
     AppError,
@@ -25,31 +24,54 @@ use nndesk_application::{
 use tracing::{debug, warn};
 
 use crate::audio::{
-    AudioHotRebindTracker, DEFAULT_AUDIO_REBIND_BACKOFF, STREAM_AUDIO_CHANNELS,
-    STREAM_AUDIO_SAMPLE_RATE, capture::build_input_stream_from_device,
+    AudioDeviceBrief, AudioHotRebindTracker, AudioRenderReferenceTap, DEFAULT_AUDIO_REBIND_BACKOFF,
+    MIC_AUDIO_CHANNELS, MicrophoneAecProcessor, OPUS_AUDIO_FRAME_MS,
+    OPUS_FRAME_SAMPLES_PER_CHANNEL, OpusAudioEncoder, STREAM_AUDIO_SAMPLE_RATE,
+    capture::{RawPcmCaptureChunk, build_raw_pcm_input_stream_from_device},
+    default_playback_reference_tap,
+    devices::{enumerate_audio_input_devices, normalize_device_selector, resolve_input_device},
 };
 
-/// 基于 `cpal` 默认输入设备的控制端低延迟麦克风采集器。
+/// 集成 WebRTC AEC3 回声消除、真 Opus 超低延迟编码与热切换能力的麦克风采集器。
 pub struct CpalMicrophoneCapturer {
     stream: Option<Stream>,
-    rx: Receiver<AudioFrame>,
+    rx: Receiver<RawPcmCaptureChunk>,
+    aec: MicrophoneAecProcessor,
+    encoder: OpusAudioEncoder,
+    clean_pcm_scratch: Vec<f32>,
+    opus_payload_scratch: Vec<u8>,
     seq: Arc<AtomicU32>,
     rebind: AudioHotRebindTracker,
+    selected_device: Option<String>,
     #[cfg(windows)]
     _wasapi_watcher: Option<crate::audio::win_wasapi_notify::WasapiDefaultDeviceWatcher>,
     sample_rate: u32,
     channels: u8,
 }
 
-// SAFETY: `CpalMicrophoneCapturer` 仅封装后台已启动的 `cpal::Stream`、线程安全 `Receiver`
-// 及多线程 COM 采集设备监听器，可在 `AudioCapturer: Send` 工作线程间安全转移并在 `Drop` 时统一回收。
+// SAFETY: `CpalMicrophoneCapturer` 封装后台已启动的 `cpal::Stream`、线程安全 `Receiver`、
+// 纯计算 `MicrophoneAecProcessor` / `OpusAudioEncoder` 及受管 MTA 监听器，在工作线程独占移动并在 `Drop` 时有序回收。
 unsafe impl Send for CpalMicrophoneCapturer {}
 
 impl CpalMicrophoneCapturer {
-    /// 打开系统默认麦克风输入设备并启动实时采集流（Windows 下同时挂接 `eCapture` 默认设备变更监听）。
+    /// 打开系统默认麦克风输入设备，自动接入默认主控端播放参考音频流启用 WebRTC AEC3 回声消除。
     ///
-    /// 约束说明：若本机无默认输入设备，立即返回明确诊断错误而非回退至扬声器环回，防止误采系统声音。
+    /// 安全约束：无输入设备时立即报错，绝不回退打开扬声器输出环回。
     pub fn new() -> Result<Self, AppError> {
+        Self::new_with_aec(None, Some(default_playback_reference_tap()))
+    }
+
+    /// 按指定麦克风设备 ID/名称（`None` 或 `"default"` 跟随系统默认麦克风）启动采集并保留默认 AEC3 参考流。
+    pub fn new_with_device(device_selector: Option<&str>) -> Result<Self, AppError> {
+        Self::new_with_aec(device_selector, Some(default_playback_reference_tap()))
+    }
+
+    /// 按指定麦克风设备选择器与可选显式远端播放参考流句柄创建带 AEC3 回声消除的麦克风采集器。
+    pub fn new_with_aec(
+        device_selector: Option<&str>,
+        reference_tap: Option<Arc<AudioRenderReferenceTap>>,
+    ) -> Result<Self, AppError> {
+        let normalized = normalize_device_selector(device_selector);
         #[cfg(windows)]
         let (wasapi_watcher, epoch_handle) =
             match crate::audio::win_wasapi_notify::WasapiDefaultDeviceWatcher::new_capture_watcher()
@@ -66,33 +88,62 @@ impl CpalMicrophoneCapturer {
         #[cfg(not(windows))]
         let epoch_handle = Arc::new(AtomicU64::new(0));
 
-        let seq = Arc::new(AtomicU32::new(1));
         let rebind = AudioHotRebindTracker::new(epoch_handle, DEFAULT_AUDIO_REBIND_BACKOFF);
-        let (stream, rx) = build_microphone_capture_stream(&seq, rebind.invalidated_flag())?;
+        let encoder = OpusAudioEncoder::new_microphone_mono()?;
+        let aec = MicrophoneAecProcessor::new(reference_tap);
+        let (stream, rx) =
+            build_microphone_capture_stream(normalized.as_deref(), rebind.invalidated_flag())?;
 
         Ok(Self {
             stream: Some(stream),
             rx,
-            seq,
+            aec,
+            encoder,
+            clean_pcm_scratch: Vec::with_capacity(OPUS_FRAME_SAMPLES_PER_CHANNEL),
+            opus_payload_scratch: Vec::with_capacity(128),
+            seq: Arc::new(AtomicU32::new(1)),
             rebind,
+            selected_device: normalized,
             #[cfg(windows)]
             _wasapi_watcher: wasapi_watcher,
             sample_rate: STREAM_AUDIO_SAMPLE_RATE,
-            channels: STREAM_AUDIO_CHANNELS,
+            channels: MIC_AUDIO_CHANNELS,
         })
     }
 
-    /// 主动触发一次默认麦克风设备热重绑检查（供 UI 切换或集成测试调用）。
+    /// 运行时无缝热切换目标麦克风输入设备（保持 AEC3 滤波器状态与 Opus 编码器连续运行；目标无效时保留原流）。
+    pub fn select_device(&mut self, device_selector: Option<&str>) -> Result<(), AppError> {
+        let normalized = normalize_device_selector(device_selector);
+        let (new_stream, new_rx) =
+            build_microphone_capture_stream(normalized.as_deref(), self.rebind.invalidated_flag())?;
+        self.stream = Some(new_stream);
+        self.rx = new_rx;
+        self.selected_device = normalized;
+        self.rebind.record_rebind_success(Instant::now());
+        Ok(())
+    }
+
+    /// 返回当前显式锁定的麦克风设备标识符（`None` 表示跟随系统默认输入设备）。
+    pub fn selected_device(&self) -> Option<&str> {
+        self.selected_device.as_deref()
+    }
+
+    /// 动态调整麦克风单声道 Opus 编码码率（自动钳位在 `48~64 kbps`）。
+    pub fn set_bitrate_bps(&mut self, bitrate_bps: u32) {
+        self.encoder.set_bitrate_bps(bitrate_bps);
+    }
+
+    /// 主动触发一次默认麦克风设备热重绑检查。
     pub fn trigger_device_rebind(&self) {
         self.rebind.bump_epoch();
     }
 
-    /// 返回自创建以来成功热重绑的次数。
+    /// 返回自创建以来成功完成的热重绑次数。
     pub fn rebind_count(&self) -> u64 {
         self.rebind.rebind_count()
     }
 
-    /// 若检测到默认麦克风切换或旧采集流失效，则先释放旧流再尝试无缝重绑新默认麦克风。
+    /// 若检测到默认麦克风切换或旧流失效，释放旧流并按当前选择策略无缝重建。
     fn maybe_rebind_stream(&mut self) {
         let now = Instant::now();
         if !self
@@ -102,14 +153,18 @@ impl CpalMicrophoneCapturer {
             return;
         }
         self.stream = None;
-        match build_microphone_capture_stream(&self.seq, self.rebind.invalidated_flag()) {
+        match build_microphone_capture_stream(
+            self.selected_device.as_deref(),
+            self.rebind.invalidated_flag(),
+        ) {
             Ok((new_stream, new_rx)) => {
                 self.stream = Some(new_stream);
                 self.rx = new_rx;
                 self.rebind.record_rebind_success(now);
                 debug!(
                     rebind_count = self.rebind.rebind_count(),
-                    "麦克风采集流已无缝热重绑至最新默认输入设备"
+                    target = self.selected_device.as_deref().unwrap_or("<default>"),
+                    "麦克风采集流已无缝热重绑至目标输入设备"
                 );
             }
             Err(err) => {
@@ -121,7 +176,7 @@ impl CpalMicrophoneCapturer {
 }
 
 impl Drop for CpalMicrophoneCapturer {
-    /// 显式先停止并释放底层 `cpal::Stream`，确保音频回调彻底静默后再释放监听线程与通道。
+    /// 显式先停止并释放底层 `cpal::Stream`，确保音频回调彻底停止后再回收 AEC3 与通道状态。
     fn drop(&mut self) {
         self.stream = None;
     }
@@ -147,7 +202,20 @@ impl AudioCapturer for CpalMicrophoneCapturer {
         }
         let timeout = Duration::from_millis(u64::from(timeout_ms));
         match self.rx.recv_timeout(timeout) {
-            Ok(frame) => Ok(Some(frame)),
+            Ok(chunk) => {
+                self.aec
+                    .process_capture_frame_48k_mono(&chunk.samples, &mut self.clean_pcm_scratch)?;
+                self.encoder
+                    .encode_10ms_frame(&self.clean_pcm_scratch, &mut self.opus_payload_scratch)?;
+                Ok(Some(AudioFrame {
+                    seq: self.seq.fetch_add(1, Ordering::Relaxed),
+                    timestamp_us: chunk.timestamp_us,
+                    sample_rate: STREAM_AUDIO_SAMPLE_RATE,
+                    channels: MIC_AUDIO_CHANNELS,
+                    frame_ms: OPUS_AUDIO_FRAME_MS,
+                    payload: self.opus_payload_scratch.clone(),
+                }))
+            }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => Ok(None),
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
                 warn!("麦克风采集通道已断开，标记设备失效并准备热重绑");
@@ -157,19 +225,32 @@ impl AudioCapturer for CpalMicrophoneCapturer {
             }
         }
     }
+
+    fn list_devices(&self) -> Result<Vec<AudioDeviceBrief>, AppError> {
+        Ok(enumerate_audio_input_devices())
+    }
+
+    fn select_device(&mut self, device_id: Option<&str>) -> Result<(), AppError> {
+        Self::select_device(self, device_id)
+    }
 }
 
-/// 在系统默认麦克风输入设备上构建并启动 `cpal` 采集流（不回退至输出设备，避免误采桌面声音）。
+/// 在目标麦克风输入设备上构建定长 10ms 48kHz 单声道有状态重采样采集流（严禁回退输出设备）。
 fn build_microphone_capture_stream(
-    seq: &Arc<AtomicU32>,
+    device_selector: Option<&str>,
     invalidated: Arc<AtomicBool>,
-) -> Result<(Stream, Receiver<AudioFrame>), AppError> {
+) -> Result<(Stream, Receiver<RawPcmCaptureChunk>), AppError> {
     let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or_else(|| AppError::Media("本机未检测到可用的默认麦克风输入设备".to_owned()))?;
+    let device = resolve_input_device(&host, device_selector)?;
     let supported = device
         .default_input_config()
-        .map_err(|err| AppError::Media(format!("获取默认麦克风输入配置失败：{err}")))?;
-    build_input_stream_from_device(&device, supported, seq, invalidated, "麦克风")
+        .map_err(|err| AppError::Media(format!("获取麦克风输入配置失败：{err}")))?;
+    build_raw_pcm_input_stream_from_device(
+        &device,
+        supported,
+        usize::from(MIC_AUDIO_CHANNELS),
+        OPUS_FRAME_SAMPLES_PER_CHANNEL,
+        invalidated,
+        "麦克风",
+    )
 }

@@ -5,10 +5,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+pub use crate::audio::ring_buffer::LockFreeAudioRingBuffer;
 
 /// CoreAudio Process Tap 最低系统版本要求（macOS 14.2）。
 pub const COREAUDIO_TAP_MIN_VERSION: (u32, u32) = (14, 2);
@@ -34,111 +31,6 @@ pub const fn supports_coreaudio_process_tap(major: u32, minor: u32) -> bool {
         || (major == COREAUDIO_TAP_MIN_VERSION.0 && minor >= COREAUDIO_TAP_MIN_VERSION.1)
 }
 
-/// 实时音频线程专用的单生产单消费（SPSC）无锁 `f32` 环形缓冲区：
-/// 内部容量向上取 2 的幂并用 `Acquire/Release` 原子读写索引同步，确保 CoreAudio IOProc
-/// 回调内零互斥锁、零堆分配、零系统调用阻塞。
-pub struct LockFreeAudioRingBuffer {
-    storage: UnsafeCell<Box<[f32]>>,
-    mask: usize,
-    capacity: usize,
-    write_pos: AtomicUsize,
-    read_pos: AtomicUsize,
-}
-
-// SAFETY: 本结构严格限定单生产者（CoreAudio IOProc 回调）写 `write_pos`、单消费者（采集线程）写 `read_pos`，
-// 双方仅访问互不相交的环形区间并通过 `Acquire/Release` 内存序建立可见性。
-unsafe impl Sync for LockFreeAudioRingBuffer {}
-unsafe impl Send for LockFreeAudioRingBuffer {}
-
-impl LockFreeAudioRingBuffer {
-    /// 创建不小于 `min_samples` 的 2 次幂容量无锁环形缓冲（至少 1024 样本）。
-    pub fn with_min_capacity(min_samples: usize) -> Self {
-        let capacity = min_samples.max(1024).next_power_of_two();
-        Self {
-            storage: UnsafeCell::new(vec![0.0_f32; capacity].into_boxed_slice()),
-            mask: capacity - 1,
-            capacity,
-            write_pos: AtomicUsize::new(0),
-            read_pos: AtomicUsize::new(0),
-        }
-    }
-
-    /// 返回环形缓冲最大可容纳样本数。
-    pub fn capacity(&self) -> usize {
-        self.capacity
-    }
-
-    /// 返回当前可读样本数量快照。
-    pub fn available_read(&self) -> usize {
-        let w = self.write_pos.load(Ordering::Acquire);
-        let r = self.read_pos.load(Ordering::Relaxed);
-        w.wrapping_sub(r).min(self.capacity)
-    }
-
-    /// 生产者侧无锁写入样本切片；若消费端滞后导致空闲空间不足，仅写入可容纳前缀以保持低延迟不阻塞。
-    /// 返回实际写入的样本数。
-    pub fn push_slice(&self, samples: &[f32]) -> usize {
-        if samples.is_empty() {
-            return 0;
-        }
-        let w = self.write_pos.load(Ordering::Relaxed);
-        let r = self.read_pos.load(Ordering::Acquire);
-        let used = w.wrapping_sub(r);
-        let free = self.capacity.saturating_sub(used);
-        let to_write = samples.len().min(free);
-        if to_write == 0 {
-            return 0;
-        }
-
-        let start = w & self.mask;
-        let first = to_write.min(self.capacity - start);
-        let second = to_write - first;
-
-        // SAFETY: `[start..start+first]` 与 `[0..second]` 位于未被消费者读取的空闲区间。
-        unsafe {
-            let buf = &mut *self.storage.get();
-            buf[start..start + first].copy_from_slice(&samples[..first]);
-            if second > 0 {
-                buf[..second].copy_from_slice(&samples[first..to_write]);
-            }
-        }
-        self.write_pos
-            .store(w.wrapping_add(to_write), Ordering::Release);
-        to_write
-    }
-
-    /// 消费者侧无锁读取最多 `max_samples` 个样本追加到 `out`，返回实际读出样本数。
-    pub fn pop_into(&self, out: &mut Vec<f32>, max_samples: usize) -> usize {
-        if max_samples == 0 {
-            return 0;
-        }
-        let r = self.read_pos.load(Ordering::Relaxed);
-        let w = self.write_pos.load(Ordering::Acquire);
-        let avail = w.wrapping_sub(r);
-        let to_read = avail.min(max_samples);
-        if to_read == 0 {
-            return 0;
-        }
-
-        let start = r & self.mask;
-        let first = to_read.min(self.capacity - start);
-        let second = to_read - first;
-
-        out.reserve(to_read);
-        // SAFETY: `[start..start+first]` 与 `[0..second]` 已由生产者 `Release` 发布且不会被覆写。
-        unsafe {
-            let buf = &*self.storage.get();
-            out.extend_from_slice(&buf[start..start + first]);
-            if second > 0 {
-                out.extend_from_slice(&buf[..second]);
-            }
-        }
-        self.read_pos
-            .store(r.wrapping_add(to_read), Ordering::Release);
-        to_read
-    }
-}
-
 #[cfg(target_os = "macos")]
 mod platform {
     use std::{
@@ -158,8 +50,8 @@ mod platform {
         LockFreeAudioRingBuffer, parse_macos_product_version, supports_coreaudio_process_tap,
     };
     use crate::audio::{
-        DEFAULT_AUDIO_FRAME_MS, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE,
-        encode_f32_to_pcm16_le, resample_and_remix_f32, samples_per_frame,
+        OPUS_AUDIO_FRAME_MS, OpusAudioEncoder, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE,
+        StatefulResampler, samples_per_frame,
     };
 
     type OsStatus = i32;
@@ -376,8 +268,8 @@ mod platform {
         io_proc_id: AudioDeviceIoProcId,
         /// 字段声明顺序保证 `Drop` 中显式停止销毁 IOProc 后才释放本堆上下文。
         callback_ctx: Box<TapCallbackContext>,
-        device_sample_rate: u32,
-        device_channels: usize,
+        resampler: StatefulResampler,
+        encoder: OpusAudioEncoder,
         seq: AtomicU32,
         drain_scratch: Vec<f32>,
         resampled_scratch: Vec<f32>,
@@ -487,8 +379,9 @@ mod platform {
             let frame_samples = samples_per_frame(
                 STREAM_AUDIO_SAMPLE_RATE,
                 STREAM_AUDIO_CHANNELS,
-                DEFAULT_AUDIO_FRAME_MS,
+                OPUS_AUDIO_FRAME_MS,
             );
+            let encoder = OpusAudioEncoder::new_system_stereo()?;
             info!(
                 device_sample_rate,
                 device_channels,
@@ -503,17 +396,22 @@ mod platform {
                 aggregate_device_id,
                 io_proc_id,
                 callback_ctx,
-                device_sample_rate,
-                device_channels,
+                resampler: StatefulResampler::new(
+                    device_sample_rate,
+                    device_channels,
+                    STREAM_AUDIO_SAMPLE_RATE,
+                    usize::from(STREAM_AUDIO_CHANNELS),
+                ),
+                encoder,
                 seq: AtomicU32::new(1),
                 drain_scratch: Vec::with_capacity(frame_samples * 4),
                 resampled_scratch: Vec::with_capacity(frame_samples * 4),
                 pending: Vec::with_capacity(frame_samples * 8),
-                payload_scratch: Vec::with_capacity(frame_samples * 2),
+                payload_scratch: Vec::with_capacity(256),
             })
         }
 
-        /// 将无锁环形缓冲中可用样本批量取出并重采样至 48kHz 双声道暂存队列。
+        /// 将无锁环形缓冲中可用样本批量取出并有状态重采样至 48kHz 双声道暂存队列。
         fn drain_ring_into_pending(&mut self) {
             self.drain_scratch.clear();
             let popped = self
@@ -523,14 +421,8 @@ mod platform {
             if popped == 0 {
                 return;
             }
-            resample_and_remix_f32(
-                &self.drain_scratch,
-                self.device_sample_rate,
-                self.device_channels,
-                STREAM_AUDIO_SAMPLE_RATE,
-                usize::from(STREAM_AUDIO_CHANNELS),
-                &mut self.resampled_scratch,
-            );
+            self.resampler
+                .process(&self.drain_scratch, &mut self.resampled_scratch);
             self.pending.extend_from_slice(&self.resampled_scratch);
         }
     }
@@ -576,7 +468,7 @@ mod platform {
             let frame_samples = samples_per_frame(
                 STREAM_AUDIO_SAMPLE_RATE,
                 STREAM_AUDIO_CHANNELS,
-                DEFAULT_AUDIO_FRAME_MS,
+                OPUS_AUDIO_FRAME_MS,
             );
 
             self.drain_ring_into_pending();
@@ -596,14 +488,15 @@ mod platform {
                 return Ok(None);
             }
 
-            encode_f32_to_pcm16_le(&self.pending[..frame_samples], &mut self.payload_scratch);
+            self.encoder
+                .encode_10ms_frame(&self.pending[..frame_samples], &mut self.payload_scratch)?;
             self.pending.drain(..frame_samples);
             Ok(Some(AudioFrame {
                 seq: self.seq.fetch_add(1, Ordering::Relaxed),
                 timestamp_us: now_unix_micros(),
                 sample_rate: STREAM_AUDIO_SAMPLE_RATE,
                 channels: STREAM_AUDIO_CHANNELS,
-                frame_ms: DEFAULT_AUDIO_FRAME_MS,
+                frame_ms: OPUS_AUDIO_FRAME_MS,
                 payload: self.payload_scratch.clone(),
             }))
         }

@@ -30,12 +30,12 @@ use nndesk_application::{
 use tracing::{debug, info, warn};
 
 use crate::audio::{
-    DEFAULT_AUDIO_FRAME_MS, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE,
-    encode_f32_to_pcm16_le, samples_per_frame,
+    OPUS_AUDIO_FRAME_MS, OpusAudioEncoder, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE,
+    devices::normalize_device_selector, samples_per_frame,
 };
 
-/// 有界音频帧队列上限（8 帧 × 5ms = 40ms），消费者滞后时丢弃旧帧防止音频延迟累积。
-const MAX_QUEUED_LINUX_AUDIO_FRAMES: usize = 8;
+/// 有界音频帧队列上限（6 帧 × 10ms = 60ms），消费者滞后时丢弃旧帧防止音频延迟累积。
+const MAX_QUEUED_LINUX_AUDIO_FRAMES: usize = 6;
 
 /// `Drop` 等待后台采集线程退出的有界上限，防止 `.monitor` 源处于 `SUSPENDED` 阻塞 `pa_simple_read` 导致停机挂死。
 const AUDIO_STOP_JOIN_TIMEOUT: Duration = Duration::from_millis(200);
@@ -182,16 +182,25 @@ pub struct LinuxMonitorAudioCapturer {
 }
 
 impl LinuxMonitorAudioCapturer {
-    /// 打开探测到的 `.monitor` 环回源并启动后台 5ms 定长采集线程；无 monitor 源时诚实返回错误。
+    /// 打开探测到的默认 `.monitor` 环回源并启动后台 10ms 真 Opus 采集线程；无 monitor 源时诚实返回错误。
     pub fn new_system_loopback() -> Result<Self, AppError> {
-        let source_name = detect_linux_monitor_source().ok_or_else(|| {
-            AppError::Media(
-                "当前 Linux 主机未检测到可用的 PulseAudio/PipeWire `.monitor` 系统环回音频源，已停用系统音频采集"
-                    .to_owned(),
-            )
-        })?;
+        Self::new_with_source(None)
+    }
+
+    /// 按可选 `.monitor` 源名称打开 Linux 环回采集器（`None` 或 `"default"` 自动探测默认输出对应 `.monitor` 源）。
+    pub fn new_with_source(source_selector: Option<&str>) -> Result<Self, AppError> {
+        let source_name = match normalize_device_selector(source_selector) {
+            Some(explicit) => explicit,
+            None => detect_linux_monitor_source().ok_or_else(|| {
+                AppError::Media(
+                    "当前 Linux 主机未检测到可用的 PulseAudio/PipeWire `.monitor` 系统环回音频源，已停用系统音频采集"
+                        .to_owned(),
+                )
+            })?,
+        };
         let api = load_pulse_simple_api()?;
         let pa_handle = open_pulse_monitor_stream(api, &source_name)?;
+        let mut encoder = OpusAudioEncoder::new_system_stereo()?;
 
         let (tx, rx) = bounded::<AudioFrame>(MAX_QUEUED_LINUX_AUDIO_FRAMES);
         let stop = Arc::new(AtomicBool::new(false));
@@ -201,7 +210,7 @@ impl LinuxMonitorAudioCapturer {
         let frame_samples = samples_per_frame(
             STREAM_AUDIO_SAMPLE_RATE,
             STREAM_AUDIO_CHANNELS,
-            DEFAULT_AUDIO_FRAME_MS,
+            OPUS_AUDIO_FRAME_MS,
         );
         let raw_ptr = pa_handle as usize;
         let source_for_log = source_name.clone();
@@ -211,7 +220,7 @@ impl LinuxMonitorAudioCapturer {
             .spawn(move || {
                 let handle = raw_ptr as *mut PaSimple;
                 let mut f32_buf = vec![0.0f32; frame_samples];
-                let mut pcm_bytes = Vec::with_capacity(frame_samples * 2);
+                let mut opus_bytes = Vec::with_capacity(256);
                 let read_bytes = frame_samples * std::mem::size_of::<f32>();
                 let mut seq: u32 = 1;
 
@@ -237,20 +246,23 @@ impl LinuxMonitorAudioCapturer {
                         break;
                     }
 
-                    encode_f32_to_pcm16_le(&f32_buf, &mut pcm_bytes);
+                    if encoder
+                        .encode_10ms_frame(&f32_buf, &mut opus_bytes)
+                        .is_err()
+                    {
+                        continue;
+                    }
                     let frame = AudioFrame {
                         seq,
                         timestamp_us: now_unix_micros(),
                         sample_rate: STREAM_AUDIO_SAMPLE_RATE,
                         channels: STREAM_AUDIO_CHANNELS,
-                        frame_ms: DEFAULT_AUDIO_FRAME_MS,
-                        payload: pcm_bytes.clone(),
+                        frame_ms: OPUS_AUDIO_FRAME_MS,
+                        payload: opus_bytes.clone(),
                     };
                     seq = seq.wrapping_add(1);
                     match tx.try_send(frame) {
-                        Ok(()) | Err(TrySendError::Full(_)) => {
-                            // 消费者滞后时直接丢弃以保持低延迟。
-                        }
+                        Ok(()) | Err(TrySendError::Full(_)) => {}
                         Err(TrySendError::Disconnected(_)) => break,
                     }
                 }
@@ -388,7 +400,7 @@ fn open_pulse_monitor_stream(
     let frag_bytes = (samples_per_frame(
         STREAM_AUDIO_SAMPLE_RATE,
         STREAM_AUDIO_CHANNELS,
-        DEFAULT_AUDIO_FRAME_MS,
+        OPUS_AUDIO_FRAME_MS,
     ) * std::mem::size_of::<f32>()) as u32;
     let attr = PaBufferAttr {
         maxlength: u32::MAX,

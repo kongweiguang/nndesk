@@ -1,6 +1,10 @@
-//! 基于 `cpal 0.18.2` 与 Windows WASAPI 设备变更监听的系统音频采集器：
-//! 在 Windows 上通过默认渲染设备的输入流自动启用 WASAPI Loopback 采集，
-//! 支持耳机/蓝牙插拔与默认设备切换时的自动无缝热重建，以及有界队列防延迟积压。
+//! 跨平台系统环回音频采集器与工厂：
+//! - Windows 优先走原生 `WasapiLoopbackStream`（支持 Win10 20348+ 进程树排除环回、静默渲染保活、
+//!   `AUDCLNT_BUFFERFLAGS_SILENT` 清零与 10ms 超时主动补零静音帧）；
+//! - 彻底铲除无默认输出设备时回退打开 `default_input_device` 偷采物理麦克风的高危隐私缺陷，
+//!   无输出设备时仅尝试绑定已安装虚拟扬声器，否则明确返回无播放设备状态；
+//! - 输出统一经 `OpusAudioEncoder::new_system_stereo()` 编码为 48kHz 双声道 10ms 超低延迟真 Opus 帧，
+//!   并支持按设备 ID/名称精确选择与会话中免停机热切换。
 //!
 //! @author kongweiguang
 
@@ -9,43 +13,56 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use cpal::{
-    Device, SampleFormat, Stream, StreamConfig, SupportedStreamConfig,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
+    Stream,
+    traits::{DeviceTrait, HostTrait},
 };
-use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use crossbeam_channel::Receiver;
 use nndesk_application::{
     AppError,
     ports::media::{AudioCapturer, AudioFrame},
 };
 use tracing::{debug, warn};
 
+pub(crate) use crate::audio::cpal_stream::{
+    RawPcmCaptureChunk, build_raw_pcm_input_stream_from_device,
+};
 pub use crate::audio::mic::CpalMicrophoneCapturer;
 use crate::audio::{
-    AudioHotRebindTracker, DEFAULT_AUDIO_FRAME_MS, DEFAULT_AUDIO_REBIND_BACKOFF,
-    STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE, encode_f32_to_pcm16_le,
-    is_stream_device_invalidated, resample_and_remix_f32, samples_per_frame,
+    AudioDeviceBrief, AudioHotRebindTracker, AudioRenderReferenceTap, DEFAULT_AUDIO_REBIND_BACKOFF,
+    OPUS_AUDIO_FRAME_MS, OpusAudioEncoder, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE,
+    devices::{
+        enumerate_audio_output_devices, normalize_device_selector,
+        probe_virtual_speaker_output_device, resolve_output_device,
+    },
+    samples_per_frame,
 };
 
-/// 有界音频帧队列上限（8 帧 × 5ms = 40ms），超限时丢弃最老帧防止音画延迟持续漂移。
-const MAX_QUEUED_CAPTURE_FRAMES: usize = 8;
-
-/// 跨平台系统环回音频采集工厂：按操作系统路由至原生系统音频采集后端
-///（Windows WASAPI Loopback / macOS 14.2+ CoreAudio Process Tap / Linux `.monitor` 源）。
+/// 跨平台系统环回与麦克风音频采集工厂。
 pub struct AudioCapturerFactory;
 
 impl AudioCapturerFactory {
-    /// 创建当前平台的系统环回音频采集器；当平台或系统版本不支持系统音频采集时返回清晰诊断错误。
+    /// 创建当前平台默认的系统环回音频采集器（输出 48kHz 双声道 10ms 真 Opus 帧）。
     pub fn create_system_loopback() -> Result<Box<dyn AudioCapturer>, AppError> {
+        Self::create_system_loopback_for_device(None)
+    }
+
+    /// 按可选输出设备 ID/名称创建系统环回音频采集器（`None` 或 `"default"` 跟随默认输出设备）。
+    pub fn create_system_loopback_for_device(
+        device_selector: Option<&str>,
+    ) -> Result<Box<dyn AudioCapturer>, AppError> {
         #[cfg(windows)]
         {
-            Ok(Box::new(CpalAudioCapturer::new_system_loopback()?))
+            Ok(Box::new(CpalAudioCapturer::new_with_device(
+                device_selector,
+            )?))
         }
         #[cfg(target_os = "macos")]
         {
+            let _ = device_selector;
             Ok(Box::new(
                 crate::audio::mac_coreaudio_tap::MacCoreAudioTapCapturer::new_system_loopback()?,
             ))
@@ -53,43 +70,82 @@ impl AudioCapturerFactory {
         #[cfg(target_os = "linux")]
         {
             Ok(Box::new(
-                crate::audio::linux_audio::LinuxMonitorAudioCapturer::new_system_loopback()?,
+                crate::audio::linux_audio::LinuxMonitorAudioCapturer::new_with_source(
+                    device_selector,
+                )?,
             ))
         }
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
+            let _ = device_selector;
             Err(AppError::Media(
                 "当前平台尚未实现系统环回音频采集器".to_owned(),
             ))
         }
     }
 
-    /// 创建本地麦克风输入采集器（基于 `cpal` 默认输入设备，输出 48kHz 双声道 5ms PCM16 帧以适配单条 QUIC Datagram）。
+    /// 创建主控端默认麦克风输入采集器（自动挂接默认播放参考流启用 WebRTC AEC3 回声消除 + 10ms 单声道真 Opus）。
     pub fn create_microphone_input() -> Result<Box<dyn AudioCapturer>, AppError> {
         Ok(Box::new(CpalMicrophoneCapturer::new()?))
     }
+
+    /// 按指定麦克风设备 ID/名称创建输入采集器（保留默认播放参考流 AEC3 回声消除）。
+    pub fn create_microphone_input_for_device(
+        device_selector: Option<&str>,
+    ) -> Result<Box<dyn AudioCapturer>, AppError> {
+        Ok(Box::new(CpalMicrophoneCapturer::new_with_device(
+            device_selector,
+        )?))
+    }
+
+    /// 按指定麦克风设备与显式远端播放参考流句柄创建带 AEC3 回声消除的麦克风采集器。
+    pub fn create_microphone_input_with_aec(
+        device_selector: Option<&str>,
+        reference_tap: Option<Arc<AudioRenderReferenceTap>>,
+    ) -> Result<Box<dyn AudioCapturer>, AppError> {
+        Ok(Box::new(CpalMicrophoneCapturer::new_with_aec(
+            device_selector,
+            reference_tap,
+        )?))
+    }
 }
 
-/// 基于 `cpal` 与默认设备热切换监听的低延迟系统音频采集器。
+/// 平台底层环回后端句柄枚举。
+enum LoopbackBackend {
+    #[cfg(windows)]
+    Wasapi(crate::audio::win_wasapi_loopback::WasapiLoopbackStream),
+    Cpal {
+        _stream: Stream,
+        rx: Receiver<RawPcmCaptureChunk>,
+    },
+}
+
+/// 系统输出音频环回采集器（支持热切换目标输出设备、设备失效自动重建与 10ms 真 Opus 超低延迟编码）。
 pub struct CpalAudioCapturer {
-    stream: Option<Stream>,
-    rx: Receiver<AudioFrame>,
+    backend: Option<LoopbackBackend>,
+    encoder: OpusAudioEncoder,
+    opus_payload_scratch: Vec<u8>,
     seq: Arc<AtomicU32>,
     rebind: AudioHotRebindTracker,
+    selected_device: Option<String>,
     #[cfg(windows)]
     _wasapi_watcher: Option<crate::audio::win_wasapi_notify::WasapiDefaultDeviceWatcher>,
     sample_rate: u32,
     channels: u8,
 }
 
-// SAFETY: `CpalAudioCapturer` 仅封装后台已启动的 `cpal::Stream` 句柄、线程安全 `Receiver`
-// 及多线程 COM 监听器，在 `AudioCapturer: Send` 线程间安全移交所有权并在停止时统一释放。
+// SAFETY: 底层 WASAPI 工作线程或已启动 `cpal::Stream` 均通过有界线程安全通道传输 PCM 块，析构时统一停止回收。
 unsafe impl Send for CpalAudioCapturer {}
 
 impl CpalAudioCapturer {
-    /// 启动默认输出设备的环回采集（Windows WASAPI Loopback）并挂接默认音频设备热切换监听；
-    /// 若无输出设备则回退默认输入设备。
+    /// 启动跟随系统默认输出设备的环回采集（无物理输出设备时仅绑定虚拟扬声器，绝不回退偷采物理麦克风）。
     pub fn new_system_loopback() -> Result<Self, AppError> {
+        Self::new_with_device(None)
+    }
+
+    /// 按指定输出设备 ID 或名称启动环回采集（传入 `None` 或 `"default"` 跟随系统默认输出设备）。
+    pub fn new_with_device(device_selector: Option<&str>) -> Result<Self, AppError> {
+        let normalized = normalize_device_selector(device_selector);
         #[cfg(windows)]
         let (wasapi_watcher, epoch_handle) =
             match crate::audio::win_wasapi_notify::WasapiDefaultDeviceWatcher::new_render_watcher()
@@ -106,15 +162,17 @@ impl CpalAudioCapturer {
         #[cfg(not(windows))]
         let epoch_handle = Arc::new(AtomicU64::new(0));
 
-        let seq = Arc::new(AtomicU32::new(1));
         let rebind = AudioHotRebindTracker::new(epoch_handle, DEFAULT_AUDIO_REBIND_BACKOFF);
-        let (stream, rx) = build_loopback_capture_stream(&seq, rebind.invalidated_flag())?;
+        let encoder = OpusAudioEncoder::new_system_stereo()?;
+        let backend = open_loopback_backend(normalized.as_deref(), rebind.invalidated_flag())?;
 
         Ok(Self {
-            stream: Some(stream),
-            rx,
-            seq,
+            backend: Some(backend),
+            encoder,
+            opus_payload_scratch: Vec::with_capacity(256),
+            seq: Arc::new(AtomicU32::new(1)),
             rebind,
+            selected_device: normalized,
             #[cfg(windows)]
             _wasapi_watcher: wasapi_watcher,
             sample_rate: STREAM_AUDIO_SAMPLE_RATE,
@@ -122,40 +180,75 @@ impl CpalAudioCapturer {
         })
     }
 
+    /// 运行时热切换环回采集的目标输出设备（`None` 或 `"default"` 恢复跟随系统默认扬声器）。
+    pub fn select_device(&mut self, device_selector: Option<&str>) -> Result<(), AppError> {
+        let normalized = normalize_device_selector(device_selector);
+        // 先验证新目标设备可正常打开，成功后再原子替换旧流，避免输入错误设备名把原正常采集流打断。
+        let new_backend =
+            open_loopback_backend(normalized.as_deref(), self.rebind.invalidated_flag())?;
+        self.backend = Some(new_backend);
+        self.selected_device = normalized;
+        self.rebind.record_rebind_success(Instant::now());
+        Ok(())
+    }
+
+    /// 返回当前显式锁定的输出设备标识符（`None` 表示跟随系统默认输出设备）。
+    pub fn selected_device(&self) -> Option<&str> {
+        self.selected_device.as_deref()
+    }
+
+    /// 动态调整系统音频 Opus 目标比特率（自动钳位在 `96~128 kbps`）。
+    pub fn set_bitrate_bps(&mut self, bitrate_bps: u32) {
+        self.encoder.set_bitrate_bps(bitrate_bps);
+    }
+
+    /// Windows 诊断辅助：返回当前生效的原生 WASAPI Loopback 模式（进程树排除环回或端点环回）。
+    #[cfg(windows)]
+    pub fn wasapi_loopback_mode(
+        &self,
+    ) -> Option<crate::audio::win_wasapi_loopback::WasapiLoopbackMode> {
+        match &self.backend {
+            Some(LoopbackBackend::Wasapi(s)) => Some(s.mode()),
+            _ => None,
+        }
+    }
+
     /// 主动触发一次默认音频设备重绑检查（供 UI 刷新或集成测试触发）。
     pub fn trigger_device_rebind(&self) {
         self.rebind.bump_epoch();
     }
 
-    /// 返回自创建以来因设备切换/失效成功完成的热重绑次数。
+    /// 返回自创建以来成功完成的热重绑次数。
     pub fn rebind_count(&self) -> u64 {
         self.rebind.rebind_count()
     }
 
-    /// 若检测到默认设备变更或旧流失效，则先释放旧流再尝试无缝重绑新默认设备。
+    /// 若检测到设备变更或旧流失效，释放旧流并按当前设备选择策略重建环回后端。
     fn maybe_rebind_stream(&mut self) {
         let now = Instant::now();
         if !self
             .rebind
-            .should_attempt_rebind(self.stream.is_none(), now)
+            .should_attempt_rebind(self.backend.is_none(), now)
         {
             return;
         }
-        // 先彻底释放旧 WASAPI 流，避免旧设备句柄占用干扰新默认端点初始化。
-        self.stream = None;
-        match build_loopback_capture_stream(&self.seq, self.rebind.invalidated_flag()) {
-            Ok((new_stream, new_rx)) => {
-                self.stream = Some(new_stream);
-                self.rx = new_rx;
+        self.backend = None;
+        match open_loopback_backend(
+            self.selected_device.as_deref(),
+            self.rebind.invalidated_flag(),
+        ) {
+            Ok(new_backend) => {
+                self.backend = Some(new_backend);
                 self.rebind.record_rebind_success(now);
                 debug!(
                     rebind_count = self.rebind.rebind_count(),
-                    "音频采集流已无缝热重绑至最新默认设备"
+                    target = self.selected_device.as_deref().unwrap_or("<default>"),
+                    "系统音频环回采集流已完成无缝热重绑"
                 );
             }
             Err(err) => {
                 self.rebind.record_rebind_failure(now);
-                warn!("音频采集流热重绑暂未就绪，稍后自动重试：{err}");
+                warn!("系统音频环回采集流热重绑暂未就绪，稍后自动重试：{err}");
             }
         }
     }
@@ -172,210 +265,116 @@ impl AudioCapturer for CpalAudioCapturer {
 
     fn capture_next(&mut self, timeout_ms: u32) -> Result<Option<AudioFrame>, AppError> {
         self.maybe_rebind_stream();
-        if self.stream.is_none() {
+        let Some(backend) = &self.backend else {
             let sleep_ms = u64::from(timeout_ms).min(50);
             if sleep_ms > 0 {
                 std::thread::sleep(Duration::from_millis(sleep_ms));
             }
             return Ok(None);
-        }
+        };
+
         let timeout = Duration::from_millis(u64::from(timeout_ms));
-        match self.rx.recv_timeout(timeout) {
-            Ok(frame) => Ok(Some(frame)),
+        let recv_result = match backend {
+            #[cfg(windows)]
+            LoopbackBackend::Wasapi(s) => {
+                s.receiver()
+                    .recv_timeout(timeout)
+                    .map(|c| RawPcmCaptureChunk {
+                        samples: c.samples,
+                        timestamp_us: c.timestamp_us,
+                    })
+            }
+            LoopbackBackend::Cpal { rx, .. } => rx.recv_timeout(timeout),
+        };
+
+        match recv_result {
+            Ok(chunk) => {
+                self.encoder
+                    .encode_10ms_frame(&chunk.samples, &mut self.opus_payload_scratch)?;
+                Ok(Some(AudioFrame {
+                    seq: self.seq.fetch_add(1, Ordering::Relaxed),
+                    timestamp_us: chunk.timestamp_us,
+                    sample_rate: STREAM_AUDIO_SAMPLE_RATE,
+                    channels: STREAM_AUDIO_CHANNELS,
+                    frame_ms: OPUS_AUDIO_FRAME_MS,
+                    payload: self.opus_payload_scratch.clone(),
+                }))
+            }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => Ok(None),
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                warn!("音频采集通道已断开，标记设备失效并准备热重绑");
-                self.stream = None;
+                warn!("音频环回采集通道已断开，标记设备失效并准备热重绑");
+                self.backend = None;
                 self.rebind.mark_invalidated();
                 Ok(None)
             }
         }
     }
+
+    fn list_devices(&self) -> Result<Vec<AudioDeviceBrief>, AppError> {
+        Ok(enumerate_audio_output_devices())
+    }
+
+    fn select_device(&mut self, device_id: Option<&str>) -> Result<(), AppError> {
+        Self::select_device(self, device_id)
+    }
 }
 
-/// 在当前系统默认音频端点上构建并启动 `cpal` 环回采集流（附带设备失效回调置位）。
-fn build_loopback_capture_stream(
-    seq: &Arc<AtomicU32>,
+/// 打开平台输出环回后端：严禁在无输出设备时回退物理麦克风！
+fn open_loopback_backend(
+    device_selector: Option<&str>,
     invalidated: Arc<AtomicBool>,
-) -> Result<(Stream, Receiver<AudioFrame>), AppError> {
+) -> Result<LoopbackBackend, AppError> {
+    #[cfg(windows)]
+    {
+        // 解析目标输出设备 WASAPI Endpoint ID：
+        // - `None` 时检查系统默认输出设备；若无默认物理输出设备，仅尝试查找虚拟扬声器输出设备；
+        // - `Some(sel)` 时通过输出设备列表将友好名称或 ID 统一解析为精确 WASAPI Endpoint ID。
+        let host = cpal::default_host();
+        let resolved_endpoint_id = if let Some(sel) = device_selector {
+            let dev = resolve_output_device(&host, Some(sel))?;
+            Some(
+                dev.id().map(|d| d.id().to_owned()).map_err(|err| {
+                    AppError::Media(format!("读取输出设备 WASAPI ID 失败：{err}"))
+                })?,
+            )
+        } else if host.default_output_device().is_some() {
+            None
+        } else if let Some(virtual_spk) = probe_virtual_speaker_output_device() {
+            Some(virtual_spk.id)
+        } else {
+            return Err(AppError::NotFound(
+                "本机未检测到任何音频输出设备或虚拟扬声器（已拒绝回退采集物理麦克风）".to_owned(),
+            ));
+        };
+
+        if let Ok(wasapi_stream) = crate::audio::win_wasapi_loopback::WasapiLoopbackStream::start(
+            resolved_endpoint_id.as_deref(),
+            Arc::clone(&invalidated),
+        ) {
+            return Ok(LoopbackBackend::Wasapi(wasapi_stream));
+        }
+    }
+
     let host = cpal::default_host();
-    let (device, supported) = if let Some(out_dev) = host.default_output_device() {
-        let cfg = out_dev
-            .default_output_config()
-            .map_err(|err| AppError::Media(format!("获取默认音频输出设备配置失败：{err}")))?;
-        (out_dev, cfg)
-    } else if let Some(in_dev) = host.default_input_device() {
-        let cfg = in_dev
-            .default_input_config()
-            .map_err(|err| AppError::Media(format!("获取默认音频输入设备配置失败：{err}")))?;
-        (in_dev, cfg)
-    } else {
-        return Err(AppError::Media(
-            "本机未检测到可用的音频采集或环回设备".to_owned(),
-        ));
-    };
-
-    build_input_stream_from_device(&device, supported, seq, invalidated, "环回音频")
-}
-
-/// 在给定 `cpal::Device` 与 `SupportedStreamConfig` 上构建并启动定长 5ms 48kHz 立体声采集流，
-/// 支持 `F32`/`I16`/`U16` 采样格式、任意单/双声道线性重采样与有界帧队列，供环回与麦克风采集复用。
-pub(crate) fn build_input_stream_from_device(
-    device: &Device,
-    supported: SupportedStreamConfig,
-    seq: &Arc<AtomicU32>,
-    invalidated: Arc<AtomicBool>,
-    stream_label: &'static str,
-) -> Result<(Stream, Receiver<AudioFrame>), AppError> {
-    let sample_format = supported.sample_format();
-    let stream_config: StreamConfig = supported.into();
-    let src_rate = stream_config.sample_rate;
-    let src_channels = usize::from(stream_config.channels);
-
-    let (tx, rx) = bounded::<AudioFrame>(MAX_QUEUED_CAPTURE_FRAMES);
-    let seq_clone = Arc::clone(seq);
+    let device = resolve_output_device(&host, device_selector)?;
+    let supported = device
+        .default_output_config()
+        .map_err(|err| AppError::Media(format!("获取音频输出设备配置失败：{err}")))?;
     let frame_samples = samples_per_frame(
         STREAM_AUDIO_SAMPLE_RATE,
         STREAM_AUDIO_CHANNELS,
-        DEFAULT_AUDIO_FRAME_MS,
+        OPUS_AUDIO_FRAME_MS,
     );
-
-    let err_cb = move |err: cpal::Error| {
-        if is_stream_device_invalidated(&err) {
-            invalidated.store(true, Ordering::Release);
-            warn!(
-                stream = stream_label,
-                "检测到音频采集设备失效/切换，已触发热重绑：{err}"
-            );
-        } else {
-            warn!(stream = stream_label, "cpal 音频采集流回调异常：{err}");
-        }
-    };
-
-    let stream = match sample_format {
-        SampleFormat::F32 => {
-            let mut acc =
-                CaptureAccumulator::new(tx, seq_clone, src_rate, src_channels, frame_samples);
-            device.build_input_stream(
-                stream_config,
-                move |data: &[f32], _| acc.push_f32(data),
-                err_cb,
-                None,
-            )
-        }
-        SampleFormat::I16 => {
-            let mut acc =
-                CaptureAccumulator::new(tx, seq_clone, src_rate, src_channels, frame_samples);
-            let mut scratch = Vec::new();
-            device.build_input_stream(
-                stream_config,
-                move |data: &[i16], _| {
-                    scratch.clear();
-                    scratch.extend(data.iter().map(|&s| f32::from(s) / f32::from(i16::MAX)));
-                    acc.push_f32(&scratch);
-                },
-                err_cb,
-                None,
-            )
-        }
-        SampleFormat::U16 => {
-            let mut acc =
-                CaptureAccumulator::new(tx, seq_clone, src_rate, src_channels, frame_samples);
-            let mut scratch = Vec::new();
-            device.build_input_stream(
-                stream_config,
-                move |data: &[u16], _| {
-                    scratch.clear();
-                    scratch.extend(data.iter().map(|&s| (f32::from(s) / 32768.0) - 1.0));
-                    acc.push_f32(&scratch);
-                },
-                err_cb,
-                None,
-            )
-        }
-        other => {
-            return Err(AppError::Media(format!(
-                "不支持的{stream_label}采集采样格式：{other:?}"
-            )));
-        }
-    }
-    .map_err(|err| AppError::Media(format!("构建 cpal {stream_label}采集流失败：{err}")))?;
-
-    stream
-        .play()
-        .map_err(|err| AppError::Media(format!("启动 cpal {stream_label}采集流失败：{err}")))?;
-    Ok((stream, rx))
-}
-
-/// 回调侧定长分帧累积器：将不定长 WASAPI 回调切片重采样并切割为严格 5ms 帧投递。
-struct CaptureAccumulator {
-    tx: Sender<AudioFrame>,
-    seq: Arc<AtomicU32>,
-    src_rate: u32,
-    src_channels: usize,
-    frame_samples: usize,
-    resampled_scratch: Vec<f32>,
-    pending: Vec<f32>,
-    payload_scratch: Vec<u8>,
-}
-
-impl CaptureAccumulator {
-    /// 初始化重采样与分帧复用缓冲，避免音频实时回调中频繁分配。
-    fn new(
-        tx: Sender<AudioFrame>,
-        seq: Arc<AtomicU32>,
-        src_rate: u32,
-        src_channels: usize,
-        frame_samples: usize,
-    ) -> Self {
-        Self {
-            tx,
-            seq,
-            src_rate,
-            src_channels,
-            frame_samples,
-            resampled_scratch: Vec::with_capacity(frame_samples * 2),
-            pending: Vec::with_capacity(frame_samples * 4),
-            payload_scratch: Vec::with_capacity(frame_samples * 2),
-        }
-    }
-
-    /// 接收一批 `f32` 采集样本，切分为定长 48kHz 双声道帧并写入有界通道。
-    fn push_f32(&mut self, input: &[f32]) {
-        resample_and_remix_f32(
-            input,
-            self.src_rate,
-            self.src_channels,
-            STREAM_AUDIO_SAMPLE_RATE,
-            usize::from(STREAM_AUDIO_CHANNELS),
-            &mut self.resampled_scratch,
-        );
-        self.pending.extend_from_slice(&self.resampled_scratch);
-
-        while self.pending.len() >= self.frame_samples {
-            encode_f32_to_pcm16_le(
-                &self.pending[..self.frame_samples],
-                &mut self.payload_scratch,
-            );
-            self.pending.drain(..self.frame_samples);
-            let frame = AudioFrame {
-                seq: self.seq.fetch_add(1, Ordering::Relaxed),
-                timestamp_us: now_unix_micros(),
-                sample_rate: STREAM_AUDIO_SAMPLE_RATE,
-                channels: STREAM_AUDIO_CHANNELS,
-                frame_ms: DEFAULT_AUDIO_FRAME_MS,
-                payload: self.payload_scratch.clone(),
-            };
-            if let Err(TrySendError::Full(_)) = self.tx.try_send(frame) {
-                // 队列满说明消费者滞后，直接丢弃该帧保持端到端低延迟。
-            }
-        }
-    }
-}
-
-/// 返回当前 UNIX 微秒时间戳。
-fn now_unix_micros() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_micros() as u64)
+    let (stream, rx) = build_raw_pcm_input_stream_from_device(
+        &device,
+        supported,
+        usize::from(STREAM_AUDIO_CHANNELS),
+        frame_samples,
+        invalidated,
+        "环回音频",
+    )?;
+    Ok(LoopbackBackend::Cpal {
+        _stream: stream,
+        rx,
+    })
 }
