@@ -312,6 +312,9 @@ impl VideoDecoder for OpenH264Decoder {
 }
 
 /// 按实时远控屏幕共享参数构建底层 OpenH264 编码器实例。
+///
+/// 采用 60 秒长 GOP（配合按需 `RequestIdr`）消除旧 2 秒周期 I 帧呼吸糊屏，并提升至 `Complexity::Medium`
+/// 改善桌面文字锐度；`ScreenContentRealTime` 模式不支持 `adaptive_quantization`，保持关闭避免驱动告警。
 fn build_openh264_encoder(cfg: &EncoderConfig) -> Result<Encoder, AppError> {
     let bps = cfg
         .bitrate_kbps
@@ -323,13 +326,13 @@ fn build_openh264_encoder(cfg: &EncoderConfig) -> Result<Encoder, AppError> {
         .max_frame_rate(FrameRate::from_hz(fps))
         .rate_control_mode(RateControlMode::Bitrate)
         .usage_type(UsageType::ScreenContentRealTime)
-        .complexity(Complexity::Low)
+        .complexity(Complexity::Medium)
         .adaptive_quantization(false)
         .background_detection(false)
         .skip_frames(false)
         .sps_pps_strategy(SpsPpsStrategy::ConstantId)
         .intra_frame_period(IntraFramePeriod::from_num_frames(
-            u32::from(cfg.target_fps.max(1)) * 2,
+            u32::from(cfg.target_fps.max(1)).saturating_mul(60),
         ))
         .vui(VuiConfig::bt709())
         .debug(false);

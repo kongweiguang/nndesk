@@ -604,12 +604,27 @@ impl VideoEncoder for NvencNativeEncoder {
 
             let mut reconf = NvEncBuf::<1824>::with_version(NV_ENC_RECONFIGURE_PARAMS_VER);
             reconf.as_bytes_mut()[8..8 + 1808].copy_from_slice(self.init_params.as_bytes());
-            // 热调码率与帧率时不强行 `resetEncoder` 或 `forceIDR`，保持平滑连续 P 帧编码。
+            // 优先采用零重置热调码率与帧率（参考 RustDesk FFmpeg 0009-fix-nvenc-reconfigure-blur.patch），
+            // 避免无谓 resetEncoder/forceIDR 导致短暂糊屏；仅当驱动因跨档位 VBV/帧率变化拒绝无重置热调时，
+            // 自动以 resetEncoder=1 + forceIDR=1 兜底重试，绝不静默卡死在旧的低码率配置。
             reconf.update_bits_u32(1816, 0x3, 0x0);
             // SAFETY: 热更新当前活跃 NVENC 会话码率参数（零重建 D3D11 设备）。
-            let status = unsafe {
+            let mut status = unsafe {
                 (self.handle.api.reconfigure_encoder)(self.handle.session, reconf.as_mut_ptr())
             };
+            if status != NV_ENC_SUCCESS {
+                debug!(
+                    status,
+                    bitrate_kbps = cfg.bitrate_kbps,
+                    target_fps = cfg.target_fps,
+                    "NVENC 无重置热重配被驱动拒绝，自动以 resetEncoder+forceIDR 兜底生效"
+                );
+                reconf.update_bits_u32(1816, 0x3, 0x3);
+                // SAFETY: 与上方相同已验证缓冲区，仅置位 resetEncoder/forceIDR 重试。
+                status = unsafe {
+                    (self.handle.api.reconfigure_encoder)(self.handle.session, reconf.as_mut_ptr())
+                };
+            }
             if status != NV_ENC_SUCCESS {
                 return Err(nvenc_err(
                     self.handle.api,

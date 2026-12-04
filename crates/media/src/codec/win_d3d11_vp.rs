@@ -140,6 +140,8 @@ impl D3d11VideoColorConverter {
             };
             video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &in_cs);
             video_context.VideoProcessorSetOutputColorSpace(&processor, &out_cs);
+            // 显式关闭显卡驱动自动视频增强（降噪/锐化/自动对比度），防止桌面 1px 细字在编码前被滤镜涂糊。
+            video_context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
 
             let mut ring = Vec::with_capacity(OUTPUT_SURFACE_RING_LEN);
             for _ in 0..OUTPUT_SURFACE_RING_LEN {

@@ -249,10 +249,14 @@ struct HostLoopContext {
     counters: Arc<SharedHostCounters>,
 }
 
-/// 画面从动态转为静止后自动补编的细化 P 帧数量：消除运动末帧残留的低画质模糊，随后恢复 0fps 静默省流。
-pub(crate) const STILL_FRAME_REFINEMENT_COUNT: u8 = 3;
-/// 静帧细化补帧的最小时间间隔（65ms），让编码器 VBV 与网络队列充分排空后以极低 QP 洗清画面文字细节。
-pub(crate) const STILL_FRAME_REFINEMENT_INTERVAL: Duration = Duration::from_millis(65);
+/// 画面从动态转为静止后自动补编的最大细化 P 帧数量：
+/// 允许最多 6 轮细化彻底洗清中/低码率运动末帧的残留模糊，并结合残差字节收敛检测提前归零停帧。
+pub(crate) const STILL_FRAME_REFINEMENT_COUNT: u8 = 6;
+/// 静帧细化补帧的最小时间间隔（45ms），加速文字锐度收敛而不造成队列积压。
+pub(crate) const STILL_FRAME_REFINEMENT_INTERVAL: Duration = Duration::from_millis(45);
+/// 静帧细化提前收敛门槛（字节）：当细化 P 帧载荷已缩减至 <= 2 KiB 时表明画面残差已充分收敛，
+/// 立即提前结束剩余细化恢复 0fps 静默，避免高码率局域网做多余空编。
+pub(crate) const STILL_REFINEMENT_CONVERGED_BYTES: usize = 2_048;
 
 /// 被控端媒体线程跨帧可变运行状态，聚合帧序、节拍、静帧画质收敛与编码暂存缓冲，避免长参数列表。
 struct HostLoopState {
@@ -427,8 +431,15 @@ fn run_host_loop(ctx: HostLoopContext) {
                     && let Some(cached) = state.still_frame.take()
                 {
                     let disconnected = state.encode_and_dispatch(&cached);
+                    let refined_bytes = state.encoded_scratch.len();
                     state.last_encoded_at = Instant::now();
-                    state.still_refinements_left = state.still_refinements_left.saturating_sub(1);
+                    if refined_bytes <= STILL_REFINEMENT_CONVERGED_BYTES {
+                        // 细化帧体积已极小（画面与编码参考帧完全一致），立即结束细化恢复 0fps 静默。
+                        state.still_refinements_left = 0;
+                    } else {
+                        state.still_refinements_left =
+                            state.still_refinements_left.saturating_sub(1);
+                    }
                     if state.still_refinements_left > 0 && !disconnected {
                         state.still_frame = Some(cached);
                     } else if let Some(pool) = &state.recycle_pool {

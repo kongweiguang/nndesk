@@ -140,3 +140,26 @@ fn frame_surface_exposes_cpu_and_gpu_metadata() {
     assert_eq!(gpu_surface.height(), 2160);
     assert_eq!(gpu_surface.pixel_format(), PixelFormat::Nv12);
 }
+
+/// 回归测试：`AtomicLatestFrameSlot` 注册事件驱动唤醒回调后，每次 `push()` 与 `close()` 必须立即触发回调，
+/// 保障 GPUI 渲染层在解码落槽瞬间零轮询响应。
+#[test]
+fn latest_frame_slot_triggers_wakeup_callback_on_push_and_close() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let slot = Arc::new(AtomicLatestFrameSlot::<u64>::new());
+    let wakeups = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&wakeups);
+    slot.set_wakeup_callback(Some(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    })));
+
+    assert!(slot.push(1).is_none());
+    assert_eq!(wakeups.load(Ordering::SeqCst), 1);
+    assert_eq!(slot.push(2), Some(1));
+    assert_eq!(wakeups.load(Ordering::SeqCst), 2);
+    assert_eq!(slot.take_latest(), Some(2));
+
+    slot.close();
+    assert_eq!(wakeups.load(Ordering::SeqCst), 3);
+}

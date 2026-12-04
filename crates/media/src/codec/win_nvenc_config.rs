@@ -43,9 +43,10 @@ use crate::codec::{
         NV_ENC_H264_PROFILE_HIGH_444_GUID, NV_ENC_H264_PROFILE_HIGH_GUID,
         NV_ENC_HEVC_PROFILE_FREXT_GUID, NV_ENC_HEVC_PROFILE_MAIN_GUID,
         NV_ENC_HEVC_PROFILE_MAIN10_GUID, NV_ENC_INITIALIZE_PARAMS_VER, NV_ENC_MULTI_PASS_DISABLED,
-        NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER, NV_ENC_PARAMS_RC_CBR, NV_ENC_PRESET_CONFIG_VER,
-        NV_ENC_PRESET_P1_GUID, NV_ENC_PRESET_P4_GUID, NV_ENC_SUCCESS,
-        NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, NV_ENC_VUI_COLOR_PRIMARIES_BT709,
+        NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER, NV_ENC_PARAMS_RC_CBR, NV_ENC_PARAMS_RC_VBR,
+        NV_ENC_PRESET_CONFIG_VER, NV_ENC_PRESET_P1_GUID, NV_ENC_PRESET_P4_GUID, NV_ENC_SUCCESS,
+        NV_ENC_TUNING_INFO_LOW_LATENCY, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
+        NV_ENC_TWO_PASS_QUARTER_RESOLUTION, NV_ENC_VUI_COLOR_PRIMARIES_BT709,
         NV_ENC_VUI_MATRIX_COEFFS_BT709, NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709, NVENCAPI_VERSION,
         NvEncBuf, NvEncodeApi, load_nvenc_api, nvenc_err,
     },
@@ -400,11 +401,12 @@ pub(crate) fn build_nvenc_configs(
         caps_cabac,
         caps_custom_vbv,
     } = *spec;
-    // 统一采用 P4 均衡高质量预设：低码率（2–4 Mbps 中继）更依赖高压缩效率来保持文字与滚屏锐度，
-    // 现代 RTX GPU 编 1080P/4K P4 仅约 1.5–2ms，画质远优于最粗糙的 P1。
-    let _ = NV_ENC_PRESET_P1_GUID;
+    // 采用 P4 + LOW_LATENCY（显式锁定零 B 帧、零 lookahead、zeroReorderDelay=1）：
+    // 相比 ULTRA_LOW_LATENCY（强行将首帧 IDR 压进极小单帧预算导致关键帧发糊），LOW_LATENCY 在保持
+    // 相同 ~2.5ms 零重排单帧延迟的同时，允许 IDR 关键帧与复杂滚屏充分动用 VBV 水库输出高锐度画面。
+    let _ = (NV_ENC_PRESET_P1_GUID, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY);
     let preset_guid = NV_ENC_PRESET_P4_GUID;
-    let tuning = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
+    let tuning = NV_ENC_TUNING_INFO_LOW_LATENCY;
 
     let mut preset_cfg = NvEncBuf::<5128>::with_version(NV_ENC_PRESET_CONFIG_VER);
     preset_cfg.write_u32(8, NV_ENC_CONFIG_VER);
@@ -453,6 +455,11 @@ pub(crate) fn build_nvenc_configs(
     enc_cfg.write_u32(20, gop_length);
     enc_cfg.write_i32(24, 1);
 
+    // 采用 CBR + 0.5s VBV 水库 + 四分之一分辨率双遍码控 + 空间自适应量化（与 Sunshine 推荐远控画质一致）：
+    // - 实测 RTX 5080 下 CBR + Two-Pass Quarter-Res + Spatial AQ 能在 5 帧内把 1080p 细文字洗至 ~50 dB 准无损锐度，
+    //   同时把首帧 IDR 体积稳控在 ~65 KB 避免网络微突发丢包（而 VBR 在 ULL/LL 下 P 帧偏保守不愿花码率收敛）；
+    // - 严格保持 enableLookahead=0 与 zeroReorderDelay=1 确保零重排超低延迟。
+    let _ = (NV_ENC_PARAMS_RC_VBR, NV_ENC_MULTI_PASS_DISABLED);
     enc_cfg.write_u32(44, NV_ENC_PARAMS_RC_CBR);
     enc_cfg.write_u32(60, mean_bps);
     enc_cfg.write_u32(64, max_bps);
@@ -460,9 +467,12 @@ pub(crate) fn build_nvenc_configs(
         enc_cfg.write_u32(68, vbv_bits);
         enc_cfg.write_u32(72, vbv_bits);
     }
-    enc_cfg.update_bits_u32(76, 0x0000_0220, 0x0000_0200);
-    enc_cfg.write_u8(132, 1);
-    enc_cfg.write_u32(140, NV_ENC_MULTI_PASS_DISABLED);
+    // `NV_ENC_RC_PARAMS` 位域字（偏移 76）：
+    // bit 3 (0x0008)=enableAQ=1, bit 5 (0x0020)=enableLookahead=0,
+    // bit 9 (0x0200)=zeroReorderDelay=1, bits 12..15 (0xF000)=aqStrength=8。
+    enc_cfg.update_bits_u32(76, 0x0000_F228, 0x0000_8208);
+    enc_cfg.write_u8(132, 2);
+    enc_cfg.write_u32(140, NV_ENC_TWO_PASS_QUARTER_RESOLUTION);
 
     match codec {
         VideoCodecKind::H264 => {

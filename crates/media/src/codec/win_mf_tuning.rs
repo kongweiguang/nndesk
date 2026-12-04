@@ -961,6 +961,8 @@ impl D3d11VideoScalingConverter {
             };
             video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &in_cs);
             video_context.VideoProcessorSetOutputColorSpace(&processor, &out_cs);
+            // 显式关闭驱动自动视频增强后处理，避免缩放桌面画面时涂抹文字锐度。
+            video_context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
 
             let src_rect = RECT {
                 left: 0,

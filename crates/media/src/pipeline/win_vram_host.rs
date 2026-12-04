@@ -38,8 +38,9 @@ use crate::{
         elevate_current_thread_priority,
         host_runner::{
             EncoderPipelineShape, HostMediaConfig, HostMediaRunner, HostPipelineCommand,
-            STILL_FRAME_REFINEMENT_COUNT, STILL_FRAME_REFINEMENT_INTERVAL, SharedHostCounters,
-            sleep_for_frame_pacing, target_frame_interval,
+            STILL_FRAME_REFINEMENT_COUNT, STILL_FRAME_REFINEMENT_INTERVAL,
+            STILL_REFINEMENT_CONVERGED_BYTES, SharedHostCounters, sleep_for_frame_pacing,
+            target_frame_interval,
         },
     },
 };
@@ -374,7 +375,8 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                     .counters
                     .unchanged_polls
                     .fetch_add(1, Ordering::Relaxed);
-                // 画面刚停止变化时，补编最多 3 帧极小体积的静止细化 P 帧，把运动末帧的压缩模糊快速洗清。
+                // 画面刚停止变化时，补编最多 6 帧静止细化 P 帧把运动末帧残留模糊洗清；
+                // 当编码残差字节已收敛至 <= 2 KiB 时立即提前停帧恢复 0fps 静默。
                 if state.still_refinements_left > 0
                     && state.last_encoded_at.elapsed() >= STILL_FRAME_REFINEMENT_INTERVAL
                     && let Some(cached) = state.still_cache.as_ref()
@@ -384,8 +386,14 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                     let ts = cached.capture_timestamp_us;
                     let (disconnected, device_changed) =
                         state.encode_and_dispatch(&texture, display_id, ts);
+                    let refined_bytes = state.encoded_scratch.len();
                     state.last_encoded_at = Instant::now();
-                    state.still_refinements_left = state.still_refinements_left.saturating_sub(1);
+                    if refined_bytes <= STILL_REFINEMENT_CONVERGED_BYTES {
+                        state.still_refinements_left = 0;
+                    } else {
+                        state.still_refinements_left =
+                            state.still_refinements_left.saturating_sub(1);
+                    }
                     if device_changed {
                         state.clear_still_cache();
                     }

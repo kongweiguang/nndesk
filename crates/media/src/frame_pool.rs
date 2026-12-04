@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 use std::{
+    fmt,
     ops::{Deref, DerefMut},
     sync::{
         Arc, Condvar, Mutex,
@@ -257,14 +258,27 @@ struct LatestSlotState<T> {
     closed: bool,
 }
 
+type WakeupCallback = Arc<dyn Fn() + Send + Sync>;
+
 /// 深度为 1 的最新帧覆写槽：写入新帧时直接淘汰尚未消费的旧帧，彻底消除帧队列积压延迟。
-/// 将 `frame` 与 `closed` 纳入同一把互斥锁保护，从根因消除 `Condvar` 关闭唤醒丢失竞态。
-#[derive(Debug)]
+/// 将 `frame` 与 `closed` 纳入同一把互斥锁保护，从根因消除 `Condvar` 关闭唤醒丢失竞态；
+/// 同时支持注册非阻塞事件唤醒回调（`set_wakeup_callback`），让 GPUI 渲染层在解码落槽瞬间立即渲染，
+/// 彻底摆脱 16ms 定时轮询带来的高刷掉帧与延迟抖动。
 pub struct AtomicLatestFrameSlot<T> {
     state: Mutex<LatestSlotState<T>>,
     ready: Condvar,
+    wakeup: Mutex<Option<WakeupCallback>>,
     pushed: AtomicU64,
     dropped: AtomicU64,
+}
+
+impl<T: fmt::Debug> fmt::Debug for AtomicLatestFrameSlot<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AtomicLatestFrameSlot")
+            .field("pushed", &self.pushed.load(Ordering::Relaxed))
+            .field("dropped", &self.dropped.load(Ordering::Relaxed))
+            .finish()
+    }
 }
 
 /// 最新帧槽的投递与丢弃统计。
@@ -285,8 +299,33 @@ impl<T> AtomicLatestFrameSlot<T> {
                 closed: false,
             }),
             ready: Condvar::new(),
+            wakeup: Mutex::new(None),
             pushed: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
+        }
+    }
+
+    /// 注册/替换事件驱动唤醒回调：每次 `push()` 写入新帧或 `close()` 关闭槽后在释放状态锁后调用，
+    /// 供 GPUI 异步渲染泵零轮询即时响应（回调实现必须非阻塞且极快）。
+    pub fn set_wakeup_callback(&self, callback: Option<WakeupCallback>) {
+        let mut guard = match self.wakeup.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = callback;
+    }
+
+    /// 触发已注册的非阻塞外部事件唤醒回调。
+    fn fire_wakeup(&self) {
+        let cb = {
+            let guard = match self.wakeup.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.clone()
+        };
+        if let Some(callback) = cb {
+            callback();
         }
     }
 
@@ -304,6 +343,7 @@ impl<T> AtomicLatestFrameSlot<T> {
         }
         drop(guard);
         self.ready.notify_one();
+        self.fire_wakeup();
         replaced
     }
 
@@ -350,6 +390,7 @@ impl<T> AtomicLatestFrameSlot<T> {
         guard.closed = true;
         drop(guard);
         self.ready.notify_all();
+        self.fire_wakeup();
     }
 
     /// 判断槽是否已关闭。

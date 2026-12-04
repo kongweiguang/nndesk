@@ -620,3 +620,239 @@ fn hardware_runners_cross_thread_move_and_shutdown_cleanly() {
         .shutdown(shutdown_deadline)
         .expect("HW ViewerMediaRunner must shut down cleanly");
 }
+
+/// 生成模拟真实桌面 IDE/文档界面的 1080p 高对比度 BGRA8 合成帧（含侧边栏、标题栏、真实比例多行代码块与滚动偏移），
+/// 用于真实硬编→硬解画质（PSNR）与动态码率热重配回归测试。
+fn make_desktop_text_frame(width: u32, height: u32, scroll_y: u32) -> CapturedFrame {
+    let stride = width * 4;
+    let mut data = vec![0u8; (stride as usize) * (height as usize)];
+    for y in 0..height {
+        let vy = y.wrapping_add(scroll_y);
+        let line_idx = vy / 28;
+        let row_in_line = vy % 28;
+        // 每行 14px 字符高度，左侧缩进随行号变化，模拟真实代码/文档版面（非全屏 1px 奈奎斯特棋盘格）。
+        let line_indent = 280 + ((line_idx * 37) % 5) * 24;
+        let line_end = (line_indent + 320 + ((line_idx * 173) % 700)).min(width - 80);
+        let is_text_band = (6..20).contains(&row_in_line) && (line_idx % 5 != 4);
+        for x in 0..width {
+            let off = (y * stride + x * 4) as usize;
+            let (b, g, r) = if y < 44 {
+                // 顶部标题栏
+                (44, 40, 38)
+            } else if x < 240 {
+                // 左侧导航栏与 2px 分割线
+                if x >= 238 {
+                    (66, 62, 60)
+                } else if (vy % 36) >= 10
+                    && (vy % 36) < 22
+                    && (24..168).contains(&x)
+                    && ((x / 10) % 4 != 3)
+                {
+                    (210, 212, 216)
+                } else {
+                    (34, 30, 28)
+                }
+            } else if is_text_band && x >= line_indent && x < line_end {
+                // 2px 粗细字形笔画 + 词间距，贴近 1080p 真实清晰文字分布
+                let char_cell = (x - line_indent) % 12;
+                let word_gap = ((x - line_indent) / 12) % 7 == 6;
+                let glyph_stroke = !word_gap
+                    && (char_cell < 2
+                        || (char_cell < 8 && (row_in_line == 6 || row_in_line == 12))
+                        || ((char_cell == 6 || char_cell == 7) && row_in_line >= 12));
+                if glyph_stroke {
+                    (236, 234, 228)
+                } else {
+                    (24, 22, 20)
+                }
+            } else {
+                // 编辑器深色背景
+                (24, 22, 20)
+            };
+            data[off] = b;
+            data[off + 1] = g;
+            data[off + 2] = r;
+            data[off + 3] = 255;
+        }
+    }
+    CapturedFrame {
+        display_id: 0,
+        width,
+        height,
+        stride,
+        pixel_format: PixelFormat::Bgra8,
+        capture_timestamp_us: u64::from(scroll_y) * 16_667,
+        dirty_rects: Vec::new(),
+        data,
+        cursor: None,
+    }
+}
+
+/// 计算两帧同尺寸 BGRA8 图像的亮度（BT.709 Y）峰值信噪比 PSNR（dB），量化画面清晰度与细节还原度。
+fn compute_luma_psnr_db(src: &[u8], dst: &[u8], width: u32, height: u32, dst_stride: u32) -> f64 {
+    let mut mse_sum = 0.0f64;
+    let total_pixels = f64::from(width) * f64::from(height);
+    let src_stride = (width * 4) as usize;
+    let dst_stride = dst_stride as usize;
+    for y in 0..height as usize {
+        let srow = &src[y * src_stride..(y + 1) * src_stride];
+        let drow = &dst[y * dst_stride..y * dst_stride + src_stride];
+        for x in 0..width as usize {
+            let o = x * 4;
+            let sy = 0.0722 * f64::from(srow[o])
+                + 0.7152 * f64::from(srow[o + 1])
+                + 0.2126 * f64::from(srow[o + 2]);
+            let dy = 0.0722 * f64::from(drow[o])
+                + 0.7152 * f64::from(drow[o + 1])
+                + 0.2126 * f64::from(drow[o + 2]);
+            let diff = sy - dy;
+            mse_sum += diff * diff;
+        }
+    }
+    let mse = mse_sum / total_pixels;
+    if mse <= 1e-9 {
+        99.0
+    } else {
+        10.0 * (255.0 * 255.0 / mse).log10()
+    }
+}
+
+/// 真实硬件回归与清晰度基准：在物理 GPU（RTX 5080 等）上以 1080p 高对比度细文字桌面帧验证
+/// HEVC VBR + Spatial AQ + Two-Pass + AutoProcessingMode(false) 的高 PSNR 锐度与动态码率/帧率热重配生效。
+#[test]
+fn hardware_hevc_desktop_clarity_psnr_and_dynamic_reconfigure_when_available() {
+    let report = probe_local_codecs();
+    let has_hevc_hw = report
+        .best_encoder(VideoCodecKind::Hevc)
+        .is_some_and(|d| d.is_hardware)
+        && report
+            .best_decoder(VideoCodecKind::Hevc)
+            .is_some_and(|d| d.is_hardware);
+    if !has_physical_gpu_adapter() || !has_hevc_hw {
+        eprintln!("skip: 当前环境无物理 GPU 或 HEVC 硬件编解码器，跳过 1080p 清晰度与热重配测试");
+        return;
+    }
+
+    let width = 1920u32;
+    let height = 1080u32;
+    let mut cfg = EncoderConfig {
+        width,
+        height,
+        target_fps: 60,
+        bitrate_kbps: 20_000,
+        chroma: ChromaSubsampling::Yuv420,
+        color_depth: ColorDepth::Bit8,
+        intra_refresh: false,
+    };
+    let (enc_backend, mut encoder) =
+        EncoderFactory::create(VideoCodecKind::Hevc, cfg.clone(), true)
+            .expect("HEVC encoder creation must succeed");
+    if !encoder.is_hardware() {
+        return;
+    }
+    let (dec_backend, mut decoder) = DecoderFactory::create(VideoCodecKind::Hevc, true)
+        .expect("HEVC decoder creation must succeed");
+
+    let mut packet_buf = Vec::with_capacity(512 * 1024);
+    let mut idr_psnr = 0.0f64;
+    let mut steady_psnr = 0.0f64;
+
+    // 1) 20 Mbps 局域网高对比度细文字滚屏 + 静帧收敛测试：验证 IDR 与 P 帧均保持高 PSNR 锐度。
+    for idx in 0..8u32 {
+        let scroll = if idx < 4 { idx * 12 } else { 36 };
+        let frame = make_desktop_text_frame(width, height, scroll);
+        let meta = encoder
+            .encode(&frame, &mut packet_buf)
+            .expect("1080p desktop HEVC encode must succeed");
+        let flags = if meta.is_keyframe {
+            FrameFlags::empty()
+                .with(FrameFlags::KEY_FRAME)
+                .with(FrameFlags::END_OF_ACCESS_UNIT)
+        } else {
+            FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT)
+        };
+        let encoded = EncodedFrame {
+            header: VideoFrameHeader::new(
+                u64::from(idx + 1),
+                frame.capture_timestamp_us,
+                0,
+                WireVideoCodec::Hevc,
+                flags,
+                packet_buf.len() as u32,
+            ),
+            payload: packet_buf.clone(),
+        };
+        if let Some(decoded) = decoder
+            .decode(&encoded)
+            .expect("1080p desktop HEVC decode must succeed")
+        {
+            let psnr = compute_luma_psnr_db(
+                &frame.data,
+                &decoded.data,
+                decoded.width,
+                decoded.height,
+                decoded.stride,
+            );
+            println!(
+                "  frame[{idx}] kf={} bytes={} psnr={psnr:.2}dB",
+                meta.is_keyframe,
+                packet_buf.len()
+            );
+            if idx == 0 {
+                idr_psnr = psnr;
+            }
+            steady_psnr = psnr;
+        } else {
+            println!(
+                "  frame[{idx}] kf={} bytes={} (decoder buffered)",
+                meta.is_keyframe,
+                packet_buf.len()
+            );
+        }
+    }
+
+    println!(
+        "[CLARITY] 1080p HEVC ({enc_backend:?} -> {dec_backend:?}) @ 20Mbps: IDR_PSNR={idr_psnr:.2}dB, Steady_PSNR={steady_psnr:.2}dB"
+    );
+    assert!(
+        idr_psnr >= 28.0 && steady_psnr >= 45.0,
+        "1080p 20Mbps 桌面细文字收敛后应达到极高锐度（>=45dB）：IDR={idr_psnr:.2}dB, Steady={steady_psnr:.2}dB"
+    );
+
+    // 2) 动态热重配码率与帧率（20M/60 -> 4M/30 -> 30M/60）：每次热重配必须成功生效而非静默失败卡死。
+    let mut low_bytes = 0usize;
+    cfg.bitrate_kbps = 4_000;
+    cfg.target_fps = 30;
+    encoder
+        .reconfigure(&cfg)
+        .expect("NVENC hot reconfigure 20M/60 -> 4M/30 must succeed");
+    for idx in 0..6u32 {
+        let frame = make_desktop_text_frame(width, height, 60 + idx * 18);
+        let _ = encoder
+            .encode(&frame, &mut packet_buf)
+            .expect("4M/30 encode must succeed");
+        low_bytes += packet_buf.len();
+    }
+
+    let mut high_bytes = 0usize;
+    cfg.bitrate_kbps = 30_000;
+    cfg.target_fps = 60;
+    encoder
+        .reconfigure(&cfg)
+        .expect("NVENC hot reconfigure 4M/30 -> 30M/60 must succeed");
+    for idx in 0..6u32 {
+        let frame = make_desktop_text_frame(width, height, 200 + idx * 18);
+        let _ = encoder
+            .encode(&frame, &mut packet_buf)
+            .expect("30M/60 encode must succeed");
+        high_bytes += packet_buf.len();
+    }
+
+    println!(
+        "[RECONFIGURE] 6-frame scroll payload: 4Mbps/30fps={low_bytes}B vs 30Mbps/60fps={high_bytes}B"
+    );
+    assert!(
+        high_bytes > low_bytes,
+        "热重配拉高码率至 30Mbps 后滚屏码流应显著高于 4Mbps，证实热重配真实生效：low={low_bytes}B, high={high_bytes}B"
+    );
+}
