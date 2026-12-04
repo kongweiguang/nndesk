@@ -127,6 +127,7 @@ async fn plane0_control_handshake_roundtrip_over_real_iroh()
     let topology = ControlMessage::DisplayTopology(vec![DisplayDescriptor {
         id: 1,
         name: "主显示器 4K".to_owned(),
+        model_name: Some("Q27G2G3R4B".to_owned()),
         width: 3840,
         height: 2160,
         refresh_hz: 120,
@@ -135,6 +136,7 @@ async fn plane0_control_handshake_roundtrip_over_real_iroh()
         is_primary: true,
         is_virtual: false,
         scale_percent: 150,
+        dpi_scale_percent: 150,
     }]);
     let negotiated = ControlMessage::NegotiateStream(StreamNegotiation {
         selected_codec: nndesk_domain::VideoCodecKind::Hevc,
@@ -146,6 +148,8 @@ async fn plane0_control_handshake_roundtrip_over_real_iroh()
         initial_bitrate_kbps: 50_000,
         display_id: 1,
         audio_enabled: true,
+        true_opus_enabled: true,
+        adjustment_reasons: Vec::new(),
     });
     host_conn.send_control(&topology).await?;
     host_conn.send_control(&negotiated).await?;
@@ -373,7 +377,7 @@ async fn plane3_bulk_streams_concurrent_isolation_with_control_and_datagram()
     assert_eq!(port_stream_host.recv_frame().await?, Some(port_open));
 
     let term_stdin = BulkFrame::RemoteTerminal(RemoteTerminalFrame::Stdin {
-        terminal_id: 9,
+        session_id: "term-9".to_owned(),
         data: b"whoami\n".to_vec(),
     });
     term_stream_client.send_frame(&term_stdin).await?;
@@ -472,6 +476,7 @@ async fn orchestrators_complete_real_iroh_pin_handshake_and_bounded_disconnect()
             displays: vec![DisplayDescriptor {
                 id: 0,
                 name: "主显示器".to_owned(),
+                model_name: None,
                 width: 1920,
                 height: 1080,
                 refresh_hz: 60,
@@ -480,6 +485,7 @@ async fn orchestrators_complete_real_iroh_pin_handshake_and_bounded_disconnect()
                 is_primary: true,
                 is_virtual: false,
                 scale_percent: 100,
+                dpi_scale_percent: 100,
             }],
             default_profile: StreamProfile::balanced(),
         },

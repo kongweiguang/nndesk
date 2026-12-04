@@ -1,4 +1,5 @@
-//! Plane 2 视频零积压调度队列：待发超限或超时即时淘汰旧帧并保护关键帧（IDR），防止 bufferbloat。
+//! Plane 2 视频零积压调度队列：待发超限或超时即时淘汰旧帧、保护关键帧（IDR）、
+//! 区分静态保活脉冲帧与常规运动帧，并追踪队列侧丢帧断链信号防止 bufferbloat 与死锁。
 //!
 //! @author kongweiguang
 
@@ -32,7 +33,7 @@ pub struct VideoQueueConfig {
 }
 
 impl Default for VideoQueueConfig {
-    /// 返回面向低延迟桌面串流的默认配置（深度 2 帧、120ms 超时、关键帧 2 倍保护预算）。
+    /// 返回面向低延迟桌面串流的默认配置（深度 4 帧、120ms 超时、关键帧 2 倍保护预算）。
     fn default() -> Self {
         Self {
             max_pending_frames: DEFAULT_MAX_PENDING_VIDEO_FRAMES,
@@ -44,12 +45,13 @@ impl Default for VideoQueueConfig {
 
 /// Plane 2 视频队列运行期可观测指标，供 ABR 反馈与拥塞测试精确断言。
 ///
-/// 严格区分真实拥塞丢帧（积压溢出、超时过期、慢流中止）与新 IDR 主动替换旧参考链的正常清理
-/// （`superseded_by_keyframe_frames`），杜绝每次 IDR 刷新被误判为网络拥塞进而触发 ABR 降码率死循环。
+/// 严格区分真实拥塞丢帧（积压溢出、超时过期、慢流中止）、新 IDR 主动替换旧参考链的正常清理
+/// （`superseded_by_keyframe_frames`）与 1~2fps 静态保活脉冲帧（`sent_keepalive_frames`）。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VideoQueueMetrics {
     pub enqueued_frames: u64,
     pub sent_frames: u64,
+    pub sent_keepalive_frames: u64,
     pub dropped_backlog_frames: u64,
     pub dropped_expired_frames: u64,
     pub reset_in_flight_streams: u64,
@@ -64,6 +66,11 @@ impl VideoQueueMetrics {
         self.dropped_backlog_frames
             .saturating_add(self.dropped_expired_frames)
             .saturating_add(self.reset_in_flight_streams)
+    }
+
+    /// 返回累计发送成功的常规运动视频帧数（总已发帧扣除静态保活脉冲帧）。
+    pub fn regular_sent_frames(&self) -> u64 {
+        self.sent_frames.saturating_sub(self.sent_keepalive_frames)
     }
 }
 
@@ -80,16 +87,29 @@ impl QueuedVideoFrame {
     pub fn is_keyframe(&self) -> bool {
         (self.header.flags & FrameFlags::KEY_FRAME) != 0
     }
+
+    /// 判断该待发帧是否携带协议层 `FrameFlags::STILL_KEEPALIVE` 静态保活重复 P 帧标志。
+    pub fn is_still_keepalive(&self) -> bool {
+        (self.header.flags & FrameFlags::STILL_KEEPALIVE) != 0
+    }
+}
+
+#[derive(Clone, Debug)]
+struct PendingVideoEntry {
+    frame: QueuedVideoFrame,
+    is_keepalive: bool,
 }
 
 /// 严格零积压的视频帧调度队列（纯内存状态机，可在单元与集成测试中确定性验证）。
 #[derive(Debug)]
 pub struct VideoFrameBacklog {
     config: VideoQueueConfig,
-    pending: VecDeque<QueuedVideoFrame>,
+    pending: VecDeque<PendingVideoEntry>,
     metrics: VideoQueueMetrics,
     current_rtt: Duration,
     current_path: TransportPathKind,
+    /// 当队列因满队或超时主动丢弃了帧（且尚无新关键帧补位）时置 `true`，驱动发送循环立即请求 IDR。
+    drop_broke_reference_chain: bool,
 }
 
 impl VideoFrameBacklog {
@@ -103,10 +123,11 @@ impl VideoFrameBacklog {
             metrics: VideoQueueMetrics::default(),
             current_rtt: Duration::ZERO,
             current_path: TransportPathKind::DirectLan,
+            drop_broke_reference_chain: false,
         }
     }
 
-    /// 刷新当前传输链路的实时 RTT 与路径类型，驱动单帧发送预算在高延迟/中继路径下自适应伸缩。
+    /// 刷新当前传输链路的实时微秒级 RTT 与路径类型，驱动单帧发送预算自适应伸缩。
     pub fn update_link_state(&mut self, rtt: Duration, path: TransportPathKind) {
         self.current_rtt = rtt;
         self.current_path = path;
@@ -115,6 +136,16 @@ impl VideoFrameBacklog {
     /// 返回是否已成功送达至少一帧视频画面（用于首帧 IDR 慢启动保护）。
     pub fn has_delivered_first_frame(&self) -> bool {
         self.metrics.sent_frames > 0
+    }
+
+    /// 返回当前队列中是否存在待发送的 IDR 关键帧。
+    pub fn has_pending_keyframe(&self) -> bool {
+        self.pending.iter().any(|entry| entry.frame.is_keyframe())
+    }
+
+    /// 原子消费一次因队列溢出或超时丢帧导致的参考链断裂标记。
+    pub fn take_drop_idr_demand(&mut self) -> bool {
+        std::mem::replace(&mut self.drop_broke_reference_chain, false)
     }
 
     /// 返回当前队列配置快照。
@@ -137,9 +168,18 @@ impl VideoFrameBacklog {
         self.metrics
     }
 
-    /// 记录一次成功通过 QUIC Uni-Stream 发送完成的视频帧。
+    /// 记录一次成功通过 QUIC Uni-Stream 发送完成的常规视频帧。
     pub fn record_sent(&mut self) {
+        self.record_sent_with_kind(false);
+    }
+
+    /// 记录一次成功通过 QUIC Uni-Stream 发送完成的视频帧（区分是否为静态保活脉冲帧）。
+    pub fn record_sent_with_kind(&mut self, is_keepalive: bool) {
         self.metrics.sent_frames = self.metrics.sent_frames.saturating_add(1);
+        if is_keepalive {
+            self.metrics.sent_keepalive_frames =
+                self.metrics.sent_keepalive_frames.saturating_add(1);
+        }
     }
 
     /// 记录一次在途慢流因拥塞超时被 `reset()` 强行中止的事件（计入 ABR 拥塞反馈）。
@@ -148,7 +188,7 @@ impl VideoFrameBacklog {
             self.metrics.reset_in_flight_streams.saturating_add(1);
     }
 
-    /// 记录一次新 IDR 到达主动结束旧 GoP 流/旧增量帧的正常替换（不计入 ABR 拥塞丢帧，防止正反馈暴跌）。
+    /// 记录一次新 IDR 到达主动结束旧 GoP 流/旧增量帧的正常替换（不计入 ABR 拥塞丢帧）。
     pub fn record_superseded_by_keyframe(&mut self) {
         self.metrics.superseded_by_keyframe_frames =
             self.metrics.superseded_by_keyframe_frames.saturating_add(1);
@@ -159,25 +199,29 @@ impl VideoFrameBacklog {
         self.metrics.received_reset_streams = self.metrics.received_reset_streams.saturating_add(1);
     }
 
-    /// 推入新视频帧并立即执行零积压修剪，返回本次入队被淘汰的旧帧序号列表。
-    ///
-    /// 策略：
-    /// 1. 先清理已超时过期帧；
-    /// 2. 若新帧是关键帧（IDR），立即清空队列中所有更旧的非关键帧并计入 `superseded_by_keyframe_frames`
-    ///    （新 IDR 刷新参考链属于正常替换，绝不伪造拥塞丢帧触发 ABR 降码率）；
-    /// 3. 若队列仍超过 `max_pending_frames`，优先淘汰最旧的非关键帧并计入 `dropped_backlog_frames`；
-    /// 4. 仅当队列全为关键帧且超限时才淘汰最旧关键帧。
+    /// 推入常规视频帧并立即执行零积压修剪，返回本次入队被淘汰的旧帧序号列表。
     pub fn push(&mut self, frame: QueuedVideoFrame, now: Instant) -> Vec<u64> {
+        self.push_with_kind(frame, false, now)
+    }
+
+    /// 推入视频帧（可显式标记是否为静态保活重复脉冲 P 帧）并执行零积压修剪。
+    pub fn push_with_kind(
+        &mut self,
+        frame: QueuedVideoFrame,
+        is_keepalive: bool,
+        now: Instant,
+    ) -> Vec<u64> {
         let mut evicted = self.prune_expired(now);
         self.metrics.enqueued_frames = self.metrics.enqueued_frames.saturating_add(1);
 
         if frame.is_keyframe() {
+            self.drop_broke_reference_chain = false;
             let mut retained = VecDeque::with_capacity(self.pending.len() + 1);
             while let Some(existing) = self.pending.pop_front() {
-                if existing.is_keyframe() {
+                if existing.frame.is_keyframe() {
                     retained.push_back(existing);
                 } else {
-                    evicted.push(existing.header.frame_seq);
+                    evicted.push(existing.frame.header.frame_seq);
                     self.metrics.superseded_by_keyframe_frames =
                         self.metrics.superseded_by_keyframe_frames.saturating_add(1);
                 }
@@ -185,20 +229,35 @@ impl VideoFrameBacklog {
             self.pending = retained;
         }
 
-        self.pending.push_back(frame);
+        let effective_keepalive =
+            (is_keepalive || frame.is_still_keepalive()) && !frame.is_keyframe();
+        self.pending.push_back(PendingVideoEntry {
+            frame,
+            is_keepalive: effective_keepalive,
+        });
 
+        let mut dropped_overflow = false;
         while self.pending.len() > self.config.max_pending_frames {
-            if let Some(pos) = self.pending.iter().position(|item| !item.is_keyframe()) {
+            if let Some(pos) = self
+                .pending
+                .iter()
+                .position(|item| !item.frame.is_keyframe())
+            {
                 if let Some(removed) = self.pending.remove(pos) {
-                    evicted.push(removed.header.frame_seq);
+                    evicted.push(removed.frame.header.frame_seq);
                     self.metrics.dropped_backlog_frames =
                         self.metrics.dropped_backlog_frames.saturating_add(1);
+                    dropped_overflow = true;
                 }
             } else if let Some(removed) = self.pending.pop_front() {
-                evicted.push(removed.header.frame_seq);
+                evicted.push(removed.frame.header.frame_seq);
                 self.metrics.dropped_backlog_frames =
                     self.metrics.dropped_backlog_frames.saturating_add(1);
+                dropped_overflow = true;
             }
+        }
+        if dropped_overflow && !self.has_pending_keyframe() {
+            self.drop_broke_reference_chain = true;
         }
 
         evicted
@@ -208,58 +267,60 @@ impl VideoFrameBacklog {
     pub fn prune_expired(&mut self, now: Instant) -> Vec<u64> {
         let mut expired_seqs = Vec::new();
         let mut retained = VecDeque::with_capacity(self.pending.len());
-        while let Some(frame) = self.pending.pop_front() {
-            let budget = self.frame_budget(&frame);
-            if now.saturating_duration_since(frame.enqueued_at) > budget {
-                expired_seqs.push(frame.header.frame_seq);
+        while let Some(entry) = self.pending.pop_front() {
+            let budget = self.frame_budget(&entry.frame);
+            if now.saturating_duration_since(entry.frame.enqueued_at) > budget {
+                expired_seqs.push(entry.frame.header.frame_seq);
                 self.metrics.dropped_expired_frames =
                     self.metrics.dropped_expired_frames.saturating_add(1);
             } else {
-                retained.push_back(frame);
+                retained.push_back(entry);
             }
         }
         self.pending = retained;
+        if !expired_seqs.is_empty() && !self.has_pending_keyframe() {
+            self.drop_broke_reference_chain = true;
+        }
         expired_seqs
     }
 
     /// 弹出下一帧应当发送的有效视频帧（弹出前自动清理过期帧）。
     pub fn pop_next(&mut self, now: Instant) -> Option<QueuedVideoFrame> {
-        let _ = self.prune_expired(now);
-        self.pending.pop_front()
+        self.pop_next_with_kind(now).map(|(frame, _)| frame)
     }
 
-    /// 判断当前待发队列是否已经饱和（需要抢占并 `reset()` 正在慢速发送的旧非关键帧流）。
-    ///
-    /// 在慢速/跨网/中继链路上尚未送达首帧时，绝不抢占正在慢启动传输的首个 IDR 关键帧，
-    /// 避免首帧反复被新关键帧 `reset()` 杀死导致主控端长期 0 fps 黑屏。
+    /// 弹出下一帧有效视频帧及其 `is_keepalive` 标记。
+    pub fn pop_next_with_kind(&mut self, now: Instant) -> Option<(QueuedVideoFrame, bool)> {
+        let _ = self.prune_expired(now);
+        self.pending
+            .pop_front()
+            .map(|entry| (entry.frame, entry.is_keepalive))
+    }
+
+    /// 判断当前待发队列是否已经饱和（需要抢占并 `reset()` 正在慢速发送的旧流）。
     pub fn should_preempt_in_flight(&self, in_flight_is_keyframe: bool) -> bool {
         if self.pending.is_empty() {
             return false;
         }
         if !in_flight_is_keyframe {
-            // 新关键帧等待发送，或队列已积满待发帧，立即中止慢速旧 P 帧避免 bufferbloat。
-            return self.pending.iter().any(QueuedVideoFrame::is_keyframe)
+            return self.has_pending_keyframe()
                 || self.pending.len() >= self.config.max_pending_frames;
         }
         if !self.has_delivered_first_frame() && self.is_slow_or_relay_link() {
             return false;
         }
-        // 在途本身是关键帧时，只有更新的关键帧到达才抢占。
-        self.pending.iter().any(QueuedVideoFrame::is_keyframe)
+        self.has_pending_keyframe()
     }
 
-    /// 判断在字节已写入并发送 `FIN`、等待对端确认（`send.stopped()`）阶段是否应当强行 `reset()` 抢占。
-    ///
-    /// 此阶段绝不能因本地采集推入普通 P 帧而中断在途帧（否则高 RTT 中继下每帧都会在 ACK 到达前被误杀）；
-    /// 仅在已送达首帧且队列中出现更新的 IDR 关键帧时才抢占废止旧帧。
+    /// 判断在等待发送窗口或 ACK 阶段是否出现更新的 IDR 关键帧可合法接替当前流。
     pub fn should_preempt_awaiting_ack(&self) -> bool {
         if !self.has_delivered_first_frame() && self.is_slow_or_relay_link() {
             return false;
         }
-        self.pending.iter().any(QueuedVideoFrame::is_keyframe)
+        self.has_pending_keyframe()
     }
 
-    /// 计算单帧允许的最大滞留与传输时长预算（按实时 RTT、路径类型与首帧保护动态伸缩）。
+    /// 计算单帧允许的最大滞留与传输时长预算（按微秒级实时 RTT、路径类型与首帧保护动态伸缩）。
     pub fn frame_budget(&self, frame: &QueuedVideoFrame) -> Duration {
         let base_delta = self.config.frame_timeout;
         let base_kf = self

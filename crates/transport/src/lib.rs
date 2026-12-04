@@ -3,19 +3,25 @@
 //! @author kongweiguang
 
 pub mod abr;
+pub mod abr_config;
+pub(crate) mod abr_eval;
 pub mod bulk_stream;
+pub(crate) mod control_plane;
 pub mod discovery;
 pub mod endpoint;
 pub mod multiplexer;
 pub mod proxy;
 pub mod stats;
 pub mod stun;
+pub mod video_idr_demand;
 pub mod video_plane;
 pub mod video_queue;
+pub mod video_receiver;
+pub mod video_sender;
 
 pub use abr::{
-    AbrAdjustmentReason, AbrConfig, AbrController, AbrDecision, AbrSample, CongestionLevel,
-    initial_bitrate_for_path,
+    AbrAdjustmentReason, AbrConfig, AbrController, AbrDecision, AbrLinkActivity, AbrSample,
+    CongestionLevel, initial_bitrate_for_path,
 };
 pub use bulk_stream::{BULK_WRITE_SLICE_BYTES, IrohBulkStream};
 pub use discovery::{
@@ -36,7 +42,8 @@ pub use nndesk_application::ports::transport::{
 pub use proxy::{normalize_http_proxy_url, parse_windows_proxy_server, resolve_system_http_proxy};
 pub use stats::{
     ConnectionPathSnapshot, aggregate_sliding_loss_pct, classify_ip_path_kind,
-    compute_window_loss_pct, effective_path_packet_counters, inspect_connection_path,
+    compute_window_loss_pct, duration_to_ceil_millis_u32, duration_to_millis_f32,
+    effective_path_packet_counters, inspect_connection_path,
 };
 pub use stun::{
     DEFAULT_DOMESTIC_STUN_SERVERS, StunNatProbeResult, build_stun_binding_request,
@@ -45,6 +52,15 @@ pub use stun::{
 pub use video_queue::{
     DEFAULT_MAX_PENDING_VIDEO_FRAMES, DEFAULT_VIDEO_FRAME_TIMEOUT, QueuedVideoFrame,
     VideoFrameBacklog, VideoQueueConfig, VideoQueueMetrics,
+};
+pub use video_receiver::{
+    IncomingVideoQueue, VideoGopStreamOutcome, VideoRecvEvent, is_read_exact_stream_reset,
+    read_video_gop_stream, run_video_receiver,
+};
+pub use video_sender::{
+    IDR_CALLBACK_THROTTLE, IDR_STALL_REMINDER_INTERVAL, IdrNeededCallback, SenderIdrDemandState,
+    VIDEO_RESET_ERROR_CODE, VideoWriteGuard, VideoWriteOutcome, execute_guarded_video_write,
+    in_flight_budget_for_link, run_video_sender,
 };
 
 /// 返回传输层冻结的协议 ALPN 标识，供组合根与测试确认线缆契约版本。

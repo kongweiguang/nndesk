@@ -1,7 +1,10 @@
-//! QUIC 连接路径观测与滑动窗口链路统计采样（DirectLan / DirectWan / Relay / RTT / 丢包 / 码率）。
+//! QUIC 连接路径观测与滑动窗口链路统计采样（DirectLan / DirectWan / Relay / 微秒浮点 RTT / 丢包 / 码率）。
 //!
-//! 优先基于当前活跃路径的 `PathStats` 扣除 PLPMTUD MTU 探针包计算真实业务丢包率，
-//! 并在路径切换时自动重置滑动基线，避免历史旧路径丢包污染新打通路径的 ABR 决策。
+//! 设计要点：
+//! - 将路径 RTT 从 `as_millis()` 整数截断升级为微秒级浮点计算（`rtt_ms_f32`）与非零向上取整毫秒，
+//!   彻底根治局域网 `<1ms` RTT 被截断为 `0` 导致视频发送预算退化为 120ms 的缺陷；
+//! - 优先基于当前活跃路径的 `PathStats` 扣除 PLPMTUD MTU 探针包计算真实业务丢包率，
+//!   并在路径切换时自动重置滑动基线，避免历史旧路径丢包污染新打通路径的 ABR 决策。
 //!
 //! @author kongweiguang
 
@@ -28,13 +31,45 @@ const MIN_SLIDING_LOSS_PACKETS: u64 = 20;
 const FAST_BURST_MIN_SENT: u64 = 20;
 const FAST_BURST_MIN_LOST: u64 = 3;
 
-/// 活跃连接路径实时快照。
+/// 活跃连接路径实时快照（保留原始微秒级 `Duration` 与浮点毫秒 RTT）。
 #[derive(Clone, Debug)]
 pub struct ConnectionPathSnapshot {
     pub path_id: Option<PathId>,
     pub path_kind: TransportPathKind,
+    /// 原始路径往返时延（微秒精度，直接来自 QUIC `PathStats::rtt`）。
+    pub rtt: Duration,
+    /// 微秒级浮点毫秒 RTT（如 `350µs -> 0.35ms`），供 GCC-Lite 排队梯度精密追踪。
+    pub rtt_ms_f32: f32,
+    /// 非零向上取整的整数毫秒 RTT（亚毫秒 `<1ms` 真实链路记为 `1`，未采样 `ZERO` 记为 `0`）。
     pub rtt_ms: u32,
     pub path_stats: Option<PathStats>,
+}
+
+/// 将 `Duration` 精确换算为微秒级浮点毫秒（`f32`），保留局域网亚毫秒分辨率。
+///
+/// 设计原因：过去使用 `Duration::as_millis()` 会把局域网 `0.2~0.9ms` 直接截断成 `0`，
+/// 导致队列超时预算误判链路未初始化并锁死在 120ms 窄预算，同时造成 ABR RTT 梯度阶跃伪抖动。
+pub fn duration_to_millis_f32(rtt: Duration) -> f32 {
+    if rtt.is_zero() {
+        return 0.0;
+    }
+    let ms = rtt.as_secs_f64() * 1_000.0;
+    if ms >= f64::from(f32::MAX) {
+        f32::MAX
+    } else {
+        ms as f32
+    }
+}
+
+/// 将 `Duration` 转换为对外展示与整数上限计算用的毫秒值：
+/// 仅当 `rtt.is_zero()` 时返回 `0`；任何非零亚毫秒微秒值（如 `300µs`）至少计为 `1ms`。
+pub fn duration_to_ceil_millis_u32(rtt: Duration) -> u32 {
+    if rtt.is_zero() {
+        return 0;
+    }
+    let micros = rtt.as_micros();
+    let ceil_ms = micros.saturating_add(999) / 1_000;
+    u32::try_from(ceil_ms.max(1)).unwrap_or(u32::MAX)
 }
 
 /// 判断给定 IP 地址是否属于局域网/本机直连地址段（环回、RFC1918、链路本地、CGNAT、ULA）。
@@ -75,7 +110,7 @@ fn is_lan_ipv6(addr: Ipv6Addr) -> bool {
     addr.is_loopback() || (segments[0] & 0xfe00) == 0xfc00 || (segments[0] & 0xffc0) == 0xfe80
 }
 
-/// 从 Iroh `Connection` 采样当前选中的活跃网络路径标识、类型与 RTT。
+/// 从 Iroh `Connection` 采样当前选中的活跃网络路径标识、类型与微秒级 RTT。
 pub fn inspect_connection_path(conn: &Connection) -> ConnectionPathSnapshot {
     let paths = conn.paths();
     let selected = paths
@@ -87,6 +122,8 @@ pub fn inspect_connection_path(conn: &Connection) -> ConnectionPathSnapshot {
         return ConnectionPathSnapshot {
             path_id: None,
             path_kind: TransportPathKind::Connecting,
+            rtt: Duration::ZERO,
+            rtt_ms_f32: 0.0,
             rtt_ms: 0,
             path_stats: None,
         };
@@ -99,11 +136,15 @@ pub fn inspect_connection_path(conn: &Connection) -> ConnectionPathSnapshot {
         _ => TransportPathKind::Connecting,
     };
     let stats = path.stats();
-    let rtt_ms = u32::try_from(stats.rtt.as_millis()).unwrap_or(u32::MAX);
+    let rtt = stats.rtt;
+    let rtt_ms_f32 = duration_to_millis_f32(rtt);
+    let rtt_ms = duration_to_ceil_millis_u32(rtt);
 
     ConnectionPathSnapshot {
         path_id,
         path_kind,
+        rtt,
+        rtt_ms_f32,
         rtt_ms,
         path_stats: Some(stats),
     }
@@ -186,7 +227,7 @@ pub fn aggregate_sliding_loss_pct(
     }
 }
 
-/// 基于连接与活跃路径累计计数器计算实时窗口丢包率与上下行码率的滑动采样器。
+/// 基于连接与活跃路径累计计数器计算实时窗口丢包率、微秒浮点 RTT 与上下行码率的滑动采样器。
 #[derive(Debug)]
 pub struct ConnectionStatsTracker {
     last_sample_at: Instant,
@@ -200,6 +241,9 @@ pub struct ConnectionStatsTracker {
     last_tx_kbps: u32,
     last_rx_kbps: u32,
     last_loss_pct: f32,
+    last_rtt_ms_f32: f32,
+    last_window_sent_packets: u64,
+    last_delta_sent_packets: u64,
 }
 
 impl ConnectionStatsTracker {
@@ -224,12 +268,31 @@ impl ConnectionStatsTracker {
             last_tx_kbps: 0,
             last_rx_kbps: 0,
             last_loss_pct: 0.0,
+            last_rtt_ms_f32: path.rtt_ms_f32,
+            last_window_sent_packets: 0,
+            last_delta_sent_packets: 0,
         }
     }
 
-    /// 采样当前连接最新路径、RTT、1.5 秒滑动窗口丢包率与实时上下行码率。
+    /// 返回最近一次采样到的微秒级浮点 RTT（毫秒）。
+    pub fn last_rtt_ms_f32(&self) -> f32 {
+        self.last_rtt_ms_f32
+    }
+
+    /// 返回 1.5 秒滑动窗口内的累计有效发包数（供 ABR 感知静默窗口）。
+    pub fn last_window_sent_packets(&self) -> u64 {
+        self.last_window_sent_packets
+    }
+
+    /// 返回最近单个采样间隔内的新增发包数（`window_sent == 0` 判定依据）。
+    pub fn last_delta_sent_packets(&self) -> u64 {
+        self.last_delta_sent_packets
+    }
+
+    /// 采样当前连接最新路径、微秒级 RTT、1.5 秒滑动窗口丢包率与实时上下行码率。
     pub fn sample(&mut self, conn: &Connection) -> PeerConnectionStats {
         let path = inspect_connection_path(conn);
+        self.last_rtt_ms_f32 = path.rtt_ms_f32;
         let raw = conn.stats();
         let now = Instant::now();
         let (cur_sent, cur_lost) = path
@@ -246,6 +309,8 @@ impl ConnectionStatsTracker {
             self.last_lost_packets = cur_lost;
             self.loss_buckets.clear();
             self.last_loss_pct = 0.0;
+            self.last_window_sent_packets = 0;
+            self.last_delta_sent_packets = 0;
         }
 
         let elapsed_secs = now
@@ -263,6 +328,7 @@ impl ConnectionStatsTracker {
 
             self.last_tx_kbps = bytes_to_kbps(delta_tx, elapsed_secs);
             self.last_rx_kbps = bytes_to_kbps(delta_rx, elapsed_secs);
+            self.last_delta_sent_packets = delta_sent;
 
             if delta_sent > 0 {
                 self.loss_buckets.push_back(LossWindowBucket {
@@ -284,6 +350,7 @@ impl ConnectionStatsTracker {
                     acc.1.saturating_add(b.delta_lost),
                 )
             });
+            self.last_window_sent_packets = win_sent;
             self.last_loss_pct = aggregate_sliding_loss_pct(
                 win_sent,
                 win_lost,
