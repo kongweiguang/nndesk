@@ -1,37 +1,70 @@
-//! 操作系统与局域网外围适配模块：跨平台持久剪贴板、Wake-on-LAN 魔术包、
-//! 超级屏虚拟显示器拓扑管理，以及 Windows / macOS / Linux 系统电源控制、开机自启、防休眠与权限探针。
+//! 操作系统与局域网外围适配模块：跨平台持久剪贴板（含 >4MiB 大图压缩/分块与文件列表）、Wake-on-LAN、
+//! IddCx 多槽位虚拟显示器与超级屏、分辨率/DPI 记忆联动、防窥保护幕、虚拟麦克风崩溃安全默认端点路由与持久化 PTY 池。
 //!
 //! @author kongweiguang
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
-use nndesk_application::ports::system::{
-    AutoStartPort, HostPowerControlPort, PlatformPermissionPort, SleepInhibitPort,
+use nndesk_application::ports::{
+    audio::AudioEndpointPort,
+    system::{AutoStartPort, HostPowerControlPort, PlatformPermissionPort, SleepInhibitPort},
+    terminal::PersistentTerminalPort,
 };
 
 pub mod clipboard;
+pub mod clipboard_codec;
+pub mod clipboard_files;
 pub mod linux_power;
 pub mod linux_service;
 pub mod mac_power;
 pub mod mac_service;
+pub mod pty_buffer;
+pub(crate) mod pty_reader;
+pub mod pty_session;
 pub mod virtual_display;
+pub(crate) mod virtual_display_ccd;
+pub(crate) mod virtual_display_manager;
 pub(crate) mod virtual_display_state;
+pub(crate) mod virtual_display_topology;
 pub(crate) mod virtual_display_win;
 pub mod win_apps;
+pub mod win_audio_endpoint;
+pub(crate) mod win_audio_state;
+pub(crate) mod win_autostart_sleep;
+pub(crate) mod win_display_ccd_dpi;
+#[cfg(windows)]
+pub(crate) mod win_display_ccd_scale;
 pub mod win_display_mode;
+pub mod win_idd_driver;
+pub(crate) mod win_idd_ioctl;
+pub mod win_idd_mtt;
+#[cfg(windows)]
+pub(crate) mod win_policy_config_com;
 pub mod win_power;
+pub(crate) mod win_power_backend;
+#[cfg(windows)]
+pub(crate) mod win_power_win32;
 pub mod win_privacy_curtain;
+#[cfg(windows)]
+pub(crate) mod win_privacy_curtain_gui;
+#[cfg(windows)]
+pub(crate) mod win_privacy_curtain_wnd;
 pub mod win_service;
 pub mod win_session;
 pub mod wol;
 
 pub use clipboard::{
     ArboardClipboardBackend, CLIPBOARD_LOOP_SUPPRESSION_WINDOW,
-    CLIPBOARD_LOOP_SUPPRESSION_WINDOW_MS, ClipboardBackend, ClipboardLoopSuppressor,
-    ClipboardReadDecision, MemoryClipboardBackend, PersistentClipboardWorkerBackend,
-    SingleThreadClipboardDriver, SystemClipboardPort, canonical_clipboard_digest,
-    decode_png_to_rgba, encode_rgba_to_png, normalize_clipboard_line_endings,
-    normalize_clipboard_payload,
+    CLIPBOARD_LOOP_SUPPRESSION_WINDOW_MS, ClipboardBackend, ClipboardChunkAssembler,
+    ClipboardImageChunk, ClipboardLoopSuppressor, ClipboardReadDecision,
+    DEFAULT_CLIPBOARD_IMAGE_CHUNK_BYTES, MAX_CHUNKED_CLIPBOARD_IMAGE_BYTES,
+    MAX_CLIPBOARD_PAYLOAD_BYTES, MemoryClipboardBackend, PersistentClipboardWorkerBackend,
+    SAFE_SINGLE_FRAME_PNG_BUDGET_BYTES, SingleThreadClipboardDriver, SystemClipboardPort,
+    canonical_clipboard_digest, canonical_file_list_digest, decode_file_uri_list,
+    decode_png_to_rgba, encode_file_uri_list, encode_rgba_to_png,
+    encode_rgba_to_png_fitting_budget, normalize_clipboard_line_endings,
+    normalize_clipboard_payload, read_system_clipboard_files, split_clipboard_image_chunks,
+    write_system_clipboard_files,
 };
 pub use linux_power::{
     DualLayerInhibitStatus, LinuxPowerControl, LinuxSleepInhibitBackend, LinuxSleepInhibitor,
@@ -56,6 +89,11 @@ pub use mac_service::{
     MacAutoStart, MacPermissionChecker, TccPromptState, TccPromptTracker, escape_plist_xml,
     launch_agent_plist_path, mac_permission_settings_url, render_launch_agent_plist,
 };
+pub use pty_buffer::{
+    PTY_REATTACH_REDRAW_DELAY, PTY_REPLAY_RING_CAPACITY_BYTES, PtyReplayRingBuffer,
+    ResolvedShellSpec, Utf8ChunkAccumulator, decorate_shell_program, resolve_shell_spec,
+};
+pub use pty_session::{PersistentPtyManager, PtyTeardownObserver, PtyTeardownPhase};
 pub use virtual_display::{
     DisplayAdapterInfo, DisplayModeCandidate, DisplayTopologyEntry, DisplayTopologySnapshot,
     OsProbeOnlyDisplayBackend, SystemVirtualDisplayPort, TopologyRestoreOp, TopologyRestorePlan,
@@ -64,17 +102,42 @@ pub use virtual_display::{
     WindowsDisplayBackend, classify_virtual_driver, compute_primary_switch_shifts,
     device_name_from_token, format_disp_change_error, is_device_currently_attached,
     is_virtual_topology_entry, plan_primary_detach_promotion, plan_topology_restore,
-    probe_from_adapters, rank_usable_virtual_adapters, select_best_display_mode,
+    probe_from_adapters, rank_usable_virtual_adapters, select_best_display_mode, slot_from_token,
     virtual_display_state_path,
 };
 pub use win_apps::{
     MAX_DISCOVERED_APPS, discover_apps_from_dirs, infer_app_icon_key, launch_windows_remote_app,
     list_windows_installed_apps, validate_launch_path,
 };
+pub use win_audio_endpoint::{
+    AUDIO_ENDPOINT_STATE_FILENAME, AUDIO_ENDPOINT_STATE_SCHEMA_VERSION, AudioEndpointBackend,
+    CaptureEndpointInfo, DefaultCaptureSnapshot, PersistedAudioEndpointState, VirtualMicRouteGuard,
+    WindowsAudioEndpointManager, WindowsPolicyConfigBackend, audio_endpoint_state_path,
+    classify_virtual_microphone_rank, recover_audio_endpoint_on_startup,
+    select_best_virtual_microphone,
+};
 pub use win_display_mode::{
-    DisplayRestoreTracker, WINDOWS_DPI_SCALE_TABLE, compute_relative_dpi_scale,
-    filter_and_sort_display_modes, list_windows_display_modes, restore_windows_display_settings,
-    select_closest_physical_mode, set_windows_display_mode, set_windows_display_scale,
+    COMMON_WINDOWS_DPI_SCALES, DISPLAY_DPI_MEMORY_FILENAME, DisplayRestoreTracker,
+    PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE, ResolutionDpiMemory, WINDOWS_DPI_SCALE_TABLE,
+    ccd_relative_to_dpi_percent, compute_relative_dpi_scale, display_dpi_memory_path,
+    filter_and_sort_display_modes, get_windows_display_scale, list_windows_display_modes,
+    recommended_dpi_for_resolution, requires_virtual_display_fallback,
+    restore_windows_display_settings, select_closest_physical_mode, set_windows_display_mode,
+    set_windows_display_scale,
+};
+pub use win_idd_driver::{
+    AMYUNI_IOCTL_PLUG, AMYUNI_USBMMIDD_GUID_U128, IddDriverController, IddDriverProtocol,
+    IddDriverTransport, MAX_EXTENDED_VIRTUAL_DISPLAYS, MAX_TOTAL_ACTIVE_DISPLAYS,
+    PARSEC_KEEPALIVE_INTERVAL, PARSEC_VDD_ADAPTER_GUID_U128, PARSEC_VDD_IOCTL_ADD,
+    PARSEC_VDD_IOCTL_REMOVE, PARSEC_VDD_IOCTL_UPDATE, PARSEC_VDD_IOCTL_VERSION, PluggedIddSlot,
+    VirtualDisplayDiagKind, VirtualDisplayDiagnostic, VirtualDisplayMountMode,
+    WindowsIddDriverTransport, encode_amyuni_plug_packet, encode_parsec_remove_buffer,
+    validate_virtual_slot_quota,
+};
+pub use win_idd_mtt::{
+    HardwareEncodeGpuBinding, MTT_VDD_DEFAULT_XML_PATH, MTT_VDD_PIPE_PATH, MttVddOpError,
+    build_mtt_pipe_commands, probe_primary_hardware_encode_gpu, render_mtt_vdd_settings_xml,
+    select_preferred_encode_gpu, send_mtt_pipe_commands, write_mtt_vdd_settings_xml,
 };
 pub use win_power::{
     InputLockGuard, SessionSystemControlGuard, SystemControlAdapter, SystemControlBackend,
@@ -83,7 +146,11 @@ pub use win_power::{
     evaluate_windows_permissions, windows_host_capabilities,
 };
 pub use win_privacy_curtain::{
-    PRIVACY_CURTAIN_NOTICE_TEXT, set_windows_privacy_mode, shutdown_windows_privacy_curtain,
+    EmergencyPrivacyExitCallback, LLKHF_INJECTED_FLAG, PRIVACY_CURTAIN_NOTICE_TEXT,
+    PRIVACY_EMERGENCY_EXIT_HINT_TEXT, PhysicalEmergencyHotkeyTracker, VK_CONTROL_CODE,
+    VK_LCONTROL_CODE, VK_LMENU_CODE, VK_MENU_CODE, VK_P_CODE, VK_RCONTROL_CODE, VK_RMENU_CODE,
+    current_windows_privacy_mode, register_privacy_emergency_exit_callback,
+    set_windows_privacy_mode, shutdown_windows_privacy_curtain,
 };
 pub use win_service::{
     NNDESK_SERVICE_DISPLAY_NAME, NNDESK_SERVICE_NAME, ServiceDispatchHooks, WindowsServiceConfig,
@@ -177,4 +244,16 @@ pub fn create_permission_checker() -> Arc<dyn PlatformPermissionPort> {
     {
         Arc::new(LinuxPermissionChecker::new())
     }
+}
+
+/// 构造绑定 `audio_endpoint_state.json` 崩溃安全持久化的系统音频端点路由适配器。
+pub fn create_audio_endpoint_port(config_root: &Path) -> Arc<dyn AudioEndpointPort> {
+    Arc::new(WindowsAudioEndpointManager::new(audio_endpoint_state_path(
+        config_root,
+    )))
+}
+
+/// 构造基于 `portable-pty` 的命名持久化终端会话池适配器（上限 5 个会话）。
+pub fn create_persistent_terminal_port() -> Arc<dyn PersistentTerminalPort> {
+    Arc::new(PersistentPtyManager::new())
 }

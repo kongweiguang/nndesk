@@ -1,0 +1,253 @@
+//! Windows CCD（Connecting and Configuring Displays）系统 DPI 缩放实时读写与按分辨率记忆持久化子模块。
+//!
+//! 设计说明：
+//! - 封装 `DisplayConfigGetDeviceInfo(-3)` 与 `DisplayConfigSetDeviceInfo(-4)` 对指定显示器实时读写
+//!   `100% / 125% / 150% / 175% / 200%` 系统级 DPI 缩放；
+//! - 维护 `ResolutionDpiMemory` 进程内缓存并持久化至 `display_dpi_memory.json`。
+//!
+//! @author kongweiguang
+
+#![cfg(windows)]
+
+use std::{
+    mem::size_of,
+    sync::{Mutex, OnceLock},
+};
+
+use windows::Win32::{
+    Devices::Display::{
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
+        GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    },
+    Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, LUID},
+};
+
+use crate::{
+    error::InfraError,
+    paths::DataDirLayout,
+    platform::{
+        virtual_display_win::utf16_null_terminated,
+        win_display_mode::{
+            ResolutionDpiMemory, WINDOWS_DPI_SCALE_TABLE, ccd_relative_to_dpi_percent,
+            compute_relative_dpi_scale,
+        },
+    },
+};
+
+const DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE: DISPLAYCONFIG_DEVICE_INFO_TYPE =
+    DISPLAYCONFIG_DEVICE_INFO_TYPE(-3);
+const DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE: DISPLAYCONFIG_DEVICE_INFO_TYPE =
+    DISPLAYCONFIG_DEVICE_INFO_TYPE(-4);
+
+#[repr(C)]
+pub(crate) struct DisplayConfigSourceDpiScaleGet {
+    pub(crate) header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    pub(crate) min_scale_rel: i32,
+    pub(crate) cur_scale_rel: i32,
+    pub(crate) max_scale_rel: i32,
+}
+
+#[repr(C)]
+struct DisplayConfigSourceDpiScaleSet {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    scale_rel: i32,
+}
+
+/// 会话修改 DPI 前保存的原始 CCD 相对缩放快照。
+#[derive(Clone, Copy)]
+pub(crate) struct SavedDpiScale {
+    pub(crate) adapter_id: LUID,
+    pub(crate) source_id: u32,
+    pub(crate) scale_rel: i32,
+}
+
+static DPI_MEMORY_CACHE: OnceLock<Mutex<Option<ResolutionDpiMemory>>> = OnceLock::new();
+
+/// 加载或读取内存缓存的分辨率最适 DPI 记忆表。
+pub(crate) fn with_dpi_memory<T>(f: impl FnOnce(&mut ResolutionDpiMemory) -> T) -> T {
+    let slot = DPI_MEMORY_CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = match slot.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if guard.is_none() {
+        let loaded = DataDirLayout::resolve_default()
+            .ok()
+            .and_then(|layout| {
+                ResolutionDpiMemory::load_from_path(&layout.display_dpi_memory_path()).ok()
+            })
+            .unwrap_or_default();
+        *guard = Some(loaded);
+    }
+    let mem = guard.get_or_insert_with(ResolutionDpiMemory::default);
+    f(mem)
+}
+
+/// 将更新后的分辨率 DPI 记忆表尽力持久化至配置目录。
+pub(crate) fn persist_dpi_memory_snapshot(snapshot: &ResolutionDpiMemory) {
+    if let Ok(layout) = DataDirLayout::resolve_default() {
+        let _ = snapshot.save_to_path(&layout.display_dpi_memory_path());
+    }
+}
+
+/// 读取指定 GDI 设备名的实时系统 DPI 缩放百分比（如 `100` / `150` / `200`）。
+pub(crate) fn get_ccd_scale_percent_for_device(device_name: &str) -> Result<u16, InfraError> {
+    let (_, _, dpi_get) = read_ccd_dpi_info(device_name)?;
+    Ok(ccd_relative_to_dpi_percent(
+        dpi_get.min_scale_rel,
+        dpi_get.cur_scale_rel,
+    ))
+}
+
+/// 计算并应用指定 GDI 设备名的目标系统 DPI 缩放，返回会话前原始 `SavedDpiScale` 与实际应用的百分比。
+pub(crate) fn apply_ccd_scale_percent_for_device(
+    device_name: &str,
+    scale_percent: u16,
+    clamp_to_monitor_bounds: bool,
+) -> Result<(SavedDpiScale, u16), InfraError> {
+    let (adapter_id, source_id, dpi_get) = read_ccd_dpi_info(device_name)?;
+    let effective_pct = if clamp_to_monitor_bounds {
+        let rec_idx = dpi_get.min_scale_rel.unsigned_abs() as i32;
+        let max_idx = (rec_idx + dpi_get.max_scale_rel)
+            .clamp(0, (WINDOWS_DPI_SCALE_TABLE.len() - 1) as i32) as usize;
+        scale_percent.min(WINDOWS_DPI_SCALE_TABLE[max_idx])
+    } else {
+        scale_percent
+    };
+
+    let target_rel =
+        compute_relative_dpi_scale(effective_pct, dpi_get.min_scale_rel, dpi_get.max_scale_rel)?;
+    let original_dpi = SavedDpiScale {
+        adapter_id,
+        source_id,
+        scale_rel: dpi_get.cur_scale_rel,
+    };
+    write_ccd_dpi_scale_raw(device_name, adapter_id, source_id, target_rel)?;
+    Ok((original_dpi, effective_pct))
+}
+
+/// 直接向 Windows CCD 写入原始相对缩放偏移值（供修改与会话还原共用）。
+pub(crate) fn write_ccd_dpi_scale_raw(
+    device_name: &str,
+    adapter_id: LUID,
+    source_id: u32,
+    scale_rel: i32,
+) -> Result<(), InfraError> {
+    let dpi_set = DisplayConfigSourceDpiScaleSet {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE,
+            size: size_of::<DisplayConfigSourceDpiScaleSet>() as u32,
+            adapterId: adapter_id,
+            id: source_id,
+        },
+        scale_rel,
+    };
+    // SAFETY: `dpi_set` 匹配 Windows CCD `-4` 写入结构布局。
+    let set_rc = unsafe { DisplayConfigSetDeviceInfo(&dpi_set.header) };
+    if set_rc != ERROR_SUCCESS.0 as i32 {
+        return Err(InfraError::SystemControl {
+            action: "set_display_scale",
+            reason: format!("设置显示器 {device_name} 系统 DPI 缩放失败（错误码 {set_rc}）"),
+        });
+    }
+    Ok(())
+}
+
+fn query_active_ccd_paths() -> Result<Vec<DISPLAYCONFIG_PATH_INFO>, InfraError> {
+    const MAX_ATTEMPTS: usize = 3;
+    for attempt in 0..MAX_ATTEMPTS {
+        let mut path_count = 0u32;
+        let mut mode_count = 0u32;
+        // SAFETY: 只读查询活跃显示路径长度。
+        let size_err = unsafe {
+            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+        };
+        if size_err != ERROR_SUCCESS {
+            return Err(InfraError::SystemControl {
+                action: "set_display_scale",
+                reason: format!("GetDisplayConfigBufferSizes 失败（错误码 {}）", size_err.0),
+            });
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+        // SAFETY: 缓冲区长度严格匹配。
+        let query_err = unsafe {
+            QueryDisplayConfig(
+                QDC_ONLY_ACTIVE_PATHS,
+                &mut path_count,
+                paths.as_mut_ptr(),
+                &mut mode_count,
+                modes.as_mut_ptr(),
+                None,
+            )
+        };
+        if query_err == ERROR_SUCCESS {
+            paths.truncate(path_count as usize);
+            return Ok(paths);
+        }
+        if query_err == ERROR_INSUFFICIENT_BUFFER && attempt + 1 < MAX_ATTEMPTS {
+            continue;
+        }
+        return Err(InfraError::SystemControl {
+            action: "set_display_scale",
+            reason: format!("QueryDisplayConfig 失败（错误码 {}）", query_err.0),
+        });
+    }
+    Err(InfraError::SystemControl {
+        action: "set_display_scale",
+        reason: "QueryDisplayConfig 多次重试后缓冲区仍不足".to_owned(),
+    })
+}
+
+fn find_ccd_source_for_device(device_name: &str) -> Result<(LUID, u32), InfraError> {
+    for path in query_active_ccd_paths()? {
+        let mut src_name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                adapterId: path.sourceInfo.adapterId,
+                id: path.sourceInfo.id,
+            },
+            ..Default::default()
+        };
+        // SAFETY: `src_name.header` 已填写精确类型与大小。
+        let rc = unsafe { DisplayConfigGetDeviceInfo(&mut src_name.header) };
+        if rc == ERROR_SUCCESS.0 as i32
+            && utf16_null_terminated(&src_name.viewGdiDeviceName).eq_ignore_ascii_case(device_name)
+        {
+            return Ok((path.sourceInfo.adapterId, path.sourceInfo.id));
+        }
+    }
+    Err(InfraError::SystemControl {
+        action: "set_display_scale",
+        reason: format!("未能在 Windows CCD 活跃路径中找到显示器 {device_name}"),
+    })
+}
+
+fn read_ccd_dpi_info(
+    device_name: &str,
+) -> Result<(LUID, u32, DisplayConfigSourceDpiScaleGet), InfraError> {
+    let (adapter_id, source_id) = find_ccd_source_for_device(device_name)?;
+    let mut dpi_get = DisplayConfigSourceDpiScaleGet {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE,
+            size: size_of::<DisplayConfigSourceDpiScaleGet>() as u32,
+            adapterId: adapter_id,
+            id: source_id,
+        },
+        min_scale_rel: 0,
+        cur_scale_rel: 0,
+        max_scale_rel: 0,
+    };
+    // SAFETY: `dpi_get` 匹配 Windows CCD `-3` 查询布局。
+    let get_rc = unsafe { DisplayConfigGetDeviceInfo(&mut dpi_get.header) };
+    if get_rc != ERROR_SUCCESS.0 as i32 {
+        return Err(InfraError::SystemControl {
+            action: "get_display_scale",
+            reason: format!("读取显示器 {device_name} 当前 DPI 缩放失败（错误码 {get_rc}）"),
+        });
+    }
+    Ok((adapter_id, source_id, dpi_get))
+}

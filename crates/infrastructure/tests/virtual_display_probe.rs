@@ -134,10 +134,10 @@ impl VirtualDisplayDriverBackend for MockTopologyDriverBackend {
             })?;
         *guard += 1;
         let id = *guard;
-        Ok(VirtualDisplayHandle {
-            display_id: id,
-            token: format!("\\\\.\\DISPLAY{}", id + 1),
-        })
+        Ok(VirtualDisplayHandle::new(
+            id,
+            format!("\\\\.\\DISPLAY{}", id + 1),
+        ))
     }
 
     fn destroy_virtual_display(&self, handle: &VirtualDisplayHandle) -> Result<(), InfraError> {
@@ -263,6 +263,7 @@ fn readonly_host_probe_and_fail_closed_when_driver_missing() -> TestResult {
             height: 1080,
             refresh_hz: 60,
             make_primary: false,
+            ..Default::default()
         })
         .err()
         .ok_or("驱动缺失时严禁返回假成功")?;
@@ -283,6 +284,7 @@ fn virtual_display_rejects_out_of_range_spec() -> TestResult {
         height: 240,
         refresh_hz: 60,
         make_primary: false,
+        ..Default::default()
     };
     assert!(matches!(
         port.create_or_activate(bad_resolution),
@@ -294,6 +296,7 @@ fn virtual_display_rejects_out_of_range_spec() -> TestResult {
         height: 1080,
         refresh_hz: 500,
         make_primary: false,
+        ..Default::default()
     };
     assert!(matches!(
         port.create_or_activate(bad_refresh),
@@ -313,6 +316,7 @@ fn virtual_display_saves_baseline_and_restores_topology_idempotently() -> TestRe
         height: 1440,
         refresh_hz: 120,
         make_primary: true,
+        ..Default::default()
     };
     let h1 = port.create_or_activate(spec)?;
     let h2 = port.create_or_activate(spec)?;
@@ -324,10 +328,7 @@ fn virtual_display_saves_baseline_and_restores_topology_idempotently() -> TestRe
     assert_eq!(baseline.primary_physical_device(), Some("\\\\.\\DISPLAY1"));
     assert_eq!(baseline.right_most_active_edge(), 2560);
 
-    let unknown = VirtualDisplayHandle {
-        display_id: 999,
-        token: "unknown".to_owned(),
-    };
+    let unknown = VirtualDisplayHandle::new(999, "unknown");
     assert!(matches!(
         port.restore_physical_topology(&unknown),
         Err(AppError::NotFound(_))
@@ -374,6 +375,7 @@ fn virtual_display_restore_all_still_restores_baseline_on_partial_destroy_failur
         height: 1080,
         refresh_hz: 60,
         make_primary: true,
+        ..Default::default()
     };
     let _h1 = port.create_or_activate(spec)?;
     let _h2 = port.create_or_activate(spec)?;
@@ -412,6 +414,7 @@ fn virtual_display_cross_process_crash_recovery_via_persisted_state() -> TestRes
             height: 1440,
             refresh_hz: 120,
             make_primary: true,
+            ..Default::default()
         })?;
         assert!(state_path.exists());
         handle
@@ -600,6 +603,7 @@ fn virtual_display_purges_orphaned_baseline_without_touching_host_display() -> T
         height: 1080,
         refresh_hz: 60,
         make_primary: false,
+        ..Default::default()
     })?;
     let saved = port
         .saved_baseline_snapshot()?
@@ -633,6 +637,7 @@ fn virtual_display_restore_all_clears_baseline_after_handles_drained_on_topology
         height: 1080,
         refresh_hz: 60,
         make_primary: true,
+        ..Default::default()
     })?;
     assert!(state_path.exists());
 

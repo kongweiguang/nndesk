@@ -302,7 +302,9 @@ impl From<&StreamProfile> for StreamProfileDto {
             }
             .to_owned(),
             cursor_mode: match profile.cursor_mode {
+                nndesk_domain::CursorMode::Smart => "smart",
                 nndesk_domain::CursorMode::DesktopLocal => "desktop_local",
+                nndesk_domain::CursorMode::RemoteRendered => "remote_rendered",
                 nndesk_domain::CursorMode::GameRelativeLocked => "game_relative_locked",
             }
             .to_owned(),
@@ -340,7 +342,9 @@ impl StreamProfileDto {
             other => return Err(format!("未知的 color_depth：{other}")),
         };
         let cursor_mode = match self.cursor_mode.as_str() {
+            "smart" => nndesk_domain::CursorMode::Smart,
             "desktop_local" => nndesk_domain::CursorMode::DesktopLocal,
+            "remote_rendered" => nndesk_domain::CursorMode::RemoteRendered,
             "game_relative_locked" => nndesk_domain::CursorMode::GameRelativeLocked,
             other => return Err(format!("未知的 cursor_mode：{other}")),
         };

@@ -50,6 +50,7 @@ pub fn mac_host_capabilities(missing_permissions: Vec<String>) -> HostPlatformCa
         supports_display_mode_switch: false,
         supports_display_scale_switch: false,
         supports_quick_launch: true,
+        supports_remote_terminal: true,
         missing_permissions,
     }
 }

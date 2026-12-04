@@ -94,4 +94,19 @@ impl DataDirLayout {
     pub fn local_vault_key_path(&self) -> PathBuf {
         self.root.join("vault.key")
     }
+
+    /// 返回虚拟显示器跨进程拓扑恢复状态文件路径（`virtual_display_state.json`）。
+    pub fn virtual_display_state_path(&self) -> PathBuf {
+        self.root.join("virtual_display_state.json")
+    }
+
+    /// 返回崩溃安全的默认麦克风录音端点备份文件路径（`audio_endpoint_state.json`）。
+    pub fn audio_endpoint_state_path(&self) -> PathBuf {
+        self.root.join("audio_endpoint_state.json")
+    }
+
+    /// 返回按每档分辨率记忆最适系统 DPI 缩放比例的持久化文件路径（`display_dpi_memory.json`）。
+    pub fn display_dpi_memory_path(&self) -> PathBuf {
+        self.root.join("display_dpi_memory.json")
+    }
 }
