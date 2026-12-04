@@ -913,7 +913,7 @@ fn hardware_hevc_desktop_clarity_psnr_and_dynamic_reconfigure_when_available() {
         high_psnr >= 40.0,
         "热重配拉高码率至 30Mbps 后画面应保持高清晰度（>=40dB）：high_psnr={high_psnr:.2}dB"
     );
-    if enc_backend != nndesk_media::EncoderBackend::VideoToolbox {
+    if enc_backend != nndesk_media::CodecBackendKind::VideoToolbox {
         assert!(
             high_bytes > low_bytes,
             "热重配拉高码率至 30Mbps 后滚屏码流应显著高于 4Mbps，证实热重配真实生效：low={low_bytes}B, high={high_bytes}B"
