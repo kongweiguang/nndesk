@@ -7,7 +7,8 @@ mod guard_ops;
 
 use guard_ops::try_intercept_blocking_display_msg;
 pub(crate) use guard_ops::{
-    SessionControlState, restore_system_control_bounded, spawn_clipboard_tx_task,
+    SessionControlState, enforce_software_codec_clamp, restore_system_control_bounded,
+    spawn_clipboard_tx_task,
 };
 
 use std::{
@@ -118,6 +119,15 @@ pub(crate) struct ControlContext {
 
 impl From<ControlRxArgs> for ControlContext {
     fn from(args: ControlRxArgs) -> Self {
+        if !args
+            .control_state
+            .prefer_hardware_codec
+            .load(Ordering::SeqCst)
+        {
+            let _ = args
+                .orchestrator
+                .set_session_hardware_codec(args.session_id, false);
+        }
         Self {
             deps: args.deps,
             peer: args.peer,

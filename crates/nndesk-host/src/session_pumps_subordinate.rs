@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -61,6 +61,9 @@ impl InputInjector for NoopInputInjector {
 
 struct SubordinateEntry {
     runner: HostMediaRunner,
+    codec: VideoCodecKind,
+    prefer_hw: bool,
+    enc_cfg: EncoderConfig,
     cancel: CancellationToken,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -86,6 +89,15 @@ pub(crate) struct SubscribeDisplayRequest<'a> {
     pub display_id: u16,
     pub codec: VideoCodecKind,
     pub profile: Option<&'a StreamProfile>,
+    pub base_cfg: &'a EncoderConfig,
+    pub peer_caps: &'a CodecCapabilities,
+    pub displays: &'a [nndesk_application::DisplayDescriptor],
+    pub prefer_hw: bool,
+}
+
+/// 主会话画质或软硬编解码偏好变更时同步全量从属副屏运行器的参数包。
+pub(crate) struct SyncSubordinatesRequest<'a> {
+    pub codec: VideoCodecKind,
     pub base_cfg: &'a EncoderConfig,
     pub peer_caps: &'a CodecCapabilities,
     pub displays: &'a [nndesk_application::DisplayDescriptor],
@@ -178,7 +190,7 @@ impl SubordinateDisplayMap {
         let runner = start_host_media_runner(
             &effective_deps,
             codec,
-            enc_cfg,
+            enc_cfg.clone(),
             media_config,
             pool,
             peer_caps,
@@ -233,6 +245,9 @@ impl SubordinateDisplayMap {
                 existing.runner.request_idr();
                 Some(SubordinateEntry {
                     runner,
+                    codec,
+                    prefer_hw,
+                    enc_cfg,
                     cancel: sub_cancel,
                     tasks: vec![bridge_task, send_task],
                 })
@@ -241,6 +256,9 @@ impl SubordinateDisplayMap {
                     display_id,
                     SubordinateEntry {
                         runner,
+                        codec,
+                        prefer_hw,
+                        enc_cfg,
                         cancel: sub_cancel,
                         tasks: vec![bridge_task, send_task],
                     },
@@ -252,6 +270,97 @@ impl SubordinateDisplayMap {
             stop_entry(dup, ShutdownDeadline::from_timeout(Duration::from_secs(2))).await;
         }
         Ok(())
+    }
+
+    /// 主会话执行 `UpdateProfile` 或 `SetHardwareCodec` 时同步热更新或重建全部活跃从属副屏运行器。
+    pub(crate) async fn sync_all_runners(
+        &self,
+        deps: &SessionPumpDeps,
+        peer: &Arc<IrohPeerTransport>,
+        session_cancel: &CancellationToken,
+        req: SyncSubordinatesRequest<'_>,
+    ) {
+        let display_ids: Vec<u16> = self
+            .inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keys()
+            .copied()
+            .collect();
+        for display_id in display_ids {
+            let (disp_w, disp_h) = req
+                .displays
+                .iter()
+                .find(|d| d.id == display_id)
+                .map_or((req.base_cfg.width, req.base_cfg.height), |d| {
+                    (d.width, d.height)
+                });
+            let mut next_cfg = req.base_cfg.clone();
+            next_cfg.width = disp_w.min(req.peer_caps.max_width).max(64);
+            next_cfg.height = disp_h.min(req.peer_caps.max_height).max(64);
+
+            let reconfigured = {
+                let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(entry) = guard.get_mut(&display_id) {
+                    if entry.codec == req.codec && entry.prefer_hw == req.prefer_hw {
+                        let fmt_changed = entry.enc_cfg.chroma != next_cfg.chroma
+                            || entry.enc_cfg.color_depth != next_cfg.color_depth;
+                        let _ = entry.runner.reconfigure(next_cfg.clone());
+                        if fmt_changed {
+                            entry.runner.request_idr();
+                        }
+                        entry.enc_cfg = next_cfg.clone();
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                }
+            };
+            if reconfigured {
+                continue;
+            }
+            self.unsubscribe_display(display_id).await;
+            let _ = self
+                .subscribe_display(
+                    deps,
+                    peer,
+                    session_cancel,
+                    SubscribeDisplayRequest {
+                        display_id,
+                        codec: req.codec,
+                        profile: None,
+                        base_cfg: &next_cfg,
+                        peer_caps: req.peer_caps,
+                        displays: req.displays,
+                        prefer_hw: req.prefer_hw,
+                    },
+                )
+                .await;
+        }
+    }
+
+    /// 拔除虚拟屏或恢复物理拓扑后自动清理已移除显示器的从属运行器。
+    pub(crate) async fn prune_removed_displays(&self, active_ids: &HashSet<u16>) {
+        let stale: Vec<SubordinateEntry> = {
+            let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            let keys: Vec<u16> = guard
+                .keys()
+                .copied()
+                .filter(|id| !active_ids.contains(id))
+                .collect();
+            keys.into_iter()
+                .filter_map(|id| guard.remove(&id))
+                .collect()
+        };
+        for entry in stale {
+            stop_entry(
+                entry,
+                ShutdownDeadline::from_timeout(Duration::from_secs(2)),
+            )
+            .await;
+        }
     }
 
     pub(crate) async fn unsubscribe_display(&self, display_id: u16) {

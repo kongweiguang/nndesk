@@ -4,17 +4,17 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 
 use nndesk_application::{
-    ControlMessage,
+    ControlMessage, StreamNegotiation,
     ports::{system::HostPowerControlPort, transport::PeerTransport},
 };
-use nndesk_domain::{AccessMode, PrivacyScreenMode};
+use nndesk_domain::{AccessMode, ChromaSubsampling, ColorDepth, PrivacyScreenMode, VideoCodecKind};
 use nndesk_infrastructure::SystemClipboardPort;
 use nndesk_protocol::SystemControlKind;
 use nndesk_transport::IrohPeerTransport;
@@ -39,6 +39,7 @@ pub(crate) struct SessionControlState {
     pub(crate) display_mode_modified: Arc<AtomicBool>,
     pub(crate) input_locked_active: Arc<AtomicBool>,
     pub(crate) prefer_hardware_codec: Arc<AtomicBool>,
+    pub(crate) saved_hw_format: Mutex<Option<(VideoCodecKind, ChromaSubsampling, ColorDepth)>>,
 }
 
 impl SessionControlState {
@@ -50,7 +51,42 @@ impl SessionControlState {
             display_mode_modified: Arc::new(AtomicBool::new(false)),
             input_locked_active: Arc::new(AtomicBool::new(false)),
             prefer_hardware_codec: Arc::new(AtomicBool::new(prefer_hardware_encoder)),
+            saved_hw_format: Mutex::new(None),
         }
+    }
+}
+
+/// 当软编解码模式激活（`prefer_hw == false`）时，强制钳制流协商至软件编码器支持的 `H.264 + YUV420 + 8-bit`。
+pub(crate) fn enforce_software_codec_clamp(clamped: &mut StreamNegotiation, prefer_hw: bool) {
+    if prefer_hw {
+        return;
+    }
+    if clamped.selected_codec != VideoCodecKind::H264 {
+        clamped.selected_codec = VideoCodecKind::H264;
+        push_unique_reason(
+            &mut clamped.adjustment_reasons,
+            "当前已关闭硬件编解码，软编模式已自动切换为 H.264",
+        );
+    }
+    if clamped.chroma != ChromaSubsampling::Yuv420 {
+        clamped.chroma = ChromaSubsampling::Yuv420;
+        push_unique_reason(
+            &mut clamped.adjustment_reasons,
+            "软编解码模式仅支持 YUV 4:2:0 常规色度，已自动回退",
+        );
+    }
+    if clamped.color_depth != ColorDepth::Bit8 {
+        clamped.color_depth = ColorDepth::Bit8;
+        push_unique_reason(
+            &mut clamped.adjustment_reasons,
+            "软编解码模式仅支持 SDR 8-bit 位深，已自动回退",
+        );
+    }
+}
+
+fn push_unique_reason(reasons: &mut Vec<String>, reason: &str) {
+    if !reasons.iter().any(|existing| existing == reason) {
+        reasons.push(reason.to_owned());
     }
 }
 

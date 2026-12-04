@@ -9,7 +9,7 @@ pub(crate) mod subordinate;
 
 use media::{spawn_abr_task, spawn_audio_tx_task};
 pub(crate) use media::{spawn_runner_bridges, start_host_media_runner};
-pub(crate) use subordinate::SubscribeDisplayRequest;
+pub(crate) use subordinate::{SubscribeDisplayRequest, SyncSubordinatesRequest};
 
 use std::{
     path::PathBuf,
@@ -45,8 +45,8 @@ use subordinate::{NoopInputInjector, SubordinateDisplayMap, spawn_datagram_rx_ta
 use crate::{
     bulk_handler::{BulkRxDeps, spawn_bulk_rx_task},
     session_control::{
-        ControlRxArgs, SessionControlState, restore_system_control_bounded,
-        spawn_clipboard_tx_task, spawn_control_rx_task,
+        ControlRxArgs, SessionControlState, enforce_software_codec_clamp,
+        restore_system_control_bounded, spawn_clipboard_tx_task, spawn_control_rx_task,
     },
     terminal_ipc::RemoteTerminalBackend,
 };
@@ -199,11 +199,32 @@ pub fn build_negotiated_abr_controller(
 pub async fn spawn_session_pumps(
     deps: &SessionPumpDeps,
     parent_cancel: &CancellationToken,
-    record: HostSessionRecord,
+    mut record: HostSessionRecord,
     peer: Arc<IrohPeerTransport>,
 ) -> Result<RunningHostSession, AppError> {
     let session_cancel = parent_cancel.child_token();
     let video_free = record.peer_capabilities.supported_codecs.is_empty();
+    if !video_free && !deps.prefer_hardware_encoder {
+        let _ = deps
+            .orchestrator
+            .set_session_hardware_codec(record.session_id, false);
+        let before = (
+            record.negotiated.selected_codec,
+            record.negotiated.chroma,
+            record.negotiated.color_depth,
+        );
+        enforce_software_codec_clamp(&mut record.negotiated, false);
+        if (
+            record.negotiated.selected_codec,
+            record.negotiated.chroma,
+            record.negotiated.color_depth,
+        ) != before
+        {
+            let _ = peer
+                .send_control(&ControlMessage::NegotiateStream(record.negotiated.clone()))
+                .await;
+        }
+    }
     let negotiated_profile =
         build_negotiated_stream_profile(&deps.default_profile, &record.negotiated);
     let initial_stats = peer.stats();

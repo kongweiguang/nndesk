@@ -143,6 +143,12 @@ pub(super) async fn apply_runner_and_broadcast_topology(
         }
         runner.request_idr();
     }
+    if !refreshed.is_empty() {
+        let active_ids: HashSet<u16> = refreshed.iter().map(|d| d.id).collect();
+        ctx.subordinate_runners
+            .prune_removed_displays(&active_ids)
+            .await;
+    }
     ctx.injector
         .lock()
         .unwrap_or_else(|p| p.into_inner())
