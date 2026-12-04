@@ -1,0 +1,299 @@
+# @author kongweiguang
+name: NNDesk Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  preflight:
+    name: Preflight release checks
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+
+    steps:
+      - name: Resolve and validate release tag format
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag format: '$TAG' (expected ^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$)" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Verify Cargo.toml workspace version matches release tag
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          expected = os.environ["EXPECTED_VERSION"]
+          cargo_toml = Path("Cargo.toml")
+          with cargo_toml.open("rb") as fh:
+              data = tomllib.load(fh)
+          actual = data.get("workspace", {}).get("package", {}).get("version")
+          if actual != expected:
+              raise SystemExit(
+                  f"Cargo.toml [workspace.package].version ({actual!r}) does not match release tag version ({expected!r})"
+              )
+          print(f"Verified workspace version matches release tag: {actual}")
+          PY
+
+      - name: Verify NNDESK_UPDATE_PUBLIC_KEY_BASE64 repository variable
+        shell: bash
+        env:
+          NNDESK_UPDATE_PUBLIC_KEY_BASE64: ${{ vars.NNDESK_UPDATE_PUBLIC_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64
+          import os
+
+          raw = os.environ.get("NNDESK_UPDATE_PUBLIC_KEY_BASE64", "").strip()
+          if not raw:
+              raise SystemExit(
+                  "Repository variable NNDESK_UPDATE_PUBLIC_KEY_BASE64 is missing or empty"
+              )
+          try:
+              decoded = base64.b64decode(raw, validate=True)
+          except ValueError as error:
+              raise SystemExit(
+                  f"NNDESK_UPDATE_PUBLIC_KEY_BASE64 is not valid Base64: {error}"
+              ) from error
+          if len(decoded) != 32:
+              raise SystemExit(
+                  f"NNDESK_UPDATE_PUBLIC_KEY_BASE64 must decode to exactly 32 bytes, got {len(decoded)}"
+              )
+          print("Verified NNDESK_UPDATE_PUBLIC_KEY_BASE64 decodes to 32-byte Ed25519 public key")
+          PY
+
+  build:
+    name: Build (${{ matrix.platform }} / ${{ matrix.target }})
+    needs: preflight
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            archive: zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos-aarch64
+            archive: tar.gz
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+            archive: tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag }}
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            nasm \
+            libasound2-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libvulkan-dev \
+            libegl-dev \
+            libgbm-dev \
+            libdrm-dev \
+            libssl-dev
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add "${{ matrix.target }}"
+          rustc -Vv
+          cargo -V
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Export compile-time updater public key
+        shell: bash
+        env:
+          UPDATE_PUBLIC_KEY_BASE64: ${{ vars.NNDESK_UPDATE_PUBLIC_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEY="$(printf '%s' "$UPDATE_PUBLIC_KEY_BASE64" | tr -d '\r\n ')"
+          if [[ -z "$KEY" ]]; then
+            echo "NNDESK_UPDATE_PUBLIC_KEY_BASE64 repository variable is empty" >&2
+            exit 1
+          fi
+          echo "NNDESK_UPDATE_PUBLIC_KEY_BASE64=$KEY" >> "$GITHUB_ENV"
+
+      - name: Build release binaries
+        shell: bash
+        run: |
+          cargo build --locked --release --target "${{ matrix.target }}" -p nndesk-desktop -p nndesk-host
+
+      - name: Package Windows release archive
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $tag = "${{ needs.preflight.outputs.tag }}"
+          $bundleName = "nnDesk-$tag-${{ matrix.platform }}"
+          $stage = Join-Path "staging" $bundleName
+          New-Item -ItemType Directory -Force -Path $stage, "dist" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/nndesk-desktop.exe" (Join-Path $stage "nnDesk.exe")
+          Copy-Item "target/${{ matrix.target }}/release/nndesk-host.exe" (Join-Path $stage "nndesk-host.exe")
+          Copy-Item "LICENSE" (Join-Path $stage "LICENSE.txt")
+          Copy-Item "README.md" (Join-Path $stage "README.md")
+          $zipPath = Join-Path "dist" "$bundleName.zip"
+          Compress-Archive -Path $stage -DestinationPath $zipPath -Force
+
+      - name: Package Unix release archive
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          TAG="${{ needs.preflight.outputs.tag }}"
+          BUNDLE_NAME="nnDesk-${TAG}-${{ matrix.platform }}"
+          STAGE="staging/${BUNDLE_NAME}"
+          mkdir -p "$STAGE" dist
+          cp "target/${{ matrix.target }}/release/nndesk-desktop" "$STAGE/nndesk-desktop"
+          cp "target/${{ matrix.target }}/release/nndesk-host" "$STAGE/nndesk-host"
+          chmod +x "$STAGE/nndesk-desktop" "$STAGE/nndesk-host"
+          cp LICENSE "$STAGE/LICENSE"
+          cp README.md "$STAGE/README.md"
+          tar -czf "dist/${BUNDLE_NAME}.tar.gz" -C staging "${BUNDLE_NAME}"
+
+      - name: Upload release archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag }}
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate and self-verify signed update manifest
+        shell: bash
+        env:
+          NNDESK_UPDATE_PRIVATE_KEY: ${{ secrets.NNDESK_UPDATE_PRIVATE_KEY }}
+          NNDESK_UPDATE_PUBLIC_KEY_BASE64: ${{ vars.NNDESK_UPDATE_PUBLIC_KEY_BASE64 }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$NNDESK_UPDATE_PRIVATE_KEY" ]]; then
+            echo "Secret NNDESK_UPDATE_PRIVATE_KEY is missing or empty" >&2
+            exit 1
+          fi
+          KEY_FILE="$RUNNER_TEMP/update-key.pem"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          umask 077
+          printf '%s\n' "$NNDESK_UPDATE_PRIVATE_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          python3 scripts/create-update-manifest.py \
+            --version "$RELEASE_VERSION" \
+            --release-tag "$RELEASE_TAG" \
+            --dist release-assets \
+            --private-key "$KEY_FILE" \
+            --public-key-base64 "$NNDESK_UPDATE_PUBLIC_KEY_BASE64" \
+            --output release-assets/nndesk-update-manifest.json
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f SHA256SUMS.txt
+          LC_ALL=C sha256sum $(ls -1 | LC_ALL=C sort) > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+          else
+            RELEASE_ARGS=(
+              --repo "${{ github.repository }}"
+              --title "nnDesk ${TAG}"
+              --generate-notes
+            )
+            if [[ "$TAG" == *-* ]]; then
+              RELEASE_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" release-assets/* "${RELEASE_ARGS[@]}"
+          fi
