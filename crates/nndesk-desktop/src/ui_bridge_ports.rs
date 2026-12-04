@@ -110,7 +110,7 @@ impl DesktopUiBridge {
                 trimmed.to_owned()
             }
         };
-        let active_transport = self.try_resolve_port_forward_transport(device_id, false);
+        let active_transport = self.try_resolve_port_forward_transport(device_id, true);
         let rule = PortMappingRule {
             id: Uuid::new_v4(),
             name: format!("TCP {local_port}->{remote_port}"),
@@ -143,6 +143,7 @@ impl DesktopUiBridge {
                     self.runtime
                         .prefs
                         .upsert_port_forward_rule(Some(device_id), rule.clone())?;
+                    self.runtime.notify_all_session_windows();
                     Ok(PortForwardRuleView {
                         rule,
                         active_local_addr: Some(addr.to_string()),
@@ -210,6 +211,7 @@ impl DesktopUiBridge {
                     self.runtime
                         .prefs
                         .upsert_port_forward_rule(Some(device_id), next_rule.clone())?;
+                    self.runtime.notify_all_session_windows();
                     Ok(PortForwardRuleView {
                         rule: next_rule,
                         active_local_addr: Some(addr.to_string()),
@@ -236,6 +238,7 @@ impl DesktopUiBridge {
             self.runtime
                 .prefs
                 .upsert_port_forward_rule(Some(device_id), next_rule.clone())?;
+            self.runtime.notify_all_session_windows();
             Ok(PortForwardRuleView {
                 rule: next_rule,
                 active_local_addr: None,
@@ -252,6 +255,7 @@ impl DesktopUiBridge {
         self.runtime.remove_port_forward_rule_owner(rule_id);
         if self.runtime.port_forward.remove_rule(rule_id) {
             self.runtime.prefs.remove_port_forward_rule(rule_id)?;
+            self.runtime.notify_all_session_windows();
             Ok(())
         } else {
             Err("未找到指定的端口映射规则".to_owned())

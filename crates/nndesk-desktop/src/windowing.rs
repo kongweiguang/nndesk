@@ -77,14 +77,14 @@ pub(crate) struct WindowRegistry {
 pub fn run_native_windows(desktop_runtime: Arc<DesktopRuntime>) {
     record_gui_thread();
     let acceptance_mode = resolve_isolated_acceptance_mode();
-    if let Some(mode) = acceptance_mode.as_deref() {
-        prepare_acceptance_fixture(&desktop_runtime, mode);
-    }
     let loopback_host = if acceptance_mode.as_deref() == Some("session-loopback") {
         AcceptanceLoopbackHost::start(&desktop_runtime)
     } else {
         None
     };
+    if let Some(mode) = acceptance_mode.as_deref() {
+        prepare_acceptance_fixture(&desktop_runtime, mode, loopback_host.as_ref());
+    }
     let loopback_launch = loopback_host
         .as_ref()
         .map(|h| (h.share_ticket.clone(), h.pin.clone()));

@@ -304,9 +304,13 @@ impl DesktopUiBridge {
         transfer_id: TransferId,
     ) -> Result<TransferProgressItem, String> {
         let target = self.runtime.transfer_manager.retry_meta(transfer_id)?;
-        let active_opt = self
-            .runtime
-            .find_viewer_session_by_endpoint(&target.endpoint_id)
+        let active_opt = target
+            .device_id
+            .and_then(|did| self.runtime.find_viewer_session_for_effective_device(did))
+            .or_else(|| {
+                self.runtime
+                    .find_viewer_session_by_endpoint(&target.endpoint_id)
+            })
             .and_then(|s| s.active_transport());
         if active_opt.is_none() && target.device_id.is_none() {
             return Err("原目标设备当前未连接，请先重连会话后再重试传输".to_owned());

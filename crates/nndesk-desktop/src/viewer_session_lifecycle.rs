@@ -9,7 +9,7 @@ use std::{
 };
 
 use nndesk_application::{AppError, ControlMessage, ShutdownDeadline, ViewerSessionSnapshot};
-use nndesk_domain::TransportPathKind;
+use nndesk_domain::{ChromaSubsampling, ColorDepth, TransportPathKind, VideoCodecKind};
 use nndesk_media::ViewerMediaRunner;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -328,6 +328,14 @@ impl LiveViewerSession {
             .clone();
         if self.force_relay.load(Ordering::Acquire) && req.target.relay_url.is_some() {
             req.target.direct_addrs.clear();
+        }
+        if !self.prefer_hardware_decoder() && !req.capabilities.supported_codecs.is_empty() {
+            req.capabilities.supported_codecs = vec![VideoCodecKind::H264];
+            req.capabilities.supports_yuv444 = false;
+            req.capabilities.supports_hdr10 = false;
+            req.profile.preferred_codec = VideoCodecKind::H264;
+            req.profile.chroma = ChromaSubsampling::Yuv420;
+            req.profile.color_depth = ColorDepth::Bit8;
         }
         let fallback_method = *self
             .fallback_auth_method

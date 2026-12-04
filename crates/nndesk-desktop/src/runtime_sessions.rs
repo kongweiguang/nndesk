@@ -9,15 +9,20 @@ use std::{
 
 use chrono::Utc;
 use nndesk_application::{
-    AppError, ApplicationTaskExecutor, ShutdownDeadline, ViewerConnectRequest,
+    AppError, ApplicationTaskExecutor, BulkChannelKind, ControlMessage, ShutdownDeadline,
+    ViewerConnectRequest,
     ports::{
         media::VirtualDisplayPort,
         system::ClipboardPort,
-        transport::{LanDiscovery, PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint},
+        transport::{
+            BulkStream, IncomingVideoFrame, LanDiscovery, PeerAddress, PeerConnectionStats,
+            PeerTransport, RelayPolicy, TransportEndpoint,
+        },
     },
 };
 use nndesk_domain::{DeviceId, EndpointIdentity, QuickLaunchApp, SessionId};
-use nndesk_transport::IrohPeerTransport;
+use nndesk_protocol::{DatagramPacket, VideoFrameHeader};
+use nndesk_transport::{EndpointConfig, IrohPeerTransport, IrohTransportEndpoint};
 use nndesk_ui::SessionLaunchRequest;
 use tracing::warn;
 use uuid::Uuid;
@@ -31,10 +36,64 @@ use crate::{
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
 
+/// 本机自身票据回环连接包装器：持有独立临时客户端 `IrohTransportEndpoint`，避免同节点 `Connecting to ourself is not supported` 错误并在关闭时一并回收。
+struct SelfLoopbackPeerTransport {
+    inner: SharedPeerTransport,
+    client_endpoint: Arc<IrohTransportEndpoint>,
+}
+
+#[async_trait::async_trait]
+impl PeerTransport for SelfLoopbackPeerTransport {
+    fn remote_endpoint_id(&self) -> EndpointIdentity {
+        self.inner.remote_endpoint_id()
+    }
+    fn stats(&self) -> PeerConnectionStats {
+        self.inner.stats()
+    }
+    async fn send_control(&self, message: &ControlMessage) -> Result<(), AppError> {
+        self.inner.send_control(message).await
+    }
+    async fn recv_control(&self) -> Result<Option<ControlMessage>, AppError> {
+        self.inner.recv_control().await
+    }
+    async fn send_datagram(&self, packet: &DatagramPacket) -> Result<(), AppError> {
+        self.inner.send_datagram(packet).await
+    }
+    async fn recv_datagram(&self) -> Result<Option<DatagramPacket>, AppError> {
+        self.inner.recv_datagram().await
+    }
+    async fn send_video_frame(
+        &self,
+        header: &VideoFrameHeader,
+        payload: &[u8],
+    ) -> Result<(), AppError> {
+        self.inner.send_video_frame(header, payload).await
+    }
+    async fn recv_video_frame(&self) -> Result<Option<IncomingVideoFrame>, AppError> {
+        self.inner.recv_video_frame().await
+    }
+    async fn open_bulk_stream(
+        &self,
+        kind: BulkChannelKind,
+    ) -> Result<Box<dyn BulkStream>, AppError> {
+        self.inner.open_bulk_stream(kind).await
+    }
+    async fn accept_bulk_stream(
+        &self,
+    ) -> Result<Option<(BulkChannelKind, Box<dyn BulkStream>)>, AppError> {
+        self.inner.accept_bulk_stream().await
+    }
+    async fn close(&self, reason: &str, deadline: Instant) -> Result<(), AppError> {
+        let res = self.inner.close(reason, deadline).await;
+        let _ = self.client_endpoint.shutdown(deadline).await;
+        res
+    }
+}
+
 /// 包装 `IrohTransportEndpoint`，在 `ViewerSessionOrchestrator` 建链时透明捕获具象 `Arc<IrohPeerTransport>`，
-/// 使 `viewer_pumps` 可直接订阅 `StreamReset` 断链事件实现 0ms IDR 自愈。
+/// 使 `viewer_pumps` 可直接订阅 `StreamReset` 断链事件实现 0ms IDR 自愈（并支持本机协助码自回环连接）。
 struct ViewerEndpointAdapter {
-    endpoint: Arc<nndesk_transport::IrohTransportEndpoint>,
+    endpoint: Arc<IrohTransportEndpoint>,
     captured_peer: Arc<Mutex<Option<Arc<IrohPeerTransport>>>>,
 }
 
@@ -50,9 +109,30 @@ impl TransportEndpoint for ViewerEndpointAdapter {
 
     async fn connect(
         &self,
-        target: PeerAddress,
+        mut target: PeerAddress,
         deadline: Instant,
     ) -> Result<Box<dyn PeerTransport>, AppError> {
+        if target.endpoint_id == self.endpoint.local_endpoint_id() {
+            if target.direct_addrs.is_empty()
+                && let Ok(local_addr) = self.endpoint.local_peer_address()
+            {
+                target.direct_addrs = local_addr.direct_addrs;
+            }
+            let client_endpoint =
+                Arc::new(IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?);
+            let peer = match client_endpoint.connect_peer(target, deadline).await {
+                Ok(p) => Arc::new(p),
+                Err(err) => {
+                    let _ = client_endpoint.shutdown(deadline).await;
+                    return Err(err);
+                }
+            };
+            *self.captured_peer.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&peer));
+            return Ok(Box::new(SelfLoopbackPeerTransport {
+                inner: SharedPeerTransport::new(peer),
+                client_endpoint,
+            }));
+        }
         let peer = Arc::new(self.endpoint.connect_peer(target, deadline).await?);
         *self.captured_peer.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&peer));
         Ok(Box::new(SharedPeerTransport::new(peer)))
@@ -167,6 +247,21 @@ impl DesktopRuntime {
             .len()
     }
 
+    /// 立即唤醒全部非终态活跃主控会话窗口（主窗与独立副屏窗），用于端口映射徽章等跨窗状态 0ms 刷新。
+    pub fn notify_all_session_windows(&self) {
+        let sessions: Vec<Arc<LiveViewerSession>> = self
+            .viewer_sessions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|s| !s.snapshot().phase.is_terminal())
+            .cloned()
+            .collect();
+        for session in sessions {
+            session.notify_all_session_windows();
+        }
+    }
+
     /// 返回当前有效的 6 位临时访问 PIN；若到期或已消耗则即时自动续签。
     pub fn temporary_pin(&self) -> String {
         if let Ok(entropy) = generate_pin_entropy()
@@ -275,8 +370,13 @@ impl DesktopRuntime {
             prefs_for_mapping.ui_preferences().mac_key_mapping
         }));
         let pf_runtime = Arc::clone(&self.port_forward_runtime);
+        let sess_weak = Arc::downgrade(&session);
         session.set_on_transport_ready(Arc::new(move |sid, dev_id, transport| {
-            pf_runtime.rebind_transport_for_session(sid, dev_id, transport);
+            if pf_runtime.rebind_transport_for_session(sid, dev_id, transport) > 0
+                && let Some(s) = sess_weak.upgrade()
+            {
+                s.notify_all_session_windows();
+            }
         }));
 
         {

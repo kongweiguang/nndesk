@@ -12,17 +12,18 @@ use nndesk_application::{
         media::VirtualDisplayPort,
         storage::{DeviceRepository, ThemePreference},
         system::ClipboardPort,
+        transport::{PeerAddress, TransportEndpoint as _},
     },
 };
-use nndesk_domain::{AccessPolicy, Device, DeviceOs, EndpointIdentity, StreamProfile};
+use nndesk_domain::{
+    AccessMode, AccessPolicy, Device, DeviceOs, EndpointIdentity, StreamProfile, TrustRecord,
+};
 use nndesk_infrastructure::CONFIG_ROOT_ENV_VAR;
 use nndesk_media::{
     CaptureFactory, FrameBufferPool, has_audio_capture_endpoint, has_audio_playback_endpoint,
     probe_virtual_mic_render_device,
 };
-use nndesk_transport::{
-    EndpointConfig, IrohTransportEndpoint, TransportEndpoint, build_share_ticket,
-};
+use nndesk_transport::{EndpointConfig, IrohTransportEndpoint, build_share_ticket};
 use tracing::{info, warn};
 
 use crate::{
@@ -38,6 +39,7 @@ const ACCEPTANCE_MODE_ENV_VAR: &str = "NNDESK_ACCEPTANCE_MODE";
 pub(super) struct AcceptanceLoopbackHost {
     endpoint: Arc<IrohTransportEndpoint>,
     service: Arc<HostRuntimeService>,
+    pub(super) peer_addr: PeerAddress,
     pub(super) share_ticket: String,
     pub(super) pin: String,
 }
@@ -46,6 +48,7 @@ impl AcceptanceLoopbackHost {
     /// 拉起独立回环被控端供验收模式真实建链与推流，并在窗口退出后有界回收。
     pub(super) fn start(desktop_runtime: &DesktopRuntime) -> Option<Self> {
         let rt = desktop_runtime.runtime_handle.clone();
+        let viewer_local_ep = desktop_runtime.endpoint.local_endpoint_id();
         let codec_caps = desktop_runtime.codec_report.host_capabilities();
         let displays = desktop_runtime.displays.clone();
         let download_dir = desktop_runtime.layout.root().join("acceptance-downloads");
@@ -87,9 +90,18 @@ impl AcceptanceLoopbackHost {
                 displays: display_infos_to_descriptors(&effective_displays),
                 default_profile: StreamProfile::balanced(),
             };
+            let mut access_policy = AccessPolicy::default();
+            access_policy.trusted_peers.push(TrustRecord {
+                peer_endpoint: viewer_local_ep,
+                display_name: "nnDesk Loopback Viewer".to_owned(),
+                granted_mode: AccessMode::FullControl,
+                trusted_at: Utc::now(),
+                expires_at: None,
+                revoked: false,
+            });
             let orchestrator = Arc::new(
                 HostSessionOrchestrator::new(
-                    AccessPolicy::default(),
+                    access_policy,
                     host_config,
                     Arc::new(DefaultHostAuthVerifier),
                     Some(vdisp_port),
@@ -133,7 +145,7 @@ impl AcceptanceLoopbackHost {
             }
             let service = HostRuntimeService::start(&tokio::runtime::Handle::current(), deps);
             let share_ticket = build_share_ticket(
-                peer_addr,
+                peer_addr.clone(),
                 Some("nndesk-loopback-host".to_owned()),
                 Some(current_device_os()),
             )
@@ -141,6 +153,7 @@ impl AcceptanceLoopbackHost {
             Some(Self {
                 endpoint,
                 service,
+                peer_addr,
                 share_ticket,
                 pin,
             })
@@ -173,8 +186,12 @@ pub(super) fn resolve_isolated_acceptance_mode() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// 在显式隔离验收目录下预置浅/深主题偏好与示例设备条目。
-pub(super) fn prepare_acceptance_fixture(desktop_runtime: &Arc<DesktopRuntime>, mode: &str) {
+/// 在显式隔离验收目录下预置浅/深主题偏好与示例设备条目（绝不将示例设备指向本机自身 `EndpointId`）。
+pub(super) fn prepare_acceptance_fixture(
+    desktop_runtime: &Arc<DesktopRuntime>,
+    mode: &str,
+    loopback_host: Option<&AcceptanceLoopbackHost>,
+) {
     let target_theme = match mode {
         "console-light" => Some(ThemePreference::Light),
         "console-dark" => Some(ThemePreference::Dark),
@@ -191,11 +208,21 @@ pub(super) fn prepare_acceptance_fixture(desktop_runtime: &Arc<DesktopRuntime>, 
 
     if desktop_runtime.cached_devices().is_empty() {
         let now = Utc::now();
-        let local_ep = desktop_runtime.endpoint.local_endpoint_id();
+        let (target_ep, target_addrs) = match loopback_host {
+            Some(host) => (
+                host.peer_addr.endpoint_id.clone(),
+                host.peer_addr.direct_addrs.clone(),
+            ),
+            None => (
+                EndpointIdentity::parse("nndesk_demo_online_win_fedcba9876543210")
+                    .unwrap_or_else(|_| desktop_runtime.endpoint.local_endpoint_id()),
+                vec!["127.0.0.1:0".to_owned()],
+            ),
+        };
         let mut seeded = Vec::new();
-        if let Ok(mut local_dev) = Device::new("bwy-bjb", local_ep, DeviceOs::Windows, now) {
+        if let Ok(mut local_dev) = Device::new("bwy-bjb", target_ep, DeviceOs::Windows, now) {
             local_dev.favorite = true;
-            local_dev.mark_online(vec!["127.0.0.1:0".to_owned()], now);
+            local_dev.mark_online(target_addrs, now);
             let _ = desktop_runtime
                 .runtime_handle
                 .block_on(DeviceRepository::save_device(

@@ -370,39 +370,56 @@ impl DesktopUiBridge {
         &self,
         device_id: DeviceId,
     ) -> Result<Vec<InstalledAppDescriptor>, String> {
-        let session = self
+        let active_session = self
             .runtime
-            .find_viewer_session_for_effective_device(device_id)
-            .ok_or_else(|| {
-                "请先建立该设备的远程桌面会话以扫描已安装应用，或手动填写应用路径".to_owned()
-            })?;
-        let transport = session
-            .active_transport()
-            .ok_or_else(|| "当前会话尚未连接".to_owned())?;
+            .find_viewer_session_for_effective_device(device_id);
         if is_real_gui_thread() {
-            return Ok(session.cached_installed_apps());
+            if let Some(ref session) = active_session {
+                let cached = session.cached_installed_apps();
+                if !cached.is_empty() {
+                    return Ok(cached);
+                }
+            }
+            let light_cached = self.runtime.cached_lightweight_installed_apps(device_id);
+            if !light_cached.is_empty() {
+                return Ok(light_cached);
+            }
+            return Err("内部安全拦截：请通过后台异步执行器扫描远端已安装应用列表".to_owned());
         }
-        let waiter = session.register_installed_apps_waiter();
-        await_off_gui(
-            &self.runtime.runtime_handle,
-            Duration::from_secs(6),
-            async move {
-                transport
-                    .send_control(&ControlMessage::ListInstalledApps)
-                    .await
-                    .map_err(|err| format!("请求远端已安装应用列表失败：{err}"))?;
-                match tokio::time::timeout(Duration::from_secs(5), waiter).await {
-                    Ok(Ok(apps)) => Ok(apps),
-                    _ => {
-                        let cached = session.cached_installed_apps();
-                        if !cached.is_empty() {
-                            Ok(cached)
-                        } else {
-                            Err("等待被控端返回已安装应用列表超时，请手动输入应用路径".to_owned())
+
+        if let Some(session) = active_session
+            && let Some(transport) = session.active_transport()
+        {
+            let waiter = session.register_installed_apps_waiter();
+            return await_off_gui(
+                &self.runtime.runtime_handle,
+                Duration::from_secs(6),
+                async move {
+                    transport
+                        .send_control(&ControlMessage::ListInstalledApps)
+                        .await
+                        .map_err(|err| format!("请求远端已安装应用列表失败：{err}"))?;
+                    match tokio::time::timeout(Duration::from_secs(5), waiter).await {
+                        Ok(Ok(apps)) => Ok(apps),
+                        _ => {
+                            let cached = session.cached_installed_apps();
+                            if !cached.is_empty() {
+                                Ok(cached)
+                            } else {
+                                Err("等待被控端返回已安装应用列表超时，请手动输入应用路径"
+                                    .to_owned())
+                            }
                         }
                     }
-                }
-            },
+                },
+            );
+        }
+
+        let rt = Arc::clone(&self.runtime);
+        await_off_gui(
+            &self.runtime.runtime_handle,
+            Duration::from_secs(12),
+            async move { rt.query_installed_apps_via_lightweight(device_id).await },
         )
     }
 

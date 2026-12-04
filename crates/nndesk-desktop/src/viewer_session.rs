@@ -116,6 +116,7 @@ pub struct LiveViewerSession {
     pub(crate) on_transport_ready: Mutex<Option<TransportReadyHook>>,
     pub(crate) latest_slot: Mutex<Arc<AtomicLatestFrameSlot<DecodedFrame>>>,
     pub(crate) ui_wakeup: Arc<Notify>,
+    pub(crate) force_ui_refresh: AtomicBool,
     pub(crate) per_display_slots: Mutex<HashMap<u16, Arc<AtomicLatestFrameSlot<DecodedFrame>>>>,
     pub(crate) per_display_wakeups: Mutex<HashMap<u16, Arc<Notify>>>,
     pub(crate) per_display_rendered_images: Mutex<HashMap<u16, Arc<gpui_pre::RenderImage>>>,
@@ -201,6 +202,7 @@ impl LiveViewerSession {
             on_transport_ready: Mutex::new(None),
             latest_slot: Mutex::new(Arc::new(AtomicLatestFrameSlot::new())),
             ui_wakeup: Arc::new(Notify::new()),
+            force_ui_refresh: AtomicBool::new(false),
             per_display_slots: Mutex::new(HashMap::new()),
             per_display_wakeups: Mutex::new(HashMap::new()),
             per_display_rendered_images: Mutex::new(HashMap::new()),
@@ -401,14 +403,6 @@ impl LiveViewerSession {
     /// 返回被控端是否触发 UAC / 安全桌面访问拒绝提示。
     pub fn uac_warning(&self) -> bool {
         self.uac_warning.load(Ordering::Relaxed)
-    }
-
-    /// 读取远端最近下发的光标形状增量快照。
-    pub fn latest_cursor_shape(&self) -> Option<CursorShapeUpdate> {
-        self.latest_cursor_shape
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
     }
 
     /// 返回当前只读会话快照：优先保护在途乐观 `UpdateProfile` 不被 240ms 轮询闪回覆盖，收到 `NegotiateStream` 后平滑对齐权威参数。

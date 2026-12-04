@@ -14,7 +14,9 @@ use nndesk_application::{
     AppError, ControlMessage, StreamNegotiation, SystemControlKind,
     ports::system::HostPowerControlPort,
 };
-use nndesk_domain::{AccessMode, PrivacyScreenMode, StreamProfile};
+use nndesk_domain::{
+    AccessMode, ChromaSubsampling, ColorDepth, PrivacyScreenMode, StreamProfile, VideoCodecKind,
+};
 use tracing::warn;
 
 use super::{ControlRxContext, send_system_control_ack};
@@ -138,6 +140,40 @@ pub(crate) fn build_clamped_stream_profile(
         .max(init_kbps)
         .max(effective.min_bitrate_kbps);
     effective
+}
+
+/// 当用户显式关闭“使用硬件编解码”（`prefer_hw == false`）时，将流协商结果强制钳制至软件编解码器支持的 `H.264 + YUV420 + 8-bit`，并记录清晰中文原因。
+pub(crate) fn enforce_software_codec_clamp(clamped: &mut StreamNegotiation, prefer_hw: bool) {
+    if prefer_hw {
+        return;
+    }
+    if clamped.selected_codec != VideoCodecKind::H264 {
+        clamped.selected_codec = VideoCodecKind::H264;
+        push_unique_reason(
+            &mut clamped.adjustment_reasons,
+            "当前已关闭硬件编解码，软编模式已自动切换为 H.264",
+        );
+    }
+    if clamped.chroma != ChromaSubsampling::Yuv420 {
+        clamped.chroma = ChromaSubsampling::Yuv420;
+        push_unique_reason(
+            &mut clamped.adjustment_reasons,
+            "软编解码模式仅支持 YUV 4:2:0 常规色度，已自动回退",
+        );
+    }
+    if clamped.color_depth != ColorDepth::Bit8 {
+        clamped.color_depth = ColorDepth::Bit8;
+        push_unique_reason(
+            &mut clamped.adjustment_reasons,
+            "软编解码模式仅支持 SDR 8-bit 位深，已自动回退",
+        );
+    }
+}
+
+fn push_unique_reason(reasons: &mut Vec<String>, reason: &str) {
+    if !reasons.iter().any(|existing| existing == reason) {
+        reasons.push(reason.to_owned());
+    }
 }
 
 /// 拦截会触发底层虚拟屏驱动阻塞调用的消息，直接下沉至独立后台任务以保证 Plane 0 零阻塞。

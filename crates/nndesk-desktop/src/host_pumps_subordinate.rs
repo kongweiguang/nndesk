@@ -1,43 +1,40 @@
-//! 单连接多屏从属编码器注册表（`SubordinateDisplayMap`）、免视频轻量会话空输入注入器、
-//! Plane 1 Datagram 泵与双向剪贴板发送泵（`host_pumps` 子模块）：
+//! 单连接多屏从属编码器注册表（`SubordinateDisplayMap`）与免视频轻量会话空输入注入器（`host_pumps` 子模块）：
 //! - 按 `SubscribeDisplay` / `UnsubscribeDisplay` 在单条会话内维护从属 `HostMediaRunner`；
+//! - 支持主会话 `UpdateProfile` / `SetHardwareCodec` 时同步热更新或重建所有活跃从属副屏运行器；
 //! - 严格保证同一 `display_id` 绝不重复创建第二个 `DuplicateOutput`！
 //!
 //! @author kongweiguang
 
+#[path = "host_pumps_aux.rs"]
+mod aux;
+
+pub(super) use aux::{
+    spawn_abr_loop_task, spawn_audio_tx_task, spawn_clipboard_tx_task, spawn_datagram_rx_task,
+};
+
 use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::{Duration, Instant},
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use nndesk_application::{
-    AppError, CodecCapabilities, ControlMessage, ReliableInputEvent, ShutdownDeadline,
+    AppError, CodecCapabilities, ReliableInputEvent, ShutdownDeadline,
     ports::{
-        media::{AudioFrame, AudioPlayer, DisplayInfo, EncoderConfig, InputInjector},
-        system::ClipboardPort,
+        media::{DisplayInfo, EncoderConfig, InputInjector},
         transport::PeerTransport,
     },
     resolve_h264_profile_hint,
 };
-use nndesk_domain::{AccessMode, StreamProfile, VideoCodecKind};
+use nndesk_domain::{StreamProfile, VideoCodecKind};
 use nndesk_media::{
     DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool, HostMediaConfig, HostMediaRunner,
-    STREAM_AUDIO_SAMPLE_RATE,
 };
-use nndesk_protocol::DatagramPacket;
-use nndesk_transport::{AbrController, IrohPeerTransport};
+use nndesk_transport::IrohPeerTransport;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
-use tracing::debug;
 
-use crate::{
-    host_service::{HostRuntimeDeps, start_host_media_runner},
-    shared_peer::now_unix_us,
-};
+use crate::host_service::{HostRuntimeDeps, start_host_media_runner};
 
 /// 免视频流轻量 Plane 0+3 会话专用零副作用输入注入器。
 pub(crate) struct NoopInputInjector;
@@ -69,6 +66,9 @@ impl InputInjector for NoopInputInjector {
 
 struct SubordinateEntry {
     runner: HostMediaRunner,
+    codec: VideoCodecKind,
+    prefer_hw: bool,
+    enc_cfg: EncoderConfig,
     cancel: CancellationToken,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -94,6 +94,15 @@ pub(crate) struct SubscribeDisplayRequest<'a> {
     pub display_id: u16,
     pub codec: VideoCodecKind,
     pub profile: Option<&'a StreamProfile>,
+    pub base_cfg: &'a EncoderConfig,
+    pub peer_caps: &'a CodecCapabilities,
+    pub displays: &'a [nndesk_application::DisplayDescriptor],
+    pub prefer_hw: bool,
+}
+
+/// 主会话画质或软硬编解码偏好变更时同步全量从属副屏运行器的参数包。
+pub(crate) struct SyncSubordinatesRequest<'a> {
+    pub codec: VideoCodecKind,
     pub base_cfg: &'a EncoderConfig,
     pub peer_caps: &'a CodecCapabilities,
     pub displays: &'a [nndesk_application::DisplayDescriptor],
@@ -189,9 +198,15 @@ impl SubordinateDisplayMap {
         };
         let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
         let hint = resolve_h264_profile_hint(peer_caps);
-        let runner =
-            start_host_media_runner(&effective_deps, codec, enc_cfg, hint, media_config, pool)
-                .await?;
+        let runner = start_host_media_runner(
+            &effective_deps,
+            codec,
+            enc_cfg.clone(),
+            hint,
+            media_config,
+            pool,
+        )
+        .await?;
         runner.request_idr();
 
         let sub_cancel = session_cancel.child_token();
@@ -241,6 +256,9 @@ impl SubordinateDisplayMap {
                 existing.runner.request_idr();
                 Some(SubordinateEntry {
                     runner,
+                    codec,
+                    prefer_hw,
+                    enc_cfg,
                     cancel: sub_cancel,
                     tasks: vec![bridge_task, send_task],
                 })
@@ -249,6 +267,9 @@ impl SubordinateDisplayMap {
                     display_id,
                     SubordinateEntry {
                         runner,
+                        codec,
+                        prefer_hw,
+                        enc_cfg,
                         cancel: sub_cancel,
                         tasks: vec![bridge_task, send_task],
                     },
@@ -260,6 +281,100 @@ impl SubordinateDisplayMap {
             stop_entry(dup, ShutdownDeadline::from_timeout(Duration::from_secs(2))).await;
         }
         Ok(())
+    }
+
+    /// 当主会话执行 `UpdateProfile` 或 `SetHardwareCodec` 时，同步热重配或平滑重建全部活跃从属副屏运行器。
+    pub(crate) async fn sync_all_runners(
+        &self,
+        deps: &HostRuntimeDeps,
+        peer: &Arc<IrohPeerTransport>,
+        session_cancel: &CancellationToken,
+        req: SyncSubordinatesRequest<'_>,
+    ) {
+        let display_ids: Vec<u16> = self
+            .inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keys()
+            .copied()
+            .collect();
+        if display_ids.is_empty() {
+            return;
+        }
+        for display_id in display_ids {
+            let (disp_w, disp_h) = req
+                .displays
+                .iter()
+                .find(|d| d.id == display_id)
+                .map_or((req.base_cfg.width, req.base_cfg.height), |d| {
+                    (d.width, d.height)
+                });
+            let mut next_cfg = req.base_cfg.clone();
+            next_cfg.width = disp_w.min(req.peer_caps.max_width).max(64);
+            next_cfg.height = disp_h.min(req.peer_caps.max_height).max(64);
+
+            let reconfigured_in_place = {
+                let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(entry) = guard.get_mut(&display_id) {
+                    if entry.codec == req.codec && entry.prefer_hw == req.prefer_hw {
+                        let format_changed = entry.enc_cfg.chroma != next_cfg.chroma
+                            || entry.enc_cfg.color_depth != next_cfg.color_depth;
+                        let _ = entry.runner.reconfigure(next_cfg.clone());
+                        if format_changed {
+                            entry.runner.request_idr();
+                        }
+                        entry.enc_cfg = next_cfg.clone();
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                }
+            };
+            if reconfigured_in_place {
+                continue;
+            }
+            self.unsubscribe_display(display_id).await;
+            let _ = self
+                .subscribe_display(
+                    deps,
+                    peer,
+                    session_cancel,
+                    SubscribeDisplayRequest {
+                        display_id,
+                        codec: req.codec,
+                        profile: None,
+                        base_cfg: &next_cfg,
+                        peer_caps: req.peer_caps,
+                        displays: req.displays,
+                        prefer_hw: req.prefer_hw,
+                    },
+                )
+                .await;
+        }
+    }
+
+    /// 当虚拟屏拔除或物理拓扑恢复后，自动清理不再存在于拓扑中的从属副屏采集运行器。
+    pub(crate) async fn prune_removed_displays(&self, active_ids: &HashSet<u16>) {
+        let stale: Vec<SubordinateEntry> = {
+            let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            let keys: Vec<u16> = guard
+                .keys()
+                .copied()
+                .filter(|id| !active_ids.contains(id))
+                .collect();
+            keys.into_iter()
+                .filter_map(|id| guard.remove(&id))
+                .collect()
+        };
+        for entry in stale {
+            stop_entry(
+                entry,
+                ShutdownDeadline::from_timeout(Duration::from_secs(2)),
+            )
+            .await;
+        }
     }
 
     /// 退订并回收指定 `display_id` 的从属副屏编码器与发送泵（幂等）。
@@ -309,188 +424,4 @@ async fn stop_entry(mut entry: SubordinateEntry, deadline: ShutdownDeadline) {
         }
         handle.abort();
     }
-}
-
-/// 生成单会话 Plane 1 Datagram 接收泵（回传真实 `host_encode_us`）。
-pub(super) fn spawn_datagram_rx_task(
-    peer_dgram: Arc<IrohPeerTransport>,
-    injector_dgram: Arc<Mutex<Box<dyn InputInjector>>>,
-    runner_dgram: Arc<Mutex<Option<HostMediaRunner>>>,
-    mic_enabled_dgram: Arc<AtomicBool>,
-    mic_player_dgram: Arc<Mutex<Option<Box<dyn AudioPlayer>>>>,
-    granted_mode: AccessMode,
-    cancel_dgram: CancellationToken,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            let pkt = tokio::select! {
-                _ = cancel_dgram.cancelled() => break,
-                received = peer_dgram.recv_datagram() => match received {
-                    Ok(Some(pkt)) => pkt,
-                    Ok(None) | Err(_) => break,
-                }
-            };
-            match pkt {
-                DatagramPacket::MouseMove {
-                    display_id,
-                    x_norm,
-                    y_norm,
-                    ..
-                } if granted_mode == AccessMode::FullControl => {
-                    let mut inj = injector_dgram.lock().unwrap_or_else(|p| p.into_inner());
-                    let _ = inj.inject_mouse_move(display_id, x_norm, y_norm);
-                }
-                DatagramPacket::MouseRelative { dx, dy, .. }
-                    if granted_mode == AccessMode::FullControl =>
-                {
-                    let mut inj = injector_dgram.lock().unwrap_or_else(|p| p.into_inner());
-                    let _ = inj.inject_mouse_relative(dx, dy);
-                }
-                DatagramPacket::MicAudio {
-                    seq,
-                    timestamp_us,
-                    channels,
-                    frame_ms,
-                    payload,
-                } if granted_mode == AccessMode::FullControl
-                    && mic_enabled_dgram.load(Ordering::Relaxed) =>
-                {
-                    let frame = AudioFrame {
-                        seq,
-                        timestamp_us,
-                        sample_rate: STREAM_AUDIO_SAMPLE_RATE,
-                        channels,
-                        frame_ms,
-                        payload,
-                    };
-                    let mut guard = mic_player_dgram.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(player) = guard.as_mut() {
-                        let _ = player.play(&frame);
-                    }
-                }
-                DatagramPacket::TelemetryPing { seq, client_ts_us } => {
-                    let host_encode_us = runner_dgram
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .as_ref()
-                        .map_or(0, |r| r.stats().last_encode_time_us);
-                    let _ = peer_dgram
-                        .send_datagram(&DatagramPacket::TelemetryPong {
-                            seq,
-                            client_ts_us,
-                            host_rx_us: now_unix_us(),
-                            host_encode_us,
-                        })
-                        .await;
-                }
-                _ => {}
-            }
-        }
-    })
-}
-
-/// 生成 250ms 被控端剪贴板变化轮询发送泵。
-pub(super) fn spawn_clipboard_tx_task(
-    clipboard: Arc<dyn ClipboardPort>,
-    peer_clip: Arc<IrohPeerTransport>,
-    clip_enabled: Arc<AtomicBool>,
-    cancel_clip: CancellationToken,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_millis(250));
-        let mut last_sent_digest: Option<blake3::Hash> = None;
-        loop {
-            tokio::select! {
-                _ = cancel_clip.cancelled() => break,
-                _ = interval.tick() => {
-                    if !clip_enabled.load(Ordering::Relaxed) {
-                        continue;
-                    }
-                    match clipboard.read().await {
-                        Ok(Some(payload)) => {
-                            let digest = nndesk_infrastructure::canonical_clipboard_digest(&payload).ok();
-                            if digest.is_some() && digest == last_sent_digest {
-                                continue;
-                            }
-                            if peer_clip
-                                .send_control(&ControlMessage::ClipboardUpdate(payload))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                            last_sent_digest = digest;
-                        }
-                        Ok(None) => {
-                            last_sent_digest = None;
-                        }
-                        Err(_) => {
-                            debug!("读取被控端剪贴板失败，等待下一轮重试");
-                        }
-                    }
-                }
-            }
-        }
-    })
-}
-
-/// 生成 250ms 静止感知 ABR 自适应码率调节循环。
-pub(super) fn spawn_abr_loop_task(
-    peer_abr: Arc<IrohPeerTransport>,
-    runner_abr: Arc<Mutex<Option<HostMediaRunner>>>,
-    abr: Arc<Mutex<AbrController>>,
-    cfg_abr: Arc<Mutex<EncoderConfig>>,
-    cancel_abr: CancellationToken,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_millis(250));
-        let mut last_abr_idr_at: Option<Instant> = None;
-        loop {
-            tokio::select! {
-                _ = cancel_abr.cancelled() => break,
-                _ = interval.tick() => {
-                    let is_keepalive = runner_abr
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .as_ref()
-                        .is_some_and(HostMediaRunner::is_in_keepalive);
-                    let (sample, activity) = peer_abr.sample_abr_inputs(is_keepalive);
-                    let decision = {
-                        let mut guard = abr.lock().unwrap_or_else(|p| p.into_inner());
-                        guard.observe_with_activity(&sample, activity)
-                    };
-                    let maybe_new_cfg = {
-                        let mut cfg = cfg_abr.lock().unwrap_or_else(|p| p.into_inner());
-                        let diff = cfg.bitrate_kbps.abs_diff(decision.recommended_bitrate_kbps);
-                        let min_diff = (cfg.bitrate_kbps / 12).clamp(250, 1_500);
-                        if diff >= min_diff || cfg.target_fps != decision.recommended_fps {
-                            cfg.bitrate_kbps = decision.recommended_bitrate_kbps;
-                            cfg.target_fps = decision.recommended_fps;
-                            Some(cfg.clone())
-                        } else {
-                            None
-                        }
-                    };
-                    let trigger_idr = decision.should_request_idr
-                        && last_abr_idr_at.is_none_or(|prev| {
-                            prev.elapsed() >= Duration::from_millis(1_500)
-                        });
-                    if (maybe_new_cfg.is_some() || trigger_idr)
-                        && let Some(runner) = runner_abr
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .as_ref()
-                    {
-                        if let Some(new_cfg) = maybe_new_cfg {
-                            let _ = runner.reconfigure(new_cfg);
-                        }
-                        if trigger_idr {
-                            last_abr_idr_at = Some(Instant::now());
-                            runner.request_idr();
-                        }
-                    }
-                }
-            }
-        }
-    })
 }

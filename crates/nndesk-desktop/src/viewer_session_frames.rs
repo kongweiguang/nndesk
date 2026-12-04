@@ -207,7 +207,15 @@ impl LiveViewerSession {
             .clone()
     }
 
-    /// 记录远端下发的光标形状增量并唤醒主窗与全部副屏渲染泵。
+    /// 读取远端最近下发的光标形状增量快照。
+    pub fn latest_cursor_shape(&self) -> Option<CursorShapeUpdate> {
+        self.latest_cursor_shape
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// 记录远端下发的光标形状增量并唤醒主窗口渲染泵。
     pub fn record_cursor_shape(&self, shape: CursorShapeUpdate) {
         *self
             .latest_cursor_shape
@@ -217,7 +225,7 @@ impl LiveViewerSession {
             .pending_cursor_shape
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(shape);
-        self.notify_all_session_windows();
+        self.ui_wakeup.notify_one();
     }
 
     /// 消费一次尚未推入主窗口渲染层的最新光标形状更新。
@@ -228,8 +236,14 @@ impl LiveViewerSession {
             .take()
     }
 
-    /// 唤醒主窗口与所有已拆出副屏窗口的 UI 渲染协程。
+    /// 原子消费一次显式 UI 快照强制刷新请求（如端口映射徽章变更、流协商更新或显示器拓扑刷新）。
+    pub fn take_force_ui_refresh(&self) -> bool {
+        self.force_ui_refresh.swap(false, Ordering::AcqRel)
+    }
+
+    /// 标记需要立即同步会话快照并唤醒主窗口与所有已拆出副屏窗口的 UI 渲染协程（0ms 响应）。
     pub fn notify_all_session_windows(&self) {
+        self.force_ui_refresh.store(true, Ordering::Release);
         self.ui_wakeup.notify_one();
         let wakeups: Vec<Arc<Notify>> = self
             .per_display_wakeups

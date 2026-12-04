@@ -9,7 +9,9 @@ pub(crate) mod media_ops;
 
 pub use guard_ops::HostPowerSessionGuard;
 use guard_ops::try_intercept_blocking_display_msg;
-pub(crate) use guard_ops::{build_clamped_stream_profile, restore_power_guard_bounded};
+pub(crate) use guard_ops::{
+    build_clamped_stream_profile, enforce_software_codec_clamp, restore_power_guard_bounded,
+};
 
 use std::{
     sync::{
@@ -29,7 +31,7 @@ use nndesk_application::{
         transport::PeerTransport,
     },
 };
-use nndesk_domain::{AccessMode, SessionId, VideoCodecKind};
+use nndesk_domain::{AccessMode, ChromaSubsampling, ColorDepth, SessionId, VideoCodecKind};
 use nndesk_media::HostMediaRunner;
 use nndesk_transport::{AbrController, IrohPeerTransport};
 use tokio::{
@@ -102,6 +104,7 @@ pub(crate) struct ControlRxContext {
     pub cfg_for_ctrl: Arc<Mutex<EncoderConfig>>,
     pub active_codec: Arc<Mutex<VideoCodecKind>>,
     pub prefer_hardware_codec: Arc<AtomicBool>,
+    pub saved_hw_format: Mutex<Option<(VideoCodecKind, ChromaSubsampling, ColorDepth)>>,
     pub audio_enabled: Arc<AtomicBool>,
     pub selected_output_device: Arc<Mutex<Option<String>>>,
     pub selected_input_device: Arc<Mutex<Option<String>>>,
@@ -121,6 +124,11 @@ pub(crate) struct ControlRxContext {
 impl From<ControlRxArgs> for ControlRxContext {
     fn from(args: ControlRxArgs) -> Self {
         let prefer_hw = args.deps.prefer_hardware_encoder;
+        if !prefer_hw {
+            let _ = args
+                .orchestrator
+                .set_session_hardware_codec(args.session_id, false);
+        }
         Self {
             deps: args.deps,
             peer_ctrl: args.peer_ctrl,
@@ -137,6 +145,7 @@ impl From<ControlRxArgs> for ControlRxContext {
             cfg_for_ctrl: args.cfg_for_ctrl,
             active_codec: args.active_codec,
             prefer_hardware_codec: Arc::new(AtomicBool::new(prefer_hw)),
+            saved_hw_format: Mutex::new(None),
             audio_enabled: args.audio_enabled,
             selected_output_device: args.selected_output_device,
             selected_input_device: args.selected_input_device,

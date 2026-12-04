@@ -7,27 +7,31 @@
 //!
 //! @author kongweiguang
 
+#[path = "host_control_mic.rs"]
+mod mic_ops;
+
+pub(super) use mic_ops::spawn_mic_passthrough_op;
+
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 use nndesk_application::{
-    AppError, ControlMessage, ShutdownDeadline, StreamNegotiation, SystemControlKind,
-    negotiate_stream_for_display,
+    AppError, ControlMessage, ShutdownDeadline, SystemControlKind, negotiate_stream_for_display,
     ports::{media::EncoderConfig, transport::PeerTransport},
     resolve_h264_profile_hint,
 };
 use nndesk_domain::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
-use nndesk_media::{
-    CpalAudioPlayer, DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool, HostMediaConfig,
-    probe_virtual_mic_render_device,
-};
+use nndesk_media::{DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool, HostMediaConfig};
 use tracing::{info, warn};
 
-use super::{ControlRxContext, build_clamped_stream_profile, send_system_control_ack};
+use super::{
+    ControlRxContext, build_clamped_stream_profile, enforce_software_codec_clamp,
+    send_system_control_ack,
+};
 use crate::{
-    host_control_os::run_blocking_bounded, host_pumps::subordinate::SubscribeDisplayRequest,
+    host_pumps::subordinate::{SubscribeDisplayRequest, SyncSubordinatesRequest},
     host_service::start_host_media_runner,
 };
 
@@ -94,106 +98,7 @@ pub(super) fn spawn_unsubscribe_display_op(ctx: Arc<ControlRxContext>, display_i
     });
 }
 
-/// 异步派发 `SetMicPassthrough`：连接虚拟声卡 + `AudioEndpointPort` 默认麦自动切换，无虚拟声卡时回退扬声器语音对讲。
-pub(super) fn spawn_mic_passthrough_op(ctx: Arc<ControlRxContext>, enabled: bool) {
-    tokio::spawn(async move {
-        if !enabled {
-            ctx.mic_passthrough_enabled.store(false, Ordering::SeqCst);
-            *ctx.mic_player.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            if let Some(ref ep) = ctx.deps.audio_endpoint {
-                let _ = ep.restore_original_default_mic();
-            }
-            send_system_control_ack(
-                &ctx.peer_ctrl,
-                SystemControlKind::MicPassthrough,
-                true,
-                None,
-            )
-            .await;
-            return;
-        }
-
-        let preferred_input = ctx
-            .selected_input_device
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        let audio_ep = ctx.deps.audio_endpoint.clone();
-
-        let open_res = run_blocking_bounded("打开被控端反向语音注入通道", move || {
-            if let Some(device_name) = probe_virtual_mic_render_device() {
-                let player = CpalAudioPlayer::new_for_device_name(&device_name)?;
-                let mut detail = format!("虚拟麦克风直通已激活：{device_name}");
-                if let Some(ep) = audio_ep {
-                    match ep.activate_virtual_mic_as_default(preferred_input.as_deref()) {
-                        Ok(Some(switched)) => {
-                            detail = format!(
-                                "已自动切换系统默认麦克风至虚拟声卡：{}",
-                                switched.name
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(err) => {
-                            warn!("自动切换默认录音端点至虚拟麦克风失败：{err}");
-                        }
-                    }
-                }
-                return Ok((player, detail));
-            }
-
-            // 未安装虚拟声卡时启用物理扬声器语音对讲外放兜底（不挂载参考流防本地自激）。
-            let fallback_player = CpalAudioPlayer::new_with_reference_tap(None, None).map_err(|err| {
-                AppError::Media(format!(
-                    "被控端未检测到虚拟声卡（如 VB-Cable / BlackHole），且无可用扬声器外放对讲端点：{err}"
-                ))
-            })?;
-            Ok((
-                fallback_player,
-                "未检测到虚拟声卡，已启用扬声器语音对讲外放兜底".to_owned(),
-            ))
-        })
-        .await;
-
-        match open_res {
-            Ok((player, detail)) => {
-                {
-                    let mut guard = ctx.mic_player.lock().unwrap_or_else(|p| p.into_inner());
-                    if ctx.cancel_ctrl.is_cancelled() {
-                        drop(guard);
-                        drop(player);
-                        ctx.mic_passthrough_enabled.store(false, Ordering::SeqCst);
-                        if let Some(ref ep) = ctx.deps.audio_endpoint {
-                            let _ = ep.restore_original_default_mic();
-                        }
-                        return;
-                    }
-                    *guard = Some(Box::new(player));
-                }
-                ctx.mic_passthrough_enabled.store(true, Ordering::SeqCst);
-                info!(session_id = %ctx.session_id, %detail, "桌面被控端反向麦克风已就绪");
-                send_system_control_ack(
-                    &ctx.peer_ctrl,
-                    SystemControlKind::MicPassthrough,
-                    true,
-                    Some(detail),
-                )
-                .await;
-            }
-            Err(reason) => {
-                ctx.mic_passthrough_enabled.store(false, Ordering::SeqCst);
-                send_system_control_ack(
-                    &ctx.peer_ctrl,
-                    SystemControlKind::MicPassthrough,
-                    false,
-                    Some(reason),
-                )
-                .await;
-            }
-        }
-    });
-}
-
-/// 异步串行执行 `SetHardwareCodec`：更新硬/软编偏好并热重建 `HostMediaRunner`，失败自动回滚。
+/// 异步串行执行 `SetHardwareCodec`：更新硬/软编偏好并重新按会话请求档位仲裁格式，同步主/副屏 `HostMediaRunner`。
 pub(super) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlRxContext>, enabled: bool) {
     tokio::spawn(async move {
         let _runner_guard = ctx.runner_op_lock.lock().await;
@@ -207,46 +112,105 @@ pub(super) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlRxContext>, enabled
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        let display_id = ctx
-            .orchestrator
-            .active_display_id(ctx.session_id)
-            .unwrap_or(0);
+        let prev_saved_hw = *ctx
+            .saved_hw_format
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
 
-        let (target_codec, mut target_cfg) = if !enabled && prev_codec != VideoCodecKind::H264 {
-            let mut downgraded = prev_cfg.clone();
-            downgraded.chroma = ChromaSubsampling::Yuv420;
-            downgraded.color_depth = ColorDepth::Bit8;
-            (VideoCodecKind::H264, downgraded)
-        } else {
-            (prev_codec, prev_cfg.clone())
-        };
-        target_cfg.target_fps = target_cfg.target_fps.max(1);
+        let record_opt = ctx
+            .orchestrator
+            .active_sessions()
+            .into_iter()
+            .find(|r| r.session_id == ctx.session_id);
+        let display_id = record_opt.as_ref().map_or(0, |r| r.active_display_id);
+        let mut desired_profile = record_opt
+            .map(|r| r.current_profile)
+            .unwrap_or_else(StreamProfile::balanced);
+
+        if !enabled && prev_prefer_hw {
+            let fmt = if prev_codec != VideoCodecKind::H264
+                || prev_cfg.chroma != ChromaSubsampling::Yuv420
+                || prev_cfg.color_depth != ColorDepth::Bit8
+            {
+                (prev_codec, prev_cfg.chroma, prev_cfg.color_depth)
+            } else {
+                (
+                    desired_profile.preferred_codec,
+                    desired_profile.chroma,
+                    desired_profile.color_depth,
+                )
+            };
+            *ctx.saved_hw_format
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Some(fmt);
+        } else if enabled
+            && !prev_prefer_hw
+            && let Some((saved_codec, saved_chroma, saved_depth)) = ctx
+                .saved_hw_format
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+            && desired_profile.preferred_codec == VideoCodecKind::H264
+            && desired_profile.chroma == ChromaSubsampling::Yuv420
+            && desired_profile.color_depth == ColorDepth::Bit8
+        {
+            desired_profile.preferred_codec = saved_codec;
+            desired_profile.chroma = saved_chroma;
+            desired_profile.color_depth = saved_depth;
+        }
+
+        let host_caps = ctx.orchestrator.host_capabilities();
+        let displays = ctx.orchestrator.displays();
+        let mut next_neg = negotiate_stream_for_display(
+            &desired_profile,
+            None,
+            &ctx.peer_capabilities,
+            &host_caps,
+            &displays,
+            Some(display_id),
+        );
+        enforce_software_codec_clamp(&mut next_neg, enabled);
+
+        let mut target_cfg = prev_cfg.clone();
+        if next_neg.width > 0 && next_neg.height > 0 {
+            target_cfg.width = next_neg.width;
+            target_cfg.height = next_neg.height;
+        }
+        target_cfg.target_fps = next_neg.target_fps.max(1);
+        target_cfg.chroma = next_neg.chroma;
+        target_cfg.color_depth = next_neg.color_depth;
+        next_neg.initial_bitrate_kbps = target_cfg.bitrate_kbps;
+        let audio_on = ctx.audio_enabled.load(Ordering::Relaxed);
+        next_neg.audio_enabled = audio_on;
+        next_neg.true_opus_enabled = audio_on;
+        let target_codec = next_neg.selected_codec;
 
         match rebuild_desktop_media_runner(&ctx, target_codec, target_cfg.clone(), display_id).await
         {
             Ok(()) => {
                 *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner()) = target_codec;
                 *ctx.cfg_for_ctrl.lock().unwrap_or_else(|p| p.into_inner()) = target_cfg.clone();
-                if target_codec != prev_codec {
-                    let audio_on = ctx.audio_enabled.load(Ordering::Relaxed);
-                    let next_neg = StreamNegotiation {
-                        selected_codec: target_codec,
-                        display_id,
-                        width: target_cfg.width,
-                        height: target_cfg.height,
-                        target_fps: target_cfg.target_fps,
-                        initial_bitrate_kbps: target_cfg.bitrate_kbps,
-                        chroma: target_cfg.chroma,
-                        color_depth: target_cfg.color_depth,
-                        audio_enabled: audio_on,
-                        true_opus_enabled: audio_on,
-                        adjustment_reasons: Vec::new(),
-                    };
-                    let _ = ctx
-                        .peer_ctrl
-                        .send_control(&ControlMessage::NegotiateStream(next_neg))
-                        .await;
-                }
+                let _ = ctx
+                    .orchestrator
+                    .set_session_hardware_codec(ctx.session_id, enabled);
+                ctx.subordinate_runners
+                    .sync_all_runners(
+                        &ctx.deps,
+                        &ctx.peer_ctrl,
+                        &ctx.cancel_ctrl,
+                        SyncSubordinatesRequest {
+                            codec: target_codec,
+                            base_cfg: &target_cfg,
+                            peer_caps: &ctx.peer_capabilities,
+                            displays: &displays,
+                            prefer_hw: enabled,
+                        },
+                    )
+                    .await;
+                let _ = ctx
+                    .peer_ctrl
+                    .send_control(&ControlMessage::NegotiateStream(next_neg))
+                    .await;
                 send_system_control_ack(
                     &ctx.peer_ctrl,
                     SystemControlKind::HardwareCodec,
@@ -259,6 +223,12 @@ pub(super) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlRxContext>, enabled
                 warn!(session_id = %ctx.session_id, enabled, "热切换硬软编码偏好失败：{err}");
                 ctx.prefer_hardware_codec
                     .store(prev_prefer_hw, Ordering::SeqCst);
+                *ctx.saved_hw_format
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = prev_saved_hw;
+                let _ = ctx
+                    .orchestrator
+                    .set_session_hardware_codec(ctx.session_id, prev_prefer_hw);
                 if !ctx.cancel_ctrl.is_cancelled() {
                     let _ =
                         rebuild_desktop_media_runner(&ctx, prev_codec, prev_cfg, display_id).await;
@@ -275,15 +245,31 @@ pub(super) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlRxContext>, enabled
     });
 }
 
-/// 异步串行执行 `UpdateProfile` 能力交集钳制热重配，并始终向主控端回发权威 `NegotiateStream`。
+/// 异步串行执行 `UpdateProfile` 能力交集钳制热重配，严格遵守软编偏好并同步主/副屏运行器与权威 `NegotiateStream`。
 pub(super) fn spawn_hot_profile_update_op(ctx: Arc<ControlRxContext>, profile: StreamProfile) {
     tokio::spawn(async move {
         let _runner_guard = ctx.runner_op_lock.lock().await;
         ctx.clipboard_sync
             .store(profile.clipboard_sync, Ordering::Relaxed);
+        let prefer_hw = ctx.prefer_hardware_codec.load(Ordering::SeqCst);
+        if !prefer_hw {
+            if profile.preferred_codec != VideoCodecKind::H264
+                || profile.chroma != ChromaSubsampling::Yuv420
+                || profile.color_depth != ColorDepth::Bit8
+            {
+                *ctx.saved_hw_format
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) =
+                    Some((profile.preferred_codec, profile.chroma, profile.color_depth));
+            }
+        } else {
+            *ctx.saved_hw_format
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = None;
+        }
 
-        // 优先直接读取编排器内刚由 `handle_control_message` 计算出的精确仲裁结果（含 4:4:4/HDR 互斥原因）。
-        let clamped = ctx
+        let displays = ctx.orchestrator.displays();
+        let mut clamped = ctx
             .orchestrator
             .active_sessions()
             .into_iter()
@@ -291,7 +277,6 @@ pub(super) fn spawn_hot_profile_update_op(ctx: Arc<ControlRxContext>, profile: S
             .map(|r| r.negotiated)
             .unwrap_or_else(|| {
                 let host_caps = ctx.orchestrator.host_capabilities();
-                let displays = ctx.orchestrator.displays();
                 let active_id = ctx.orchestrator.active_display_id(ctx.session_id);
                 negotiate_stream_for_display(
                     &profile,
@@ -302,6 +287,7 @@ pub(super) fn spawn_hot_profile_update_op(ctx: Arc<ControlRxContext>, profile: S
                     active_id,
                 )
             });
+        enforce_software_codec_clamp(&mut clamped, prefer_hw);
 
         ctx.audio_enabled.store(
             clamped.audio_enabled && ctx.deps.enable_audio_capture,
@@ -330,7 +316,7 @@ pub(super) fn spawn_hot_profile_update_op(ctx: Arc<ControlRxContext>, profile: S
             match rebuild_desktop_media_runner(
                 &ctx,
                 clamped.selected_codec,
-                next_cfg,
+                next_cfg.clone(),
                 clamped.display_id,
             )
             .await
@@ -338,6 +324,20 @@ pub(super) fn spawn_hot_profile_update_op(ctx: Arc<ControlRxContext>, profile: S
                 Ok(()) => {
                     *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner()) =
                         clamped.selected_codec;
+                    ctx.subordinate_runners
+                        .sync_all_runners(
+                            &ctx.deps,
+                            &ctx.peer_ctrl,
+                            &ctx.cancel_ctrl,
+                            SyncSubordinatesRequest {
+                                codec: clamped.selected_codec,
+                                base_cfg: &next_cfg,
+                                peer_caps: &ctx.peer_capabilities,
+                                displays: &displays,
+                                prefer_hw,
+                            },
+                        )
+                        .await;
                     info!(
                         session_id = %ctx.session_id,
                         from = ?prev_codec,
@@ -360,11 +360,25 @@ pub(super) fn spawn_hot_profile_update_op(ctx: Arc<ControlRxContext>, profile: S
             .unwrap_or_else(|p| p.into_inner())
             .as_ref()
         {
-            let _ = runner.reconfigure(next_cfg);
+            let _ = runner.reconfigure(next_cfg.clone());
             if clamped.chroma != prev_chroma || clamped.color_depth != prev_depth {
                 runner.request_idr();
             }
         }
+        ctx.subordinate_runners
+            .sync_all_runners(
+                &ctx.deps,
+                &ctx.peer_ctrl,
+                &ctx.cancel_ctrl,
+                SyncSubordinatesRequest {
+                    codec: clamped.selected_codec,
+                    base_cfg: &next_cfg,
+                    peer_caps: &ctx.peer_capabilities,
+                    displays: &displays,
+                    prefer_hw,
+                },
+            )
+            .await;
         // 无论变更的是帧率、音频开关、码率区间还是色度/位深，一律回发权威 NegotiateStream 以同步主控端状态！
         let _ = ctx
             .peer_ctrl

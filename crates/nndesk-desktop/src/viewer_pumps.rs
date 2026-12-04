@@ -162,6 +162,9 @@ pub(crate) async fn start_viewer_pipelines(
 
             if reset_gate_video.swap(false, Ordering::AcqRel) {
                 primary_gate.reset_awaiting_idr();
+                for gate in secondary_gates.values_mut() {
+                    gate.reset_awaiting_idr();
+                }
             }
             if last_wire_seq.is_some_and(|prev| incoming.header.frame_seq > prev.saturating_add(1))
             {

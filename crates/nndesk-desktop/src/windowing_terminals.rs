@@ -11,11 +11,11 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions, component::TitleBar, px, size,
 };
-use nndesk_application::ports::storage::ThemePreference;
+use nndesk_application::{SystemControlKind, ports::storage::ThemePreference};
 use nndesk_domain::{DeviceId, SessionId};
 use nndesk_ui::{
-    ActiveThemePreferences, FileTransferView, RemoteSessionView, TerminalSessionBridge,
-    TerminalView, theme::apply_theme_preference,
+    ActiveThemePreferences, FileTransferView, RemoteSessionView, SystemControlAck,
+    TerminalSessionBridge, TerminalView, theme::apply_theme_preference,
 };
 use tokio::sync::oneshot;
 use tracing::warn;
@@ -66,6 +66,15 @@ pub(super) fn open_or_focus_terminal_window(
                 }
                 Ok(Err(err)) => {
                     warn!(%device_id, "打开持久化远程终端失败：{err}");
+                    if let Some(session) =
+                        rt_async.find_viewer_session_for_effective_device(device_id)
+                    {
+                        session.push_system_control_ack(SystemControlAck {
+                            action: SystemControlKind::LaunchApp,
+                            accepted: false,
+                            detail: Some(format!("打开远程终端失败：{err}")),
+                        });
+                    }
                 }
                 Err(_) => {}
             }

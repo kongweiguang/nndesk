@@ -6,12 +6,13 @@
 //! @author kongweiguang
 
 use std::{
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 
 use nndesk_application::{
-    AppError, AuthMethod, ShutdownDeadline, ViewerConnectRequest,
+    AppError, AuthMethod, ControlMessage, InstalledAppDescriptor, ShutdownDeadline,
+    ViewerConnectRequest,
     ports::{
         storage::DeviceRepository,
         transport::{PeerAddress, PeerTransport, TransportEndpoint},
@@ -22,7 +23,7 @@ use nndesk_domain::{AccessMode, Device, DeviceId, EndpointIdentity, StreamProfil
 use tokio_util::sync::CancellationToken;
 
 use super::{CachedFileTransport, DesktopRuntime, WindowCommand};
-use crate::shared_peer::current_device_os;
+use crate::shared_peer::{current_device_os, now_unix_us};
 
 impl DesktopRuntime {
     /// 读取内存缓存的最新合并设备列表（GPUI 主线程 0ms 无阻塞读取）。
@@ -177,6 +178,93 @@ impl DesktopRuntime {
             .len()
     }
 
+    /// 零阻塞读取指定设备在轻量 Plane 0+3 缓存连接中已获取的远端已安装应用列表。
+    pub fn cached_lightweight_installed_apps(
+        &self,
+        device_id: DeviceId,
+    ) -> Vec<InstalledAppDescriptor> {
+        let guard = self
+            .file_transports
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        guard
+            .values()
+            .find(|entry| entry.device_id == device_id && !entry.cancel.is_cancelled())
+            .map(|entry| {
+                entry
+                    .installed_apps_cache
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 未开启远程桌面窗口时通过免视频轻量 Plane 0+3 会话查询目标设备已安装应用列表。
+    pub async fn query_installed_apps_via_lightweight(
+        self: &Arc<Self>,
+        device_id: DeviceId,
+    ) -> Result<Vec<InstalledAppDescriptor>, String> {
+        let (endpoint_id, transport, _) =
+            self.get_or_connect_file_transport(device_id)
+                .await
+                .map_err(|_| {
+                    "请先建立一次该设备的远程桌面连接以完成配对信任并扫描已安装应用，或在下方手动填写应用路径"
+                        .to_owned()
+                })?;
+        if let Some(session) = self.find_viewer_session_for_effective_device(device_id) {
+            let waiter = session.register_installed_apps_waiter();
+            transport
+                .send_control(&ControlMessage::ListInstalledApps)
+                .await
+                .map_err(|err| format!("请求远端已安装应用列表失败：{err}"))?;
+            return match tokio::time::timeout(Duration::from_secs(5), waiter).await {
+                Ok(Ok(apps)) => Ok(apps),
+                _ => {
+                    let cached = session.cached_installed_apps();
+                    if !cached.is_empty() {
+                        Ok(cached)
+                    } else {
+                        Err("等待被控端返回已安装应用列表超时，请手动输入应用路径".to_owned())
+                    }
+                }
+            };
+        }
+
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let cache_ref = {
+            let guard = self
+                .file_transports
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let entry = guard
+                .get(&endpoint_id)
+                .filter(|e| !e.cancel.is_cancelled())
+                .ok_or_else(|| "轻量会话连接已断开，请重试或手动填写应用路径".to_owned())?;
+            entry
+                .installed_apps_waiters
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(tx);
+            Arc::clone(&entry.installed_apps_cache)
+        };
+        transport
+            .send_control(&ControlMessage::ListInstalledApps)
+            .await
+            .map_err(|err| format!("请求远端已安装应用列表失败：{err}"))?;
+        match tokio::time::timeout(Duration::from_secs(5), rx).await {
+            Ok(Ok(apps)) => Ok(apps),
+            _ => {
+                let cached = cache_ref.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                if !cached.is_empty() {
+                    Ok(cached)
+                } else {
+                    Err("等待被控端返回已安装应用列表超时，请手动输入应用路径".to_owned())
+                }
+            }
+        }
+    }
+
     /// 获取目标设备（或一次性协助会话）的 Plane 3 传输句柄：
     /// 1. **会话优先**：若存在匹配 `effective_device_id` / `device_id` 的活跃 `LiveViewerSession`，直接复用其 `SessionMultiplexer`；
     /// 2. **缓存复用**：若已有存活的免视频轻量 Plane 0+3 连接则直接返回；
@@ -214,6 +302,13 @@ impl DesktopRuntime {
             && let Some(transport) = session.active_transport()
         {
             return Ok((endpoint_id, transport, false));
+        }
+
+        if endpoint_id == self.endpoint.local_endpoint_id() {
+            return Err(
+                "目标设备指向本机自身节点，请先通过本机协助码建立回环桌面会话后再打开文件传输、端口映射或远程终端"
+                    .to_owned(),
+            );
         }
 
         if let Some(cached) = self
@@ -307,6 +402,10 @@ impl DesktopRuntime {
         );
 
         let cancel = CancellationToken::new();
+        let installed_apps_cache = Arc::new(Mutex::new(Vec::new()));
+        let installed_apps_waiters: Arc<
+            Mutex<Vec<tokio::sync::oneshot::Sender<Vec<InstalledAppDescriptor>>>>,
+        > = Arc::new(Mutex::new(Vec::new()));
         let my_generation = self
             .file_transport_generation
             .fetch_add(1, Ordering::AcqRel);
@@ -321,6 +420,8 @@ impl DesktopRuntime {
                     device_id,
                     transport: Arc::clone(&transport),
                     cancel: cancel.clone(),
+                    installed_apps_cache: Arc::clone(&installed_apps_cache),
+                    installed_apps_waiters: Arc::clone(&installed_apps_waiters),
                 },
             );
         if let Some(old) = previous {
@@ -347,11 +448,31 @@ impl DesktopRuntime {
                             break;
                         }
                     }
-                    res = drain_transport.recv_control() => {
-                        if !matches!(res, Ok(Some(_))) {
-                            break;
+                    res = drain_transport.recv_control() => match res {
+                        Ok(Some(ControlMessage::InstalledAppsList { apps })) => {
+                            *installed_apps_cache.lock().unwrap_or_else(|p| p.into_inner()) =
+                                apps.clone();
+                            let waiters: Vec<_> = installed_apps_waiters
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .drain(..)
+                                .collect();
+                            for waiter in waiters {
+                                let _ = waiter.send(apps.clone());
+                            }
                         }
-                    }
+                        Ok(Some(ControlMessage::Ping { seq, client_ts_us })) => {
+                            let _ = drain_transport
+                                .send_control(&ControlMessage::Pong {
+                                    seq,
+                                    client_ts_us,
+                                    host_rx_us: now_unix_us(),
+                                })
+                                .await;
+                        }
+                        Ok(Some(_)) => {}
+                        _ => break,
+                    },
                 }
             }
             drain_cancel.cancel();

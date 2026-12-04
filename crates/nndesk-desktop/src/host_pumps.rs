@@ -18,29 +18,27 @@ use crossbeam_channel::bounded;
 use nndesk_application::{
     AppError, AudioEndpointPort, ControlMessage, HostSessionRecord, ShutdownDeadline,
     ports::{
-        media::{AudioFrame, AudioPlayer, EncoderConfig, InputInjector},
+        media::{AudioPlayer, EncoderConfig, InputInjector},
         transport::PeerTransport,
     },
     resolve_h264_profile_hint,
 };
 use nndesk_domain::{AccessMode, SessionId};
 use nndesk_media::{
-    AudioCapturerFactory, DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool, HostMediaConfig,
-    HostMediaRunner, has_audio_capture_endpoint,
+    DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool, HostMediaConfig, HostMediaRunner,
 };
-use nndesk_protocol::DatagramPacket;
 use nndesk_transport::{AbrConfig, AbrController, IrohPeerTransport, initial_bitrate_for_path};
 use tokio::{sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-use subordinate::{NoopInputInjector, SubordinateDisplayMap};
+use subordinate::{NoopInputInjector, SubordinateDisplayMap, spawn_audio_tx_task};
 
 use crate::{
     host_bulk::{BulkRxConfig, spawn_bulk_rx_task},
     host_control::{
         ControlRxArgs, HostPowerSessionGuard, build_clamped_stream_profile,
-        restore_power_guard_bounded, spawn_control_rx_task,
+        enforce_software_codec_clamp, restore_power_guard_bounded, spawn_control_rx_task,
     },
     host_service::{HostRuntimeDeps, start_host_media_runner_with_optional_injector},
 };
@@ -130,11 +128,32 @@ impl RunningHostSession {
 pub async fn spawn_session_pumps(
     deps: &HostRuntimeDeps,
     parent_cancel: &CancellationToken,
-    record: HostSessionRecord,
+    mut record: HostSessionRecord,
     peer: Arc<IrohPeerTransport>,
 ) -> Result<RunningHostSession, AppError> {
     let session_cancel = parent_cancel.child_token();
     let video_free = record.peer_capabilities.supported_codecs.is_empty();
+    if !video_free && !deps.prefer_hardware_encoder {
+        let _ = deps
+            .orchestrator
+            .set_session_hardware_codec(record.session_id, false);
+        let before = (
+            record.negotiated.selected_codec,
+            record.negotiated.chroma,
+            record.negotiated.color_depth,
+        );
+        enforce_software_codec_clamp(&mut record.negotiated, false);
+        if (
+            record.negotiated.selected_codec,
+            record.negotiated.chroma,
+            record.negotiated.color_depth,
+        ) != before
+        {
+            let _ = peer
+                .send_control(&ControlMessage::NegotiateStream(record.negotiated.clone()))
+                .await;
+        }
+    }
     let clamped_profile = build_clamped_stream_profile(&record.initial_profile, &record.negotiated);
     let initial_stats = peer.stats();
     let path_initial_kbps = initial_bitrate_for_path(
@@ -407,92 +426,5 @@ pub async fn spawn_session_pumps(
         mic_passthrough_enabled,
         mic_player,
         tasks,
-    })
-}
-
-fn spawn_audio_tx_task(
-    peer_audio: Arc<IrohPeerTransport>,
-    audio_enabled: Arc<AtomicBool>,
-    selected_output_device: Arc<Mutex<Option<String>>>,
-    rebind_notify: Arc<Notify>,
-    session_cancel: CancellationToken,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        if !has_audio_capture_endpoint() {
-            debug!("当前平台无可用系统环回音频采集端点，跳过音频发送泵");
-            return;
-        }
-        let mut idle_tick = tokio::time::interval(Duration::from_millis(200));
-        loop {
-            if session_cancel.is_cancelled() {
-                break;
-            }
-            if !audio_enabled.load(Ordering::Relaxed) {
-                tokio::select! {
-                    _ = session_cancel.cancelled() => break,
-                    _ = rebind_notify.notified() => continue,
-                    _ = idle_tick.tick() => continue,
-                }
-            }
-
-            let Ok(mut capturer) = AudioCapturerFactory::create_system_loopback() else {
-                tokio::select! {
-                    _ = session_cancel.cancelled() => break,
-                    _ = tokio::time::sleep(Duration::from_secs(2)) => continue,
-                }
-            };
-            if let Some(ref dev) = *selected_output_device
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-            {
-                let _ = capturer.select_device(Some(dev.as_str()));
-            }
-            let audio_stop = session_cancel.child_token();
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<AudioFrame>(8);
-            let c_audio = audio_stop.clone();
-            let enabled_cap = Arc::clone(&audio_enabled);
-            let cap_handle = tokio::task::spawn_blocking(move || {
-                while !c_audio.is_cancelled() && enabled_cap.load(Ordering::Relaxed) {
-                    match capturer.capture_next(20) {
-                        Ok(Some(f)) => {
-                            if tx.blocking_send(f).is_err() {
-                                break;
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(_) => break,
-                    }
-                }
-            });
-            let mut fatal_send = false;
-            while audio_enabled.load(Ordering::Relaxed) {
-                tokio::select! {
-                    _ = audio_stop.cancelled() => break,
-                    _ = rebind_notify.notified() => break,
-                    maybe = rx.recv() => match maybe {
-                        Some(frame) => {
-                            let pkt = DatagramPacket::OpusAudio {
-                                seq: frame.seq,
-                                timestamp_us: frame.timestamp_us,
-                                channels: frame.channels,
-                                frame_ms: frame.frame_ms,
-                                payload: frame.payload,
-                            };
-                            if peer_audio.send_datagram(&pkt).await.is_err() {
-                                fatal_send = true;
-                                break;
-                            }
-                        }
-                        None => break,
-                    }
-                }
-            }
-            audio_stop.cancel();
-            drop(rx);
-            let _ = tokio::time::timeout(Duration::from_millis(500), cap_handle).await;
-            if fatal_send {
-                return;
-            }
-        }
     })
 }

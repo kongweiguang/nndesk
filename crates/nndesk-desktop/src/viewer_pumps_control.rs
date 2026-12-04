@@ -138,6 +138,7 @@ pub(super) fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<(
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
                                 .selected_codec;
+                            drain_and_stop_secondary_decoders(&args).await;
                             rebuild_viewer_decoder(&args, codec, prefer_hw).await;
                         }
                     }
@@ -256,12 +257,23 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
     args.session.notify_all_session_windows();
 
     let prefer_hw = args.session.prefer_hardware_decoder();
-    let needs_sw_downgrade = !prefer_hw && args.hw_decoder.load(Ordering::Relaxed);
-    if next_neg.selected_codec == prev_codec && !needs_sw_downgrade {
+    let hw_pref_changed = prefer_hw != args.hw_decoder.load(Ordering::Relaxed);
+    if next_neg.selected_codec == prev_codec && !hw_pref_changed {
         return;
     }
 
-    // 编码标准切换时同步清空从属副屏解码器，使其在收到新编码首帧时按新 codec 懒重建。
+    drain_and_stop_secondary_decoders(args).await;
+    rebuild_viewer_decoder(args, next_neg.selected_codec, prefer_hw).await;
+    info!(
+        from = ?prev_codec,
+        to = ?next_neg.selected_codec,
+        is_hw = args.hw_decoder.load(Ordering::Relaxed),
+        "主控端已随热协商平滑重建解码器"
+    );
+}
+
+/// 编码标准或软硬解偏好切换时清空全部从属副屏解码器，使其在收到新编码首帧时按最新参数懒重建。
+async fn drain_and_stop_secondary_decoders(args: &ViewerControlRxArgs) {
     let stale_secondaries: Vec<ViewerMediaRunner> = args
         .secondary_decoders
         .lock()
@@ -276,14 +288,6 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
         })
         .await;
     }
-
-    rebuild_viewer_decoder(args, next_neg.selected_codec, prefer_hw).await;
-    info!(
-        from = ?prev_codec,
-        to = ?next_neg.selected_codec,
-        is_hw = args.hw_decoder.load(Ordering::Relaxed),
-        "主控端已随热协商平滑重建解码器"
-    );
 }
 
 /// 在专用阻塞线程中平滑重建主控端主解码运行器，重置参考链守卫并主动请求 IDR。
@@ -337,6 +341,13 @@ async fn rebuild_viewer_decoder(
                 .orchestrator
                 .request_idr(IdrReason::DecoderReset)
                 .await;
+            for did in args.session.detached_display_ids() {
+                let _ = args
+                    .session
+                    .orchestrator
+                    .request_idr_for_display(did, IdrReason::DecoderReset)
+                    .await;
+            }
         }
         Ok(Err(err)) => warn!(?codec, "主控端热重建解码器失败：{err}"),
         Err(err) => warn!(?codec, "主控端热重建解码器任务异常：{err}"),

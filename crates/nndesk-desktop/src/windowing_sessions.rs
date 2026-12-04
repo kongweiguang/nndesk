@@ -261,7 +261,9 @@ pub(super) fn open_remote_session_window(
                 };
                 let has_pending_acks = secondary_display_id.is_none()
                     && session_for_pump.has_pending_system_control_acks();
-                let should_sync_snapshot = last_snapshot_at.elapsed() >= Duration::from_millis(240);
+                let force_refresh = session_for_pump.take_force_ui_refresh();
+                let should_sync_snapshot =
+                    force_refresh || last_snapshot_at.elapsed() >= Duration::from_millis(240);
                 if latest_frame.is_none()
                     && pending_cursor.is_none()
                     && !has_pending_acks

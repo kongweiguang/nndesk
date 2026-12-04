@@ -275,7 +275,9 @@ pub(super) async fn dispatch_to_secondary_decoder(
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .insert(display_id, runner);
-            secondary_gates.insert(display_id, ViewerFrameRecoveryGate::new());
+            let mut init_gate = ViewerFrameRecoveryGate::new();
+            init_gate.reset_awaiting_idr();
+            secondary_gates.insert(display_id, init_gate);
         } else {
             return;
         }

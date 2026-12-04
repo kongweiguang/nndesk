@@ -103,6 +103,10 @@ pub(super) async fn switch_runner_and_broadcast_topology(
     }
 
     if !refreshed.is_empty() {
+        let active_ids: HashSet<u16> = refreshed.iter().map(|d| d.id).collect();
+        ctx.subordinate_runners
+            .prune_removed_displays(&active_ids)
+            .await;
         let mut inj = ctx
             .injector_for_ctrl
             .lock()
