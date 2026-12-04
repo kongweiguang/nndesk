@@ -255,13 +255,9 @@ impl AccessPolicy {
         Ok(())
     }
 
-    /// 评估某对端节点的准入方式：优先检查全局入站开关与有效信任记录，其次按策略要求鉴权。
+    /// 评估某对端节点的准入方式：已授权且未过期的信任设备（如同账号受信任设备）优先直接放行，
+    /// 外部非信任节点再受 `allow_incoming`（允许他人远程协助）开关与鉴权策略门控。
     pub fn evaluate_peer(&self, peer: &EndpointIdentity, now: DateTime<Utc>) -> AccessDecision {
-        if !self.allow_incoming {
-            return AccessDecision::Denied {
-                reason: "被控端已关闭远程接入".to_owned(),
-            };
-        }
         if let Some(trust) = self
             .trusted_peers
             .iter()
@@ -269,6 +265,11 @@ impl AccessPolicy {
         {
             return AccessDecision::TrustedDirect {
                 granted_mode: clamp_access_mode(trust.granted_mode, self.default_access_mode),
+            };
+        }
+        if !self.allow_incoming {
+            return AccessDecision::Denied {
+                reason: "被控端已关闭他人远程协助".to_owned(),
             };
         }
         AccessDecision::RequireAuthentication {

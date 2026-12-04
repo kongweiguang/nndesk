@@ -562,7 +562,8 @@ impl AccountSyncManager {
                 local_name
             },
             os: device_os_to_api(current_device_os()).to_owned(),
-            favorite: false,
+            // 省略 favorite 字段避免每次重连/注册把云端已收藏标记误重置为 false。
+            favorite: None,
             wol_mac: None,
             wol_broadcast: None,
             relay_url,
@@ -578,9 +579,11 @@ impl AccountSyncManager {
         Ok(cloud_devices.len())
     }
 
-    /// 将服务端返回的设备列表合并入本地 SQLite 设备簿并更新直连地址与在线态缓存。
+    /// 将服务端返回的设备列表合并入本地 SQLite 设备簿并更新直连地址、WoL 信息与在线态缓存；
+    /// 自动剔除本机自身节点，避免设备列表中出现“连接自己”的无效设备项。
     async fn merge_cloud_devices(&self, cloud: &[ServerDeviceView]) -> Result<(), String> {
         let now = Utc::now();
+        let local_id = self.endpoint.local_endpoint_id();
         let existing = self
             .device_repo
             .list_devices()
@@ -593,10 +596,15 @@ impl AccountSyncManager {
 
         let mut peer_hints = HashMap::new();
         let mut synced_endpoints = Vec::new();
+        let mut remote_count = 0usize;
         for item in cloud {
             let Ok(ep) = EndpointIdentity::parse(&item.endpoint_id) else {
                 continue;
             };
+            if ep == local_id {
+                continue;
+            }
+            remote_count += 1;
             synced_endpoints.push(ep.clone());
             peer_hints.insert(
                 ep.as_str().to_owned(),
@@ -624,6 +632,17 @@ impl AccountSyncManager {
                     }
                 }
             };
+            if let Some(mac) = item.wol_mac.as_deref()
+                && let Ok(parsed_mac) = nndesk_domain::MacAddress::parse(mac)
+            {
+                let mut wol = nndesk_domain::WakeOnLanConfig::new(parsed_mac);
+                if let Some(broadcast) = item.wol_broadcast.as_deref().map(str::trim)
+                    && !broadcast.is_empty()
+                {
+                    wol.broadcast_addr = broadcast.to_owned();
+                }
+                dev.wol = Some(wol);
+            }
             if item.online {
                 dev.mark_online(item.direct_addrs.clone(), now);
             } else {
@@ -637,7 +656,7 @@ impl AccountSyncManager {
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         guard.peer_hints = peer_hints;
         guard.synced_endpoints = synced_endpoints;
-        guard.last_sync_count = cloud.len();
+        guard.last_sync_count = remote_count;
         guard.last_synced_at = Some(Local::now().format("%H:%M:%S").to_string());
         Ok(())
     }

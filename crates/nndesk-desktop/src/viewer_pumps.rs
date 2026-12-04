@@ -106,6 +106,14 @@ impl ViewerFrameRecoveryGate {
         self.should_send_idr_request(rtt_ms, now)
     }
 
+    /// 编解码器热重建后重置参考链状态：清空历史帧序并切入 `awaiting_idr`，
+    /// 防止旧编码器在途残留的 P 帧喂入全新解码器导致花屏或解码崩溃。
+    pub fn reset_awaiting_idr(&mut self) {
+        self.last_seq = None;
+        self.awaiting_idr = true;
+        self.last_idr_req_at = None;
+    }
+
     /// 校验自上次 `RequestIdr` 以来是否已度过 RTT 自适应冷却窗口（`clamp(rtt * 3, 250ms, 2500ms)`）。
     fn should_send_idr_request(&mut self, rtt_ms: u64, now: Instant) -> bool {
         let cooldown = Duration::from_millis((rtt_ms.saturating_mul(3)).clamp(250, 2_500));
@@ -135,11 +143,17 @@ pub(crate) async fn start_viewer_pipelines(
         .clone()
         .ok_or_else(|| AppError::InvalidState("会话建链后缺少流协商参数".to_owned()))?;
 
-    let (backend, decoder) =
-        DecoderFactory::create(negotiated.selected_codec, session.prefer_hardware_decoder())?;
-    let hw_decoder = Arc::new(AtomicBool::new(backend.is_hardware()));
-    let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
-    let runner = ViewerMediaRunner::spawn(decoder, VIEWER_DECODE_QUEUE_DEPTH, Some(pool))?;
+    let selected_codec = negotiated.selected_codec;
+    let prefer_hw_init = session.prefer_hardware_decoder();
+    let (is_hw_decoder, runner) = tokio::task::spawn_blocking(move || {
+        let (backend, decoder) = DecoderFactory::create(selected_codec, prefer_hw_init)?;
+        let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
+        let runner = ViewerMediaRunner::spawn(decoder, VIEWER_DECODE_QUEUE_DEPTH, Some(pool))?;
+        Ok::<_, AppError>((backend.is_hardware(), runner))
+    })
+    .await
+    .map_err(|err| AppError::Media(format!("后台初始化视频解码器线程异常：{err}")))??;
+    let hw_decoder = Arc::new(AtomicBool::new(is_hw_decoder));
     let slot = runner.latest_frame_slot();
     session.bind_latest_slot(slot);
 
@@ -159,6 +173,7 @@ pub(crate) async fn start_viewer_pipelines(
 
     let runner_arc = Arc::new(Mutex::new(Some(runner)));
     let active_negotiated = Arc::new(Mutex::new(negotiated.clone()));
+    let reset_recovery_gate = Arc::new(AtomicBool::new(false));
     let cancel = CancellationToken::new();
     let generation = snapshot.generation;
     let rx_bytes_counter = Arc::new(AtomicU64::new(0));
@@ -177,6 +192,7 @@ pub(crate) async fn start_viewer_pipelines(
     let offset_video = Arc::clone(&clock_offset_us);
     let synced_video = Arc::clone(&clock_synced);
     let enc_us_video = Arc::clone(&last_encode_us);
+    let reset_gate_video = Arc::clone(&reset_recovery_gate);
     let c_video = cancel.clone();
     tasks.push(tokio::spawn(async move {
         let mut recovery_gate = ViewerFrameRecoveryGate::new();
@@ -188,6 +204,9 @@ pub(crate) async fn start_viewer_pipelines(
                     Ok(None) | Err(_) => break,
                 }
             };
+            if reset_gate_video.swap(false, Ordering::AcqRel) {
+                recovery_gate.reset_awaiting_idr();
+            }
             bytes_video.fetch_add(incoming.payload.len() as u64, Ordering::Relaxed);
             if incoming.header.capture_timestamp_us > 0 {
                 let rx_now = now_unix_us() as i64;
@@ -254,6 +273,7 @@ pub(crate) async fn start_viewer_pipelines(
         runner_arc: Arc::clone(&runner_arc),
         active_negotiated: Arc::clone(&active_negotiated),
         hw_decoder: Arc::clone(&hw_decoder),
+        reset_recovery_gate: Arc::clone(&reset_recovery_gate),
         last_rtt_us: Arc::clone(&last_rtt_us),
         clock_offset_us: Arc::clone(&clock_offset_us),
         clock_synced: Arc::clone(&clock_synced),
@@ -261,7 +281,13 @@ pub(crate) async fn start_viewer_pipelines(
         cancel: cancel.clone(),
     }));
 
-    // 3. Plane 1 Datagram 接收循环（音频播放 + 时钟同步 RTT Pong）。
+    // 3. Plane 1 Datagram 接收循环（非阻塞投递独立音频播放线程 + 时钟同步 RTT Pong）。
+    // 将 CPAL 设备打开与音频播放隔离到独立 OS 线程并施加 2s 失败退避，彻底根除无声卡环境下每秒 200 次阻塞 Tokio 的线程风暴。
+    let audio_tx = if session.enable_audio_playback {
+        Some(spawn_viewer_audio_worker())
+    } else {
+        None
+    };
     let t_dgram = Arc::clone(&transport);
     let rtt_dgram = Arc::clone(&last_rtt_us);
     let offset_dgram = Arc::clone(&clock_offset_us);
@@ -269,11 +295,7 @@ pub(crate) async fn start_viewer_pipelines(
     let c_dgram = cancel.clone();
     let session_dgram = Arc::clone(session);
     tasks.push(tokio::spawn(async move {
-        let mut player = if session_dgram.enable_audio_playback {
-            CpalAudioPlayer::new().ok()
-        } else {
-            None
-        };
+        let audio_tx = audio_tx;
         loop {
             let pkt = tokio::select! {
                 _ = c_dgram.cancelled() => break,
@@ -293,19 +315,18 @@ pub(crate) async fn start_viewer_pipelines(
                     if !session_dgram.audio_enabled.load(Ordering::Relaxed) {
                         continue;
                     }
-                    if player.is_none() && session_dgram.enable_audio_playback {
-                        player = CpalAudioPlayer::new().ok();
-                    }
-                    if let Some(player) = player.as_mut() {
-                        player.set_volume(session_dgram.audio_volume());
-                        let _ = player.play(&AudioFrame {
-                            seq,
-                            timestamp_us,
-                            sample_rate: nndesk_media::STREAM_AUDIO_SAMPLE_RATE,
-                            channels,
-                            frame_ms,
-                            payload,
-                        });
+                    if let Some(tx) = &audio_tx {
+                        let _ = tx.try_send((
+                            AudioFrame {
+                                seq,
+                                timestamp_us,
+                                sample_rate: nndesk_media::STREAM_AUDIO_SAMPLE_RATE,
+                                channels,
+                                frame_ms,
+                                payload,
+                            },
+                            session_dgram.audio_volume(),
+                        ));
                     }
                 }
                 DatagramPacket::TelemetryPong {
@@ -485,6 +506,7 @@ struct ViewerControlRxArgs {
     runner_arc: Arc<Mutex<Option<ViewerMediaRunner>>>,
     active_negotiated: Arc<Mutex<StreamNegotiation>>,
     hw_decoder: Arc<AtomicBool>,
+    reset_recovery_gate: Arc<AtomicBool>,
     last_rtt_us: Arc<AtomicU64>,
     clock_offset_us: Arc<AtomicI64>,
     clock_synced: Arc<AtomicBool>,
@@ -561,6 +583,17 @@ fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<()> {
                         args.session.stop_mic_capture_stream();
                         if !accepted {
                             args.session.set_mic_requested(false);
+                        }
+                    }
+                    if action == nndesk_application::SystemControlKind::HardwareCodec && accepted {
+                        let prefer_hw = args.session.prefer_hardware_decoder();
+                        if prefer_hw != args.hw_decoder.load(Ordering::Relaxed) {
+                            let codec = args
+                                .active_negotiated
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .selected_codec;
+                            rebuild_viewer_decoder(&args, codec, prefer_hw).await;
                         }
                     }
                     args.session
@@ -671,6 +704,22 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
         return;
     }
 
+    rebuild_viewer_decoder(args, next_neg.selected_codec, prefer_hw).await;
+    info!(
+        from = ?prev_codec,
+        to = ?next_neg.selected_codec,
+        is_hw = args.hw_decoder.load(Ordering::Relaxed),
+        "主控端已随热协商平滑重建解码器"
+    );
+}
+
+/// 在专用阻塞线程中平滑重建主控端解码运行器（支持双向硬↔软切与编码标准切换），
+/// 重建完成后重置参考链守卫并主动向被控端索要 IDR，避免喂入旧编码器残留 P 帧花屏。
+async fn rebuild_viewer_decoder(
+    args: &ViewerControlRxArgs,
+    codec: nndesk_domain::VideoCodecKind,
+    prefer_hw: bool,
+) {
     let old_runner = args
         .runner_arc
         .lock()
@@ -683,8 +732,10 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
         })
         .await;
     }
+    if args.cancel.is_cancelled() {
+        return;
+    }
 
-    let codec = next_neg.selected_codec;
     let rebuilt = tokio::task::spawn_blocking(move || {
         let (backend, decoder) = DecoderFactory::create(codec, prefer_hw)?;
         let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
@@ -694,14 +745,56 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
     .await;
 
     match rebuilt {
-        Ok(Ok((is_hw, new_runner))) => {
+        Ok(Ok((is_hw, mut new_runner))) => {
+            if args.cancel.is_cancelled() {
+                let stop_deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = new_runner.shutdown(stop_deadline);
+                })
+                .await;
+                return;
+            }
             let new_slot = new_runner.latest_frame_slot();
             args.session.bind_latest_slot(new_slot);
             *args.runner_arc.lock().unwrap_or_else(|p| p.into_inner()) = Some(new_runner);
             args.hw_decoder.store(is_hw, Ordering::Relaxed);
-            info!(from = ?prev_codec, to = ?codec, is_hw, "主控端已随热协商平滑重建解码器");
+            args.reset_recovery_gate.store(true, Ordering::Release);
+            let _ = args
+                .session
+                .orchestrator
+                .request_idr(IdrReason::DecoderReset)
+                .await;
         }
         Ok(Err(err)) => warn!(?codec, "主控端热重建解码器失败：{err}"),
         Err(err) => warn!(?codec, "主控端热重建解码器任务异常：{err}"),
     }
+}
+
+/// 启动独立的非 Tokio 有界音频播放线程：懒加载 `CpalAudioPlayer` 并在设备打开失败时应用 2 秒退避，
+/// 彻底避免无音频输出设备时每收到一包 5ms Opus 就在异步工作线程同步创建/销毁 OS 线程。
+fn spawn_viewer_audio_worker() -> crossbeam_channel::Sender<(AudioFrame, f32)> {
+    const AUDIO_REOPEN_BACKOFF: Duration = Duration::from_secs(2);
+    let (tx, rx) = crossbeam_channel::bounded::<(AudioFrame, f32)>(16);
+    let _ = std::thread::Builder::new()
+        .name("nndesk-viewer-audio".to_owned())
+        .spawn(move || {
+            let mut player: Option<CpalAudioPlayer> = None;
+            let mut last_open_attempt: Option<Instant> = None;
+            while let Ok((frame, volume)) = rx.recv() {
+                if player.is_none()
+                    && last_open_attempt.is_none_or(|prev| prev.elapsed() >= AUDIO_REOPEN_BACKOFF)
+                {
+                    last_open_attempt = Some(Instant::now());
+                    player = CpalAudioPlayer::new().ok();
+                }
+                if let Some(p) = player.as_mut() {
+                    p.set_volume(volume);
+                    if p.play(&frame).is_err() {
+                        player = None;
+                        last_open_attempt = Some(Instant::now());
+                    }
+                }
+            }
+        });
+    tx
 }

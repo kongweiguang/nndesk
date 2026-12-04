@@ -696,7 +696,10 @@ fn spawn_audio_tx_task(
                 break;
             }
             if !audio_enabled.load(Ordering::SeqCst) {
+                // 先注册并 enable Notify 等待者再二次检查原子状态，彻底消除通知丢失死等窗口。
                 let notified = audio_notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 if !audio_enabled.load(Ordering::SeqCst) {
                     tokio::select! {
                         _ = session_cancel.cancelled() => break,
@@ -731,10 +734,12 @@ fn spawn_audio_tx_task(
 
             let mut transport_closed = false;
             loop {
+                let notified = audio_notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 if !audio_enabled.load(Ordering::SeqCst) {
                     break;
                 }
-                let notified = audio_notify.notified();
                 tokio::select! {
                     _ = audio_stop.cancelled() => break,
                     _ = notified => {

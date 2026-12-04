@@ -60,9 +60,9 @@ use crate::{
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
 
-const DEFAULT_PIN_TTL_SECS: u64 = 1800;
 const STARTUP_RELAY_WARMUP: Duration = Duration::from_secs(4);
 const VIEWER_CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
+const PIN_WATCHDOG_INTERVAL: Duration = Duration::from_secs(10);
 
 /// 加密 Vault 中持久化无人值守挑战响应密钥的命名键（与 Argon2 校验哈希成对维护，重启自动恢复）。
 pub const UNATTENDED_CHALLENGE_SECRET_VAULT_KEY: &str = "nndesk/unattended/challenge-secret/v1";
@@ -208,7 +208,8 @@ pub struct DesktopRuntime {
     pub host_service: Arc<HostRuntimeService>,
     pub account_sync: Arc<AccountSyncManager>,
     allow_file_transfer: Arc<AtomicBool>,
-    current_pin: Mutex<String>,
+    current_pin: Arc<Mutex<String>>,
+    pin_watchdog_cancel: CancellationToken,
     cached_settings: Arc<Mutex<AppSettings>>,
     viewer_sessions: Mutex<Vec<Arc<LiveViewerSession>>>,
     file_transports: Mutex<HashMap<EndpointIdentity, CachedFileTransport>>,
@@ -279,28 +280,21 @@ impl DesktopRuntime {
         let endpoint = Arc::new(IrohTransportEndpoint::bind(ep_config).await?);
 
         let lan_discovery = if !loopback_only {
-            match endpoint.current_endpoint() {
-                Ok(raw_ep) => match MdnsLanDiscovery::attach_to_endpoint(
-                    raw_ep,
-                    LanDiscoveryConfig::default(),
-                )
+            match MdnsLanDiscovery::attach_to_transport(&endpoint, LanDiscoveryConfig::default())
                 .await
-                {
-                    Ok(mdns) => {
-                        let mdns = Arc::new(mdns);
-                        if settings.enable_lan_discovery {
-                            let _ = mdns
-                                .start_advertising(&settings.device_name, current_device_os())
-                                .await;
-                        }
-                        Some(mdns)
+            {
+                Ok(mdns) => {
+                    if settings.enable_lan_discovery {
+                        let _ = mdns
+                            .start_advertising(&settings.device_name, current_device_os())
+                            .await;
                     }
-                    Err(err) => {
-                        warn!("局域网 mDNS 发现初始化失败，已降级继续运行：{err}");
-                        None
-                    }
-                },
-                Err(_) => None,
+                    Some(mdns)
+                }
+                Err(err) => {
+                    warn!("局域网 mDNS 发现初始化失败，已降级继续运行：{err}");
+                    None
+                }
             }
         } else {
             None
@@ -371,12 +365,8 @@ impl DesktopRuntime {
             AppAssistAuthMode::TempPinOnly
         };
         host_orchestrator.set_assist_auth_mode(effective_auth_mode);
-        let initial_pin = host_orchestrator.rotate_temporary_pin(
-            generate_pin_entropy()?,
-            Utc::now(),
-            DEFAULT_PIN_TTL_SECS,
-            false,
-        )?;
+        let initial_pin = host_orchestrator
+            .rotate_temporary_pin_with_policy(generate_pin_entropy()?, Utc::now())?;
 
         let allow_file_transfer = Arc::new(AtomicBool::new(ui_prefs.allow_assist_file_transfer));
         let clip_port: Option<Arc<dyn ClipboardPort>> = Some(clipboard.clone());
@@ -414,6 +404,31 @@ impl DesktopRuntime {
             sync_restore.restore_saved_session().await;
         });
 
+        let current_pin = Arc::new(Mutex::new(initial_pin.code().to_owned()));
+        let pin_watchdog_cancel = CancellationToken::new();
+        {
+            let pin_orch = Arc::clone(&host_orchestrator);
+            let pin_cache = Arc::clone(&current_pin);
+            let cancel = pin_watchdog_cancel.clone();
+            runtime_handle.spawn(async move {
+                let mut interval = tokio::time::interval(PIN_WATCHDOG_INTERVAL);
+                interval.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = interval.tick() => {
+                            if let Ok(entropy) = generate_pin_entropy()
+                                && let Ok(pin) = pin_orch.ensure_fresh_temporary_pin(entropy, Utc::now())
+                            {
+                                *pin_cache.lock().unwrap_or_else(|p| p.into_inner()) =
+                                    pin.code().to_owned();
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
         let (window_cmd_tx, window_cmd_rx) = unbounded();
         Ok(Arc::new(Self {
             layout,
@@ -443,7 +458,8 @@ impl DesktopRuntime {
             host_service,
             account_sync,
             allow_file_transfer,
-            current_pin: Mutex::new(initial_pin.code().to_owned()),
+            current_pin,
+            pin_watchdog_cancel,
             cached_settings,
             viewer_sessions: Mutex::new(Vec::new()),
             file_transports: Mutex::new(HashMap::new()),
@@ -558,22 +574,28 @@ impl DesktopRuntime {
             .len()
     }
 
-    /// 返回当前有效的 6 位临时访问 PIN。
+    /// 返回当前有效的 6 位临时访问 PIN；若已到期或已被单次会话消耗，则按策略即时自动续签并返回新 PIN。
     pub fn temporary_pin(&self) -> String {
+        if let Ok(entropy) = generate_pin_entropy()
+            && let Ok(pin) = self
+                .host_orchestrator
+                .ensure_fresh_temporary_pin(entropy, Utc::now())
+        {
+            let code = pin.code().to_owned();
+            *self.current_pin.lock().unwrap_or_else(|p| p.into_inner()) = code.clone();
+            return code;
+        }
         self.current_pin
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
 
-    /// 刷新 6 位临时访问 PIN 并同步更新 `HostSessionOrchestrator`。
+    /// 刷新 6 位临时访问 PIN 并按当前 `PinRotationPolicy` 同步更新 `HostSessionOrchestrator`。
     pub fn rotate_pin(&self) -> Result<String, AppError> {
-        let pin = self.host_orchestrator.rotate_temporary_pin(
-            generate_pin_entropy()?,
-            Utc::now(),
-            DEFAULT_PIN_TTL_SECS,
-            false,
-        )?;
+        let pin = self
+            .host_orchestrator
+            .rotate_temporary_pin_with_policy(generate_pin_entropy()?, Utc::now())?;
         let code = pin.code().to_owned();
         *self.current_pin.lock().unwrap_or_else(|p| p.into_inner()) = code.clone();
         Ok(code)
@@ -928,6 +950,7 @@ impl DesktopRuntime {
 
     /// 按统一绝对 `ShutdownDeadline` 有界回收所有主控会话、缓存文件通道、账号心跳、端口映射、被控宿主服务、mDNS、Iroh 与虚拟屏。
     pub async fn shutdown(&self, deadline: ShutdownDeadline) -> Result<(), AppError> {
+        self.pin_watchdog_cancel.cancel();
         self.account_sync.shutdown().await;
         self.port_forward_runtime.shutdown_all().await;
         self.prefs.reset_sleep_state();

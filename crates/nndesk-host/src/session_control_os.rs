@@ -70,6 +70,15 @@ pub(crate) fn spawn_bounded_system_ack_op<F>(
                 if let Some((flag, value)) = flag_update_on_success {
                     flag.store(value, Ordering::SeqCst);
                 }
+                // 若慢 OS 调用在会话断线之后才完成，立即补跑一次幂等恢复，防止遗留黑屏或锁键鼠。
+                if ctx.cancel.is_cancelled() {
+                    crate::session_control::restore_system_control_bounded(
+                        Arc::clone(&ctx.system_control),
+                        Arc::clone(&ctx.control_state),
+                    )
+                    .await;
+                    return;
+                }
                 send_system_control_ack(&ctx.peer, kind, true, None).await;
             }
             Err(reason) => {
@@ -286,6 +295,14 @@ pub(crate) fn spawn_set_display_mode_op(
                 ctx.control_state
                     .display_mode_modified
                     .store(true, Ordering::SeqCst);
+                if ctx.cancel.is_cancelled() {
+                    crate::session_control::restore_system_control_bounded(
+                        Arc::clone(&ctx.system_control),
+                        Arc::clone(&ctx.control_state),
+                    )
+                    .await;
+                    return;
+                }
                 let mut refreshed = enumerate_displays_or_override(&ctx).await;
                 if ctx.deps.displays_override.is_some()
                     && let Some(item) = refreshed.iter_mut().find(|d| d.id == display_id)
@@ -333,6 +350,14 @@ pub(crate) fn spawn_set_display_scale_op(
                 ctx.control_state
                     .display_mode_modified
                     .store(true, Ordering::SeqCst);
+                if ctx.cancel.is_cancelled() {
+                    crate::session_control::restore_system_control_bounded(
+                        Arc::clone(&ctx.system_control),
+                        Arc::clone(&ctx.control_state),
+                    )
+                    .await;
+                    return;
+                }
                 let mut refreshed = enumerate_displays_or_override(&ctx).await;
                 if ctx.deps.displays_override.is_some()
                     && let Some(item) = refreshed.iter_mut().find(|d| d.id == display_id)

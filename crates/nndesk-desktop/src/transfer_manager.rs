@@ -68,6 +68,7 @@ struct TransferRuntimeMeta {
     finished_throughput_bps: Option<u64>,
     path_kind: TransportPathKind,
     cancel_flag: Arc<AtomicBool>,
+    cancel_notify: Arc<Notify>,
     paused: Arc<AtomicBool>,
     pause_notify: Arc<Notify>,
 }
@@ -75,6 +76,7 @@ struct TransferRuntimeMeta {
 /// 流式上传/下载协程共享的协同取消与暂停控制原语。
 pub struct TransferFlowControl {
     pub cancel_flag: Arc<AtomicBool>,
+    pub cancel_notify: Arc<Notify>,
     pub paused: Arc<AtomicBool>,
     pub pause_notify: Arc<Notify>,
 }
@@ -84,6 +86,7 @@ impl TransferFlowControl {
     pub fn new() -> Self {
         Self {
             cancel_flag: Arc::new(AtomicBool::new(false)),
+            cancel_notify: Arc::new(Notify::new()),
             paused: Arc::new(AtomicBool::new(false)),
             pause_notify: Arc::new(Notify::new()),
         }
@@ -137,6 +140,7 @@ impl TransferManager {
             finished_throughput_bps: None,
             path_kind,
             cancel_flag: Arc::clone(&ctrl.cancel_flag),
+            cancel_notify: Arc::clone(&ctrl.cancel_notify),
             paused: Arc::clone(&ctrl.paused),
             pause_notify: Arc::clone(&ctrl.pause_notify),
         };
@@ -464,6 +468,64 @@ impl TransferManager {
         initial_items
     }
 
+    /// 复用原 `transfer_id` 原地重试单个远端文件下载，自动续接已有 `.{transfer_id}.nndesk.part` 断点临时文件，
+    /// 避免每次重试产生新 UUID 并遗留孤儿 `.part` 文件。
+    pub fn retry_download_with_id(
+        self: &Arc<Self>,
+        runtime_handle: &tokio::runtime::Handle,
+        transport: Arc<dyn PeerTransport>,
+        transfer_id: TransferId,
+        target: RetryTarget,
+        local_dir: String,
+    ) -> Option<TransferProgressItem> {
+        let path_kind = transport.stats().path_kind;
+        let base =
+            remote_path_basename(&target.remote_path).unwrap_or_else(|| "download.bin".to_owned());
+        let local_preview = Path::new(&local_dir)
+            .join(&base)
+            .to_string_lossy()
+            .into_owned();
+        let mut task = TransferTask::new(
+            TransferTaskSpec {
+                direction: TransferDirection::Download,
+                file_name: base,
+                local_path: local_preview,
+                remote_path: target.remote_path.clone(),
+                total_bytes: 0,
+                chunk_size: STREAMING_UPLOAD_CHUNK_BYTES as u32,
+                expected_blake3: None,
+            },
+            Utc::now(),
+        )
+        .ok()?;
+        task.id = transfer_id;
+        let ctrl = self.register_tracked_task(
+            task.clone(),
+            target.device_id,
+            target.endpoint_id.clone(),
+            Some(local_dir.clone()),
+            path_kind,
+        );
+        let item = TransferProgressItem {
+            task,
+            throughput_bytes_per_sec: 0,
+            path_kind,
+        };
+        let mgr = Arc::clone(self);
+        runtime_handle.spawn(async move {
+            mgr.run_single_download(
+                transport,
+                target.device_id,
+                target.endpoint_id,
+                target.remote_path,
+                PathBuf::from(&local_dir),
+                Some((transfer_id, ctrl)),
+            )
+            .await;
+        });
+        Some(item)
+    }
+
     /// 暂停单条进行中的传输任务：置位 `paused` 并在不拆流前提下将状态切换为 `Paused`。
     pub fn pause_transfer(&self, transfer_id: TransferId) -> Result<(), String> {
         let mut tasks = self
@@ -533,6 +595,7 @@ impl TransferManager {
         {
             meta.cancel_flag.store(true, Ordering::Release);
             meta.paused.store(false, Ordering::Release);
+            meta.cancel_notify.notify_waiters();
             meta.pause_notify.notify_waiters();
         }
         {
@@ -984,6 +1047,7 @@ impl TransferManager {
             finished_throughput_bps: None,
             path_kind,
             cancel_flag: Arc::clone(&ctrl.cancel_flag),
+            cancel_notify: Arc::clone(&ctrl.cancel_notify),
             paused: Arc::clone(&ctrl.paused),
             pause_notify: Arc::clone(&ctrl.pause_notify),
         };
@@ -1073,6 +1137,7 @@ impl TransferManager {
             finished_throughput_bps: None,
             path_kind,
             cancel_flag: Arc::clone(&ctrl.cancel_flag),
+            cancel_notify: Arc::clone(&ctrl.cancel_notify),
             paused: Arc::clone(&ctrl.paused),
             pause_notify: Arc::clone(&ctrl.pause_notify),
         };
@@ -1656,6 +1721,9 @@ where
             on_task_update,
         )
         .await;
+        let cancelled_fut = ctrl.cancel_notify.notified();
+        tokio::pin!(cancelled_fut);
+        cancelled_fut.as_mut().enable();
         if ctrl.cancel_flag.load(Ordering::Acquire) {
             let reason = "用户取消了文件下载".to_owned();
             let _ = stream
@@ -1669,7 +1737,22 @@ where
             return Err(AppError::Cancelled(reason));
         }
 
-        let Some(frame) = stream.recv_frame().await? else {
+        let maybe_frame = tokio::select! {
+            _ = cancelled_fut => {
+                let reason = "用户取消了文件下载".to_owned();
+                let _ = stream
+                    .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Cancel {
+                        transfer_id,
+                        reason: reason.clone(),
+                    }))
+                    .await;
+                drop(writer);
+                let _ = tokio::fs::remove_file(part_path).await;
+                return Err(AppError::Cancelled(reason));
+            }
+            res = stream.recv_frame() => res?,
+        };
+        let Some(frame) = maybe_frame else {
             let _ = writer.flush().await;
             return Err(AppError::Transport("文件下载流在完成前意外中断".to_owned()));
         };

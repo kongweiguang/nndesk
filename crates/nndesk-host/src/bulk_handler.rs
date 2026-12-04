@@ -201,17 +201,26 @@ pub async fn handle_host_port_forward_stream(
     stream: Box<dyn BulkStream>,
     cancel: CancellationToken,
 ) {
-    let Ok(Some(BulkFrame::PortForward(PortForwardFrame::Open {
-        stream_id,
-        protocol,
-        target_host,
-        target_port,
-        ..
-    }))) = stream.recv_frame().await
-    else {
-        let _ = stream.close().await;
-        return;
+    let open_frame = tokio::select! {
+        _ = cancel.cancelled() => {
+            let _ = stream.close().await;
+            return;
+        }
+        res = tokio::time::timeout(PORT_FORWARD_CONNECT_TIMEOUT, stream.recv_frame()) => match res {
+            Ok(Ok(Some(BulkFrame::PortForward(PortForwardFrame::Open {
+                stream_id,
+                protocol,
+                target_host,
+                target_port,
+                ..
+            })))) => (stream_id, protocol, target_host, target_port),
+            _ => {
+                let _ = stream.close().await;
+                return;
+            }
+        }
     };
+    let (stream_id, protocol, target_host, target_port) = open_frame;
 
     if protocol != PortProtocol::Tcp {
         let _ = stream
@@ -290,6 +299,7 @@ async fn bridge_tcp_and_bulk(
     let bridge_cancel = cancel.child_token();
     let cancel_tx = bridge_cancel.clone();
     let cancel_rx = bridge_cancel.clone();
+    let stop_rx_on_local_close = bridge_cancel.clone();
     let stop_tx_on_remote_close = bridge_cancel.clone();
 
     let bulk_tx = Arc::clone(&bulk);
@@ -320,6 +330,8 @@ async fn bridge_tcp_and_bulk(
                 reason: None,
             }))
             .await;
+        // 本端 TCP 读侧关闭或发送异常时同步通知远端读侧尽快退出，避免半开连接泄漏。
+        stop_rx_on_local_close.cancel();
     });
 
     let bulk_rx = Arc::clone(&bulk);

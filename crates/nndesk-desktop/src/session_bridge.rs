@@ -41,6 +41,8 @@ use crate::{
 
 /// 单会话 FIFO 可靠输入队列深度上限：根治多线程 `tokio::spawn` 乱序卡键并防止极端拥塞下无界积压。
 const RELIABLE_INPUT_QUEUE_CAPACITY: usize = 512;
+/// 单会话鼠标移动保序发送通道容量：高回报率（1000Hz）鼠标移动经单协程有序转发，杜绝每帧 spawn 与乱序跳动。
+const MOUSE_MOVE_QUEUE_CAPACITY: usize = 64;
 
 /// Windows `ShowCursor` 幂等归零对齐循环上限，防止极端驱动状态导致无限循环。
 #[cfg(windows)]
@@ -97,12 +99,26 @@ enum ReliableInputQueueItem {
     ReleaseAllModifiers,
 }
 
+/// 单会话鼠标移动保序派发条目（经单一异步泵转发至 Plane 1 Datagram）。
+enum MouseMoveQueueItem {
+    Absolute {
+        display_id: u16,
+        x_norm: u16,
+        y_norm: u16,
+    },
+    Relative {
+        dx: i16,
+        dy: i16,
+    },
+}
+
 /// 实现 `SessionCommandBridge`，驱动单会话 FIFO 可靠输入泵、OS 快捷键钩子/锁鼠、Datagram、文件上传、截屏、诊断导出与窗口联动。
 pub struct DesktopSessionBridge {
     session: Arc<LiveViewerSession>,
     window_cmd_tx: Option<Sender<WindowCommand>>,
     transfer_manager: Option<Arc<TransferManager>>,
     reliable_input_tx: mpsc::Sender<ReliableInputQueueItem>,
+    mouse_move_tx: mpsc::Sender<MouseMoveQueueItem>,
     pending_release_all: Arc<AtomicBool>,
     keyboard_hook: KeyboardHookHandle,
     pointer_lock: PointerLockHandle,
@@ -157,6 +173,26 @@ impl DesktopSessionBridge {
             }
         });
 
+        let (mouse_tx, mut mouse_rx) =
+            mpsc::channel::<MouseMoveQueueItem>(MOUSE_MOVE_QUEUE_CAPACITY);
+        let mouse_orch = Arc::clone(&session.orchestrator);
+        session.runtime.spawn(async move {
+            while let Some(item) = mouse_rx.recv().await {
+                match item {
+                    MouseMoveQueueItem::Absolute {
+                        display_id,
+                        x_norm,
+                        y_norm,
+                    } => {
+                        let _ = mouse_orch.send_mouse_move(display_id, x_norm, y_norm).await;
+                    }
+                    MouseMoveQueueItem::Relative { dx, dy } => {
+                        let _ = mouse_orch.send_mouse_relative(dx, dy).await;
+                    }
+                }
+            }
+        });
+
         let hook_input_tx = tx.clone();
         let keyboard_hook = register_session_keyboard_hook(
             session.session_id(),
@@ -171,6 +207,7 @@ impl DesktopSessionBridge {
             window_cmd_tx,
             transfer_manager,
             reliable_input_tx: tx,
+            mouse_move_tx: mouse_tx,
             pending_release_all,
             keyboard_hook,
             pointer_lock,
@@ -267,18 +304,18 @@ impl SessionCommandBridge for DesktopSessionBridge {
     }
 
     fn send_mouse_move(&self, display_id: u16, x_norm: u16, y_norm: u16) -> Result<(), String> {
-        let orch = Arc::clone(&self.session.orchestrator);
-        self.session.runtime.spawn(async move {
-            let _ = orch.send_mouse_move(display_id, x_norm, y_norm).await;
+        let _ = self.mouse_move_tx.try_send(MouseMoveQueueItem::Absolute {
+            display_id,
+            x_norm,
+            y_norm,
         });
         Ok(())
     }
 
     fn send_mouse_relative(&self, dx: i16, dy: i16) -> Result<(), String> {
-        let orch = Arc::clone(&self.session.orchestrator);
-        self.session.runtime.spawn(async move {
-            let _ = orch.send_mouse_relative(dx, dy).await;
-        });
+        let _ = self
+            .mouse_move_tx
+            .try_send(MouseMoveQueueItem::Relative { dx, dy });
         Ok(())
     }
 

@@ -80,13 +80,14 @@ pub struct ServerDeviceView {
     pub online: bool,
 }
 
-/// `POST /api/v1/devices/register` 请求体。
+/// `POST /api/v1/devices/register` 请求体（`favorite` 为 `None` 时省略字段，防止覆盖云端已保存的收藏状态）。
 #[derive(Clone, Debug, Serialize)]
 pub struct RegisterDeviceRequest {
     pub endpoint_id: String,
     pub name: String,
     pub os: String,
-    pub favorite: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub favorite: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wol_mac: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

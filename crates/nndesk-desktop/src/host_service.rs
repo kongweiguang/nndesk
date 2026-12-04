@@ -121,10 +121,12 @@ pub(crate) async fn start_host_media_runner_with_optional_injector(
         if prefer_vram && prefer_hw {
             // 1. 优先尝试原生 NVIDIA NVENC DirectX 11 显存零拷贝（支持真 4:4:4 AYUV 与 10-bit HDR P010）。
             if nndesk_media::is_native_nvenc_dll_available() {
-                match nndesk_media::NvencNativeEncoder::new(codec, enc_cfg.clone()) {
-                    Ok(mut native_encoder) => {
-                        use nndesk_application::ports::media::VideoEncoder;
-                        native_encoder.set_h264_profile_hint(h264_profile_hint);
+                match nndesk_media::NvencNativeEncoder::new_with_profile_hint(
+                    codec,
+                    enc_cfg.clone(),
+                    h264_profile_hint,
+                ) {
+                    Ok(native_encoder) => {
                         match HostMediaRunner::spawn_native_nvenc_zero_copy(
                             native_encoder,
                             media_config.clone(),
@@ -159,10 +161,12 @@ pub(crate) async fn start_host_media_runner_with_optional_injector(
             }
 
             // 2. 透明回退 Media Foundation 硬件 MFT 显存零拷贝管线。
-            match nndesk_media::MfHardwareEncoder::new(codec, enc_cfg.clone()) {
-                Ok(mut hw_encoder) => {
-                    use nndesk_application::ports::media::VideoEncoder;
-                    hw_encoder.set_h264_profile_hint(h264_profile_hint);
+            match nndesk_media::MfHardwareEncoder::new_with_profile_hint(
+                codec,
+                enc_cfg.clone(),
+                h264_profile_hint,
+            ) {
+                Ok(hw_encoder) => {
                     match HostMediaRunner::spawn_vram_zero_copy(
                         hw_encoder,
                         media_config.clone(),

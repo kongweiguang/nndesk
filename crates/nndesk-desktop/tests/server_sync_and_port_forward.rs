@@ -372,8 +372,29 @@ fn account_http_sync_vault_restore_and_same_account_pinless_handshake() {
         "登录同账号后被控端必须将同账号对端节点注入 TrustedPeer 白名单"
     );
 
-    // 4. 节点 B 对同步来的节点 A 执行无 PIN（credential: None）一键连接，验证直通 Streaming
+    // 4. 节点 B 对同步来的节点 A 执行无 PIN（credential: None）一键连接，验证直通 Streaming，
+    //    同时核验本机自身节点不会被写入本地设备簿，且 RegisterDeviceRequest.favorite=None 时序列化省略该字段。
+    let reg_json = serde_json::to_value(nndesk_desktop::server_client::RegisterDeviceRequest {
+        endpoint_id: ep_b.as_str().to_owned(),
+        name: "Self-Node".to_owned(),
+        os: "windows".to_owned(),
+        favorite: None,
+        wol_mac: None,
+        wol_broadcast: None,
+        relay_url: None,
+        direct_addrs: Vec::new(),
+    })
+    .expect("serialize RegisterDeviceRequest");
+    assert!(
+        reg_json.get("favorite").is_none(),
+        "注册设备时 favorite=None 必须省略字段以免覆写云端已收藏状态"
+    );
+
     let devs_b = bridge_b.devices();
+    assert!(
+        !devs_b.iter().any(|d| d.endpoint_id == ep_b),
+        "云端同步列表必须自动剔除本机自身节点，避免设备簿出现连接自己的无效项"
+    );
     let target_dev = devs_b
         .iter()
         .find(|d| d.endpoint_id == ep_a)
@@ -550,10 +571,15 @@ async fn plane3_tcp_port_forward_end_to_end_roundtrip() {
     };
     let pf_runtime = PortForwardRuntime::new();
     let transport = viewer.active_transport().expect("active transport");
+    let _first_bound = pf_runtime
+        .start_tcp_forward(rule.clone(), Arc::clone(&transport))
+        .await
+        .expect("start tcp port forward");
+    // 原地同 rule_id 复用同一本地端口重启监听必须先释放旧端口再绑定，绝不报 EADDRINUSE。
     let bound_addr = pf_runtime
         .start_tcp_forward(rule, transport)
         .await
-        .expect("start tcp port forward");
+        .expect("rebind same rule_id and local port without EADDRINUSE");
 
     // 4. 连接主控端本地映射端口并完成端到端全双工字节往返校验
     let mut client = TcpStream::connect(bound_addr)

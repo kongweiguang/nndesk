@@ -75,6 +75,13 @@ impl PortForwardRuntime {
             ));
         }
 
+        // 若同 rule_id 已在监听，先停旧监听并释放端口再绑定新地址，避免原地更新规则触发 EADDRINUSE。
+        if let Some(old) = self.listeners.lock().await.remove(&rule.id) {
+            old.cancel.cancel();
+            old.task.abort();
+            let _ = old.task.await;
+        }
+
         let bind_target = format!("{}:{}", rule.bind_host, rule.bind_port);
         let listener = TcpListener::bind(&bind_target).await.map_err(|err| {
             AppError::Transport(format!("绑定本地端口映射地址 {bind_target} 失败：{err}"))
@@ -105,7 +112,11 @@ impl PortForwardRuntime {
                         Ok(pair) => pair,
                         Err(err) => {
                             warn!(%rule_id, "本地 TCP 端口映射 accept 失败：{err}");
-                            continue;
+                            // 短暂退避，防止文件描述符耗尽（EMFILE）时陷入 100% CPU 紧循环。
+                            tokio::select! {
+                                _ = cancel_loop.cancelled() => break,
+                                _ = tokio::time::sleep(Duration::from_millis(50)) => continue,
+                            }
                         }
                     }
                 };
@@ -298,7 +309,23 @@ async fn run_viewer_tcp_tunnel(
         }))
         .await?;
 
-    match stream.recv_frame().await? {
+    let ack_frame = tokio::select! {
+        _ = cancel.cancelled() => {
+            let _ = stream.close().await;
+            return Err(AppError::Cancelled("端口映射握手期间监听已停止".to_owned()));
+        }
+        res = tokio::time::timeout(PORT_FORWARD_CONNECT_TIMEOUT, stream.recv_frame()) => {
+            match res {
+                Ok(frame_res) => frame_res?,
+                Err(_) => {
+                    let _ = stream.close().await;
+                    return Err(AppError::Transport("等待对端端口映射 OpenAck 握手超时".to_owned()));
+                }
+            }
+        }
+    };
+
+    match ack_frame {
         Some(BulkFrame::PortForward(PortForwardFrame::OpenAck {
             stream_id: ack_id,
             accepted: true,
@@ -322,7 +349,7 @@ async fn run_viewer_tcp_tunnel(
     Ok(())
 }
 
-/// 全双工桥接单条 `TcpStream` 与 Plane 3 `BulkStream`，任一侧关闭或取消时同步收尾两端。
+/// 全双工桥接单条 `TcpStream` 与 Plane 3 `BulkStream`，任一侧关闭或取消时同步撤销共享取消令牌收尾两端。
 async fn bridge_tcp_and_bulk(
     tcp: TcpStream,
     bulk: Box<dyn BulkStream>,
@@ -333,10 +360,12 @@ async fn bridge_tcp_and_bulk(
     let (mut tcp_read, mut tcp_write) = tcp.into_split();
     let bulk: Arc<dyn BulkStream> = Arc::from(bulk);
 
+    let bridge_cancel = cancel.child_token();
     let bulk_tx = Arc::clone(&bulk);
-    let cancel_tx = cancel.child_token();
-    let cancel_rx = cancel.child_token();
-    let tx_stop = cancel_rx.clone();
+    let cancel_tx = bridge_cancel.clone();
+    let cancel_rx = bridge_cancel.clone();
+    let stop_rx_on_tx_exit = bridge_cancel.clone();
+    let stop_tx_on_rx_exit = bridge_cancel.clone();
 
     let to_bulk = tokio::spawn(async move {
         let mut buf = vec![0u8; PORT_FORWARD_CHUNK_BYTES];
@@ -365,13 +394,14 @@ async fn bridge_tcp_and_bulk(
                 reason: None,
             }))
             .await;
+        stop_rx_on_tx_exit.cancel();
     });
 
     let bulk_rx = Arc::clone(&bulk);
     let from_bulk = tokio::spawn(async move {
         loop {
             let frame = tokio::select! {
-                _ = tx_stop.cancelled() => break,
+                _ = cancel_rx.cancelled() => break,
                 res = bulk_rx.recv_frame() => match res {
                     Ok(Some(frame)) => frame,
                     Ok(None) | Err(_) => break,
@@ -395,6 +425,7 @@ async fn bridge_tcp_and_bulk(
             }
         }
         let _ = tcp_write.shutdown().await;
+        stop_tx_on_rx_exit.cancel();
     });
 
     let _ = tokio::join!(to_bulk, from_bulk);

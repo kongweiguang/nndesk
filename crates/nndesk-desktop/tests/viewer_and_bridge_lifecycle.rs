@@ -480,4 +480,14 @@ fn viewer_frame_recovery_gate_freezes_on_gap_and_recovers_on_idr() {
     // 解码输入队列满导致丢帧时，同样切入 awaiting_idr 保护参考链。
     assert!(gate.on_submit_dropped(2, t0 + Duration::from_millis(700)));
     assert!(gate.is_awaiting_idr());
+
+    // 编解码器热重建调用 reset_awaiting_idr() 后，旧解码器在途残留的 P 帧必须被门控拦下，
+    // 直至新编码器发出的干净 IDR 到达才恢复解码。
+    gate.reset_awaiting_idr();
+    assert!(gate.is_awaiting_idr());
+    let stale_p = gate.on_incoming_frame(9, false, 2, t0 + Duration::from_millis(720));
+    assert!(!stale_p.submit_to_decoder);
+    let fresh_idr = gate.on_incoming_frame(1, true, 2, t0 + Duration::from_millis(740));
+    assert!(fresh_idr.submit_to_decoder);
+    assert!(!gate.is_awaiting_idr());
 }

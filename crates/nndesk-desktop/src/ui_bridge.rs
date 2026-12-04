@@ -136,6 +136,8 @@ impl PeerTransport for EvictingFileTransport {
                     {
                         *self.inner.write().unwrap_or_else(|p| p.into_inner()) = Arc::clone(&fresh);
                         if let Ok(stream) = fresh.open_bulk_stream(kind).await {
+                            // 重连并建流成功后重置淘汰标记，确保长寿命文件窗后续再断链仍可自动恢复。
+                            self.evicted.store(false, Ordering::Release);
                             return Ok(stream);
                         }
                     }
@@ -377,6 +379,8 @@ impl UiAppBridge for DesktopUiBridge {
                     .save_if_revision_matches(&draft, expected_revision),
             )
             .map_err(|err| err.to_string())?;
+        // 落盘成功后立刻同步内存版本缓存，防止后续运行时副作用（如中继热更新/自启动）报错导致 revision 永久冲突锁死。
+        self.runtime.update_cached_settings(saved.clone());
 
         let relay_hint = match &saved.relay_policy {
             RelayPolicy::Custom(urls) => self.runtime.account_sync.custom_relay_hint_for(urls),
@@ -410,7 +414,6 @@ impl UiAppBridge for DesktopUiBridge {
                 warn!("更新局域网 mDNS 广播状态失败：{err}");
             }
         }
-        self.runtime.update_cached_settings(saved.clone());
         self.runtime
             .notify_theme_changed(saved.theme, saved.reduce_motion);
         Ok(saved)
@@ -652,7 +655,7 @@ impl UiAppBridge for DesktopUiBridge {
                 }
             }
             TransferDirection::Download => {
-                let local_dir = target.target_dir.unwrap_or_else(|| {
+                let local_dir = target.target_dir.clone().unwrap_or_else(|| {
                     std::path::Path::new(&target.local_path)
                         .parent()
                         .map(|p| p.to_string_lossy().into_owned())
@@ -664,16 +667,14 @@ impl UiAppBridge for DesktopUiBridge {
                                 .into_owned()
                         })
                 });
-                let items = self.runtime.transfer_manager.spawn_downloads_to_dir(
+                if let Some(item) = self.runtime.transfer_manager.retry_download_with_id(
                     &self.runtime.runtime_handle,
                     transport,
-                    target.device_id,
-                    target.endpoint_id,
-                    vec![target.remote_path],
+                    transfer_id,
+                    target,
                     local_dir,
-                );
-                if let Some(first) = items.into_iter().next() {
-                    return Ok(first);
+                ) {
+                    return Ok(item);
                 }
             }
         }

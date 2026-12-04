@@ -121,6 +121,34 @@ fn access_policy_evaluates_trust_and_revocation_and_mode_clamp() {
         policy.evaluate_peer(&trusted, now),
         AccessDecision::RequireAuthentication { .. }
     ));
+
+    // 关闭“允许他人远程协助”（allow_incoming = false）后：
+    // 未信任的外部节点与已撤销信任的节点必须被拒绝，但仍有效的受信任同账号设备必须继续直连放行。
+    let same_account = peer("same_account");
+    policy.allow_incoming = false;
+    policy.default_access_mode = AccessMode::FullControl;
+    policy.upsert_trust(TrustRecord {
+        peer_endpoint: same_account.clone(),
+        display_name: "My Laptop".to_owned(),
+        granted_mode: AccessMode::FullControl,
+        trusted_at: now,
+        expires_at: None,
+        revoked: false,
+    });
+    assert_eq!(
+        policy.evaluate_peer(&same_account, now),
+        AccessDecision::TrustedDirect {
+            granted_mode: AccessMode::FullControl
+        }
+    );
+    assert!(matches!(
+        policy.evaluate_peer(&stranger, now),
+        AccessDecision::Denied { .. }
+    ));
+    assert!(matches!(
+        policy.evaluate_peer(&trusted, now),
+        AccessDecision::Denied { .. }
+    ));
 }
 
 #[test]

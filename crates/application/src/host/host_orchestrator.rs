@@ -158,6 +158,40 @@ impl HostSessionOrchestrator {
         Ok(pin)
     }
 
+    /// 按当前 `AccessPolicy.pin_rotation` 策略签发并替换本机 6 位临时协助 PIN。
+    ///
+    /// 设计约束：`EveryMinutes(m)` 严格采用 `m * 60` 秒有效期；`PerSession` 设为单次消费并配合后台自动补发；
+    /// `Disabled` 设为 24 小时并在临期自动续签，杜绝“30 分钟后静默永久失效”断链。
+    pub fn rotate_temporary_pin_with_policy(
+        &self,
+        entropy: [u8; 8],
+        now: DateTime<Utc>,
+    ) -> Result<TemporaryPin, AppError> {
+        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let (ttl_secs, single_use) = pin_params_for_policy(guard.policy.pin_rotation);
+        let pin = TemporaryPin::generate_from_entropy(entropy, now, ttl_secs, single_use)?;
+        guard.temporary_pin = Some(pin.clone());
+        Ok(pin)
+    }
+
+    /// 检查当前临时 PIN 是否仍有效且未临期；若缺失、已过期或已被单次会话消耗，则按策略即时自动轮换。
+    pub fn ensure_fresh_temporary_pin(
+        &self,
+        entropy: [u8; 8],
+        now: DateTime<Utc>,
+    ) -> Result<TemporaryPin, AppError> {
+        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        if let Some(pin) = guard.temporary_pin.as_ref()
+            && pin.is_active(now)
+        {
+            return Ok(pin.clone());
+        }
+        let (ttl_secs, single_use) = pin_params_for_policy(guard.policy.pin_rotation);
+        let pin = TemporaryPin::generate_from_entropy(entropy, now, ttl_secs, single_use)?;
+        guard.temporary_pin = Some(pin.clone());
+        Ok(pin)
+    }
+
     /// 配置或清除无人值守模式核验密钥（由基础设施层 Vault 解密后注入内存）。
     pub fn set_unattended_secret(&self, secret: Option<Vec<u8>>) {
         let mut guard = self.state.lock().expect("host state mutex poisoned");
@@ -684,4 +718,16 @@ fn build_allowed_methods(
         methods.push(AuthMethod::UnattendedPassword);
     }
     methods
+}
+
+/// 将领域 `PinRotationPolicy` 映射为 `(ttl_secs, single_use)` 参数对。
+fn pin_params_for_policy(policy: nndesk_domain::PinRotationPolicy) -> (u64, bool) {
+    match policy {
+        nndesk_domain::PinRotationPolicy::EveryMinutes(minutes) => (
+            u64::from(minutes).saturating_mul(60).clamp(60, 86_400),
+            false,
+        ),
+        nndesk_domain::PinRotationPolicy::PerSession => (1_800, true),
+        nndesk_domain::PinRotationPolicy::Disabled => (86_400, false),
+    }
 }

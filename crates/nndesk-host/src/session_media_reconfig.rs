@@ -10,10 +10,10 @@ use std::{
 };
 
 use nndesk_application::{
-    AppError, ControlMessage, ShutdownDeadline, negotiate_stream_parameters,
+    AppError, ControlMessage, ShutdownDeadline, StreamNegotiation, negotiate_stream_parameters,
     ports::{media::EncoderConfig, transport::PeerTransport},
 };
-use nndesk_domain::{StreamProfile, VideoCodecKind};
+use nndesk_domain::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
 use nndesk_media::{FrameBufferPool, HostMediaConfig};
 use nndesk_protocol::SystemControlKind;
 use tracing::{info, warn};
@@ -23,15 +23,21 @@ use crate::{
     session_pumps::{spawn_runner_bridges, start_host_media_runner},
 };
 
-/// 异步执行 `SetHardwareCodec`：更新本会话硬件编码偏好并串行热重建 `HostMediaRunner`，完成后回发 Ack。
+/// 异步执行 `SetHardwareCodec`：更新本会话硬件编码偏好并串行热重建 `HostMediaRunner`。
+/// 关闭硬件加速且当前编码器为 HEVC 时自动平滑回退至 H.264 4:2:0 8-bit 并回发权威 `NegotiateStream`，
+/// 避免因缺少 HEVC 软编导致整路视频流永久停摆；若重建失败自动恢复原偏好并尝试拉回旧管线。
 pub(crate) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlContext>, enabled: bool) {
-    ctx.control_state
-        .prefer_hardware_codec
-        .store(enabled, Ordering::SeqCst);
     tokio::spawn(async move {
         let _runner_guard = ctx.runner_op_lock.lock().await;
-        let codec = *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner());
-        let enc_cfg = ctx
+        if ctx.cancel.is_cancelled() {
+            return;
+        }
+        let prev_prefer_hw = ctx
+            .control_state
+            .prefer_hardware_codec
+            .swap(enabled, Ordering::SeqCst);
+        let prev_codec = *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner());
+        let prev_cfg = ctx
             .active_enc_cfg
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -40,13 +46,49 @@ pub(crate) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlContext>, enabled: 
             .orchestrator
             .active_display_id(ctx.session_id)
             .unwrap_or(0);
-        match rebuild_media_runner(&ctx, codec, enc_cfg, display_id).await {
+
+        let (target_codec, mut target_cfg) = if !enabled && prev_codec != VideoCodecKind::H264 {
+            let mut downgraded = prev_cfg.clone();
+            downgraded.chroma = ChromaSubsampling::Yuv420;
+            downgraded.color_depth = ColorDepth::Bit8;
+            (VideoCodecKind::H264, downgraded)
+        } else {
+            (prev_codec, prev_cfg.clone())
+        };
+        target_cfg.target_fps = target_cfg.target_fps.max(1);
+
+        match rebuild_media_runner(&ctx, target_codec, target_cfg.clone(), display_id).await {
             Ok(()) => {
+                *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner()) = target_codec;
+                *ctx.active_enc_cfg.lock().unwrap_or_else(|p| p.into_inner()) = target_cfg.clone();
+                if target_codec != prev_codec {
+                    let next_neg = StreamNegotiation {
+                        selected_codec: target_codec,
+                        display_id,
+                        width: target_cfg.width,
+                        height: target_cfg.height,
+                        target_fps: target_cfg.target_fps,
+                        initial_bitrate_kbps: target_cfg.bitrate_kbps,
+                        chroma: target_cfg.chroma,
+                        color_depth: target_cfg.color_depth,
+                        audio_enabled: ctx.audio_enabled.load(Ordering::SeqCst),
+                    };
+                    let _ = ctx
+                        .peer
+                        .send_control(&ControlMessage::NegotiateStream(next_neg))
+                        .await;
+                }
                 send_system_control_ack(&ctx.peer, SystemControlKind::HardwareCodec, true, None)
                     .await;
             }
             Err(err) => {
                 warn!(session_id = %ctx.session_id, enabled, "会话热切换硬件编码偏好失败：{err}");
+                ctx.control_state
+                    .prefer_hardware_codec
+                    .store(prev_prefer_hw, Ordering::SeqCst);
+                if !ctx.cancel.is_cancelled() {
+                    let _ = rebuild_media_runner(&ctx, prev_codec, prev_cfg, display_id).await;
+                }
                 send_system_control_ack(
                     &ctx.peer,
                     SystemControlKind::HardwareCodec,
@@ -86,9 +128,16 @@ async fn apply_hot_profile_update(ctx: &ControlContext, profile: &StreamProfile)
         ctx.audio_notify.notify_waiters();
     }
 
+    let mut clamped_profile = profile.clone();
+    clamped_profile.preferred_codec = clamped.selected_codec;
+    clamped_profile.target_fps = clamped.target_fps;
+    clamped_profile.chroma = clamped.chroma;
+    clamped_profile.color_depth = clamped.color_depth;
+    clamped_profile.audio_enabled = next_audio;
+
     let (prev_codec, prev_chroma, prev_depth, prev_fps, next_cfg) = {
         let mut abr_guard = ctx.abr.lock().unwrap_or_else(|p| p.into_inner());
-        abr_guard.reconfigure_from_profile(profile);
+        abr_guard.reconfigure_from_profile(&clamped_profile);
         let mut cfg = ctx.active_enc_cfg.lock().unwrap_or_else(|p| p.into_inner());
         let prev_chroma = cfg.chroma;
         let prev_depth = cfg.color_depth;
@@ -96,9 +145,10 @@ async fn apply_hot_profile_update(ctx: &ControlContext, profile: &StreamProfile)
         cfg.width = clamped.width;
         cfg.height = clamped.height;
         cfg.target_fps = clamped.target_fps;
-        cfg.bitrate_kbps = abr_guard
-            .current_bitrate_kbps()
-            .clamp(profile.min_bitrate_kbps, profile.max_bitrate_kbps);
+        cfg.bitrate_kbps = abr_guard.current_bitrate_kbps().clamp(
+            clamped_profile.min_bitrate_kbps,
+            clamped_profile.max_bitrate_kbps,
+        );
         cfg.chroma = clamped.chroma;
         cfg.color_depth = clamped.color_depth;
         let prev_codec = *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner());
@@ -179,12 +229,20 @@ async fn rebuild_media_runner(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .take();
+    let carry_seq = old_runner
+        .as_ref()
+        .map_or(1, |runner| runner.next_frame_seq());
     if let Some(mut runner) = old_runner {
         let stop_deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
         let _ = tokio::task::spawn_blocking(move || {
             let _ = runner.shutdown(stop_deadline);
         })
         .await;
+    }
+    if ctx.cancel.is_cancelled() {
+        return Err(AppError::Cancelled(
+            "会话已断开，取消媒体管线热重建".to_owned(),
+        ));
     }
 
     let prefer_hw = ctx
@@ -202,9 +260,10 @@ async fn rebuild_media_runner(
         encoded_queue_depth: 4,
         cursor_queue_depth: 16,
         ..HostMediaConfig::default()
-    };
+    }
+    .with_initial_frame_seq(carry_seq);
     let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
-    let new_runner = start_host_media_runner(
+    let mut new_runner = start_host_media_runner(
         &effective_deps,
         codec,
         next_cfg,
@@ -213,6 +272,16 @@ async fn rebuild_media_runner(
         &ctx.peer_capabilities,
     )
     .await?;
+    if ctx.cancel.is_cancelled() {
+        let stop_deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = new_runner.shutdown(stop_deadline);
+        })
+        .await;
+        return Err(AppError::Cancelled(
+            "会话已断开，回收刚创建的媒体管线".to_owned(),
+        ));
+    }
     new_runner.request_idr();
 
     let new_bridge_cancel = ctx

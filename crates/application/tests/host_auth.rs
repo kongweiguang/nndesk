@@ -507,3 +507,55 @@ fn negotiate_stream_parameters_clamps_h264_to_420_8bit_even_when_hevc_caps_exist
     assert_eq!(hevc_neg.chroma, ChromaSubsampling::Yuv444);
     assert_eq!(hevc_neg.color_depth, ColorDepth::Bit10);
 }
+
+/// 回归测试：`PinRotationPolicy` 按周期过期自动轮换、且在 `PerSession` 单次消费后立即补发新 PIN，
+/// 杜绝默认 30 分钟后静默永久失效。
+#[test]
+fn pin_rotation_policy_auto_refreshes_expired_and_consumed_pins() {
+    use nndesk_domain::PinRotationPolicy;
+
+    let mut policy = AccessPolicy {
+        pin_rotation: PinRotationPolicy::EveryMinutes(1),
+        ..AccessPolicy::default()
+    };
+    let host = HostSessionOrchestrator::new(
+        policy.clone(),
+        HostSessionConfig {
+            host_name: "Pin-Host".to_owned(),
+            host_os: DeviceOs::Windows,
+            capabilities: CodecCapabilities::baseline(),
+            displays: Vec::new(),
+            default_profile: StreamProfile::balanced(),
+        },
+        Arc::new(DefaultHostAuthVerifier),
+        None,
+    )
+    .expect("host orchestrator");
+
+    let t0 = Utc::now();
+    let pin1 = host
+        .rotate_temporary_pin_with_policy([1, 2, 3, 4, 5, 6, 7, 8], t0)
+        .expect("initial policy pin");
+    assert_eq!(pin1.expires_at(), t0 + ChronoDuration::seconds(60));
+
+    // 未过期期间保持原 PIN 不抖动。
+    let same = host
+        .ensure_fresh_temporary_pin([9, 9, 9, 9, 9, 9, 9, 9], t0 + ChronoDuration::seconds(30))
+        .expect("still active pin");
+    assert_eq!(same.code(), pin1.code());
+
+    // 超过 60 秒后自动按策略签发全新有效 PIN。
+    let rotated = host
+        .ensure_fresh_temporary_pin([9, 8, 7, 6, 5, 4, 3, 2], t0 + ChronoDuration::seconds(61))
+        .expect("auto rotated pin");
+    assert_ne!(rotated.code(), pin1.code());
+    assert!(rotated.is_active(t0 + ChronoDuration::seconds(90)));
+
+    // 切换至 PerSession：单次 PIN 到期/缺失后同样由 ensure_fresh_temporary_pin 自动签发。
+    policy.pin_rotation = PinRotationPolicy::PerSession;
+    host.update_access_policy(policy).expect("update policy");
+    let per_sess = host
+        .rotate_temporary_pin_with_policy([4, 4, 4, 4, 4, 4, 4, 4], t0)
+        .expect("per-session pin");
+    assert!(per_sess.is_active(t0 + ChronoDuration::seconds(10)));
+}

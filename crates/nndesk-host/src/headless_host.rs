@@ -56,7 +56,6 @@ use crate::{
     },
 };
 
-const DEFAULT_PIN_TTL_SECS: u64 = 1800;
 const SESSION_RECLAIM_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 加密 Vault 中持久化无人值守挑战响应密钥的命名键（与桌面端共用同一 Vault 契约，重启自动恢复）。
@@ -274,28 +273,21 @@ impl HeadlessHostRuntime {
         let endpoint = Arc::new(IrohTransportEndpoint::bind(ep_config).await?);
 
         let lan_discovery = if !config.loopback_only {
-            match endpoint.current_endpoint() {
-                Ok(raw_ep) => match MdnsLanDiscovery::attach_to_endpoint(
-                    raw_ep,
-                    LanDiscoveryConfig::default(),
-                )
+            match MdnsLanDiscovery::attach_to_transport(&endpoint, LanDiscoveryConfig::default())
                 .await
-                {
-                    Ok(mdns) => {
-                        let mdns = Arc::new(mdns);
-                        if settings.enable_lan_discovery {
-                            let _ = mdns
-                                .start_advertising(&settings.device_name, current_device_os())
-                                .await;
-                        }
-                        Some(mdns)
+            {
+                Ok(mdns) => {
+                    if settings.enable_lan_discovery {
+                        let _ = mdns
+                            .start_advertising(&settings.device_name, current_device_os())
+                            .await;
                     }
-                    Err(err) => {
-                        warn!("无头被控端 mDNS 发现初始化失败，已降级继续运行：{err}");
-                        None
-                    }
-                },
-                Err(_) => None,
+                    Some(mdns)
+                }
+                Err(err) => {
+                    warn!("无头被控端 mDNS 发现初始化失败，已降级继续运行：{err}");
+                    None
+                }
             }
         } else {
             None
@@ -355,12 +347,7 @@ impl HeadlessHostRuntime {
         orchestrator.set_platform_capabilities(platform_capabilities.clone());
 
         let initial_pin = orchestrator
-            .rotate_temporary_pin(
-                generate_pin_entropy()?,
-                Utc::now(),
-                DEFAULT_PIN_TTL_SECS,
-                false,
-            )?
+            .rotate_temporary_pin_with_policy(generate_pin_entropy()?, Utc::now())?
             .code()
             .to_owned();
 
@@ -417,6 +404,24 @@ impl HeadlessHostRuntime {
             host_for_loop.run_accept_loop().await;
         });
         *host.accept_task.lock().await = Some(accept_handle);
+
+        // 后台定时巡检临时 PIN 有效期与单次消耗状态，到期前自动按 `PinRotationPolicy` 续签，避免 30 分钟后永久不可连。
+        let pin_orch = Arc::clone(&host.orchestrator);
+        let pin_cancel = host.cancel.clone();
+        runtime.spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(10));
+            interval.tick().await;
+            loop {
+                tokio::select! {
+                    _ = pin_cancel.cancelled() => break,
+                    _ = interval.tick() => {
+                        if let Ok(entropy) = generate_pin_entropy() {
+                            let _ = pin_orch.ensure_fresh_temporary_pin(entropy, Utc::now());
+                        }
+                    }
+                }
+            }
+        });
 
         let ticket_summary = format_peer_ticket_summary(&host.endpoint);
         info!(

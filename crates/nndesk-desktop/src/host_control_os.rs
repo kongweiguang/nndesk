@@ -20,7 +20,9 @@ use nndesk_application::{
     },
     resolve_h264_profile_hint,
 };
-use nndesk_domain::{PrivacyScreenMode, StreamProfile, VideoCodecKind};
+use nndesk_domain::{
+    ChromaSubsampling, ColorDepth, PrivacyScreenMode, StreamProfile, VideoCodecKind,
+};
 use nndesk_media::{
     CaptureFactory, CpalAudioPlayer, FrameBufferPool, HostMediaConfig,
     probe_virtual_mic_render_device,
@@ -384,10 +386,17 @@ pub(crate) fn spawn_mic_passthrough_op(ctx: Arc<ControlRxContext>, enabled: bool
 
         match probe_res {
             Ok((device_name, player)) => {
-                if ctx.cancel_ctrl.is_cancelled() {
-                    return;
+                // 在持有 `mic_player` 锁时复检取消态，防止断线清理后迟到的探测结果回写造成音频流泄漏。
+                {
+                    let mut guard = ctx.mic_player.lock().unwrap_or_else(|p| p.into_inner());
+                    if ctx.cancel_ctrl.is_cancelled() {
+                        drop(guard);
+                        drop(player);
+                        ctx.mic_passthrough_enabled.store(false, Ordering::SeqCst);
+                        return;
+                    }
+                    *guard = Some(Box::new(player));
                 }
-                *ctx.mic_player.lock().unwrap_or_else(|p| p.into_inner()) = Some(Box::new(player));
                 ctx.mic_passthrough_enabled.store(true, Ordering::SeqCst);
                 info!(session_id = %ctx.session_id, %device_name, "桌面被控端已开启反向麦克风透传");
                 send_system_control_ack(
@@ -412,13 +421,18 @@ pub(crate) fn spawn_mic_passthrough_op(ctx: Arc<ControlRxContext>, enabled: bool
     });
 }
 
-/// 异步串行执行 `SetHardwareCodec`：更新本会话硬/软编偏好并热重建 `HostMediaRunner`，完成后回发 Ack。
+/// 异步串行执行 `SetHardwareCodec`：更新本会话硬/软编偏好并热重建 `HostMediaRunner`；
+/// 关闭硬编且当前处于 HEVC 时自动平滑回退至 H.264 4:2:0 8-bit 并回发权威 `NegotiateStream`，
+/// 重建失败时自动回滚偏好并尝试恢复旧管线，绝不导致黑屏停流。
 pub(crate) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlRxContext>, enabled: bool) {
-    ctx.prefer_hardware_codec.store(enabled, Ordering::SeqCst);
     tokio::spawn(async move {
         let _runner_guard = ctx.runner_op_lock.lock().await;
-        let codec = *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner());
-        let enc_cfg = ctx
+        if ctx.cancel_ctrl.is_cancelled() {
+            return;
+        }
+        let prev_prefer_hw = ctx.prefer_hardware_codec.swap(enabled, Ordering::SeqCst);
+        let prev_codec = *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner());
+        let prev_cfg = ctx
             .cfg_for_ctrl
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -427,8 +441,39 @@ pub(crate) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlRxContext>, enabled
             .orchestrator
             .active_display_id(ctx.session_id)
             .unwrap_or(0);
-        match rebuild_desktop_media_runner(&ctx, codec, enc_cfg, display_id).await {
+
+        let (target_codec, mut target_cfg) = if !enabled && prev_codec != VideoCodecKind::H264 {
+            let mut downgraded = prev_cfg.clone();
+            downgraded.chroma = ChromaSubsampling::Yuv420;
+            downgraded.color_depth = ColorDepth::Bit8;
+            (VideoCodecKind::H264, downgraded)
+        } else {
+            (prev_codec, prev_cfg.clone())
+        };
+        target_cfg.target_fps = target_cfg.target_fps.max(1);
+
+        match rebuild_desktop_media_runner(&ctx, target_codec, target_cfg.clone(), display_id).await
+        {
             Ok(()) => {
+                *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner()) = target_codec;
+                *ctx.cfg_for_ctrl.lock().unwrap_or_else(|p| p.into_inner()) = target_cfg.clone();
+                if target_codec != prev_codec {
+                    let next_neg = nndesk_application::StreamNegotiation {
+                        selected_codec: target_codec,
+                        display_id,
+                        width: target_cfg.width,
+                        height: target_cfg.height,
+                        target_fps: target_cfg.target_fps,
+                        initial_bitrate_kbps: target_cfg.bitrate_kbps,
+                        chroma: target_cfg.chroma,
+                        color_depth: target_cfg.color_depth,
+                        audio_enabled: ctx.audio_enabled.load(Ordering::Relaxed),
+                    };
+                    let _ = ctx
+                        .peer_ctrl
+                        .send_control(&ControlMessage::NegotiateStream(next_neg))
+                        .await;
+                }
                 send_system_control_ack(
                     &ctx.peer_ctrl,
                     SystemControlKind::HardwareCodec,
@@ -439,6 +484,12 @@ pub(crate) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlRxContext>, enabled
             }
             Err(err) => {
                 warn!(session_id = %ctx.session_id, enabled, "热切换硬软编码偏好失败：{err}");
+                ctx.prefer_hardware_codec
+                    .store(prev_prefer_hw, Ordering::SeqCst);
+                if !ctx.cancel_ctrl.is_cancelled() {
+                    let _ =
+                        rebuild_desktop_media_runner(&ctx, prev_codec, prev_cfg, display_id).await;
+                }
                 send_system_control_ack(
                     &ctx.peer_ctrl,
                     SystemControlKind::HardwareCodec,
@@ -553,12 +604,20 @@ async fn rebuild_desktop_media_runner(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .take();
+    let carry_seq = old_runner
+        .as_ref()
+        .map_or(1, nndesk_media::HostMediaRunner::next_frame_seq);
     if let Some(mut runner) = old_runner {
         let stop_deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
         let _ = tokio::task::spawn_blocking(move || {
             let _ = runner.shutdown(stop_deadline);
         })
         .await;
+    }
+    if ctx.cancel_ctrl.is_cancelled() {
+        return Err(AppError::Cancelled(
+            "会话已断开，取消媒体管线热重建".to_owned(),
+        ));
     }
 
     let prefer_hw = ctx.prefer_hardware_codec.load(Ordering::SeqCst);
@@ -573,10 +632,11 @@ async fn rebuild_desktop_media_runner(
         encoded_queue_depth: 4,
         cursor_queue_depth: 16,
         ..HostMediaConfig::default()
-    };
+    }
+    .with_initial_frame_seq(carry_seq);
     let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
     let h264_hint = resolve_h264_profile_hint(&ctx.peer_capabilities);
-    let new_runner = start_host_media_runner(
+    let mut new_runner = start_host_media_runner(
         &effective_deps,
         codec,
         next_cfg,
@@ -585,6 +645,16 @@ async fn rebuild_desktop_media_runner(
         pool,
     )
     .await?;
+    if ctx.cancel_ctrl.is_cancelled() {
+        let stop_deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = new_runner.shutdown(stop_deadline);
+        })
+        .await;
+        return Err(AppError::Cancelled(
+            "会话已断开，回收刚创建的媒体管线".to_owned(),
+        ));
+    }
     new_runner.request_idr();
 
     *ctx.encoded_rx_slot

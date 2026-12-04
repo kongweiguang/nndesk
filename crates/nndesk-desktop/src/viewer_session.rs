@@ -133,6 +133,7 @@ pub struct LiveViewerSession {
     ui_wakeup: Arc<Notify>,
     last_rendered_image: Mutex<Option<Arc<gpui_pre::RenderImage>>>,
     last_rendered_frame: Mutex<Option<DecodedFrame>>,
+    lifecycle_lock: AsyncMutex<()>,
     active_pipelines: AsyncMutex<Option<ActiveViewerPipelines>>,
 }
 
@@ -203,6 +204,7 @@ impl LiveViewerSession {
             ui_wakeup: Arc::new(Notify::new()),
             last_rendered_image: Mutex::new(None),
             last_rendered_frame: Mutex::new(None),
+            lifecycle_lock: AsyncMutex::new(()),
             active_pipelines: AsyncMutex::new(None),
         }))
     }
@@ -304,6 +306,12 @@ impl LiveViewerSession {
                 return;
             }
         };
+        // 若在阻塞打开麦克风期间用户已关闭开关或会话已断开，立刻释放采集器避免启动僵尸音频流。
+        if !self.is_mic_requested() || self.active_transport().is_none() {
+            drop(capturer);
+            self.mic_passthrough.store(false, Ordering::Relaxed);
+            return;
+        }
 
         let cancel = CancellationToken::new();
         let (frame_tx, mut frame_rx) = mpsc::channel(8);
@@ -776,10 +784,13 @@ impl LiveViewerSession {
     }
 
     /// 执行真实 Iroh QUIC 建链、鉴权（含 6 位数字无人值守密码自动协商回退）、流协商、目标屏切换并启动解码与接收泵。
+    ///
+    /// 设计约束：受 `lifecycle_lock` 严格串行化，防止并发 connect/reconnect/disconnect 交错泄漏解码线程。
     pub async fn connect_and_start(
         self: &Arc<Self>,
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
+        let _lifecycle_guard = self.lifecycle_lock.lock().await;
         self.clear_remote_failure();
         self.reset_host_mute_state();
         self.mic_requested.store(false, Ordering::Release);
@@ -802,6 +813,7 @@ impl LiveViewerSession {
         reason: &str,
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
+        let _lifecycle_guard = self.lifecycle_lock.lock().await;
         self.clear_remote_failure();
         self.reset_host_mute_state();
         self.mic_requested.store(false, Ordering::Release);
@@ -952,6 +964,7 @@ impl LiveViewerSession {
         reason: &str,
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
+        let _lifecycle_guard = self.lifecycle_lock.lock().await;
         self.clear_remote_failure();
         self.stop_active_pipelines(deadline).await;
         *self
