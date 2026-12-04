@@ -64,6 +64,7 @@ tokio-util = { version = "0.7", features = ["io-util", "rt"] }
 # P2P 网络与局域网发现（Wave 1 transport-eng 使用）
 iroh = "1.5"
 iroh-mdns-address-lookup = "0.6"
+noq-proto = { version = "1.5", default-features = false }
 
 # 媒体采集、色彩转换与编解码（Wave 1 media-eng 使用）
 cc = "1"

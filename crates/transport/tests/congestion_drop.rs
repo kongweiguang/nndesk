@@ -98,7 +98,7 @@ fn new_keyframe_evicts_stale_deltas_and_timeout_prunes_expired()
         );
     }
 
-    // 新 IDR #3 到来应立刻清除旧增量帧 #1 与 #2。
+    // 新 IDR #3 到来应立刻清除旧增量帧 #1 与 #2，并记为参考链正常替换（绝不伪造拥塞丢帧拉糊 ABR）。
     let evicted = backlog.push(
         QueuedVideoFrame {
             header: make_video_header(3, true, 2048),
@@ -109,6 +109,8 @@ fn new_keyframe_evicts_stale_deltas_and_timeout_prunes_expired()
     );
     assert_eq!(evicted, vec![1, 2]);
     assert_eq!(backlog.len(), 1);
+    assert_eq!(backlog.metrics().superseded_by_keyframe_frames, 2);
+    assert_eq!(backlog.metrics().total_send_drops(), 0);
 
     // 经过 150ms：超过普通帧 100ms，但仍在关键帧 200ms 保护期内，关键帧 #3 应保留。
     assert!(
@@ -484,6 +486,80 @@ async fn pipelined_loopback_30fps_delivers_ordered_p_frames_without_drops()
     let close_deadline = Instant::now() + Duration::from_secs(5);
     viewer.close("ordered test done", close_deadline).await?;
     host.close("ordered test done", close_deadline).await?;
+    viewer_ep.shutdown(close_deadline).await?;
+    host_ep.shutdown(close_deadline).await?;
+    Ok(())
+}
+
+/// 回归测试：GoP 保序单流下，连续发送大 P 帧（180 KiB）紧跟极小 P 帧（1 KiB）绝不会发生小帧超车乱序，
+/// 且中途正常发送新 IDR 刷新参考链时，拥塞丢帧计数器 `total_send_drops()` 必须保持为 0（彻底消除 IDR->ABR 降速死循环）。
+#[tokio::test]
+async fn gop_ordered_stream_prevents_small_overtaking_large_and_idr_false_drops()
+-> Result<(), Box<dyn std::error::Error>> {
+    let host_ep = IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?;
+    let viewer_ep = IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?;
+    let host_addr = host_ep.local_peer_address()?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+
+    let (viewer_res, host_res) = tokio::join!(
+        viewer_ep.connect_peer(host_addr, deadline),
+        host_ep.accept_peer()
+    );
+    let viewer = viewer_res?;
+    let host = host_res?;
+
+    let recv_task = tokio::spawn(async move {
+        let mut seqs = Vec::with_capacity(30);
+        for _ in 0..30 {
+            match tokio::time::timeout(Duration::from_secs(3), viewer.recv_video_frame()).await {
+                Ok(Ok(Some(frame))) => seqs.push(frame.header.frame_seq),
+                _ => break,
+            }
+        }
+        (viewer, seqs)
+    });
+
+    let idr = vec![0xA1u8; 160 * 1024];
+    let large_delta = vec![0xB2u8; 180 * 1024];
+    let tiny_delta = vec![0xC3u8; 1024];
+
+    for seq in 1..=30u64 {
+        let is_kf = seq == 1 || seq == 16;
+        let payload = if is_kf {
+            &idr
+        } else if seq % 2 == 0 {
+            &large_delta
+        } else {
+            &tiny_delta
+        };
+        let header = make_video_header(seq, is_kf, payload.len());
+        host.send_video_frame(&header, payload).await?;
+        // 模拟 60fps 正常推流节奏，确保大 P 帧与紧随其后的极小 P 帧交替写入同一 GoP 流。
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+
+    let (viewer, received_seqs) = recv_task.await?;
+    let expected: Vec<u64> = (1..=30).collect();
+    assert_eq!(
+        received_seqs, expected,
+        "GoP 单流保序传输大小交替 P 帧绝不能出现小帧超车乱序或丢帧"
+    );
+    let metrics = host.video_queue_metrics();
+    assert_eq!(
+        metrics.total_send_drops(),
+        0,
+        "正常发送新 IDR 刷新 GoP 绝不能计入拥塞丢帧（否则诱发 ABR 正反馈糊屏）：{metrics:?}"
+    );
+    assert!(
+        metrics.superseded_by_keyframe_frames >= 1,
+        "第 16 帧新 IDR 切换 GoP 应计入 superseded_by_keyframe_frames：{metrics:?}"
+    );
+
+    let close_deadline = Instant::now() + Duration::from_secs(5);
+    viewer
+        .close("gop ordered test done", close_deadline)
+        .await?;
+    host.close("gop ordered test done", close_deadline).await?;
     viewer_ep.shutdown(close_deadline).await?;
     host_ep.shutdown(close_deadline).await?;
     Ok(())

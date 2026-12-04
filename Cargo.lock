@@ -5686,6 +5686,7 @@ dependencies = [
  "nndesk-application",
  "nndesk-domain",
  "nndesk-protocol",
+ "noq-proto",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

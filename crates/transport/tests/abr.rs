@@ -8,7 +8,7 @@ use nndesk_application::ports::transport::PeerConnectionStats;
 use nndesk_domain::{StreamProfile, TransportPathKind};
 use nndesk_transport::{
     AbrAdjustmentReason, AbrConfig, AbrController, AbrSample, CongestionLevel,
-    compute_window_loss_pct, initial_bitrate_for_path,
+    aggregate_sliding_loss_pct, compute_window_loss_pct, initial_bitrate_for_path,
 };
 
 /// 构造指定路径、RTT、丢包与丢帧反馈的采样输入。
@@ -444,4 +444,135 @@ fn relay_extreme_rtt_breaks_profile_floor_to_drain_bufferbloat() {
     }
     assert!(abr.current_bitrate_kbps() >= balanced.min_bitrate_kbps);
     assert!(abr.current_fps() >= 30);
+}
+
+/// 回归测试：从 `Connecting`（2.5 Mbps）或 `Relay` 升级到 `DirectLan` 时必须立刻跃迁至局域网清晰初始码率与 >= 60fps，
+/// 彻底消除局域网刚连上或刚完成打洞后长时间停留在 2.5 Mbps 糊屏慢爬的问题。
+#[test]
+fn connecting_or_relay_upgrade_to_lan_immediately_boosts_bitrate_and_fps() {
+    let mut abr = AbrController::new(AbrConfig {
+        min_bitrate_kbps: 2_000,
+        max_bitrate_kbps: 50_000,
+        initial_bitrate_kbps: 24_000,
+        min_fps: 30,
+        max_fps: 60,
+        ..AbrConfig::default()
+    });
+    let mut now = Instant::now();
+
+    // 建链初期位于 Connecting，码率被压至 <= 2500 kbps、帧率 30fps。
+    for _ in 0..3 {
+        let d = abr.observe(&sample(TransportPathKind::Connecting, 35, 0.0, 0, now));
+        assert!(d.recommended_bitrate_kbps <= 2_500);
+        assert_eq!(d.recommended_fps, 30);
+        now += Duration::from_millis(300);
+    }
+
+    // 路径立即升级为 DirectLan（2ms RTT，0% 丢包）：首拍即跃迁至 24 Mbps & 60fps，不再从 2.5 Mbps 慢爬。
+    let upgraded = abr.observe(&sample(TransportPathKind::DirectLan, 2, 0.0, 0, now));
+    assert_eq!(upgraded.reason, AbrAdjustmentReason::PathChanged);
+    assert_eq!(upgraded.recommended_bitrate_kbps, 24_000);
+    assert_eq!(upgraded.recommended_fps, 60);
+}
+
+/// 回归测试：局域网直连（1ms 基线）偶发 Wi-Fi 25~45ms RTT 毛刺或单拍轻度抖动时，
+/// 绝不误降码率造成画面忽糊忽清。
+#[test]
+fn lan_transient_wifi_jitter_never_cuts_bitrate() {
+    let mut abr = AbrController::new(AbrConfig {
+        min_bitrate_kbps: 2_000,
+        max_bitrate_kbps: 50_000,
+        initial_bitrate_kbps: 25_000,
+        min_fps: 30,
+        max_fps: 60,
+        ..AbrConfig::default()
+    });
+    let mut now = Instant::now();
+
+    // 先在干净 1ms 局域网稳住码率。
+    for _ in 0..5 {
+        let _ = abr.observe(&sample(TransportPathKind::DirectLan, 1, 0.0, 0, now));
+        now += Duration::from_millis(300);
+    }
+    let baseline_bitrate = abr.current_bitrate_kbps();
+
+    // 注入周期性 Wi-Fi 信标 42ms 单拍毛刺与偶尔单帧丢包，局域网码率必须稳如磐石不跌落。
+    for round in 0..12 {
+        let rtt = if round % 3 == 0 { 42 } else { 2 };
+        let d = abr.observe(&sample(TransportPathKind::DirectLan, rtt, 0.0, 0, now));
+        assert!(
+            d.recommended_bitrate_kbps >= baseline_bitrate,
+            "局域网偶发 42ms Wi-Fi 毛刺不应拉降码率：baseline={baseline_bitrate}, got={}",
+            d.recommended_bitrate_kbps
+        );
+        now += Duration::from_millis(300);
+    }
+}
+
+/// 回归测试：在同一带宽上限附近反复撞墙触发拥塞时，冷却保持期按指数退避拉长以消除锯齿震荡。
+#[test]
+fn repeated_congestion_near_ceiling_applies_exponential_backoff() {
+    let mut abr = AbrController::new(AbrConfig {
+        min_bitrate_kbps: 2_000,
+        max_bitrate_kbps: 50_000,
+        initial_bitrate_kbps: 20_000,
+        recovery_hold_ticks: 2,
+        ..AbrConfig::default()
+    });
+    let mut now = Instant::now();
+    let _ = abr.observe(&sample(TransportPathKind::DirectWan, 20, 0.0, 0, now));
+    now += Duration::from_millis(300);
+
+    // 第一次在 20 Mbps 撞墙（10% 丢包）：之后统计从首次健康恢复到首次 AdditiveRecovery 间隔的 Steady 拍数。
+    let _ = abr.observe(&sample(TransportPathKind::DirectWan, 150, 10.0, 0, now));
+    let mut first_steady_ticks = 0u32;
+    for _ in 0..15 {
+        now += Duration::from_millis(300);
+        let d = abr.observe(&sample(TransportPathKind::DirectWan, 20, 0.0, 0, now));
+        if d.congestion_level == CongestionLevel::Healthy {
+            if d.reason == AbrAdjustmentReason::Steady {
+                first_steady_ticks += 1;
+            } else if d.reason == AbrAdjustmentReason::AdditiveRecovery {
+                break;
+            }
+        }
+    }
+
+    // 15 秒内再次在相近码率撞墙：指数退避后 Steady 保持期必须明显长于首次。
+    now += Duration::from_millis(300);
+    let _ = abr.observe(&sample(TransportPathKind::DirectWan, 150, 10.0, 0, now));
+    let mut second_steady_ticks = 0u32;
+    for _ in 0..20 {
+        now += Duration::from_millis(300);
+        let d = abr.observe(&sample(TransportPathKind::DirectWan, 20, 0.0, 0, now));
+        if d.congestion_level == CongestionLevel::Healthy {
+            if d.reason == AbrAdjustmentReason::Steady {
+                second_steady_ticks += 1;
+            } else if d.reason == AbrAdjustmentReason::AdditiveRecovery {
+                break;
+            }
+        }
+    }
+    assert!(
+        second_steady_ticks > first_steady_ticks,
+        "反复撞墙应指数拉长稳态保持期防锯齿：first={first_steady_ticks}, second={second_steady_ticks}"
+    );
+}
+
+/// 回归测试：1.5 秒滑动窗口丢包聚合器可滤除小样本 1/5=20% 伪尖刺，同时对大样本真实突发丢包即时直通。
+#[test]
+fn sliding_window_loss_filters_micro_spikes_and_preserves_real_bursts() {
+    // 静态桌面窗口仅发 5 包丢 1 包（旧 50ms 算法会直接报 20% 严重丢包）：滑动聚合应显著抑制至 < 3%。
+    let micro_spike = aggregate_sliding_loss_pct(5, 1, 5, 1, 0.0);
+    assert!(
+        micro_spike < 3.0,
+        "5 包丢 1 包小样本伪尖刺不应触发严重拥塞，实际={micro_spike}%"
+    );
+
+    // 真实突发丢包（单周期发 40 包丢 6 包 = 15%）：必须绕过长窗惯性立即报出 15%。
+    let real_burst = aggregate_sliding_loss_pct(400, 6, 40, 6, 0.0);
+    assert!(
+        (real_burst - 15.0).abs() < 0.05,
+        "真实大样本突发丢包必须即时直通，实际={real_burst}%"
+    );
 }

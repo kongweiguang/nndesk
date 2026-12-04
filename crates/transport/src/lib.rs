@@ -35,8 +35,8 @@ pub use nndesk_application::ports::transport::{
 };
 pub use proxy::{normalize_http_proxy_url, parse_windows_proxy_server, resolve_system_http_proxy};
 pub use stats::{
-    ConnectionPathSnapshot, classify_ip_path_kind, compute_window_loss_pct,
-    effective_path_packet_counters, inspect_connection_path,
+    ConnectionPathSnapshot, aggregate_sliding_loss_pct, classify_ip_path_kind,
+    compute_window_loss_pct, effective_path_packet_counters, inspect_connection_path,
 };
 pub use stun::{
     DEFAULT_DOMESTIC_STUN_SERVERS, StunNatProbeResult, build_stun_binding_request,

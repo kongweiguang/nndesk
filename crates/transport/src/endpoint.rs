@@ -897,10 +897,16 @@ fn spawn_bounded_endpoint_close(endpoint: Endpoint) {
 
 /// 构造适配远程桌面四平面并发与高频 Datagram 的 QUIC 传输参数。
 ///
-/// 显式将单流接收窗口（2 MiB）限制为连接总窗口（16 MiB）的 1/8，防止 Plane 3 大文件流
-/// 耗尽整条连接的流控信用；并开启 5 秒周期保活（`keep_alive_interval`）防止 NAT/防火墙静默回收。
+/// 设计取舍：
+/// - 启用 BBRv3 拥塞控制替代默认 CUBIC，以实测交付速率与最小 RTT 节流发包，避免应用受限实时桌面流
+///   在 Wi-Fi/公网上制造周期性丢包与缓冲膨胀，同时提升多路径吞吐平稳度；
+/// - 显式将单流接收窗口（2 MiB）限制为连接总窗口（16 MiB）的 1/8，防止大文件流耗尽连接流控信用；
+/// - 开启 5 秒周期保活（`keep_alive_interval`）防止 NAT/防火墙静默回收。
 fn build_quic_transport_config() -> QuicTransportConfig {
     let mut builder = QuicTransportConfig::builder()
+        .congestion_controller_factory(std::sync::Arc::new(
+            noq_proto::congestion::Bbr3Config::default(),
+        ))
         .receive_window(VarInt::from_u32(CONNECTION_RECEIVE_WINDOW_BYTES))
         .send_window(CONNECTION_SEND_WINDOW_BYTES)
         .stream_receive_window(VarInt::from_u32(STREAM_RECEIVE_WINDOW_BYTES))

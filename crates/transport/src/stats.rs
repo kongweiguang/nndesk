@@ -6,8 +6,9 @@
 //! @author kongweiguang
 
 use std::{
+    collections::VecDeque,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use iroh::{
@@ -19,6 +20,13 @@ use nndesk_domain::TransportPathKind;
 
 const MIN_STATS_WINDOW_SECS: f64 = 0.05;
 const MIN_RELIABLE_LOSS_SAMPLE_PACKETS: u64 = 5;
+/// 滑动丢包统计窗长（1.5 秒）：参考 iroh-live 2s 窗口实践并略作收紧，消除 50ms 微窗单包丢包制造的 20% 伪尖刺。
+const LOSS_SLIDING_WINDOW: Duration = Duration::from_millis(1_500);
+/// 滑动窗内达到可靠直报的最小总发包数；低于此阈值时按样本占比平滑衰减，避免低频心跳/静态画面单包丢失误杀码率。
+const MIN_SLIDING_LOSS_PACKETS: u64 = 20;
+/// 单次突发丢包快速直通阈值：同一采样间隔内发出 >= 20 包且丢包 >= 3 包时跳过长窗惯性，立即反映真实网络恶化。
+const FAST_BURST_MIN_SENT: u64 = 20;
+const FAST_BURST_MIN_LOST: u64 = 3;
 
 /// 活跃连接路径实时快照。
 #[derive(Clone, Debug)]
@@ -131,6 +139,53 @@ pub fn compute_window_loss_pct(delta_sent: u64, delta_lost: u64, prev_loss_pct: 
     }
 }
 
+/// 滑动丢包统计桶：记录单次采样周期的增量发包与丢包计数。
+#[derive(Clone, Copy, Debug)]
+struct LossWindowBucket {
+    sampled_at: Instant,
+    delta_sent: u64,
+    delta_lost: u64,
+}
+
+/// 聚合滑动窗口内的累计发包/丢包桶并计算稳健实时丢包率（百分比 `[0.0, 100.0]`）。
+///
+/// 设计原因与取舍：
+/// - 传统 50ms~250ms 单帧微窗在静态桌面或轻度操作期间仅有 5~10 个 UDP 包，1 个乱序/Wi-Fi 重传包就会制造 10%~20%
+///   虚假丢包尖刺，诱发 ABR 频繁暴降码率导致画面忽糊忽清；
+/// - 改为 1.5 秒滑动窗口汇总（可靠门槛 `>= 20` 包），同时对单周期 `>= 20` 包且丢 `>= 3` 包的真实重度丢包保留即时快通道，
+///   在抗误报与真拥塞止血之间取得平衡。
+pub fn aggregate_sliding_loss_pct(
+    window_sent: u64,
+    window_lost: u64,
+    recent_delta_sent: u64,
+    recent_delta_lost: u64,
+    prev_loss_pct: f32,
+) -> f32 {
+    let prev = prev_loss_pct.clamp(0.0, 100.0);
+    if window_sent == 0 {
+        let decayed = prev * 0.75;
+        return if decayed < 0.05 { 0.0 } else { decayed };
+    }
+    if recent_delta_sent >= FAST_BURST_MIN_SENT && recent_delta_lost >= FAST_BURST_MIN_LOST {
+        let burst_pct = ((recent_delta_lost.min(recent_delta_sent) as f64)
+            / (recent_delta_sent as f64)
+            * 100.0)
+            .clamp(0.0, 100.0) as f32;
+        let window_pct = ((window_lost.min(window_sent) as f64) / (window_sent as f64) * 100.0)
+            .clamp(0.0, 100.0) as f32;
+        return burst_pct.max(window_pct);
+    }
+    let bounded_lost = window_lost.min(window_sent);
+    let raw_pct = ((bounded_lost as f64) / (window_sent as f64) * 100.0).clamp(0.0, 100.0) as f32;
+    if window_sent < MIN_SLIDING_LOSS_PACKETS {
+        let confidence = (window_sent as f32) / (MIN_SLIDING_LOSS_PACKETS as f32);
+        let damped = raw_pct * confidence;
+        (prev * (1.0 - confidence * 0.5) + damped * 0.5).clamp(0.0, 100.0)
+    } else {
+        raw_pct
+    }
+}
+
 /// 基于连接与活跃路径累计计数器计算实时窗口丢包率与上下行码率的滑动采样器。
 #[derive(Debug)]
 pub struct ConnectionStatsTracker {
@@ -141,6 +196,7 @@ pub struct ConnectionStatsTracker {
     last_rx_bytes: u64,
     last_sent_packets: u64,
     last_lost_packets: u64,
+    loss_buckets: VecDeque<LossWindowBucket>,
     last_tx_kbps: u32,
     last_rx_kbps: u32,
     last_loss_pct: f32,
@@ -164,13 +220,14 @@ impl ConnectionStatsTracker {
             last_rx_bytes: raw.udp_rx.bytes,
             last_sent_packets: sent_packets,
             last_lost_packets: lost_packets,
+            loss_buckets: VecDeque::with_capacity(32),
             last_tx_kbps: 0,
             last_rx_kbps: 0,
             last_loss_pct: 0.0,
         }
     }
 
-    /// 采样当前连接最新路径、RTT、窗口丢包率与实时上下行码率。
+    /// 采样当前连接最新路径、RTT、1.5 秒滑动窗口丢包率与实时上下行码率。
     pub fn sample(&mut self, conn: &Connection) -> PeerConnectionStats {
         let path = inspect_connection_path(conn);
         let raw = conn.stats();
@@ -181,12 +238,13 @@ impl ConnectionStatsTracker {
             .map(effective_path_packet_counters)
             .unwrap_or((raw.sent_packets, raw.lost_packets));
 
-        // 活跃路径切换（如 Relay -> DirectLan）时立即重置丢包基线，避免旧路径历史丢包污染新路径。
+        // 活跃路径切换（如 Relay -> DirectLan）时立即重置滑动丢包桶，避免旧路径历史丢包污染新路径。
         if path.path_id != self.last_path_id || path.path_kind != self.last_path_kind {
             self.last_path_id = path.path_id;
             self.last_path_kind = path.path_kind;
             self.last_sent_packets = cur_sent;
             self.last_lost_packets = cur_lost;
+            self.loss_buckets.clear();
             self.last_loss_pct = 0.0;
         }
 
@@ -199,12 +257,40 @@ impl ConnectionStatsTracker {
             let delta_tx = raw.udp_tx.bytes.saturating_sub(self.last_tx_bytes);
             let delta_rx = raw.udp_rx.bytes.saturating_sub(self.last_rx_bytes);
             let delta_sent = cur_sent.saturating_sub(self.last_sent_packets);
-            let delta_lost = cur_lost.saturating_sub(self.last_lost_packets);
+            let delta_lost = cur_lost
+                .saturating_sub(self.last_lost_packets)
+                .min(delta_sent);
 
             self.last_tx_kbps = bytes_to_kbps(delta_tx, elapsed_secs);
             self.last_rx_kbps = bytes_to_kbps(delta_rx, elapsed_secs);
-            self.last_loss_pct =
-                compute_window_loss_pct(delta_sent, delta_lost, self.last_loss_pct);
+
+            if delta_sent > 0 {
+                self.loss_buckets.push_back(LossWindowBucket {
+                    sampled_at: now,
+                    delta_sent,
+                    delta_lost,
+                });
+            }
+            while let Some(front) = self.loss_buckets.front() {
+                if now.saturating_duration_since(front.sampled_at) > LOSS_SLIDING_WINDOW {
+                    let _ = self.loss_buckets.pop_front();
+                } else {
+                    break;
+                }
+            }
+            let (win_sent, win_lost) = self.loss_buckets.iter().fold((0u64, 0u64), |acc, b| {
+                (
+                    acc.0.saturating_add(b.delta_sent),
+                    acc.1.saturating_add(b.delta_lost),
+                )
+            });
+            self.last_loss_pct = aggregate_sliding_loss_pct(
+                win_sent,
+                win_lost,
+                delta_sent,
+                delta_lost,
+                self.last_loss_pct,
+            );
 
             self.last_sample_at = now;
             self.last_tx_bytes = raw.udp_tx.bytes;

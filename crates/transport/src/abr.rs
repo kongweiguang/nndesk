@@ -16,6 +16,17 @@ use nndesk_domain::{StreamProfile, TransportPathKind};
 const RELAY_EMERGENCY_MIN_BITRATE_KBPS: u32 = 350;
 /// Relay 极端高延迟下的紧急保活帧率下限（fps）。
 const RELAY_EMERGENCY_MIN_FPS: u16 = 15;
+/// 局域网直连（基线 RTT 通常 0~2ms）抗 Wi-Fi 信标微抖动保护门限，避免偶发 20~45ms 抖动触发降码率糊屏。
+const LAN_MIN_MILD_QUEUE_DELAY_MS: f32 = 50.0;
+const LAN_MIN_SEVERE_QUEUE_DELAY_MS: f32 = 100.0;
+const LAN_MIN_INSTANT_SEVERE_QUEUE_DELAY_MS: f32 = 160.0;
+/// 轻度拥塞连续确认拍数：单拍偶发毛刺仅暂缓拉升，连续 2 拍确认后再平缓下调，杜绝局域网一会糊一会清。
+const MILD_CONFIRM_TICKS: u8 = 2;
+/// 反复撞墙震荡判定窗口（15 秒）：若在相近码率附近再次触发拥塞则指数拉长稳态保持期。
+const OSCILLATION_WINDOW: Duration = Duration::from_secs(15);
+const MAX_OSCILLATION_STREAK: u8 = 3;
+const OSCILLATION_RESET_HEALTHY_TICKS: u8 = 24;
+const MAX_BACKOFF_COOLDOWN_TICKS: u8 = 24;
 
 /// ABR 控制器调优参数，严格约束码率、帧率区间、非对称滤波系数与滞回节奏。
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +80,7 @@ impl Default for AbrConfig {
             extreme_loss_pct: 10.0,
             jitter_hold_threshold_ms: 25.0,
             additive_increase_ratio: 0.08,
-            mild_decrease_factor: 0.88,
+            mild_decrease_factor: 0.90,
             severe_decrease_factor: 0.70,
             extreme_decrease_factor: 0.55,
             max_step_change_ratio: 0.30,
@@ -77,7 +88,7 @@ impl Default for AbrConfig {
             fast_degrade_alpha: 0.65,
             min_update_interval: Duration::from_millis(250),
             fps_recovery_ticks: 4,
-            recovery_hold_ticks: 2,
+            recovery_hold_ticks: 3,
         }
     }
 }
@@ -239,7 +250,7 @@ struct CongestionSignals {
     delta_dropped: u64,
 }
 
-/// 基于延迟梯度（GCC-Lite）、抖动感知与非对称 AIMD 的自适应码率控制器。
+/// 基于延迟梯度（GCC-Lite）、抖动感知、抗微毛刺确认与指数震荡退避的自适应码率控制器。
 #[derive(Clone, Debug)]
 pub struct AbrController {
     config: AbrConfig,
@@ -252,8 +263,13 @@ pub struct AbrController {
     smoothed_jitter_ms: f32,
     smoothed_loss_pct: f32,
     last_dropped_frames: u64,
+    prev_congestion: CongestionLevel,
+    mild_streak: u8,
     healthy_streak: u8,
     cooldown_ticks: u8,
+    oscillation_streak: u8,
+    last_congestion_at: Option<Instant>,
+    last_congestion_bitrate_kbps: Option<f32>,
     last_update_at: Option<Instant>,
 }
 
@@ -275,8 +291,13 @@ impl AbrController {
             smoothed_jitter_ms: 0.0,
             smoothed_loss_pct: 0.0,
             last_dropped_frames: 0,
+            prev_congestion: CongestionLevel::Healthy,
+            mild_streak: 0,
             healthy_streak: 0,
             cooldown_ticks: 0,
+            oscillation_streak: 0,
+            last_congestion_at: None,
+            last_congestion_bitrate_kbps: None,
             last_update_at: None,
         }
     }
@@ -354,14 +375,23 @@ impl AbrController {
         self.last_dropped_frames = sample.dropped_video_frames;
         self.last_update_at = Some(sample.sampled_at);
 
+        let prev_path = self.last_path;
+        let path_upgraded =
+            path_changed && path_tier(sample.stats.path_kind) > path_tier(prev_path);
         if path_changed {
-            // 路径切换时重置 RTT/抖动基线，避免把新路径固有传播时延误判为排队拥塞。
+            // 路径切换时重置 RTT/抖动基线与震荡记忆，避免旧路径固有传播时延或历史震荡污染新路径。
             self.baseline_rtt_ms = None;
             self.smoothed_rtt_ms = None;
             self.last_raw_rtt_ms = None;
             self.smoothed_jitter_ms = 0.0;
+            self.mild_streak = 0;
             self.healthy_streak = 0;
             self.cooldown_ticks = 0;
+            if path_upgraded {
+                self.oscillation_streak = 0;
+                self.last_congestion_at = None;
+                self.last_congestion_bitrate_kbps = None;
+            }
         }
         self.last_path = sample.stats.path_kind;
 
@@ -391,21 +421,38 @@ impl AbrController {
             self.config.min_bitrate_kbps as f32
         };
 
-        let (raw_target, reason, should_request_idr) =
-            self.compute_target_bitrate(congestion, &signals, path_changed, cap_kbps);
+        let (raw_target, reason, should_request_idr) = self.compute_target_bitrate(
+            congestion,
+            &signals,
+            path_changed,
+            path_upgraded,
+            sample.sampled_at,
+            cap_kbps,
+        );
 
         let is_extreme = relay_emergency
             || signals.instant_loss_pct >= self.config.extreme_loss_pct
             || self.smoothed_loss_pct >= self.config.extreme_loss_pct;
-        let bounded_target = self.apply_smoothing_and_slew_limit(
-            raw_target.clamp(floor_kbps, cap_kbps),
-            congestion,
-            path_changed,
-            is_extreme,
-        );
+        let bounded_target = if path_upgraded && congestion == CongestionLevel::Healthy {
+            // 从 Connecting/Relay 升级到直连 LAN/WAN 时直接跃迁至目标清晰码率，避免在 2.5 Mbps 糊屏慢爬数秒。
+            raw_target.clamp(floor_kbps, cap_kbps)
+        } else {
+            self.apply_smoothing_and_slew_limit(
+                raw_target.clamp(floor_kbps, cap_kbps),
+                congestion,
+                path_changed,
+                is_extreme,
+            )
+        };
         self.current_bitrate_kbps = bounded_target.clamp(floor_kbps, cap_kbps);
+        self.prev_congestion = congestion;
 
-        self.update_target_fps(congestion, sample.stats.path_kind, sample.stats.rtt_ms);
+        self.update_target_fps(
+            congestion,
+            sample.stats.path_kind,
+            sample.stats.rtt_ms,
+            path_upgraded,
+        );
 
         AbrDecision {
             recommended_bitrate_kbps: self.current_bitrate_kbps(),
@@ -473,17 +520,48 @@ impl AbrController {
         (smoothed_queue_delay, instant_queue_delay)
     }
 
-    /// 结合平滑与瞬时突发丢包、排队延迟梯度及队列丢帧数判定当前拥塞等级。
+    /// 结合平滑与瞬时突发丢包、路径自适应排队延迟梯度及真实拥塞丢帧数判定当前拥塞等级。
+    ///
+    /// 在 `DirectLan` 下自动放宽排队延迟门槛（50ms/100ms/160ms），避免 0~2ms 低基线局域网因 Wi-Fi 信标或网卡聚合
+    /// 偶发 25~45ms RTT 毛刺而误判拥塞并拉糊画质。
     fn classify_congestion(&self, signals: &CongestionSignals) -> CongestionLevel {
-        if self.smoothed_loss_pct >= self.config.severe_loss_pct
-            || signals.instant_loss_pct >= self.config.instant_severe_loss_pct
-            || signals.smoothed_queue_delay_ms >= self.config.severe_queue_delay_ms
-            || signals.instant_queue_delay_ms >= self.config.instant_severe_queue_delay_ms
+        let is_lan = self.last_path == TransportPathKind::DirectLan;
+        let mild_qd = if is_lan {
+            self.config
+                .mild_queue_delay_ms
+                .max(LAN_MIN_MILD_QUEUE_DELAY_MS)
+        } else {
+            self.config.mild_queue_delay_ms
+        };
+        let severe_qd = if is_lan {
+            self.config
+                .severe_queue_delay_ms
+                .max(LAN_MIN_SEVERE_QUEUE_DELAY_MS)
+        } else {
+            self.config.severe_queue_delay_ms
+        };
+        let instant_severe_qd = if is_lan {
+            self.config
+                .instant_severe_queue_delay_ms
+                .max(LAN_MIN_INSTANT_SEVERE_QUEUE_DELAY_MS)
+        } else {
+            self.config.instant_severe_queue_delay_ms
+        };
+
+        let raw_clean = signals.instant_loss_pct < self.config.mild_loss_pct
+            && signals.instant_queue_delay_ms < mild_qd
+            && signals.delta_dropped == 0;
+
+        if signals.instant_loss_pct >= self.config.instant_severe_loss_pct
+            || signals.instant_queue_delay_ms >= instant_severe_qd
             || signals.delta_dropped >= 3
+            || (!raw_clean
+                && (self.smoothed_loss_pct >= self.config.severe_loss_pct
+                    || signals.smoothed_queue_delay_ms >= severe_qd))
         {
             CongestionLevel::Severe
         } else if self.smoothed_loss_pct >= self.config.mild_loss_pct
-            || signals.smoothed_queue_delay_ms >= self.config.mild_queue_delay_ms
+            || signals.smoothed_queue_delay_ms >= mild_qd
             || signals.delta_dropped >= 1
         {
             CongestionLevel::Mild
@@ -492,18 +570,53 @@ impl AbrController {
         }
     }
 
-    /// 按非对称 AIMD 与冷却期门禁计算本次未平滑目标码率、原因及是否建议请求 IDR。
+    /// 记录一次拥塞降速事件并计算指数退避后的稳态冷却拍数，避免在同一带宽上限反复撞墙震荡。
+    ///
+    /// 仅在“从健康态新进入拥塞（`was_healthy`）”时累计 `oscillation_streak`，同一轮持续拥塞内的连续采样
+    /// 只刷新当前档位冷却而不重复叠加指数退避，确保单次拥塞结束后按预期平滑恢复。
+    fn record_congestion_backoff(&mut self, sampled_at: Instant, base_ticks: u8) {
+        let entering_new_episode = self.prev_congestion == CongestionLevel::Healthy;
+        if entering_new_episode {
+            let repeated_near_ceiling = self.last_congestion_at.is_some_and(|prev_at| {
+                sampled_at.saturating_duration_since(prev_at) <= OSCILLATION_WINDOW
+            }) && self
+                .last_congestion_bitrate_kbps
+                .is_some_and(|prev_kbps| self.current_bitrate_kbps <= prev_kbps * 1.35);
+
+            if repeated_near_ceiling {
+                self.oscillation_streak = self
+                    .oscillation_streak
+                    .saturating_add(1)
+                    .min(MAX_OSCILLATION_STREAK);
+            } else {
+                self.oscillation_streak = 0;
+            }
+            self.last_congestion_bitrate_kbps = Some(self.current_bitrate_kbps);
+        }
+        self.last_congestion_at = Some(sampled_at);
+
+        let multiplier = 1u16 << u16::from(self.oscillation_streak);
+        let scaled = u16::from(base_ticks.max(1))
+            .saturating_mul(multiplier)
+            .min(u16::from(MAX_BACKOFF_COOLDOWN_TICKS)) as u8;
+        self.cooldown_ticks = self.cooldown_ticks.max(scaled);
+    }
+
+    /// 按非对称 AIMD、轻度拥塞二次确认、路径升级即时跃迁与指数冷却门禁计算本次目标码率。
     fn compute_target_bitrate(
         &mut self,
         congestion: CongestionLevel,
         signals: &CongestionSignals,
         path_changed: bool,
+        path_upgraded: bool,
+        sampled_at: Instant,
         cap_kbps: f32,
     ) -> (f32, AbrAdjustmentReason, bool) {
         match congestion {
             CongestionLevel::Severe => {
                 self.healthy_streak = 0;
-                self.cooldown_ticks = self.config.recovery_hold_ticks;
+                self.mild_streak = 0;
+                self.record_congestion_backoff(sampled_at, self.config.recovery_hold_ticks);
                 let reason = if signals.delta_dropped >= 3 {
                     AbrAdjustmentReason::QueueBackpressure
                 } else {
@@ -517,23 +630,70 @@ impl AbrController {
                     self.config.severe_decrease_factor
                 };
                 let target = self.current_bitrate_kbps * factor;
-                (target, reason, true)
+                // 仅在首次进入严重拥塞或发生真实连续丢帧断链时建议 IDR，避免持续拥塞期间每 250ms 狂发大 I 帧雪上加霜。
+                let should_request_idr =
+                    self.prev_congestion != CongestionLevel::Severe || signals.delta_dropped >= 3;
+                (target, reason, should_request_idr)
             }
             CongestionLevel::Mild => {
                 self.healthy_streak = 0;
-                self.cooldown_ticks = self.cooldown_ticks.max(1);
+                let mild_qd = if self.last_path == TransportPathKind::DirectLan {
+                    self.config
+                        .mild_queue_delay_ms
+                        .max(LAN_MIN_MILD_QUEUE_DELAY_MS)
+                } else {
+                    self.config.mild_queue_delay_ms
+                };
+                let ema_recovery_tail = signals.instant_loss_pct < self.config.mild_loss_pct
+                    && signals.instant_queue_delay_ms < mild_qd
+                    && signals.delta_dropped == 0;
+                if ema_recovery_tail {
+                    // 瞬时采样已经恢复干净、仅剩历史 EMA 衰减尾迹：稳住当前码率不再追加砍刀。
+                    self.mild_streak = 0;
+                    return (
+                        self.current_bitrate_kbps.min(cap_kbps),
+                        AbrAdjustmentReason::Steady,
+                        false,
+                    );
+                }
+                self.mild_streak = self.mild_streak.saturating_add(1);
                 let reason = if signals.delta_dropped >= 1 {
                     AbrAdjustmentReason::QueueBackpressure
                 } else {
                     AbrAdjustmentReason::MildCongestion
                 };
+                // 单拍轻度抖动/单帧偶发毛刺先稳住码率不拉升也不急降，连续 2 拍确认后再平缓下调。
+                if self.mild_streak < MILD_CONFIRM_TICKS {
+                    return (
+                        self.current_bitrate_kbps.min(cap_kbps),
+                        AbrAdjustmentReason::Steady,
+                        false,
+                    );
+                }
+                self.record_congestion_backoff(sampled_at, self.config.recovery_hold_ticks.min(2));
                 let target = self.current_bitrate_kbps * self.config.mild_decrease_factor;
                 (target, reason, false)
             }
             CongestionLevel::Healthy => {
+                self.mild_streak = 0;
                 if path_changed {
                     self.healthy_streak = 1;
-                    let target = self.current_bitrate_kbps.min(cap_kbps);
+                    let target = if path_upgraded {
+                        let boost_target = match self.last_path {
+                            TransportPathKind::DirectLan => {
+                                (self.config.initial_bitrate_kbps as f32).min(cap_kbps)
+                            }
+                            TransportPathKind::DirectWan => (self.config.initial_bitrate_kbps
+                                as f32)
+                                .min(12_000.0)
+                                .max(self.config.min_bitrate_kbps as f32)
+                                .min(cap_kbps),
+                            _ => self.current_bitrate_kbps.min(cap_kbps),
+                        };
+                        self.current_bitrate_kbps.max(boost_target).min(cap_kbps)
+                    } else {
+                        self.current_bitrate_kbps.min(cap_kbps)
+                    };
                     return (target, AbrAdjustmentReason::PathChanged, true);
                 }
                 if self.cooldown_ticks > 0 {
@@ -553,6 +713,9 @@ impl AbrController {
                     );
                 }
                 self.healthy_streak = self.healthy_streak.saturating_add(1);
+                if self.healthy_streak >= OSCILLATION_RESET_HEALTHY_TICKS {
+                    self.oscillation_streak = 0;
+                }
                 if self.current_bitrate_kbps >= cap_kbps - 1.0 {
                     return (cap_kbps, AbrAdjustmentReason::Steady, false);
                 }
@@ -592,11 +755,15 @@ impl AbrController {
     }
 
     /// 带滞回门禁地调整目标帧率，并按路径类型与绝对 RTT 严格钳位 `path_max_fps`（极端慢中继允许降至 15–20 fps 保活）。
+    ///
+    /// 当从 Connecting/Relay 升级到直连 LAN/WAN 时，立即恢复基础流畅帧率（LAN 至少 60fps，WAN 至少 30fps），
+    /// 避免离开中继后被锁在 15/30fps 缓慢爬升。
     fn update_target_fps(
         &mut self,
         congestion: CongestionLevel,
         path: TransportPathKind,
         rtt_ms: u32,
+        path_upgraded: bool,
     ) {
         let effective_min_fps = if matches!(
             path,
@@ -633,12 +800,19 @@ impl AbrController {
                 self.current_fps = step_down_fps(self.current_fps, effective_min_fps);
             }
             CongestionLevel::Mild => {
-                if self.current_fps > 60 {
+                if self.mild_streak >= MILD_CONFIRM_TICKS && self.current_fps > 60 {
                     self.current_fps = step_down_fps(self.current_fps, effective_min_fps);
                 }
             }
             CongestionLevel::Healthy => {
-                if self.current_fps < path_max_fps
+                if path_upgraded {
+                    let boost_fps = match path {
+                        TransportPathKind::DirectLan => path_max_fps.min(60),
+                        TransportPathKind::DirectWan => path_max_fps.min(30),
+                        _ => self.current_fps,
+                    };
+                    self.current_fps = self.current_fps.max(boost_fps);
+                } else if self.current_fps < path_max_fps
                     && self.cooldown_ticks == 0
                     && self.smoothed_jitter_ms < self.config.jitter_hold_threshold_ms
                     && self.healthy_streak >= self.config.fps_recovery_ticks
@@ -649,6 +823,16 @@ impl AbrController {
             }
         }
         self.current_fps = self.current_fps.clamp(effective_min_fps, path_max_fps);
+    }
+}
+
+/// 映射传输路径带宽等级，用于区分路径升级（如 Connecting/Relay -> DirectLan）与路径降级。
+fn path_tier(path: TransportPathKind) -> u8 {
+    match path {
+        TransportPathKind::Connecting => 0,
+        TransportPathKind::Relay => 1,
+        TransportPathKind::DirectWan => 2,
+        TransportPathKind::DirectLan => 3,
     }
 }
 

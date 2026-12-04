@@ -43,6 +43,9 @@ impl Default for VideoQueueConfig {
 }
 
 /// Plane 2 视频队列运行期可观测指标，供 ABR 反馈与拥塞测试精确断言。
+///
+/// 严格区分真实拥塞丢帧（积压溢出、超时过期、慢流中止）与新 IDR 主动替换旧参考链的正常清理
+/// （`superseded_by_keyframe_frames`），杜绝每次 IDR 刷新被误判为网络拥塞进而触发 ABR 降码率死循环。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VideoQueueMetrics {
     pub enqueued_frames: u64,
@@ -50,11 +53,13 @@ pub struct VideoQueueMetrics {
     pub dropped_backlog_frames: u64,
     pub dropped_expired_frames: u64,
     pub reset_in_flight_streams: u64,
+    pub superseded_by_keyframe_frames: u64,
     pub received_reset_streams: u64,
 }
 
 impl VideoQueueMetrics {
-    /// 返回发送侧因积压、过期或传输中断而丢弃的视频帧总数，供 ABR 感知拥塞背压。
+    /// 返回发送侧因真实拥塞（队列溢出、超时过期或慢流中断）丢弃的视频帧总数，供 ABR 感知拥塞背压；
+    /// 刻意不包含新 IDR 主动淘汰旧 P 帧的正常参考链刷新计数。
     pub fn total_send_drops(&self) -> u64 {
         self.dropped_backlog_frames
             .saturating_add(self.dropped_expired_frames)
@@ -137,10 +142,16 @@ impl VideoFrameBacklog {
         self.metrics.sent_frames = self.metrics.sent_frames.saturating_add(1);
     }
 
-    /// 记录一次在途慢流被 `reset()` 强行中止的事件。
+    /// 记录一次在途慢流因拥塞超时被 `reset()` 强行中止的事件（计入 ABR 拥塞反馈）。
     pub fn record_in_flight_reset(&mut self) {
         self.metrics.reset_in_flight_streams =
             self.metrics.reset_in_flight_streams.saturating_add(1);
+    }
+
+    /// 记录一次新 IDR 到达主动结束旧 GoP 流/旧增量帧的正常替换（不计入 ABR 拥塞丢帧，防止正反馈暴跌）。
+    pub fn record_superseded_by_keyframe(&mut self) {
+        self.metrics.superseded_by_keyframe_frames =
+            self.metrics.superseded_by_keyframe_frames.saturating_add(1);
     }
 
     /// 记录一次接收端观察到对端 `reset()` 丢弃旧视频流的事件。
@@ -152,8 +163,9 @@ impl VideoFrameBacklog {
     ///
     /// 策略：
     /// 1. 先清理已超时过期帧；
-    /// 2. 若新帧是关键帧（IDR），立即清空队列中所有更旧的非关键帧（新 IDR 已刷新解码参考链）；
-    /// 3. 若队列仍超过 `max_pending_frames`，优先淘汰最旧的非关键帧，最大限度保护关键帧；
+    /// 2. 若新帧是关键帧（IDR），立即清空队列中所有更旧的非关键帧并计入 `superseded_by_keyframe_frames`
+    ///    （新 IDR 刷新参考链属于正常替换，绝不伪造拥塞丢帧触发 ABR 降码率）；
+    /// 3. 若队列仍超过 `max_pending_frames`，优先淘汰最旧的非关键帧并计入 `dropped_backlog_frames`；
     /// 4. 仅当队列全为关键帧且超限时才淘汰最旧关键帧。
     pub fn push(&mut self, frame: QueuedVideoFrame, now: Instant) -> Vec<u64> {
         let mut evicted = self.prune_expired(now);
@@ -166,8 +178,8 @@ impl VideoFrameBacklog {
                     retained.push_back(existing);
                 } else {
                     evicted.push(existing.header.frame_seq);
-                    self.metrics.dropped_backlog_frames =
-                        self.metrics.dropped_backlog_frames.saturating_add(1);
+                    self.metrics.superseded_by_keyframe_frames =
+                        self.metrics.superseded_by_keyframe_frames.saturating_add(1);
                 }
             }
             self.pending = retained;
