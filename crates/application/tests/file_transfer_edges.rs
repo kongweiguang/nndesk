@@ -214,6 +214,7 @@ async fn host_filters_expired_pin_and_blocks_all_view_only_mutations() {
                 displays: vec![DisplayDescriptor {
                     id: 0,
                     name: "Primary".to_owned(),
+                    model_name: None,
                     width: 1920,
                     height: 1080,
                     refresh_hz: 60,
@@ -222,6 +223,7 @@ async fn host_filters_expired_pin_and_blocks_all_view_only_mutations() {
                     is_primary: true,
                     is_virtual: false,
                     scale_percent: 100,
+                    dpi_scale_percent: 100,
                 }],
                 default_profile: StreamProfile::balanced(),
             },
@@ -374,6 +376,7 @@ async fn host_allows_mute_host_audio_for_full_control_session() {
                 displays: vec![DisplayDescriptor {
                     id: 0,
                     name: "Primary".to_owned(),
+                    model_name: None,
                     width: 1920,
                     height: 1080,
                     refresh_hz: 60,
@@ -382,6 +385,7 @@ async fn host_allows_mute_host_audio_for_full_control_session() {
                     is_primary: true,
                     is_virtual: false,
                     scale_percent: 100,
+                    dpi_scale_percent: 100,
                 }],
                 default_profile: StreamProfile::balanced(),
             },

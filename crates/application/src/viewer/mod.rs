@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 pub mod handshake;
+mod session_controls;
 pub mod session_orchestrator;
 
 pub use handshake::compute_auth_proof_digest;

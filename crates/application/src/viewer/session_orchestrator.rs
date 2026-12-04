@@ -1,10 +1,10 @@
-//! 主控端会话编排器：负责建链、鉴权、流协商、热切画质、输入门控、代次防串扰与有界断开回收。
+//! 主控端会话编排器：负责建链、鉴权、流协商、代次防串扰、多屏订阅快照与有界断开回收。
 //!
 //! @author kongweiguang
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU32, Ordering},
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex, atomic::AtomicU32},
 };
 
 use chrono::Utc;
@@ -13,8 +13,8 @@ use nndesk_domain::{
     SessionPhase, StreamProfile, TelemetrySnapshot,
 };
 use nndesk_protocol::{
-    AuthMethod, CodecCapabilities, ControlMessage, DatagramPacket, DisplayDescriptor,
-    HostPlatformCapabilities, IdrReason, ReliableInputEvent, StreamNegotiation,
+    AuthMethod, CodecCapabilities, ControlMessage, DisplayDescriptor, HostPlatformCapabilities,
+    ReliableInputEvent, StreamNegotiation,
 };
 
 use crate::{
@@ -50,27 +50,31 @@ pub struct ViewerSessionSnapshot {
     pub negotiated: Option<StreamNegotiation>,
     pub displays: Vec<DisplayDescriptor>,
     pub active_display_id: Option<u16>,
+    pub subscribed_displays: Vec<u16>,
+    pub force_relay: bool,
     pub remote_os: Option<DeviceOs>,
     pub remote_capabilities: Option<HostPlatformCapabilities>,
     pub telemetry: TelemetrySnapshot,
     pub last_error: Option<String>,
 }
 
-struct ViewerRuntimeState {
-    session: RemoteSession,
-    transport: Option<Arc<dyn PeerTransport>>,
-    negotiated: Option<StreamNegotiation>,
-    displays: Vec<DisplayDescriptor>,
-    active_display_id: Option<u16>,
-    remote_os: Option<DeviceOs>,
-    remote_capabilities: Option<HostPlatformCapabilities>,
+pub(crate) struct ViewerRuntimeState {
+    pub session: RemoteSession,
+    pub transport: Option<Arc<dyn PeerTransport>>,
+    pub negotiated: Option<StreamNegotiation>,
+    pub displays: Vec<DisplayDescriptor>,
+    pub active_display_id: Option<u16>,
+    pub subscribed_displays: BTreeSet<u16>,
+    pub force_relay: bool,
+    pub remote_os: Option<DeviceOs>,
+    pub remote_capabilities: Option<HostPlatformCapabilities>,
 }
 
 /// 主控端远程会话用例编排器，串行推进状态机并与 `PeerTransport` 协作执行四平面协议。
 pub struct ViewerSessionOrchestrator {
-    endpoint: Arc<dyn TransportEndpoint>,
-    state: Mutex<ViewerRuntimeState>,
-    mouse_seq: AtomicU32,
+    pub(crate) endpoint: Arc<dyn TransportEndpoint>,
+    pub(crate) state: Mutex<ViewerRuntimeState>,
+    pub(crate) mouse_seq: AtomicU32,
 }
 
 impl ViewerSessionOrchestrator {
@@ -92,6 +96,8 @@ impl ViewerSessionOrchestrator {
                 negotiated: None,
                 displays: Vec::new(),
                 active_display_id: None,
+                subscribed_displays: BTreeSet::new(),
+                force_relay: false,
                 remote_os: None,
                 remote_capabilities: None,
             }),
@@ -151,6 +157,7 @@ impl ViewerSessionOrchestrator {
             let transition = guard.session.enter_reconnecting(reason, now)?;
             guard.session.update_profile(request.profile.clone(), now)?;
             guard.negotiated = None;
+            guard.subscribed_displays.clear();
             guard.remote_os = None;
             guard.remote_capabilities = None;
             (guard.transport.take(), can_input, transition.generation)
@@ -181,112 +188,6 @@ impl ViewerSessionOrchestrator {
             .await
     }
 
-    /// 推流期间热切换画质/帧率/编码器/色度档位，不断开连接直接下发 `UpdateProfile`。
-    pub async fn update_profile_hot(&self, profile: StreamProfile) -> Result<(), AppError> {
-        let transport = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
-            guard.session.update_profile(profile.clone(), Utc::now())?;
-            guard
-                .transport
-                .clone()
-                .ok_or_else(|| AppError::InvalidState("会话尚未建立传输连接".to_owned()))?
-        };
-        transport
-            .send_control(&ControlMessage::UpdateProfile(profile))
-            .await
-    }
-
-    /// 通过 Plane 0 发送可靠输入事件；观看模式或非推流阶段严格拦截，拒绝静默透传。
-    pub async fn send_reliable_input(&self, event: ReliableInputEvent) -> Result<(), AppError> {
-        let transport = self.require_control_transport()?;
-        transport
-            .send_control(&ControlMessage::InputReliable(event))
-            .await
-    }
-
-    /// 通过 Plane 1 Datagram 发送归一化绝对鼠标移动；观看模式下直接返回权限受限错误。
-    pub async fn send_mouse_move(
-        &self,
-        display_id: u16,
-        x_norm: u16,
-        y_norm: u16,
-    ) -> Result<(), AppError> {
-        let transport = self.require_control_transport()?;
-        let seq = self.mouse_seq.fetch_add(1, Ordering::Relaxed);
-        transport
-            .send_datagram(&DatagramPacket::MouseMove {
-                seq,
-                display_id,
-                x_norm,
-                y_norm,
-            })
-            .await
-    }
-
-    /// 通过 Plane 1 Datagram 发送游戏锁鼠模式下的原始相对鼠标位移增量。
-    pub async fn send_mouse_relative(&self, dx: i16, dy: i16) -> Result<(), AppError> {
-        let transport = self.require_control_transport()?;
-        let seq = self.mouse_seq.fetch_add(1, Ordering::Relaxed);
-        transport
-            .send_datagram(&DatagramPacket::MouseRelative { seq, dx, dy })
-            .await
-    }
-
-    /// 窗口失焦、切换本地保留快捷键或断开前立即发送 `ReleaseAllModifiers`，彻底消除远端卡键。
-    pub async fn release_all_modifiers(&self) -> Result<(), AppError> {
-        let transport = {
-            let guard = self.state.lock().expect("viewer state mutex poisoned");
-            if !guard.session.can_send_input() {
-                return Ok(());
-            }
-            guard.transport.clone()
-        };
-        if let Some(transport) = transport {
-            transport
-                .send_control(&ControlMessage::InputReliable(
-                    ReliableInputEvent::ReleaseAllModifiers,
-                ))
-                .await?;
-        }
-        Ok(())
-    }
-
-    /// 检测到丢帧或用户手动刷新时通过 Plane 0 立即向被控端请求 IDR 关键帧。
-    pub async fn request_idr(&self, reason: IdrReason) -> Result<(), AppError> {
-        let (transport, display_id) = {
-            let guard = self.state.lock().expect("viewer state mutex poisoned");
-            let transport = guard
-                .transport
-                .clone()
-                .ok_or_else(|| AppError::InvalidState("会话尚未连接".to_owned()))?;
-            (transport, guard.active_display_id.unwrap_or(0))
-        };
-        transport
-            .send_control(&ControlMessage::RequestIdr { display_id, reason })
-            .await
-    }
-
-    /// 切换目标远端显示器，并同步更新本地活跃显示器标识。
-    pub async fn switch_display(&self, display_id: u16) -> Result<(), AppError> {
-        let transport = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
-            if !guard.displays.is_empty()
-                && !guard.displays.iter().any(|item| item.id == display_id)
-            {
-                return Err(AppError::NotFound(format!("未找到显示器 #{display_id}")));
-            }
-            let transport = guard
-                .transport
-                .clone()
-                .ok_or_else(|| AppError::InvalidState("会话尚未连接".to_owned()))?;
-            guard.active_display_id = Some(display_id);
-            transport
-        };
-        transport
-            .send_control(&ControlMessage::SwitchDisplay { display_id })
-            .await
-    }
-
     /// 按会话代次写入最新遥测指标，拒绝任何来自历史连接的迟到遥测数据。
     pub fn record_telemetry(
         &self,
@@ -300,7 +201,7 @@ impl ViewerSessionOrchestrator {
         Ok(())
     }
 
-    /// 按会话代次动态更新远端推送的最新显示器拓扑（例如激活/还原超级屏后刷新顶栏 Tab）。
+    /// 按会话代次动态更新远端推送的最新显示器拓扑。
     pub fn update_displays(
         &self,
         generation: SessionGeneration,
@@ -318,6 +219,9 @@ impl ViewerSessionOrchestrator {
                 .or_else(|| displays.first())
                 .map(|d| d.id);
         }
+        guard
+            .subscribed_displays
+            .retain(|id| displays.is_empty() || displays.iter().any(|d| d.id == *id));
         guard.displays = displays;
         Ok(())
     }
@@ -331,11 +235,12 @@ impl ViewerSessionOrchestrator {
         let mut guard = self.state.lock().expect("viewer state mutex poisoned");
         self.ensure_generation(&guard.session, generation)?;
         guard.active_display_id = Some(negotiated.display_id);
+        guard.subscribed_displays.insert(negotiated.display_id);
         guard.negotiated = Some(negotiated);
         Ok(())
     }
 
-    /// 按会话代次更新远端宿主机操作系统与平台能力矩阵（用于运行期收到 `ControlMessage::HostInfo` 增量刷新）。
+    /// 按会话代次更新远端宿主机操作系统与平台能力矩阵。
     pub fn update_remote_host_info(
         &self,
         generation: SessionGeneration,
@@ -371,6 +276,8 @@ impl ViewerSessionOrchestrator {
                 guard.session.begin_disconnect(Utc::now())?;
             }
             guard.negotiated = None;
+            guard.subscribed_displays.clear();
+            guard.force_relay = false;
             (guard.transport.take(), can_input, already_closing)
         };
 
@@ -403,7 +310,6 @@ impl ViewerSessionOrchestrator {
         Ok(self.snapshot_locked(&guard))
     }
 
-    /// 执行传输建链后的协议握手、鉴权与流协商，全链路受共享 `ShutdownDeadline` 与代次守卫约束。
     async fn run_handshake_pipeline(
         &self,
         request: ViewerConnectRequest,
@@ -443,24 +349,26 @@ impl ViewerSessionOrchestrator {
                 let commit_result = {
                     let mut guard = self.state.lock().expect("viewer state mutex poisoned");
                     match self.ensure_generation(&guard.session, expected_gen) {
-                        Ok(()) => {
-                            guard
-                                .session
-                                .apply_granted_access_mode(granted_mode, Utc::now());
-                            guard
-                                .session
-                                .transition_to(SessionPhase::Streaming, Utc::now())
-                                .map(|_| {
-                                    guard.active_display_id = Some(bootstrap.negotiated.display_id);
-                                    guard.displays = bootstrap.displays;
-                                    guard.negotiated = Some(bootstrap.negotiated);
-                                    guard.remote_os = bootstrap.remote_os;
-                                    guard.remote_capabilities = bootstrap.remote_capabilities;
-                                    guard.transport = Some(Arc::clone(&transport));
-                                    self.snapshot_locked(&guard)
-                                })
-                                .map_err(AppError::from)
-                        }
+                        Ok(()) => guard
+                            .session
+                            .transition_to(SessionPhase::Streaming, Utc::now())
+                            .map(|_| {
+                                guard
+                                    .session
+                                    .apply_granted_access_mode(granted_mode, Utc::now());
+                                guard.active_display_id = Some(bootstrap.negotiated.display_id);
+                                guard.subscribed_displays.clear();
+                                guard
+                                    .subscribed_displays
+                                    .insert(bootstrap.negotiated.display_id);
+                                guard.displays = bootstrap.displays;
+                                guard.negotiated = Some(bootstrap.negotiated);
+                                guard.remote_os = bootstrap.remote_os;
+                                guard.remote_capabilities = bootstrap.remote_capabilities;
+                                guard.transport = Some(Arc::clone(&transport));
+                                self.snapshot_locked(&guard)
+                            })
+                            .map_err(AppError::from),
                         Err(err) => Err(err),
                     }
                 };
@@ -484,17 +392,16 @@ impl ViewerSessionOrchestrator {
         }
     }
 
-    /// 校验当前允许发送控制输入（`Streaming` 且 `FullControl`）并返回传输引用。
-    fn require_control_transport(&self) -> Result<Arc<dyn PeerTransport>, AppError> {
+    pub(crate) fn require_control_transport(&self) -> Result<Arc<dyn PeerTransport>, AppError> {
         let guard = self.state.lock().expect("viewer state mutex poisoned");
         if guard.session.access_mode() == AccessMode::ViewOnly {
             return Err(AppError::PermissionDenied(
-                "当前为观看模式，禁止向远端注入键鼠输入".to_owned(),
+                "当前为观看模式，禁止向远端执行控制操作".to_owned(),
             ));
         }
         if !guard.session.can_send_input() {
             return Err(AppError::InvalidState(format!(
-                "当前阶段 {:?} 不允许发送远端输入",
+                "当前阶段 {:?} 不允许发送远端控制指令",
                 guard.session.phase()
             )));
         }
@@ -504,8 +411,7 @@ impl ViewerSessionOrchestrator {
             .ok_or_else(|| AppError::InvalidState("活动传输连接不存在".to_owned()))
     }
 
-    /// 校验代次未过期，防止慢连接在重连或取消后覆盖新会话。
-    fn ensure_generation(
+    pub(crate) fn ensure_generation(
         &self,
         session: &RemoteSession,
         expected: SessionGeneration,
@@ -520,7 +426,6 @@ impl ViewerSessionOrchestrator {
         Ok(())
     }
 
-    /// 仅当会话代次仍有效时推进阶段。
     fn transition_if_current(
         &self,
         expected: SessionGeneration,
@@ -532,7 +437,6 @@ impl ViewerSessionOrchestrator {
         Ok(())
     }
 
-    /// 仅当会话代次仍有效且尚未进入终态时标记失败。
     fn mark_failed_if_current(&self, expected: SessionGeneration, reason: String) {
         let mut guard = self.state.lock().expect("viewer state mutex poisoned");
         if guard.session.is_generation_current(expected) && !guard.session.phase().is_terminal() {
@@ -540,7 +444,6 @@ impl ViewerSessionOrchestrator {
         }
     }
 
-    /// 在持锁状态下构造不可变视图快照。
     fn snapshot_locked(&self, guard: &ViewerRuntimeState) -> ViewerSessionSnapshot {
         ViewerSessionSnapshot {
             session_id: guard.session.id(),
@@ -552,6 +455,8 @@ impl ViewerSessionOrchestrator {
             negotiated: guard.negotiated.clone(),
             displays: guard.displays.clone(),
             active_display_id: guard.active_display_id,
+            subscribed_displays: guard.subscribed_displays.iter().copied().collect(),
+            force_relay: guard.force_relay,
             remote_os: guard.remote_os,
             remote_capabilities: guard.remote_capabilities.clone(),
             telemetry: guard.session.telemetry().clone(),

@@ -28,6 +28,7 @@ fn sample_displays() -> Vec<DisplayDescriptor> {
         DisplayDescriptor {
             id: 0,
             name: "主显示器 4K".to_owned(),
+            model_name: Some("LG-27GP95R".to_owned()),
             width: 3840,
             height: 2160,
             refresh_hz: 144,
@@ -36,10 +37,12 @@ fn sample_displays() -> Vec<DisplayDescriptor> {
             is_primary: true,
             is_virtual: false,
             scale_percent: 150,
+            dpi_scale_percent: 150,
         },
         DisplayDescriptor {
             id: 1,
             name: "副屏 1080P".to_owned(),
+            model_name: Some("DELL-U2422H".to_owned()),
             width: 1920,
             height: 1080,
             refresh_hz: 60,
@@ -48,6 +51,7 @@ fn sample_displays() -> Vec<DisplayDescriptor> {
             is_primary: false,
             is_virtual: false,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         },
     ]
 }
@@ -72,6 +76,7 @@ async fn viewer_and_host_complete_handshake_fallback_hot_profile_reconnect_and_d
             supports_virtual_display: true,
             supports_opus_audio: true,
             prefers_constrained_baseline: false,
+            ..CodecCapabilities::baseline()
         },
         displays: sample_displays(),
         default_profile: StreamProfile::balanced(),

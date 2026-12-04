@@ -6,6 +6,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::DomainError;
 
+/// 串流最低允许码率下限（256 kbps）。
+pub const MIN_STREAM_BITRATE_KBPS: u32 = 256;
+/// 串流最高允许码率上限（500 Mbps = 500,000 kbps），对齐控制中心 `1~500 Mbps` 自定义码率滑块。
+pub const MAX_STREAM_BITRATE_KBPS: u32 = 500_000;
+/// 被控端允许手动挂载的扩展虚拟显示器最大槽位数（3 块）。
+pub const MAX_EXTEND_VIRTUAL_DISPLAYS: usize = 3;
+/// 被控端物理显示器与扩展虚拟显示器合计允许的最大屏幕总数（5 块）。
+pub const MAX_TOTAL_DISPLAYS: usize = 5;
+
+/// 虚拟显示器挂载工作模式：支持多块扩展虚拟屏并存或独占超级屏切换。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum VirtualDisplayMode {
+    /// 作为扩展副屏挂载至独立槽位（不屏蔽既有物理屏或其他虚拟屏槽位）。
+    #[default]
+    Extend,
+    /// 独占「超级屏」模式：作为主桌面接管渲染，退出或断连时精确还原原物理显示器拓扑。
+    SuperScreenExclusive,
+}
+
+/// 宿主机系统音频输入/输出设备摘要，供能力握手与控制中心热切换设备使用。
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub struct AudioDeviceBrief {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+    pub is_virtual: bool,
+}
+
 /// 视频编解码器类型，按硬件加速优先、通用软解兜底策略协商。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum VideoCodecKind {
@@ -39,10 +67,17 @@ pub enum PrivacyScreenMode {
     MonitorPowerOff,
 }
 
-/// 光标交互模式：桌面模式使用 0ms 本地硬件光标叠加，游戏模式锁定并透传相对位移。
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+/// 光标交互模式：对齐控制中心「智能鼠标 / 主控端鼠标 / 被控端鼠标」三态及游戏相对锁鼠模式。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum CursorMode {
+    /// 智能鼠标：低延迟与常规光标走本地 0ms 叠加，特殊系统光标自适应无缝切换。
+    Smart,
+    /// 使用主控端本地硬件光标 0ms 叠加渲染。
+    #[default]
     DesktopLocal,
+    /// 使用被控端画面内合成渲染光标。
+    RemoteRendered,
+    /// 游戏相对锁鼠模式：隐藏并回中系统光标，透传原始硬件位移增量 `(dx, dy)`。
     GameRelativeLocked,
 }
 
@@ -162,7 +197,7 @@ impl StreamProfile {
                 "目标帧率必须在 1 到 240 Hz 之间",
             ));
         }
-        if self.min_bitrate_kbps < 256 {
+        if self.min_bitrate_kbps < MIN_STREAM_BITRATE_KBPS {
             return Err(DomainError::invalid_argument(
                 "min_bitrate_kbps",
                 "最低码率不能低于 256 kbps",
@@ -174,10 +209,10 @@ impl StreamProfile {
                 "最高码率不能低于最低码率",
             ));
         }
-        if self.max_bitrate_kbps > 250_000 {
+        if self.max_bitrate_kbps > MAX_STREAM_BITRATE_KBPS {
             return Err(DomainError::invalid_argument(
                 "max_bitrate_kbps",
-                "最高码率不能超过 250000 kbps",
+                "最高码率不能超过 500000 kbps (500 Mbps)",
             ));
         }
         Ok(())
@@ -206,4 +241,12 @@ pub struct TelemetrySnapshot {
     pub codec: Option<VideoCodecKind>,
     pub hw_accelerated: bool,
     pub chroma: Option<ChromaSubsampling>,
+}
+
+impl TelemetrySnapshot {
+    /// 计算端到端单帧编解码总耗时（`ms frm.` = 远端编码毫秒 + 本地解码毫秒），屏蔽异常负数。
+    pub fn frame_delay_ms(&self) -> f32 {
+        let total = self.encode_ms.max(0.0) + self.decode_ms.max(0.0);
+        if total.is_finite() { total } else { 0.0 }
+    }
 }

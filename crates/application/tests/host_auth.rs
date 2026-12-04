@@ -68,12 +68,9 @@ struct SpyVirtualDisplay {
 impl VirtualDisplayPort for SpyVirtualDisplay {
     fn create_or_activate(
         &self,
-        _spec: VirtualDisplaySpec,
+        spec: VirtualDisplaySpec,
     ) -> Result<VirtualDisplayHandle, AppError> {
-        let handle = VirtualDisplayHandle {
-            display_id: 99,
-            token: "vdisp-99".to_owned(),
-        };
+        let handle = VirtualDisplayHandle::with_slot_mode(99, spec.slot, spec.mode, "vdisp-99");
         self.active.lock().expect("lock").push(handle.clone());
         Ok(handle)
     }
@@ -182,6 +179,7 @@ async fn host_enforces_brute_force_lockout_and_restores_virtual_display_on_shutd
                 displays: vec![DisplayDescriptor {
                     id: 0,
                     name: "Display 1".to_owned(),
+                    model_name: Some("Q27G2G3R4B".to_owned()),
                     width: 1920,
                     height: 1080,
                     refresh_hz: 60,
@@ -190,6 +188,7 @@ async fn host_enforces_brute_force_lockout_and_restores_virtual_display_on_shutd
                     is_primary: true,
                     is_virtual: false,
                     scale_percent: 100,
+                    dpi_scale_percent: 100,
                 }],
                 default_profile: StreamProfile::balanced(),
             },
@@ -483,12 +482,16 @@ fn negotiate_stream_parameters_clamps_h264_to_420_8bit_even_when_hevc_caps_exist
         supported_codecs: vec![VideoCodecKind::Hevc, VideoCodecKind::H264],
         supports_yuv444: true,
         supports_hdr10: true,
+        yuv444_hdr_mutually_exclusive: false,
         max_width: 3840,
         max_height: 2160,
         max_fps: 120,
         supports_virtual_display: true,
         supports_opus_audio: true,
+        supports_true_opus: true,
         prefers_constrained_baseline: false,
+        audio_output_devices: Vec::new(),
+        audio_input_devices: Vec::new(),
     };
 
     let mut h264_req = StreamProfile::office_true_color();

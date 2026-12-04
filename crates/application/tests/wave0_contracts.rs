@@ -54,6 +54,7 @@ fn sample_host_config(host_os: DeviceOs, host_name: &str) -> HostSessionConfig {
         displays: vec![DisplayDescriptor {
             id: 0,
             name: "Main".to_owned(),
+            model_name: None,
             width: 1920,
             height: 1080,
             refresh_hz: 60,
@@ -62,6 +63,7 @@ fn sample_host_config(host_os: DeviceOs, host_name: &str) -> HostSessionConfig {
             is_primary: true,
             is_virtual: false,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }],
         default_profile: StreamProfile::balanced(),
     }
@@ -300,6 +302,7 @@ async fn host_info_propagates_to_viewer_snapshot_and_enforces_generation_guard()
         supports_display_mode_switch: false,
         supports_display_scale_switch: false,
         supports_quick_launch: true,
+        supports_remote_terminal: true,
         missing_permissions: vec!["Accessibility".to_owned()],
     };
     host.set_platform_capabilities(expected_caps.clone());
@@ -501,6 +504,7 @@ fn h264_profile_hint_and_system_media_ports_work_as_object_safe_contracts() {
     injector.update_displays(vec![DisplayInfo {
         id: 0,
         name: "Display 1".to_owned(),
+        model_name: None,
         width: 1920,
         height: 1080,
         refresh_hz: 60,
@@ -509,6 +513,7 @@ fn h264_profile_hint_and_system_media_ports_work_as_object_safe_contracts() {
         is_primary: true,
         is_virtual: false,
         scale_percent: 100,
+        dpi_scale_percent: 100,
     }]);
 
     let mut encoder: Box<dyn VideoEncoder> = Box::new(DummyEncoder);

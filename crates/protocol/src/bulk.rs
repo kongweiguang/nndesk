@@ -1,14 +1,17 @@
-//! Plane 3 低优先级批量流协议：文件分块续传与 BLAKE3 校验、端口映射隧道与远端终端帧。
+//! Plane 3 低优先级批量流协议：文件分块续传与 BLAKE3 校验、端口映射隧道与最多 5 个命名持久化终端会话帧。
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{PortProtocol, TransferId};
+use nndesk_domain::{
+    MAX_PERSISTENT_TERMINAL_SESSIONS, PortProtocol, TerminalSessionInfo, TransferId,
+    validate_terminal_dimensions,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::ProtocolError;
 
-/// Plane 3 单条批量流帧上限（8 MiB），覆盖最大 4 MiB 文件分块与结构化开销。
+/// Plane 3 单条批量流帧上限（8 MiB），覆盖最大 4 MiB 文件分块与 `1MB` 终端回放块。
 pub const MAX_BULK_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const LENGTH_PREFIX_BYTES: usize = 4;
 
@@ -59,20 +62,20 @@ pub struct RemoteFsEntry {
 /// 远端文件浏览器请求/响应帧：列盘符与快捷目录、列目录内容、新建文件夹。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum FileBrowserFrame {
-    /// 请求被控端“此电脑”盘符与常用快捷目录（桌面、文档、下载等）。
     ListRoots,
-    /// 请求列出指定目录的直接子条目。
-    ListDir { path: String },
-    /// 请求在指定父目录下新建子文件夹。
-    CreateDir { parent_path: String, name: String },
-    /// 返回目录或根目录列表结果。
+    ListDir {
+        path: String,
+    },
+    CreateDir {
+        parent_path: String,
+        name: String,
+    },
     DirListing {
         path: String,
         parent: Option<String>,
         entries: Vec<RemoteFsEntry>,
         error: Option<String>,
     },
-    /// 返回新建目录等变更操作的执行结果。
     OpResult {
         ok: bool,
         path: String,
@@ -116,7 +119,6 @@ pub enum FileTransferFrame {
         transfer_id: TransferId,
         reason: String,
     },
-    /// 主控端向被控端发起的拉取下载请求，被控端验证权限后复用 `Offer -> Accept -> Chunk -> Complete -> Ack` 回传文件。
     DownloadRequest {
         transfer_id: TransferId,
         remote_path: String,
@@ -149,32 +151,131 @@ pub enum PortForwardFrame {
     },
 }
 
-/// 远端终端会话交互帧（对应主控制台 5 格动作条中的“终端”入口）。
+/// v3 命名持久化远端终端交互帧（支持最多 5 个命名持久 PTY 会话、历史回放与热附着）。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum RemoteTerminalFrame {
+    /// 查询被控端当前全部命名持久化终端会话。
+    ListSessions,
+    /// 返回被控端当前持久化终端会话列表及最大配额（默认 5 个）。
+    SessionsListed {
+        sessions: Vec<TerminalSessionInfo>,
+        max_sessions: u8,
+    },
+    /// 新建命名持久化终端会话（`shell` 为空时由被控端自动探测 `pwsh` -> `powershell` -> `cmd` / 登录 Shell）。
     Open {
-        terminal_id: u64,
-        cols: u16,
-        rows: u16,
+        session_id: String,
+        name: String,
         shell: Option<String>,
-    },
-    Resize {
-        terminal_id: u64,
-        cols: u16,
         rows: u16,
+        cols: u16,
     },
-    Stdin {
-        terminal_id: u64,
-        data: Vec<u8>,
+    /// 重连附着既有持久化终端会话，触发 `1MB` 环形历史回放与两阶段重绘。
+    Attach {
+        session_id: String,
+        rows: u16,
+        cols: u16,
     },
+    /// 重命名指定持久化终端会话标签。
+    Rename {
+        session_id: String,
+        new_name: String,
+    },
+    /// 销毁并终止指定持久化终端会话。
+    Kill { session_id: String },
+    /// 向指定终端会话写入标准输入字节流。
+    Stdin { session_id: String, data: Vec<u8> },
+    /// 终端输出字节块（`is_replay = true` 表示附着时的历史环形缓冲回放数据）。
     Stdout {
-        terminal_id: u64,
+        session_id: String,
+        is_replay: bool,
         data: Vec<u8>,
     },
-    Exit {
-        terminal_id: u64,
-        exit_code: i32,
+    /// 调整指定终端会话视口行列数。
+    Resize {
+        session_id: String,
+        rows: u16,
+        cols: u16,
     },
+    /// 终端子进程退出或操作失败回执。
+    Exit {
+        session_id: String,
+        exit_code: i32,
+        reason: Option<String>,
+    },
+}
+
+impl RemoteTerminalFrame {
+    /// 校验终端帧中的会话数上限、非空标识与合法行列尺寸边界。
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        match self {
+            Self::SessionsListed { sessions, .. } => {
+                if sessions.len() > MAX_PERSISTENT_TERMINAL_SESSIONS {
+                    return Err(ProtocolError::InvalidPayload {
+                        reason: format!(
+                            "持久化终端会话列表超出上限 {}：实际 {}",
+                            MAX_PERSISTENT_TERMINAL_SESSIONS,
+                            sessions.len()
+                        ),
+                    });
+                }
+                for item in sessions {
+                    item.validate()
+                        .map_err(|err| ProtocolError::InvalidPayload {
+                            reason: err.to_string(),
+                        })?;
+                }
+            }
+            Self::Open {
+                session_id,
+                name,
+                rows,
+                cols,
+                ..
+            } => {
+                if session_id.trim().is_empty() || name.trim().is_empty() {
+                    return Err(ProtocolError::InvalidPayload {
+                        reason: "终端 Open 会话 ID 与名称均不能为空".to_owned(),
+                    });
+                }
+                validate_terminal_dimensions(*rows, *cols).map_err(|err| {
+                    ProtocolError::InvalidPayload {
+                        reason: err.to_string(),
+                    }
+                })?;
+            }
+            Self::Attach {
+                session_id,
+                rows,
+                cols,
+            }
+            | Self::Resize {
+                session_id,
+                rows,
+                cols,
+            } => {
+                if session_id.trim().is_empty() {
+                    return Err(ProtocolError::InvalidPayload {
+                        reason: "终端会话 ID 不能为空".to_owned(),
+                    });
+                }
+                validate_terminal_dimensions(*rows, *cols).map_err(|err| {
+                    ProtocolError::InvalidPayload {
+                        reason: err.to_string(),
+                    }
+                })?;
+            }
+            Self::Rename {
+                session_id,
+                new_name,
+            } if session_id.trim().is_empty() || new_name.trim().is_empty() => {
+                return Err(ProtocolError::InvalidPayload {
+                    reason: "终端 Rename 会话 ID 与新名称均不能为空".to_owned(),
+                });
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 /// Plane 3 统一批量流消息封包。
@@ -193,6 +294,9 @@ pub fn compute_blake3(data: &[u8]) -> [u8; 32] {
 
 /// 将 `BulkFrame` 编码为 4 字节大端长度前缀 + `postcard` 负载。
 pub fn encode_bulk_frame(frame: &BulkFrame) -> Result<Vec<u8>, ProtocolError> {
+    if let BulkFrame::RemoteTerminal(term) = frame {
+        term.validate()?;
+    }
     let payload =
         postcard::to_allocvec(frame).map_err(|err| ProtocolError::Codec(err.to_string()))?;
     if payload.len() > MAX_BULK_FRAME_BYTES {
@@ -248,5 +352,8 @@ pub fn try_decode_bulk_frame(bytes: &[u8]) -> Result<Option<(BulkFrame, usize)>,
     }
     let frame: BulkFrame = postcard::from_bytes(&bytes[LENGTH_PREFIX_BYTES..total])
         .map_err(|err| ProtocolError::Codec(err.to_string()))?;
+    if let BulkFrame::RemoteTerminal(term) = &frame {
+        term.validate()?;
+    }
     Ok(Some((frame, total)))
 }

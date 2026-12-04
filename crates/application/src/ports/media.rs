@@ -1,18 +1,22 @@
-//! 媒体与输入输出端口 Trait：屏幕采集、硬软视频编解码、音频采集播放、键鼠注入与虚拟显示器。
+//! 媒体与输入输出端口 Trait：屏幕采集、硬软视频编解码、音频采集播放、键鼠注入与多槽位虚拟显示器。
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_protocol::{CursorShapeUpdate, ReliableInputEvent, VideoFrameHeader};
+use nndesk_domain::{
+    AudioDeviceBrief, ChromaSubsampling, ColorDepth, VideoCodecKind, VirtualDisplayMode,
+};
+use nndesk_protocol::{CursorShapeUpdate, DisplayDescriptor, ReliableInputEvent, VideoFrameHeader};
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 
-/// 本机可采集显示器信息。
+/// 本机可采集物理或虚拟显示器信息（包含 EDID 真实显示器型号与系统 DPI 缩放百分比）。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DisplayInfo {
     pub id: u16,
     pub name: String,
+    #[serde(default)]
+    pub model_name: Option<String>,
     pub width: u32,
     pub height: u32,
     pub refresh_hz: u16,
@@ -21,6 +25,86 @@ pub struct DisplayInfo {
     pub is_primary: bool,
     pub is_virtual: bool,
     pub scale_percent: u16,
+    #[serde(default)]
+    pub dpi_scale_percent: u16,
+}
+
+impl Default for DisplayInfo {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: "显示屏 1".to_owned(),
+            model_name: None,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+            x: 0,
+            y: 0,
+            is_primary: true,
+            is_virtual: false,
+            scale_percent: 100,
+            dpi_scale_percent: 100,
+        }
+    }
+}
+
+impl DisplayInfo {
+    /// 返回生效的系统 DPI 缩放比例（优先读取 `dpi_scale_percent`，未设置时回退 `scale_percent` 或 `100`）。
+    pub fn effective_dpi_scale_percent(&self) -> u16 {
+        if self.dpi_scale_percent > 0 {
+            self.dpi_scale_percent
+        } else if self.scale_percent > 0 {
+            self.scale_percent
+        } else {
+            100
+        }
+    }
+
+    /// 转换为协议层 `DisplayDescriptor` 以便直接通过 `ControlMessage::DisplayTopology` 广播。
+    pub fn to_descriptor(&self) -> DisplayDescriptor {
+        let dpi = self.effective_dpi_scale_percent();
+        DisplayDescriptor {
+            id: self.id,
+            name: self.name.clone(),
+            model_name: self.model_name.clone(),
+            width: self.width,
+            height: self.height,
+            refresh_hz: self.refresh_hz,
+            x: self.x,
+            y: self.y,
+            is_primary: self.is_primary,
+            is_virtual: self.is_virtual,
+            scale_percent: if self.scale_percent > 0 {
+                self.scale_percent
+            } else {
+                dpi
+            },
+            dpi_scale_percent: dpi,
+        }
+    }
+
+    /// 从协议层 `DisplayDescriptor` 还原应用层 `DisplayInfo`。
+    pub fn from_descriptor(desc: &DisplayDescriptor) -> Self {
+        let dpi = desc.effective_dpi_scale_percent();
+        Self {
+            id: desc.id,
+            name: desc.name.clone(),
+            model_name: desc.model_name.clone(),
+            width: desc.width,
+            height: desc.height,
+            refresh_hz: desc.refresh_hz,
+            x: desc.x,
+            y: desc.y,
+            is_primary: desc.is_primary,
+            is_virtual: desc.is_virtual,
+            scale_percent: if desc.scale_percent > 0 {
+                desc.scale_percent
+            } else {
+                dpi
+            },
+            dpi_scale_percent: dpi,
+        }
+    }
 }
 
 /// 采集与解码帧的像素存储格式。
@@ -65,7 +149,7 @@ pub struct CapturedFrame {
     pub cursor: Option<CursorInfo>,
 }
 
-/// 非阻塞/短超时抓取屏幕的三种显式结果，静态画面返回 `Unchanged` 以实现 0-1fps 节能。
+/// 非阻塞/短超时抓取屏幕的三种显式结果，静态画面返回 `Unchanged` 以进入低频保活态。
 #[derive(Clone, Debug)]
 pub enum CaptureOutcome {
     Frame(CapturedFrame),
@@ -86,8 +170,7 @@ pub struct EncoderConfig {
     pub intra_refresh: bool,
 }
 
-/// H.264 编码档次协商提示：当对端仅具备 OpenH264 软解等受限解码器时切换 `ConstrainedBaseline`，
-/// 自动避开 High Profile 8x8 DCT / CABAC 等不兼容特性。
+/// H.264 编码档次协商提示：当对端仅具备 OpenH264 软解等受限解码器时切换 `ConstrainedBaseline`。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum H264ProfileHint {
     #[default]
@@ -124,7 +207,7 @@ pub struct DecodedFrame {
     pub data: Vec<u8>,
 }
 
-/// PCM / Opus 音频帧载体。
+/// 真 Opus / PCM 音频帧载体。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AudioFrame {
     pub seq: u32,
@@ -135,23 +218,93 @@ pub struct AudioFrame {
     pub payload: Vec<u8>,
 }
 
-/// 虚拟显示器（超级屏）创建规格。
+/// 虚拟显示器（扩展虚拟屏槽位或独占超级屏）创建规格。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct VirtualDisplaySpec {
+    pub slot: u8,
     pub width: u32,
     pub height: u32,
     pub refresh_hz: u16,
     pub make_primary: bool,
+    pub mode: VirtualDisplayMode,
 }
 
-/// 已激活虚拟显示器的还原句柄，用于会话结束或崩溃看门狗精确恢复物理拓扑。
+impl Default for VirtualDisplaySpec {
+    fn default() -> Self {
+        Self {
+            slot: 0,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+            make_primary: false,
+            mode: VirtualDisplayMode::Extend,
+        }
+    }
+}
+
+impl VirtualDisplaySpec {
+    /// 构造指定槽位（`0..3`）的扩展虚拟显示器规格。
+    pub const fn extend(slot: u8, width: u32, height: u32, refresh_hz: u16) -> Self {
+        Self {
+            slot,
+            width,
+            height,
+            refresh_hz,
+            make_primary: false,
+            mode: VirtualDisplayMode::Extend,
+        }
+    }
+
+    /// 构造独占超级屏规格（作为主桌面接管渲染）。
+    pub const fn super_screen(width: u32, height: u32, refresh_hz: u16) -> Self {
+        Self {
+            slot: 0,
+            width,
+            height,
+            refresh_hz,
+            make_primary: true,
+            mode: VirtualDisplayMode::SuperScreenExclusive,
+        }
+    }
+}
+
+/// 已激活虚拟显示器的还原句柄，携带槽位与工作模式以便单独拔除或崩溃看门狗精确恢复物理拓扑。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct VirtualDisplayHandle {
     pub display_id: u16,
+    pub slot: u8,
+    pub mode: VirtualDisplayMode,
     pub token: String,
 }
 
-/// 屏幕采集端口（DXGI Desktop Duplication / WGC 等实现）。
+impl VirtualDisplayHandle {
+    /// 使用默认扩展槽位 0 构造虚拟显示器句柄，兼容轻量实现与测试替身。
+    pub fn new(display_id: u16, token: impl Into<String>) -> Self {
+        Self {
+            display_id,
+            slot: 0,
+            mode: VirtualDisplayMode::Extend,
+            token: token.into(),
+        }
+    }
+
+    /// 按明确槽位与工作模式构造虚拟显示器句柄。
+    pub fn with_slot_mode(
+        display_id: u16,
+        slot: u8,
+        mode: VirtualDisplayMode,
+        token: impl Into<String>,
+    ) -> Self {
+        Self {
+            display_id,
+            slot,
+            mode,
+            token: token.into(),
+        }
+    }
+}
+
+/// 屏幕采集端口（DXGI Desktop Duplication / ScreenCaptureKit / PipeWire / X11 等实现）。
 pub trait ScreenCapturer: Send {
     /// 枚举当前主机所有物理与虚拟显示器。
     fn displays(&self) -> Result<Vec<DisplayInfo>, AppError>;
@@ -159,16 +312,16 @@ pub trait ScreenCapturer: Send {
     /// 切换目标采集显示器，热切换后下一帧应触发 IDR 同步。
     fn select_display(&mut self, display_id: u16) -> Result<(), AppError>;
 
-    /// 非阻塞或带短超时抓取下一帧；无画面变化返回 `Ok(CaptureOutcome::Unchanged)` 以触发 0fps 节能。
+    /// 非阻塞或带短超时抓取下一帧；无画面变化返回 `Ok(CaptureOutcome::Unchanged)`。
     fn capture_next(&mut self, timeout_ms: u32) -> Result<CaptureOutcome, AppError>;
 
-    /// 拉取在 `Unchanged` 仅光标变化周期中缓存的最新光标形状更新，避免静态桌面上光标形状冻结不刷新。
+    /// 拉取在 `Unchanged` 仅光标变化周期中缓存的最新光标形状更新。
     fn take_pending_cursor(&mut self) -> Option<CursorInfo> {
         None
     }
 }
 
-/// 视频编码器策略端口（Windows MF MFT / Native NVENC / OpenH264 等实现）。
+/// 视频编码器策略端口（Windows MF MFT / Native NVENC / VideoToolbox / OpenH264 等实现）。
 pub trait VideoEncoder: Send {
     /// 返回编码器对应的视频标准类型。
     fn kind(&self) -> VideoCodecKind;
@@ -179,10 +332,10 @@ pub trait VideoEncoder: Send {
     /// 热更新分辨率、帧率、码率或色度配置，尽可能不中断既有会话。
     fn reconfigure(&mut self, cfg: &EncoderConfig) -> Result<(), AppError>;
 
-    /// 根据对端解码能力动态提示 H.264 档次约束（默认空实现以保持非 H.264 及轻量实现零负担）。
+    /// 根据对端解码能力动态提示 H.264 档次约束。
     fn set_h264_profile_hint(&mut self, _hint: H264ProfileHint) {}
 
-    /// 标记下一帧强制输出带 SPS/PPS 的 IDR 关键帧，用于丢包恢复或切屏同步。
+    /// 标记下一帧强制输出带 VPS/SPS/PPS 的 IDR 关键帧，用于丢包恢复或切屏同步。
     fn request_keyframe(&mut self);
 
     /// 将单帧采集画面编码并写入调用方复用的 `out` 缓冲区，返回耗时与关键帧元数据。
@@ -207,13 +360,13 @@ pub trait VideoDecoder: Send {
     /// 清空解码器内部参考帧缓冲，用于切屏或断线重连后立即接受新 IDR。
     fn flush(&mut self);
 
-    /// 消费一次底层解码器（如 macOS VideoToolbox）内部上报的急需 IDR 关键帧恢复信号。
+    /// 消费一次底层解码器内部上报的急需 IDR 关键帧恢复信号。
     fn take_idr_request(&mut self) -> bool {
         false
     }
 }
 
-/// 被控端系统音频采集端口（WASAPI Loopback 等）。
+/// 被控端系统音频采集端口（WASAPI Loopback 等，无输出设备时严禁静默回退采物理麦克风）。
 pub trait AudioCapturer: Send {
     /// 返回采样率（典型为 48000 Hz）。
     fn sample_rate(&self) -> u32;
@@ -223,9 +376,19 @@ pub trait AudioCapturer: Send {
 
     /// 抓取下一帧音频，超时无数据时返回 `Ok(None)`。
     fn capture_next(&mut self, timeout_ms: u32) -> Result<Option<AudioFrame>, AppError>;
+
+    /// 枚举可选的系统输出环回设备列表（默认返回空列表）。
+    fn list_devices(&self) -> Result<Vec<AudioDeviceBrief>, AppError> {
+        Ok(Vec::new())
+    }
+
+    /// 热切换目标采集设备（`None` 表示系统默认输出设备）。
+    fn select_device(&mut self, _device_id: Option<&str>) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
-/// 主控端低延迟音频播放端口（Opus 解码 + cpal 播放）。
+/// 主控端低延迟音频播放端口（真 Opus 解码 + 自适应 JitterBuffer + cpal 播放）。
 pub trait AudioPlayer: Send {
     /// 提交一帧待播放音频。
     fn play(&mut self, frame: &AudioFrame) -> Result<(), AppError>;
@@ -235,6 +398,16 @@ pub trait AudioPlayer: Send {
 
     /// 设置播放音量（`0.0..=1.0`）。
     fn set_volume(&mut self, volume: f32);
+
+    /// 枚举本地可用的音频输出设备列表。
+    fn list_devices(&self) -> Result<Vec<AudioDeviceBrief>, AppError> {
+        Ok(Vec::new())
+    }
+
+    /// 热切换本地播放目标输出设备（`None` 表示系统默认输出设备）。
+    fn select_device(&mut self, _device_id: Option<&str>) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
 /// 被控端键鼠事件注入端口（SendInput 扫描码 + Unicode + Raw 相对鼠标）。
@@ -260,13 +433,26 @@ pub trait InputInjector: Send {
     fn release_all_modifiers(&mut self) -> Result<(), AppError>;
 }
 
-/// 虚拟显示器（超级屏）生命周期管理端口，强制要求异常退出也可全量还原物理显示器拓扑。
+/// 多槽位虚拟显示器（扩展虚拟屏与超级屏）生命周期管理端口。
 pub trait VirtualDisplayPort: Send + Sync {
-    /// 按客户端请求创建或激活虚拟显示器。
+    /// 按客户端请求创建或更新虚拟显示器槽位。
     fn create_or_activate(
         &self,
         spec: VirtualDisplaySpec,
     ) -> Result<VirtualDisplayHandle, AppError>;
+
+    /// 按槽位挂载或热更新指定虚拟显示器（默认委托 `create_or_activate`）。
+    fn attach_virtual_display(
+        &self,
+        spec: VirtualDisplaySpec,
+    ) -> Result<VirtualDisplayHandle, AppError> {
+        self.create_or_activate(spec)
+    }
+
+    /// 单独拔除并还原单个虚拟显示器槽位句柄（默认委托 `restore_physical_topology`）。
+    fn detach_virtual_display(&self, handle: &VirtualDisplayHandle) -> Result<(), AppError> {
+        self.restore_physical_topology(handle)
+    }
 
     /// 还原指定虚拟显示器句柄并恢复原物理主屏拓扑。
     fn restore_physical_topology(&self, handle: &VirtualDisplayHandle) -> Result<(), AppError>;

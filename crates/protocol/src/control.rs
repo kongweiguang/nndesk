@@ -1,10 +1,10 @@
-//! Plane 0 最高优可靠控制流消息定义与长度前缀 `postcard` 编解码。
+//! Plane 0 最高优可靠控制流消息定义与长度前缀 `postcard` 编解码（v3 契约）。
 //!
 //! @author kongweiguang
 
 use nndesk_domain::{
-    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, PrivacyScreenMode, StreamProfile,
-    VideoCodecKind,
+    AccessMode, AudioDeviceBrief, ChromaSubsampling, ColorDepth, DeviceOs, PrivacyScreenMode,
+    StreamProfile, VideoCodecKind, VirtualDisplayMode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,35 +22,53 @@ pub enum AuthMethod {
     TrustedPeerKey,
 }
 
-/// 编解码与显示能力声明，用于建链时求交集与 4:4:4 / HDR10 / H.264 Profile 优雅降级。
+/// 编解码、真 Opus 音频与音频端点能力声明，用于建链时求交集及 4:4:4 / HDR10 互斥仲裁。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CodecCapabilities {
     pub supported_codecs: Vec<VideoCodecKind>,
     pub supports_yuv444: bool,
     pub supports_hdr10: bool,
+    /// 声明硬件编解码器是否存在「真彩 4:4:4」与「10-bit HDR10」互斥约束（NVENC/AMF/QSV 常见）。
+    pub yuv444_hdr_mutually_exclusive: bool,
     pub max_width: u32,
     pub max_height: u32,
     pub max_fps: u16,
     pub supports_virtual_display: bool,
     pub supports_opus_audio: bool,
-    /// 对端仅具备 OpenH264 软解等受限解码器时置 `true`，指示编码端自动回落 Constrained Baseline（避开 High Profile 8x8 DCT）。
+    /// v3 真 RFC 6716 Opus 压缩音频能力标志（彻底区分旧版裸 PCM16，仅在双端均为 `true` 时开启真 Opus）。
+    pub supports_true_opus: bool,
+    /// 对端仅具备 OpenH264 软解等受限解码器时置 `true`，指示编码端自动回落 Constrained Baseline。
     pub prefers_constrained_baseline: bool,
+    /// 宿主机可用播放输出设备列表。
+    pub audio_output_devices: Vec<AudioDeviceBrief>,
+    /// 宿主机可用麦克风/虚拟声卡输入设备列表。
+    pub audio_input_devices: Vec<AudioDeviceBrief>,
 }
 
 impl CodecCapabilities {
-    /// 返回通用基线能力（H.264/HEVC 4:2:0 8-bit 1080p60），用于默认构建与测试基准。
+    /// 返回通用基线能力（H.264/HEVC 4:2:0 8-bit 1080p60 + 真 Opus 支持），用于默认构建与测试基准。
     pub fn baseline() -> Self {
         Self {
             supported_codecs: vec![VideoCodecKind::Hevc, VideoCodecKind::H264],
             supports_yuv444: false,
             supports_hdr10: false,
+            yuv444_hdr_mutually_exclusive: true,
             max_width: 1920,
             max_height: 1080,
             max_fps: 60,
             supports_virtual_display: false,
             supports_opus_audio: true,
+            supports_true_opus: true,
             prefers_constrained_baseline: false,
+            audio_output_devices: Vec::new(),
+            audio_input_devices: Vec::new(),
         }
+    }
+}
+
+impl Default for CodecCapabilities {
+    fn default() -> Self {
+        Self::baseline()
     }
 }
 
@@ -72,6 +90,8 @@ pub struct HostPlatformCapabilities {
     pub supports_display_scale_switch: bool,
     #[serde(default)]
     pub supports_quick_launch: bool,
+    #[serde(default)]
+    pub supports_remote_terminal: bool,
     pub missing_permissions: Vec<String>,
 }
 
@@ -110,7 +130,7 @@ pub struct AuthProof {
     pub client_nonce: [u8; 16],
 }
 
-/// 双方协商确认后的最终串流参数。
+/// 双方协商确认后的最终串流参数（附带硬件互斥或能力降级的可读中文原因列表）。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StreamNegotiation {
     pub selected_codec: VideoCodecKind,
@@ -122,6 +142,9 @@ pub struct StreamNegotiation {
     pub initial_bitrate_kbps: u32,
     pub display_id: u16,
     pub audio_enabled: bool,
+    pub true_opus_enabled: bool,
+    /// 若请求的 4:4:4 / HDR10 / 高刷因硬件互斥或对端能力限制被调整，此处记录明确中文说明供 UI Toast 提示。
+    pub adjustment_reasons: Vec<String>,
 }
 
 /// 请求远端立即编码 IDR 关键帧的触发原因，便于诊断丢包与切屏恢复时延。
@@ -134,11 +157,13 @@ pub enum IdrReason {
     DecoderReset,
 }
 
-/// 远端物理或虚拟显示器拓扑描述。
+/// 远端物理或虚拟显示器拓扑描述（含 EDID 真实显示器型号与系统 DPI 缩放百分比）。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DisplayDescriptor {
     pub id: u16,
     pub name: String,
+    #[serde(default)]
+    pub model_name: Option<String>,
     pub width: u32,
     pub height: u32,
     pub refresh_hz: u16,
@@ -147,6 +172,40 @@ pub struct DisplayDescriptor {
     pub is_primary: bool,
     pub is_virtual: bool,
     pub scale_percent: u16,
+    #[serde(default)]
+    pub dpi_scale_percent: u16,
+}
+
+impl Default for DisplayDescriptor {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: "显示屏 1".to_owned(),
+            model_name: None,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+            x: 0,
+            y: 0,
+            is_primary: true,
+            is_virtual: false,
+            scale_percent: 100,
+            dpi_scale_percent: 100,
+        }
+    }
+}
+
+impl DisplayDescriptor {
+    /// 返回生效的系统 DPI 缩放百分比（优先读取 `dpi_scale_percent`，未填时回退 `scale_percent` 或 `100`）。
+    pub fn effective_dpi_scale_percent(&self) -> u16 {
+        if self.dpi_scale_percent > 0 {
+            self.dpi_scale_percent
+        } else if self.scale_percent > 0 {
+            self.scale_percent
+        } else {
+            100
+        }
+    }
 }
 
 /// 远端硬件光标形状与热点增量同步载荷，用于本地 0ms 光标叠加渲染。
@@ -209,11 +268,19 @@ pub enum SystemControlKind {
     LockRemoteInput,
     MuteHostAudio,
     VirtualDisplay,
+    AttachVirtualDisplay,
+    DetachVirtualDisplay,
     RestoreDisplays,
+    SubscribeDisplay,
+    UnsubscribeDisplay,
     PowerAction(RemotePowerAction),
     MicPassthrough,
     DisplayMode,
     DisplayScale,
+    ForceRelay,
+    SelectAudioOutputDevice,
+    SelectAudioInputDevice,
+    ColorFormatMutualExclusion,
     LaunchApp,
     HardwareCodec,
 }
@@ -248,7 +315,28 @@ pub enum ControlMessage {
         refresh_hz: u16,
         make_primary: bool,
     },
+    /// 按槽位挂载或更新虚拟显示器（扩展虚拟屏上限 3 块、物理+虚拟总屏上限 5 块，或独占超级屏模式）。
+    AttachVirtualDisplay {
+        slot: u8,
+        width: u32,
+        height: u32,
+        refresh_hz: u32,
+        mode: VirtualDisplayMode,
+    },
+    /// 单独拔除并销毁指定 `display_id` 的虚拟显示器，不影响其他已挂载虚拟屏或主屏。
+    DetachVirtualDisplay {
+        display_id: u16,
+    },
     RestoreDisplays,
+    /// 单连接多屏独立分窗：在同一会话内订阅额外显示器的独立视频流。
+    SubscribeDisplay {
+        display_id: u16,
+        profile: StreamProfile,
+    },
+    /// 关闭拆出的独立副屏窗口时退订该显示器视频流，不断开主会话也不触发自动锁屏。
+    UnsubscribeDisplay {
+        display_id: u16,
+    },
     CursorShape(CursorShapeUpdate),
     InputReliable(ReliableInputEvent),
     ClipboardUpdate(ClipboardPayload),
@@ -271,66 +359,74 @@ pub enum ControlMessage {
         client_ts_us: u64,
         host_rx_us: u64,
     },
-    /// 切换被控端宿主机物理扬声器静音状态（仅控制被控端本机外放，不影响主控端收听静音）。
     MuteHostAudio {
         muted: bool,
     },
-    /// 被控端握手认证通过后主动下发的宿主操作系统、主机名与平台能力矩阵。
     HostInfo {
         host_os: DeviceOs,
         host_name: String,
         capabilities: HostPlatformCapabilities,
     },
-    /// 被控端对隐私屏、锁输入、宿主机静音、虚拟屏、分辨率或电源动作的执行回执。
     SystemControlAck {
         action: SystemControlKind,
         accepted: bool,
         detail: Option<String>,
     },
-    /// 精细切换被控端防窥模式（关闭 / 防捕获黑幕 / 关闭显示器）。
     SetPrivacyMode {
         mode: PrivacyScreenMode,
     },
-    /// 控制远控断开后是否恢复被控端会前扬声器静音状态。
     SetRestoreHostAudio {
         restore_on_disconnect: bool,
     },
-    /// 开关控制端到被控端的反向麦克风音频透传。
     SetMicPassthrough {
         enabled: bool,
     },
-    /// 仅针对本次会话切换硬件编解码偏好（关闭时回退软件编解码）。
     SetHardwareCodec {
         enabled: bool,
     },
-    /// 查询被控端指定显示器支持的可选分辨率与刷新率列表。
     ListDisplayModes {
         display_id: u16,
     },
-    /// 被控端返回指定显示器支持的分辨率档位列表。
     DisplayModesList {
         display_id: u16,
         modes: Vec<DisplayModeDescriptor>,
     },
-    /// 调整被控端指定显示器的分辨率与刷新率（用于自适应窗口、匹配控制端或切换分辨率）。
     SetDisplayMode {
         display_id: u16,
         width: u32,
         height: u32,
         refresh_hz: u16,
     },
-    /// 调整被控端指定显示器的系统 DPI 缩放比例（如 100/125/150/175/200）。
     SetDisplayScale {
         display_id: u16,
         scale_percent: u16,
     },
-    /// 查询被控端已安装的常用桌面应用列表，供主控制台“快速启动 -> 添加应用”选择。
+    /// 调节指定远端显示器的系统 DPI 缩放比例（100% / 125% / 150% / 175% / 200%）。
+    SetDisplayDpiScale {
+        display_id: u16,
+        scale_percent: u16,
+    },
+    /// 仅针对本次远控会话强制切换加密安全中转连接（Relay）以改善弱网跨网丢包卡顿。
+    SetForceRelay {
+        enabled: bool,
+    },
+    /// 热切换被控端系统音频环回采集的目标输出设备（`None` 表示跟随系统默认播放设备）。
+    SelectAudioOutputDevice {
+        device_id: Option<String>,
+    },
+    /// 热切换被控端接收主控麦克风注入的目标输入/虚拟声卡设备（`None` 表示自动优选默认虚拟麦）。
+    SelectAudioInputDevice {
+        device_id: Option<String>,
+    },
+    /// 被控端音频输出/输入设备热插拔列表更新通知。
+    AudioDevicesUpdated {
+        output_devices: Vec<AudioDeviceBrief>,
+        input_devices: Vec<AudioDeviceBrief>,
+    },
     ListInstalledApps,
-    /// 被控端返回已安装的常用桌面应用列表。
     InstalledAppsList {
         apps: Vec<InstalledAppDescriptor>,
     },
-    /// 在被控端活动用户桌面启动指定快速启动应用。
     LaunchRemoteApp {
         name: String,
         executable_path: String,

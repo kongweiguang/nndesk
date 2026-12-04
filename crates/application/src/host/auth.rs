@@ -1,10 +1,11 @@
-//! 被控端鉴权核验器与能力协商降级算法（4:4:4 / HDR10 硬件能力求交集）。
+//! 被控端鉴权核验器、高刷帧率协商与「真彩 4:4:4 / 10-bit HDR」硬件互斥显式仲裁算法。
 //!
 //! @author kongweiguang
 
 use chrono::{DateTime, Utc};
 use nndesk_domain::{
-    ChromaSubsampling, ColorDepth, EndpointIdentity, StreamProfile, TemporaryPin, VideoCodecKind,
+    ChromaSubsampling, ColorDepth, EndpointIdentity, QualityPreset, StreamProfile, TemporaryPin,
+    VideoCodecKind,
 };
 use nndesk_protocol::{
     AuthMethod, AuthProof, CodecCapabilities, DisplayDescriptor, StreamNegotiation,
@@ -61,7 +62,6 @@ impl HostAuthVerifier for DefaultHostAuthVerifier {
                 constant_time_eq(&expected, &proof.proof_bytes)
             }
             AuthMethod::TrustedPeerKey => {
-                // 受信任对端已完成 Iroh TLS 1.3 Ed25519 公钥强认证，额外核验 nonce 绑定防重放。
                 let expected =
                     compute_auth_proof_digest(nonce, &proof.client_nonce, b"trusted-peer");
                 constant_time_eq(&expected, &proof.proof_bytes)
@@ -70,77 +70,185 @@ impl HostAuthVerifier for DefaultHostAuthVerifier {
     }
 }
 
-/// 双方编解码能力求交集：在任一端不支持 4:4:4 或 HDR10 时自动优雅降级，绝不硬编码失败；
-/// 对 `H264` 强制钳制为 `Yuv420` + `Bit8`，防止 Windows MFT / OpenH264 解码器因不支持 H.264 10-bit/4:4:4 导致黑屏。
+/// 色度抽样与色深（HDR10）能力及硬件互斥显式仲裁结果。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ColorFormatArbitration {
+    pub chroma: ChromaSubsampling,
+    pub color_depth: ColorDepth,
+    pub reasons: Vec<String>,
+}
+
+/// 显式处理 H.264 格式上限、双端能力交集以及「真彩 4:4:4」与「10-bit HDR」硬件互斥仲裁，
+/// 生成可供 UI 直接弹出 Toast 提示的中文原因列表，彻底消灭静默篡改导致的 240ms UI 开关闪回。
+pub fn resolve_color_and_hdr_exclusivity(
+    requested: &StreamProfile,
+    previous: Option<&StreamProfile>,
+    selected_codec: VideoCodecKind,
+    client_caps: &CodecCapabilities,
+    host_caps: &CodecCapabilities,
+) -> ColorFormatArbitration {
+    let mut reasons = Vec::new();
+
+    if selected_codec == VideoCodecKind::H264 {
+        if requested.chroma == ChromaSubsampling::Yuv444
+            || requested.color_depth == ColorDepth::Bit10
+        {
+            reasons.push(
+                "当前使用 H.264 编码，不支持真彩 4:4:4 或 10-bit HDR，已自动回退常规 8-bit 色彩"
+                    .to_owned(),
+            );
+        }
+        return ColorFormatArbitration {
+            chroma: ChromaSubsampling::Yuv420,
+            color_depth: ColorDepth::Bit8,
+            reasons,
+        };
+    }
+
+    let mut want_444 = requested.chroma == ChromaSubsampling::Yuv444;
+    let mut want_hdr = requested.color_depth == ColorDepth::Bit10;
+
+    if want_444 && (!client_caps.supports_yuv444 || !host_caps.supports_yuv444) {
+        want_444 = false;
+        reasons.push("主控端或被控端硬件不支持真彩 4:4:4，已自动回退为常规色彩 4:2:0".to_owned());
+    }
+    if want_hdr && (!client_caps.supports_hdr10 || !host_caps.supports_hdr10) {
+        want_hdr = false;
+        reasons.push("主控端或被控端硬件不支持 10-bit HDR，已自动关闭 HDR".to_owned());
+    }
+
+    let mutually_exclusive =
+        client_caps.yuv444_hdr_mutually_exclusive || host_caps.yuv444_hdr_mutually_exclusive;
+    if want_444 && want_hdr && mutually_exclusive {
+        let newly_toggled_hdr = previous.is_some_and(|prev| prev.color_depth != ColorDepth::Bit10)
+            && previous.is_some_and(|prev| prev.chroma == ChromaSubsampling::Yuv444);
+        let prefer_hdr = newly_toggled_hdr || requested.quality_preset == QualityPreset::UltraHdr;
+
+        if prefer_hdr {
+            want_444 = false;
+            reasons.push(
+                "当前 GPU 硬件编解码器不支持同时开启 10-bit HDR 与真彩 4:4:4，已自动切换为常规色彩以启用 HDR"
+                    .to_owned(),
+            );
+        } else {
+            want_hdr = false;
+            reasons.push(
+                "当前 GPU 硬件编解码器不支持同时开启真彩 4:4:4 与 10-bit HDR，已自动关闭 HDR 以优先保障真彩文字清晰度"
+                    .to_owned(),
+            );
+        }
+    }
+
+    ColorFormatArbitration {
+        chroma: if want_444 {
+            ChromaSubsampling::Yuv444
+        } else {
+            ChromaSubsampling::Yuv420
+        },
+        color_depth: if want_hdr {
+            ColorDepth::Bit10
+        } else {
+            ColorDepth::Bit8
+        },
+        reasons,
+    }
+}
+
+/// 双方编解码能力求交集（默认针对主屏进行初始握手协商）。
 pub fn negotiate_stream_parameters(
     requested: &StreamProfile,
     client_caps: &CodecCapabilities,
     host_caps: &CodecCapabilities,
     displays: &[DisplayDescriptor],
 ) -> StreamNegotiation {
+    negotiate_stream_for_display(requested, None, client_caps, host_caps, displays, None)
+}
+
+/// 针对指定目标显示器（或主显示器）执行流参数协商：
+/// - 修复旧版 `.min(disp_hz.max(60))` 导致的 60Hz 死锁钳制：当目标屏为虚拟屏、或主机支持虚拟显示器/超级屏高刷切换、
+///   或显示器枚举未固定刷新率时，按双端编解码器真实 `max_fps` 放行 90 / 120 / 144fps；
+/// - 显式返回色彩互斥与帧率钳制的 `adjustment_reasons`。
+pub fn negotiate_stream_for_display(
+    requested: &StreamProfile,
+    previous: Option<&StreamProfile>,
+    client_caps: &CodecCapabilities,
+    host_caps: &CodecCapabilities,
+    displays: &[DisplayDescriptor],
+    target_display_id: Option<u16>,
+) -> StreamNegotiation {
     let selected_codec = select_common_codec(
         requested.preferred_codec,
         &client_caps.supported_codecs,
         &host_caps.supported_codecs,
     );
-    let codec_supports_extended_format = selected_codec != VideoCodecKind::H264;
-    let chroma = if codec_supports_extended_format
-        && requested.chroma == ChromaSubsampling::Yuv444
-        && client_caps.supports_yuv444
-        && host_caps.supports_yuv444
-    {
-        ChromaSubsampling::Yuv444
-    } else {
-        ChromaSubsampling::Yuv420
-    };
-    let color_depth = if codec_supports_extended_format
-        && requested.color_depth == ColorDepth::Bit10
-        && client_caps.supports_hdr10
-        && host_caps.supports_hdr10
-    {
-        ColorDepth::Bit10
-    } else {
-        ColorDepth::Bit8
-    };
+    let mut arbitration = resolve_color_and_hdr_exclusivity(
+        requested,
+        previous,
+        selected_codec,
+        client_caps,
+        host_caps,
+    );
 
-    let primary = displays
-        .iter()
-        .find(|item| item.is_primary)
+    let chosen_display = target_display_id
+        .and_then(|id| displays.iter().find(|item| item.id == id))
+        .or_else(|| displays.iter().find(|item| item.is_primary))
         .or_else(|| displays.first());
-    let (display_id, disp_w, disp_h, disp_hz) = primary.map_or((0, 1920, 1080, 60), |item| {
-        (item.id, item.width, item.height, item.refresh_hz)
-    });
+    let (display_id, disp_w, disp_h, disp_hz, is_virtual) =
+        chosen_display.map_or((0, 1920, 1080, 0, false), |item| {
+            (
+                item.id,
+                item.width,
+                item.height,
+                item.refresh_hz,
+                item.is_virtual,
+            )
+        });
 
     let width = disp_w.min(client_caps.max_width).min(host_caps.max_width);
     let height = disp_h.min(client_caps.max_height).min(host_caps.max_height);
-    let target_fps = requested
-        .target_fps
-        .min(client_caps.max_fps)
-        .min(host_caps.max_fps)
-        .min(disp_hz.max(60))
-        .max(1);
+
+    let codec_fps_ceiling = client_caps.max_fps.min(host_caps.max_fps).max(1);
+    let can_unlock_high_refresh = is_virtual || host_caps.supports_virtual_display || disp_hz == 0;
+    let target_fps = if can_unlock_high_refresh {
+        requested.target_fps.min(codec_fps_ceiling).max(1)
+    } else {
+        let physical_ceiling = disp_hz.max(60).min(codec_fps_ceiling);
+        let clamped = requested.target_fps.min(physical_ceiling).max(1);
+        if clamped < requested.target_fps {
+            arbitration.reasons.push(format!(
+                "当前物理显示器最高刷新率为 {}Hz 且未启用虚拟屏，帧率已适配为 {}fps",
+                disp_hz.max(60),
+                clamped
+            ));
+        }
+        clamped
+    };
+
     let initial_bitrate_kbps = requested
         .min_bitrate_kbps
         .saturating_add(requested.max_bitrate_kbps)
         / 2;
+    let true_opus_enabled =
+        requested.audio_enabled && client_caps.supports_true_opus && host_caps.supports_true_opus;
     let audio_enabled =
-        requested.audio_enabled && client_caps.supports_opus_audio && host_caps.supports_opus_audio;
+        true_opus_enabled && client_caps.supports_opus_audio && host_caps.supports_opus_audio;
 
     StreamNegotiation {
         selected_codec,
-        chroma,
-        color_depth,
+        chroma: arbitration.chroma,
+        color_depth: arbitration.color_depth,
         width,
         height,
         target_fps,
         initial_bitrate_kbps,
         display_id,
         audio_enabled,
+        true_opus_enabled,
+        adjustment_reasons: arbitration.reasons,
     }
 }
 
-/// 根据对端解码能力推导 H.264 编码档次提示：当对端声明 `prefers_constrained_baseline` 时
-/// 自动降级为 `ConstrainedBaseline`，防止 OpenH264 软解遇到 High Profile 8x8 DCT 花屏或解不出帧。
+/// 根据对端解码能力推导 H.264 编码档次提示。
 pub const fn resolve_h264_profile_hint(peer_caps: &CodecCapabilities) -> H264ProfileHint {
     if peer_caps.prefers_constrained_baseline {
         H264ProfileHint::ConstrainedBaseline
