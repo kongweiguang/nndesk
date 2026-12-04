@@ -819,18 +819,20 @@ fn hardware_hevc_desktop_clarity_psnr_and_dynamic_reconfigure_when_available() {
         "1080p 20Mbps 桌面细文字收敛后应达到极高锐度（>=45dB）：IDR={idr_psnr:.2}dB, Steady={steady_psnr:.2}dB"
     );
 
-    // 2) 动态热重配码率与帧率（20M/60 -> 4M/30 -> 30M/60）：每次热重配必须成功生效而非静默失败卡死。
+    // 2) 动态热重配码率与帧率（20M/60 -> 1M/30 -> 30M/60）：每次热重配后强制请求一帧 IDR 叠加滚屏帧，
+    //    避免 Apple VideoToolbox 等高效 HEVC 硬件编码器在纯平移 P 帧下仅消耗 <1Mbps 导致 4Mbps 与 30Mbps 都未触达码率上限。
     let mut low_bytes = 0usize;
-    cfg.bitrate_kbps = 4_000;
+    cfg.bitrate_kbps = 1_000;
     cfg.target_fps = 30;
     encoder
         .reconfigure(&cfg)
-        .expect("NVENC hot reconfigure 20M/60 -> 4M/30 must succeed");
+        .expect("HW encoder hot reconfigure 20M/60 -> 1M/30 must succeed");
+    encoder.request_keyframe();
     for idx in 0..6u32 {
         let frame = make_desktop_text_frame(width, height, 60 + idx * 18);
         let _ = encoder
             .encode(&frame, &mut packet_buf)
-            .expect("4M/30 encode must succeed");
+            .expect("1M/30 encode must succeed");
         low_bytes += packet_buf.len();
     }
 
@@ -839,7 +841,8 @@ fn hardware_hevc_desktop_clarity_psnr_and_dynamic_reconfigure_when_available() {
     cfg.target_fps = 60;
     encoder
         .reconfigure(&cfg)
-        .expect("NVENC hot reconfigure 4M/30 -> 30M/60 must succeed");
+        .expect("HW encoder hot reconfigure 1M/30 -> 30M/60 must succeed");
+    encoder.request_keyframe();
     for idx in 0..6u32 {
         let frame = make_desktop_text_frame(width, height, 200 + idx * 18);
         let _ = encoder
@@ -849,11 +852,11 @@ fn hardware_hevc_desktop_clarity_psnr_and_dynamic_reconfigure_when_available() {
     }
 
     println!(
-        "[RECONFIGURE] 6-frame scroll payload: 4Mbps/30fps={low_bytes}B vs 30Mbps/60fps={high_bytes}B"
+        "[RECONFIGURE] 6-frame IDR+scroll payload: 1Mbps/30fps={low_bytes}B vs 30Mbps/60fps={high_bytes}B"
     );
     assert!(
         high_bytes > low_bytes,
-        "热重配拉高码率至 30Mbps 后滚屏码流应显著高于 4Mbps，证实热重配真实生效：low={low_bytes}B, high={high_bytes}B"
+        "热重配拉高码率至 30Mbps 后码流应显著高于 1Mbps，证实热重配真实生效：low={low_bytes}B, high={high_bytes}B"
     );
 }
 
