@@ -23,6 +23,7 @@ use crate::{
     console::{
         MainConsoleView, NoticeKind,
         settings_tabs::{choice_button, render_keyboard_tab, render_network_tab, setting_row},
+        settings_update,
     },
     theme::{
         ThemeTokens,
@@ -182,7 +183,7 @@ fn render_save_status_banner(view: &MainConsoleView, theme: ThemeTokens) -> AnyE
         .into_any_element()
 }
 
-/// 渲染「常规」分页：外观主题、减动效、开机自启、防休眠、剪贴板口令自动识别与文件接收目录。
+/// 渲染「常规」分页：上方展示外观主题、减动效、开机自启、防休眠、剪贴板口令自动识别与文件接收目录，下方挂入应用内更新卡片。
 fn render_general_tab(
     view: &MainConsoleView,
     theme: ThemeTokens,
@@ -193,7 +194,7 @@ fn render_general_tab(
     let current_theme = settings.theme;
     let receive_dir = prefs.file_receive_dir.clone();
 
-    panel_card(theme)
+    let general_card = panel_card(theme)
         .child(section_header(theme, "常规与系统集成", None))
         .child(setting_row(
             "外观主题",
@@ -356,7 +357,14 @@ fn render_general_tab(
                         })),
                 )
                 .into_any_element(),
-        ))
+        ));
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(general_card)
+        .child(settings_update::render_update_card(view, theme, cx))
         .into_any_element()
 }
 

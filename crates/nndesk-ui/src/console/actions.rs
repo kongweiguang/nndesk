@@ -17,7 +17,7 @@ use crate::{
 };
 
 impl MainConsoleView {
-    /// 静默刷新设备、mDNS 发现、系统权限状态、最新本机协助票据/PIN、设置修订号、账号与文件传输快照，遵循无抖动原则绝不插入临时加载占位。
+    /// 静默刷新设备、mDNS 发现、系统权限状态、最新本机协助票据/PIN、设置修订号、账号、应用更新与文件传输快照，遵循无抖动原则绝不插入临时加载占位。
     pub fn refresh_snapshots(&mut self, cx: &mut Context<Self>) {
         self.node_status = self.bridge.local_node_status();
         self.permission_state = self.bridge.platform_permission_state();
@@ -34,6 +34,7 @@ impl MainConsoleView {
         self.transfers = self.bridge.transfers();
         self.port_forward_rules = self.bridge.port_forward_rules();
         self.account_snapshot = self.bridge.account_snapshot();
+        self.update_status = self.bridge.update_status();
         if let ConsoleNav::Device(id) = self.active_nav
             && !self.devices.iter().any(|item| item.id == id)
         {
@@ -76,12 +77,13 @@ impl MainConsoleView {
         }
     }
 
-    /// 顶部设置图标切换：非设置页时进入 4 分页设置，已在设置页时切回先前页面。
+    /// 顶部设置图标切换：非设置页时进入 4 分页设置并同步更新状态快照，已在设置页时切回先前页面。
     pub(crate) fn toggle_settings_nav(&mut self, cx: &mut Context<Self>) {
         if self.active_nav == ConsoleNav::Settings {
             let fallback = self.last_non_settings_nav;
             self.select_nav(fallback, cx);
         } else {
+            self.update_status = self.bridge.update_status();
             self.select_nav(ConsoleNav::Settings, cx);
         }
     }

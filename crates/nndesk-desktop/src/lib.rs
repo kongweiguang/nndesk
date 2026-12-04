@@ -22,6 +22,7 @@ pub mod shared_peer;
 pub mod transfer_manager;
 pub mod tray;
 pub mod ui_bridge;
+pub mod update_manager;
 pub mod viewer_pumps;
 pub mod viewer_session;
 pub mod win_cursor_lock;

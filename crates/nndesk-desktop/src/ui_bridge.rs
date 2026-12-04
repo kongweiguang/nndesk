@@ -33,6 +33,7 @@ use nndesk_transport::{CustomRelayHint, validate_relay_policy};
 use nndesk_ui::{
     AccountSessionSnapshot, FsDirectoryListing, LocalNodeStatus, PortForwardRuleView,
     ServerProbeResult, SessionLaunchRequest, TransferProgressItem, UiAppBridge, UiExtraPreferences,
+    UpdateStatusSnapshot,
 };
 use tracing::warn;
 use uuid::Uuid;
@@ -1354,5 +1355,29 @@ impl UiAppBridge for DesktopUiBridge {
 
     fn clear_finished_transfers(&self) -> Result<(), String> {
         self.runtime.transfer_manager.clear_finished()
+    }
+
+    fn update_status(&self) -> UpdateStatusSnapshot {
+        self.runtime.update_manager.status_snapshot()
+    }
+
+    fn check_for_updates(&self) -> Result<(), String> {
+        self.runtime.update_manager.check_for_updates()
+    }
+
+    fn download_update(&self) -> Result<(), String> {
+        self.runtime.update_manager.download_update()
+    }
+
+    fn cancel_update_download(&self) -> Result<(), String> {
+        self.runtime.update_manager.cancel_download()
+    }
+
+    fn install_update_and_restart(&self) -> Result<(), String> {
+        self.runtime.update_manager.install_and_restart()
+    }
+
+    fn open_releases_page(&self) -> Result<(), String> {
+        self.runtime.update_manager.open_releases_page()
     }
 }

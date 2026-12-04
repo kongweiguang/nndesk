@@ -94,6 +94,10 @@ pub enum InfraError {
         reason: String,
     },
 
+    /// 应用内自更新检查、签名校验、下载或安装替换失败。
+    #[error("应用更新失败：{reason}")]
+    Update { reason: String },
+
     /// Tokio 阻塞线程池任务异常中止。
     #[error("后台存储任务异常终止：{reason}")]
     TaskJoin { reason: String },
@@ -132,6 +136,7 @@ impl From<InfraError> for AppError {
             InfraError::PermissionDenied { .. } => AppError::PermissionDenied(error.to_string()),
             InfraError::Unsupported { .. } => AppError::InvalidState(error.to_string()),
             InfraError::SystemControl { .. } => AppError::Internal(error.to_string()),
+            InfraError::Update { .. } => AppError::Internal(error.to_string()),
             InfraError::StorageIo { .. }
             | InfraError::Database { .. }
             | InfraError::CorruptConfiguration { .. }

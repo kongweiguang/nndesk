@@ -57,6 +57,7 @@ use crate::{
     shared_peer::{current_device_os, display_infos_to_descriptors, generate_pin_entropy},
     transfer_manager::TransferManager,
     ui_bridge::DesktopUiBridge,
+    update_manager::UpdateManager,
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
 
@@ -207,6 +208,7 @@ pub struct DesktopRuntime {
     pub host_orchestrator: Arc<HostSessionOrchestrator>,
     pub host_service: Arc<HostRuntimeService>,
     pub account_sync: Arc<AccountSyncManager>,
+    pub update_manager: Arc<UpdateManager>,
     allow_file_transfer: Arc<AtomicBool>,
     current_pin: Arc<Mutex<String>>,
     pin_watchdog_cancel: CancellationToken,
@@ -430,6 +432,12 @@ impl DesktopRuntime {
         }
 
         let (window_cmd_tx, window_cmd_rx) = unbounded();
+        let update_manager = UpdateManager::new(
+            layout.root().join("updates"),
+            runtime_handle.clone(),
+            window_cmd_tx.clone(),
+        );
+        update_manager.run_startup_maintenance(!loopback_only);
         Ok(Arc::new(Self {
             layout,
             runtime_handle,
@@ -457,6 +465,7 @@ impl DesktopRuntime {
             host_orchestrator,
             host_service,
             account_sync,
+            update_manager,
             allow_file_transfer,
             current_pin,
             pin_watchdog_cancel,
@@ -951,6 +960,7 @@ impl DesktopRuntime {
     /// 按统一绝对 `ShutdownDeadline` 有界回收所有主控会话、缓存文件通道、账号心跳、端口映射、被控宿主服务、mDNS、Iroh 与虚拟屏。
     pub async fn shutdown(&self, deadline: ShutdownDeadline) -> Result<(), AppError> {
         self.pin_watchdog_cancel.cancel();
+        let _ = self.update_manager.cancel_download();
         self.account_sync.shutdown().await;
         self.port_forward_runtime.shutdown_all().await;
         self.prefs.reset_sleep_state();

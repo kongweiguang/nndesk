@@ -23,7 +23,7 @@ use nndesk_domain::{Device, DeviceId, TransferId};
 use crate::{
     bridge::{
         AccountSessionSnapshot, InstalledAppDescriptor, LocalNodeStatus, PortForwardRuleView,
-        TransferProgressItem, UiAppBridge, UiExtraPreferences,
+        TransferProgressItem, UiAppBridge, UiExtraPreferences, UpdateStatusSnapshot,
     },
     theme::{ThemeTokens, apply_theme_preference},
 };
@@ -43,6 +43,7 @@ pub mod quick_assist;
 mod quick_assist_lan;
 pub mod quick_assist_local;
 mod settings_tabs;
+mod settings_update;
 pub mod settings_view;
 pub mod sidebar;
 pub mod titlebar;
@@ -103,6 +104,7 @@ pub struct MainConsoleView {
     pub(crate) transfers: Vec<TransferProgressItem>,
     pub(crate) port_forward_rules: Vec<PortForwardRuleView>,
     pub(crate) account_snapshot: AccountSessionSnapshot,
+    pub(crate) update_status: UpdateStatusSnapshot,
     pub(crate) account_register_mode: bool,
     pub(crate) account_busy: AccountBusyState,
     pub(crate) account_error: Option<String>,
@@ -178,6 +180,7 @@ impl MainConsoleView {
         let port_forward_rules = bridge.port_forward_rules();
         let settings = bridge.settings();
         let account_snapshot = bridge.account_snapshot();
+        let update_status = bridge.update_status();
         let ui_prefs = bridge.ui_preferences();
         let committed_revision = settings.revision;
 
@@ -362,6 +365,7 @@ impl MainConsoleView {
             transfers,
             port_forward_rules,
             account_snapshot,
+            update_status,
             account_register_mode: false,
             account_busy: AccountBusyState::Idle,
             account_error: None,

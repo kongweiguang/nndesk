@@ -9,6 +9,7 @@ pub mod paths;
 pub mod platform;
 pub mod security;
 pub mod storage;
+pub mod updater;
 
 pub use error::InfraError;
 pub use nndesk_application::ports::{

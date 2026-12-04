@@ -28,5 +28,6 @@ pub use nndesk_protocol::{
     NormalizedCoord, ReliableInputEvent, RemoteFsEntry, RemoteFsEntryKind, RemotePowerAction,
     StreamNegotiation, SystemControlKind, WinScancode, hid,
 };
+pub use ports::update::{UpdatePhase, UpdateStatusSnapshot};
 pub use tools::{FileTransferService, PortForwardService, SendBytesOptions};
 pub use viewer::{ViewerConnectRequest, ViewerSessionOrchestrator, ViewerSessionSnapshot};

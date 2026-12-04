@@ -20,6 +20,7 @@ pub use bridge::{
     LocalNodeStatus, MacKeyMapping, MacModifierTarget, PortForwardRuleView, RemoteFsEntry,
     RemoteFsEntryKind, ServerProbeResult, SessionCommandBridge, SessionLaunchRequest,
     SystemControlAck, SystemControlKind, TransferProgressItem, UiAppBridge, UiExtraPreferences,
+    UpdatePhase, UpdateStatusSnapshot,
 };
 pub use console::{
     ConsoleNav, MainConsoleView, quick_assist_local::permission_banner_summary,

@@ -6,3 +6,4 @@ pub mod media;
 pub mod storage;
 pub mod system;
 pub mod transport;
+pub mod update;

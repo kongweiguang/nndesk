@@ -36,6 +36,12 @@ pub fn render(
     let height = theme.metrics.titlebar_height;
     let account_active = view.active_nav == ConsoleNav::Account;
     let settings_active = view.active_nav == ConsoleNav::Settings;
+    let has_actionable_update = view.update_status.has_actionable_update();
+    let settings_tooltip = if has_actionable_update {
+        "应用设置（发现新版本）"
+    } else {
+        "应用设置"
+    };
     let budget = console_titlebar_budget(
         current_local_os(),
         f32::from(theme.metrics.window_control_width),
@@ -91,6 +97,7 @@ pub fn render(
                     IconName::User,
                     "账号与设备同步",
                     account_active,
+                    false,
                     theme,
                     cx.listener(|view, _, _, cx| {
                         view.toggle_account_nav(cx);
@@ -99,8 +106,9 @@ pub fn render(
                 .child(titlebar_icon_button(
                     "titlebar-settings",
                     IconName::Settings,
-                    "应用设置",
+                    settings_tooltip,
                     settings_active,
+                    has_actionable_update,
                     theme,
                     cx.listener(|view, _, _, cx| {
                         view.toggle_settings_nav(cx);
@@ -120,18 +128,21 @@ pub fn render(
         .into_any_element()
 }
 
-/// 渲染标题栏右侧 `32×30` 图标功能按钮，激活态采用选中底色与强调色，悬停保持中性叠层。
+/// 渲染标题栏右侧 `32×30` 图标功能按钮，激活态采用选中底色与强调色，悬停保持中性叠层；
+/// 当 `show_badge` 为真时在右上角叠加 `6px` 强调色提示圆点。
 fn titlebar_icon_button(
     id: &'static str,
     icon: IconName,
     tooltip: &'static str,
     active: bool,
+    show_badge: bool,
     theme: ThemeTokens,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 ) -> AnyElement {
     let tip = SharedString::from(tooltip);
     div()
         .id(id)
+        .relative()
         .w(px(32.0))
         .h(px(30.0))
         .rounded(theme.radius_ctrl)
@@ -146,5 +157,17 @@ fn titlebar_icon_button(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(on_click)
         .child(Icon::new(icon).small())
+        .when(show_badge, |btn| {
+            btn.child(
+                div()
+                    .absolute()
+                    .top(px(4.0))
+                    .right(px(4.0))
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .rounded_full()
+                    .bg(theme.accent),
+            )
+        })
         .into_any_element()
 }

@@ -8,6 +8,7 @@
 pub use nndesk_application::{
     CursorShapeUpdate, DisplayModeDescriptor, HostPlatformCapabilities, InstalledAppDescriptor,
     MacKeyMapping, MacModifierTarget, RemoteFsEntry, RemoteFsEntryKind, SystemControlKind,
+    UpdatePhase, UpdateStatusSnapshot,
 };
 use nndesk_application::{
     IdrReason, ReliableInputEvent, RemotePowerAction,
@@ -467,6 +468,36 @@ pub trait UiAppBridge: Send + Sync {
         _path: &str,
     ) -> Result<FsDirectoryListing, String> {
         Err("当前尚未接入远端文件浏览服务".to_owned())
+    }
+
+    /// 读取应用内签名自更新状态快照（默认返回未配置信任根状态）。
+    fn update_status(&self) -> UpdateStatusSnapshot {
+        UpdateStatusSnapshot::default()
+    }
+
+    /// 触发一次异步签名更新清单检查。
+    fn check_for_updates(&self) -> Result<(), String> {
+        Err("当前构建尚未接入应用内更新服务".to_owned())
+    }
+
+    /// 开始下载并校验最近一次检查命中的更新归档包。
+    fn download_update(&self) -> Result<(), String> {
+        Err("当前无待下载的更新版本".to_owned())
+    }
+
+    /// 取消进行中的更新包下载。
+    fn cancel_update_download(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 应用已完成验签与解压的更新载荷并重启应用。
+    fn install_update_and_restart(&self) -> Result<(), String> {
+        Err("当前无已就绪的更新包可供安装".to_owned())
+    }
+
+    /// 在系统默认浏览器中打开官方 GitHub Releases 发布页作为手动更新入口。
+    fn open_releases_page(&self) -> Result<(), String> {
+        Err("当前构建暂不支持直接打开系统浏览器".to_owned())
     }
 
     /// 在远端设备指定父目录下新建子文件夹。
