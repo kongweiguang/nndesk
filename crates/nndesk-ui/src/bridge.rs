@@ -1,7 +1,7 @@
-//! UI 层与应用层解耦桥接契约：定义控制台与远程桌面会话窗所需的纯同步/无运行时业务端口。
+//! UI 层与应用层解耦桥接契约：定义主控制台窗口所需的纯同步/无运行时业务端口与共享值对象。
 //!
 //! 本模块严禁引入 `tokio`、`iroh`、`rusqlite` 或平台系统依赖；桌面端组合根（`nndesk-desktop`）
-//! 通过实现 `UiAppBridge` 与 `SessionCommandBridge` 注入真实服务，UI 自身始终面向契约渲染。
+//! 通过实现 `UiAppBridge`、`SessionCommandBridge` 与 `TerminalSessionBridge` 注入真实服务。
 //!
 //! @author kongweiguang
 
@@ -11,24 +11,26 @@ pub use nndesk_application::{
     UpdatePhase, UpdateStatusSnapshot,
 };
 use nndesk_application::{
-    IdrReason, ReliableInputEvent, RemotePowerAction,
+    RemotePowerAction,
     ports::{
-        media::VirtualDisplaySpec,
         storage::AppSettings,
         system::{PermissionStatus, PlatformPermissionState},
         transport::DiscoveredLanPeer,
     },
 };
 use nndesk_domain::{
-    AccessMode, Device, DeviceId, EndpointIdentity, PortMappingRule, PrivacyScreenMode,
-    QuickLaunchApp, QuickLaunchPreset, StreamProfile, TransferId, TransferTask, TransportPathKind,
+    AccessMode, Device, DeviceId, EndpointIdentity, PortMappingRule, QuickLaunchApp,
+    QuickLaunchPreset, StreamProfile, TransferId, TransferTask, TransportPathKind,
 };
 use uuid::Uuid;
 
 #[path = "bridge_memory.rs"]
 mod memory;
+#[path = "bridge_session.rs"]
+mod session;
 
 pub use memory::InMemoryUiBridge;
+pub use session::{AudioDeviceItem, SessionCommandBridge};
 
 /// 发起远程桌面连接时的目标描述（支持已保存设备、mDNS 局域网节点或协助票据/EndpointId）。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -235,13 +237,13 @@ pub trait UiAppBridge: Send + Sync {
         action: RemotePowerAction,
     ) -> Result<(), String>;
 
-    /// 打开指定设备的独立 QUIC 远端终端通道。
+    /// 打开指定设备的独立原生远程终端窗口（尚未建立会话时按需建轻量通道）。
     fn open_terminal(&self, device_id: DeviceId) -> Result<(), String>;
 
     /// 打开指定设备的端口映射管理面板或激活规则。
     fn open_port_forward(&self, device_id: DeviceId) -> Result<(), String>;
 
-    /// 触发向目标设备上传本地文件（传入空列表时可由组合根弹出系统文件选择器）。
+    /// 触发向目标设备上传本地文件。
     fn start_file_upload(
         &self,
         device_id: DeviceId,
@@ -251,12 +253,12 @@ pub trait UiAppBridge: Send + Sync {
     /// 取消进行中的文件传输任务。
     fn cancel_transfer(&self, transfer_id: TransferId) -> Result<(), String>;
 
-    /// 暂停进行中的文件传输任务（默认返回不支持说明，避免组合根未接线时伪造成功态）。
+    /// 暂停进行中的文件传输任务。
     fn pause_transfer(&self, _transfer_id: TransferId) -> Result<(), String> {
         Err("当前传输通道暂不支持中途暂停，可先取消后重试".to_owned())
     }
 
-    /// 恢复已暂停的文件传输任务（默认返回不支持说明）。
+    /// 恢复已暂停的文件传输任务。
     fn resume_transfer(&self, _transfer_id: TransferId) -> Result<(), String> {
         Err("当前传输通道暂不支持恢复暂停任务".to_owned())
     }
@@ -264,12 +266,12 @@ pub trait UiAppBridge: Send + Sync {
     /// 重试已失败或已取消的文件传输任务。
     fn retry_transfer(&self, transfer_id: TransferId) -> Result<TransferProgressItem, String>;
 
-    /// 返回指定设备当前活跃远控会话窗口数量（默认 `0` 以保持组合根向后兼容）。
+    /// 返回指定设备当前活跃远控会话窗口数量。
     fn active_session_count(&self, _device_id: &DeviceId) -> usize {
         0
     }
 
-    /// 聚焦并前置展示指定设备已打开的远控会话窗口，避免重复建立冗余会话。
+    /// 聚焦并前置展示指定设备已打开的远控会话窗口。
     fn focus_device_session(&self, _device_id: &DeviceId) -> Result<(), String> {
         Err("当前未找到该设备的活跃远控窗口".to_owned())
     }
@@ -279,17 +281,17 @@ pub trait UiAppBridge: Send + Sync {
         Err("当前无活跃远控会话可断开".to_owned())
     }
 
-    /// 读取持久化的最近远程协助目标列表（默认空列表，供组合根按需落盘）。
+    /// 读取持久化的最近远程协助目标列表。
     fn recent_assist_targets(&self) -> Vec<String> {
         Vec::new()
     }
 
-    /// 持久化保存最近远程协助目标列表（默认空操作以保持兼容）。
+    /// 持久化保存最近远程协助目标列表。
     fn save_recent_assist_targets(&self, _targets: Vec<String>) -> Result<(), String> {
         Ok(())
     }
 
-    /// 读取当前自建服务器账号登录态与设备同步摘要（默认未登录态）。
+    /// 读取当前自建服务器账号登录态与设备同步摘要。
     fn account_snapshot(&self) -> AccountSessionSnapshot {
         AccountSessionSnapshot::default()
     }
@@ -329,7 +331,7 @@ pub trait UiAppBridge: Send + Sync {
         Err("当前未接入服务器连通性探测服务".to_owned())
     }
 
-    /// 读取扩展界面偏好配置（防休眠、文件接收目录、安全与 macOS 键位映射等）。
+    /// 读取扩展界面偏好配置。
     fn ui_preferences(&self) -> UiExtraPreferences {
         UiExtraPreferences::default()
     }
@@ -339,7 +341,7 @@ pub trait UiAppBridge: Send + Sync {
         Ok(())
     }
 
-    /// 安全写入固定无人值守访问密码（应由组合根哈希后写入加密 Vault，严禁明文落盘）。
+    /// 安全写入固定无人值守访问密码。
     fn set_unattended_password(&self, _password: &str) -> Result<(), String> {
         Err("当前尚未接入加密 Vault 无人值守密码保存服务".to_owned())
     }
@@ -347,6 +349,38 @@ pub trait UiAppBridge: Send + Sync {
     /// 读取当前全部端口映射规则及其本地监听运行态快照。
     fn port_forward_rules(&self) -> Vec<PortForwardRuleView> {
         Vec::new()
+    }
+
+    /// 读取指定设备专属的端口映射规则列表（默认回退全局列表以保向后兼容）。
+    fn port_forward_rules_for(&self, _device_id: DeviceId) -> Vec<PortForwardRuleView> {
+        self.port_forward_rules()
+    }
+
+    /// 检查本地 `127.0.0.1:<local_port>` 当前是否可绑定（由基础设施/组合根探测，避免 UI 直接调 Socket）。
+    fn is_local_port_available(&self, local_port: u16) -> bool {
+        if local_port < 1024 {
+            return false;
+        }
+        !self
+            .port_forward_rules()
+            .iter()
+            .any(|item| item.rule.bind_port == local_port)
+    }
+
+    /// 从偏好端口出发推荐一个当前未冲突的非特权本地监听端口。
+    fn recommend_available_local_port(&self, preferred: u16) -> u16 {
+        let base = if preferred < 1024 {
+            preferred.saturating_add(10_000)
+        } else {
+            preferred
+        };
+        for offset in 0..=200u16 {
+            let candidate = base.saturating_add(offset);
+            if candidate >= 1024 && self.is_local_port_available(candidate) {
+                return candidate;
+            }
+        }
+        18080
     }
 
     /// 新增并立即激活一条本地到远端的 TCP 端口映射规则。
@@ -375,7 +409,7 @@ pub trait UiAppBridge: Send + Sync {
         Err("当前尚未接入端口映射隧道服务".to_owned())
     }
 
-    /// 一键切换并持久化应用自建私有中继地址（默认通过 `save_settings` 写入 `RelayPolicy::Custom`）。
+    /// 一键切换并持久化应用自建私有中继地址。
     fn apply_custom_relay(&self, relay_url: &str) -> Result<AppSettings, String> {
         let trimmed = relay_url.trim();
         if trimmed.is_empty() {
@@ -388,7 +422,7 @@ pub trait UiAppBridge: Send + Sync {
         self.save_settings(next, expected_revision)
     }
 
-    /// 读取本机操作系统的录屏/输入注入/系统音频权限巡检状态（默认全部就绪以保持组合根向后兼容）。
+    /// 读取本机操作系统的录屏/输入注入/系统音频权限巡检状态。
     fn platform_permission_state(&self) -> PlatformPermissionState {
         PlatformPermissionState {
             screen_capture: PermissionStatus::Granted,
@@ -399,7 +433,7 @@ pub trait UiAppBridge: Send + Sync {
         }
     }
 
-    /// 打开对应权限的操作系统设置面板，引导用户手动授权（默认返回可读提示以保持向后兼容）。
+    /// 打开对应权限的操作系统设置面板。
     fn open_permission_settings(&self, _permission: &str) -> Result<(), String> {
         Err("当前平台尚未接入系统权限设置跳转，请手动在系统设置中授予权限".to_owned())
     }
@@ -418,7 +452,7 @@ pub trait UiAppBridge: Send + Sync {
         Err("当前尚未接入快速启动应用删除服务".to_owned())
     }
 
-    /// 查询目标设备已安装的桌面应用列表（供「快速启动 → 添加应用」弹窗挑选）。
+    /// 查询目标设备已安装的桌面应用列表。
     fn list_remote_installed_apps(
         &self,
         _device_id: DeviceId,
@@ -426,22 +460,22 @@ pub trait UiAppBridge: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// 一键连接（或复用现有会话）并在目标设备上启动指定的快速启动应用。
+    /// 一键连接并在目标设备上启动指定的快速启动应用。
     fn launch_quick_app(&self, _device_id: DeviceId, _app: QuickLaunchApp) -> Result<(), String> {
         Err("当前尚未接入远程快速启动应用服务".to_owned())
     }
 
-    /// 打开指定设备的独立 UU 风格双栏文件传输窗口。
+    /// 打开指定设备的独立双栏文件传输窗口。
     fn open_file_transfer_window(&self, _device_id: DeviceId) -> Result<(), String> {
         Err("当前尚未接入独立文件传输窗口".to_owned())
     }
 
-    /// 返回本机主机名（用于双栏文件传输窗口左栏「本机」标题展示）。
+    /// 返回本机主机名。
     fn local_hostname(&self) -> String {
         "本机".to_owned()
     }
 
-    /// 列出本机“此电脑”盘符与常用快捷目录（桌面/文档/下载/图片/视频/音乐）。
+    /// 列出本机“此电脑”盘符与常用快捷目录。
     fn list_local_roots(&self) -> Result<FsDirectoryListing, String> {
         Ok(FsDirectoryListing::default())
     }
@@ -456,7 +490,7 @@ pub trait UiAppBridge: Send + Sync {
         Err("当前尚未接入本机目录创建服务".to_owned())
     }
 
-    /// 列出远端设备“此电脑”盘符与常用快捷目录（必要时按需建立轻量文件传输连接）。
+    /// 列出远端设备“此电脑”盘符与常用快捷目录。
     fn list_remote_roots(&self, _device_id: DeviceId) -> Result<FsDirectoryListing, String> {
         Err("当前尚未接入远端文件浏览服务".to_owned())
     }
@@ -470,7 +504,7 @@ pub trait UiAppBridge: Send + Sync {
         Err("当前尚未接入远端文件浏览服务".to_owned())
     }
 
-    /// 读取应用内签名自更新状态快照（默认返回未配置信任根状态）。
+    /// 读取应用内签名自更新状态快照。
     fn update_status(&self) -> UpdateStatusSnapshot {
         UpdateStatusSnapshot::default()
     }
@@ -495,7 +529,7 @@ pub trait UiAppBridge: Send + Sync {
         Err("当前无已就绪的更新包可供安装".to_owned())
     }
 
-    /// 在系统默认浏览器中打开官方 GitHub Releases 发布页作为手动更新入口。
+    /// 在系统默认浏览器中打开官方 GitHub Releases 发布页。
     fn open_releases_page(&self) -> Result<(), String> {
         Err("当前构建暂不支持直接打开系统浏览器".to_owned())
     }
@@ -547,185 +581,6 @@ pub trait UiAppBridge: Send + Sync {
 
     /// 清除已完成/已取消/已失败的历史传输记录。
     fn clear_finished_transfers(&self) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-/// 独立远程桌面会话窗口的命令桥接接口，面向 `ViewerSessionOrchestrator` 与媒体管线解耦。
-pub trait SessionCommandBridge: Send + Sync {
-    /// 通过 Plane 0 可靠流发送按键、鼠标点击、滚轮、Unicode 文本或修饰键释放。
-    fn send_reliable_input(&self, event: ReliableInputEvent) -> Result<(), String>;
-
-    /// 通过 Plane 1 Datagram 发送桌面模式绝对归一化鼠标移动。
-    fn send_mouse_move(&self, display_id: u16, x_norm: u16, y_norm: u16) -> Result<(), String>;
-
-    /// 通过 Plane 1 Datagram 发送游戏锁鼠模式相对鼠标位移。
-    fn send_mouse_relative(&self, dx: i16, dy: i16) -> Result<(), String>;
-
-    /// 立即向远端发送 `ReleaseAllModifiers` 防止任何修饰键卡死。
-    fn release_all_modifiers(&self) -> Result<(), String>;
-
-    /// 切换当前活跃远端显示器。
-    fn switch_display(&self, display_id: u16) -> Result<(), String>;
-
-    /// 请求远端创建或激活虚拟显示器（超级屏）。
-    fn request_virtual_display(&self, spec: VirtualDisplaySpec) -> Result<(), String>;
-
-    /// 还原远端物理显示器拓扑并关闭虚拟屏。
-    fn restore_physical_displays(&self) -> Result<(), String>;
-
-    /// 在推流中热更新串流画质、帧率、编码器与外设策略。
-    fn update_profile(&self, profile: StreamProfile) -> Result<(), String>;
-
-    /// 请求远端立即编码并发送 IDR 关键帧。
-    fn request_idr(&self, reason: IdrReason) -> Result<(), String>;
-
-    /// 开关被控端防窥隐私黑屏。
-    fn set_privacy_screen(&self, enabled: bool) -> Result<(), String>;
-
-    /// 开关锁定被控端本地物理键鼠输入。
-    fn set_lock_remote_input(&self, locked: bool) -> Result<(), String>;
-
-    /// 开关被控端物理扬声器静音。
-    fn set_host_muted(&self, muted: bool) -> Result<(), String>;
-
-    /// 开关本地麦克风向远端透传。
-    fn set_mic_passthrough(&self, enabled: bool) -> Result<(), String>;
-
-    /// 开关当前远程桌面会话窗口置顶；平台不支持时返回可读错误，绝不伪造成功态。
-    fn set_always_on_top(&self, enabled: bool) -> Result<(), String>;
-
-    /// 向远端发送安全组合键或电源操作（`Ctrl+Alt+Del`、锁屏、重启等）。
-    fn send_power_action(&self, action: RemotePowerAction) -> Result<(), String>;
-
-    /// 截取当前远端桌面画面并写入剪贴板或保存路径，返回可读提示文本。
-    fn capture_screenshot(&self) -> Result<String, String>;
-
-    /// 导出本次会话网络与编解码诊断日志，返回导出结果摘要。
-    fn export_diagnostics(&self) -> Result<String, String>;
-
-    /// 通过 Plane 3 低优先级通道上传拖拽到画布的本地文件。
-    fn upload_dropped_files(&self, paths: Vec<String>) -> Result<(), String>;
-
-    /// 打开或切换文件传输抽屉。
-    fn open_file_transfer(&self) -> Result<(), String>;
-
-    /// 打开端口映射窗口或管理抽屉。
-    fn open_port_forward(&self) -> Result<(), String>;
-
-    /// 打开独立远程终端通道（提供默认实现以保持现有组合根兼容）。
-    fn open_remote_terminal(&self) -> Result<(), String> {
-        Err("请在主控制台设备页通过独立 QUIC 批量流打开远程终端".to_owned())
-    }
-
-    /// 触发一次有界重连流程。
-    fn reconnect(&self) -> Result<(), String>;
-
-    /// 触发有界优雅断开，回收所有远端与本地资源。
-    fn disconnect(&self, reason: &str) -> Result<(), String>;
-
-    /// 原子执行断开会话（可选先向远端发送锁屏指令再断开），消除前端串行调用竞态。
-    fn disconnect_with_auto_lock(&self, lock_before_disconnect: bool) -> Result<(), String> {
-        if lock_before_disconnect {
-            let _ = self.send_power_action(RemotePowerAction::LockScreen);
-        }
-        self.disconnect(if lock_before_disconnect {
-            "用户断开会话并自动锁屏"
-        } else {
-            "用户主动退出远控"
-        })
-    }
-
-    /// 返回本机当前物理主屏规格，供超级屏「匹配本机分辨率」读取真实分辨率与刷新率（默认回退窗口查询）。
-    fn local_display_spec(&self) -> Option<VirtualDisplaySpec> {
-        None
-    }
-
-    /// 读取当前生效的跨平台 macOS 修饰键映射偏好（默认直觉映射以保持组合根向后兼容）。
-    fn mac_key_mapping(&self) -> MacKeyMapping {
-        MacKeyMapping::default()
-    }
-
-    /// 返回当前平台是否支持可靠隐藏本地系统光标（避免不支持隐藏的平台出现双光标）。
-    fn supports_local_cursor_hiding(&self) -> bool {
-        cfg!(any(windows, target_os = "macos"))
-    }
-
-    /// 通知桌面宿主在启用自定义 0ms 远端硬件光标叠加时隐藏/恢复本地系统光标，彻底杜绝双光标。
-    fn set_local_cursor_hidden(&self, _hidden: bool) {}
-
-    /// 拉取自上次刷新以来收到的 `ControlMessage::SystemControlAck` 队列（与推送式 `apply_system_control_ack` 互补）。
-    fn poll_system_control_acks(&self) -> Vec<SystemControlAck> {
-        Vec::new()
-    }
-
-    /// 精细切换被控端防窥模式（关闭 / 防捕获黑幕 / 关闭物理显示器）。
-    fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), String> {
-        self.set_privacy_screen(mode != PrivacyScreenMode::Off)
-    }
-
-    /// 同步「断开会话后自动锁屏」标记至运行时，确保原生关闭按钮 `×` 与菜单「退出远控」均执行自动锁屏。
-    fn set_lock_on_disconnect(&self, _enabled: bool) {}
-
-    /// 同步「远控结束后恢复被控端声音设置」策略至被控端。
-    fn set_restore_host_audio(&self, _restore_on_disconnect: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// 实时调节控制端播放远端系统声音的音量（`0.0..=1.0`）。
-    fn set_audio_volume(&self, _volume: f32) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// 读取当前控制端音频播放音量（`0.0..=1.0`）。
-    fn audio_volume(&self) -> f32 {
-        1.0
-    }
-
-    /// 仅针对本次会话切换硬件编解码偏好。
-    fn set_hardware_codec(&self, _enabled: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// 请求被控端枚举指定显示器支持的物理分辨率与刷新率列表。
-    fn request_display_modes(&self, _display_id: u16) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// 读取已缓存的指定远端显示器可选分辨率列表。
-    fn available_display_modes(&self, _display_id: u16) -> Vec<DisplayModeDescriptor> {
-        Vec::new()
-    }
-
-    /// 动态调整被控端指定显示器的分辨率与刷新率（供自适应窗口/匹配本机/其他分辨率调用）。
-    fn set_display_mode(
-        &self,
-        _display_id: u16,
-        _width: u32,
-        _height: u32,
-        _refresh_hz: u16,
-    ) -> Result<(), String> {
-        Err("当前会话通道暂不支持动态切换远端分辨率".to_owned())
-    }
-
-    /// 动态调整被控端指定显示器的系统 DPI 缩放比例（如 100/125/150/175/200）。
-    fn set_display_scale(&self, _display_id: u16, _scale_percent: u16) -> Result<(), String> {
-        Err("当前会话通道暂不支持修改远端缩放比例".to_owned())
-    }
-
-    /// 同步系统级快捷键捕获钩子状态（仅在画布聚焦、非观看模式、无弹窗且开启捕获时生效）。
-    fn set_keyboard_hook_state(&self, _canvas_active: bool, _capture_system_combos: bool) {}
-
-    /// 同步游戏相对锁鼠 OS 指针限制/居中状态（仅在 `GameRelativeLocked` 且画布活跃时启用）。
-    fn set_pointer_lock_active(&self, _active: bool) {}
-
-    /// 调节当前远程桌面会话窗口不透明度（`0.4..=1.0`，用于小窗模式半透明悬浮）。
-    fn set_window_opacity(&self, _opacity: f32) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// 切换小窗模式（紧凑悬浮窗 + 自动置顶），恢复时还原先前尺寸。
-    fn set_mini_window_mode(&self, _enabled: bool) -> Result<(), String> {
         Ok(())
     }
 }

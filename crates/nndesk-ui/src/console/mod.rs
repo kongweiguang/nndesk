@@ -7,11 +7,9 @@
 use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::{
-    Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Render, Subscription, Window,
+    Context, Entity, FocusHandle, Subscription, Window,
     component::input::{InputEvent, InputState},
-    div,
     prelude::*,
-    px,
 };
 use nndesk_application::ports::{
     storage::{AppSettings, ThemePreference},
@@ -25,12 +23,13 @@ use crate::{
         AccountSessionSnapshot, InstalledAppDescriptor, LocalNodeStatus, PortForwardRuleView,
         TransferProgressItem, UiAppBridge, UiExtraPreferences, UpdateStatusSnapshot,
     },
-    theme::{ThemeTokens, apply_theme_preference},
+    theme::apply_theme_preference,
 };
 
 pub mod account_view;
 mod actions;
-pub use actions::relay_policy_matches_url;
+mod actions_settings;
+pub use actions_settings::relay_policy_matches_url;
 pub mod device_detail;
 pub mod device_grid;
 pub mod device_hero;
@@ -42,6 +41,7 @@ mod quick_apps_modal;
 pub mod quick_assist;
 mod quick_assist_lan;
 pub mod quick_assist_local;
+mod render;
 mod settings_tabs;
 mod settings_update;
 pub mod settings_view;
@@ -146,8 +146,12 @@ pub struct MainConsoleView {
     pub(crate) remote_installed_apps_error: Option<String>,
     pub(crate) file_drawer_open: bool,
     pub(crate) file_drawer_device_id: Option<DeviceId>,
+    pub(crate) file_upload_busy: bool,
+    pub(crate) confirming_cancel_transfer: Option<TransferId>,
+    pub(crate) terminal_opening_for: Option<DeviceId>,
     pub(crate) port_forward_drawer_open: bool,
     pub(crate) port_forward_drawer_device_id: Option<DeviceId>,
+    pub(crate) port_forward_busy: bool,
     pub(crate) pf_local_port_input: Entity<InputState>,
     pub(crate) pf_remote_host_input: Entity<InputState>,
     pub(crate) pf_remote_port_input: Entity<InputState>,
@@ -407,8 +411,12 @@ impl MainConsoleView {
             remote_installed_apps_error: None,
             file_drawer_open: false,
             file_drawer_device_id: None,
+            file_upload_busy: false,
+            confirming_cancel_transfer: None,
+            terminal_opening_for: None,
             port_forward_drawer_open: false,
             port_forward_drawer_device_id: None,
+            port_forward_busy: false,
             pf_local_port_input,
             pf_remote_host_input,
             pf_remote_port_input,
@@ -432,122 +440,5 @@ impl MainConsoleView {
                 pf_port_sub,
             ],
         }
-    }
-}
-
-impl Render for MainConsoleView {
-    /// 组装无框极简标题栏、固定侧栏、主内容区、右侧文件传输抽屉、确认弹层与底部轻提示。
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.pending_root_focus {
-            self.pending_root_focus = false;
-            window.focus(&self.focus_handle, cx);
-        }
-        let theme = ThemeTokens::current(window, cx);
-        let main_pane = match self.active_nav {
-            ConsoleNav::Device(id) => device_detail::render_device_detail(self, id, theme, cx),
-            ConsoleNav::AllDevices => device_detail::render_device_grid(self, false, theme, cx),
-            ConsoleNav::Favorites => device_detail::render_device_grid(self, true, theme, cx),
-            ConsoleNav::QuickAssist => quick_assist::render(self, theme, cx),
-            ConsoleNav::Account => account_view::render(self, theme, cx),
-            ConsoleNav::Settings => settings_view::render(self, theme, cx),
-        };
-
-        div()
-            .id("nndesk-console-window")
-            .track_focus(&self.focus_handle)
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                let key = event.keystroke.key.to_ascii_lowercase();
-                if matches!(key.as_str(), "escape" | "esc") {
-                    let mut handled = false;
-                    if view.active_modal.is_some() {
-                        view.close_modal(cx);
-                        handled = true;
-                    } else if view.file_drawer_open {
-                        view.close_file_drawer(cx);
-                        handled = true;
-                    } else if view.port_forward_drawer_open {
-                        view.close_port_forward_drawer(cx);
-                        handled = true;
-                    } else if view.device_menu_open || view.more_actions_open {
-                        view.device_menu_open = false;
-                        view.more_actions_open = false;
-                        cx.notify();
-                        handled = true;
-                    }
-                    if handled {
-                        window.focus(&view.focus_handle, cx);
-                        cx.stop_propagation();
-                        window.prevent_default();
-                    }
-                }
-            }))
-            .child(titlebar::render(self, theme, window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .child(sidebar::render(self, theme, cx))
-                    .child(main_pane),
-            )
-            .when(self.file_drawer_open, |root| {
-                root.child(file_drawer::render(self, theme, cx))
-            })
-            .when(self.port_forward_drawer_open, |root| {
-                root.child(port_forward_drawer::render(self, theme, cx))
-            })
-            .when_some(self.active_modal.clone(), |root, modal| {
-                root.child(modals::render_console_modal(
-                    self, &modal, theme, window, cx,
-                ))
-            })
-            .when_some(self.notice.clone(), |root, notice| {
-                let (icon, bg, fg, border) = match notice.kind {
-                    NoticeKind::Success => (
-                        gpui_kit::assets::IconName::CircleCheck,
-                        theme.success_pill_bg,
-                        theme.primary_foreground,
-                        theme.success_pill_border,
-                    ),
-                    NoticeKind::Error => (
-                        gpui_kit::assets::IconName::CircleAlert,
-                        theme.danger,
-                        theme.foreground_on(theme.danger),
-                        theme.danger,
-                    ),
-                    NoticeKind::Info => (
-                        gpui_kit::assets::IconName::Info,
-                        theme.popup_surface,
-                        theme.foreground,
-                        theme.border_strong,
-                    ),
-                };
-                root.child(
-                    div()
-                        .absolute()
-                        .bottom(px(20.0))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(crate::theme::ui_surface::toast_pill(
-                            theme,
-                            icon,
-                            bg,
-                            fg,
-                            border,
-                            notice.text,
-                        )),
-                )
-            })
     }
 }

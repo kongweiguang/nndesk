@@ -136,11 +136,8 @@ fn display_tab_label_hides_win32_device_paths_and_submenu_anchors_to_hovered_row
         width: 2560,
         height: 1440,
         refresh_hz: 144,
-        x: 0,
-        y: 0,
-        is_primary: true,
-        is_virtual: false,
         scale_percent: 150,
+        ..DisplayDescriptor::default()
     };
     let win_display_2 = DisplayDescriptor {
         id: 1,
@@ -149,10 +146,8 @@ fn display_tab_label_hides_win32_device_paths_and_submenu_anchors_to_hovered_row
         height: 1080,
         refresh_hz: 60,
         x: 2560,
-        y: 0,
         is_primary: false,
-        is_virtual: false,
-        scale_percent: 100,
+        ..DisplayDescriptor::default()
     };
     let virtual_display = DisplayDescriptor {
         id: 2,
@@ -160,11 +155,8 @@ fn display_tab_label_hides_win32_device_paths_and_submenu_anchors_to_hovered_row
         width: 2560,
         height: 1440,
         refresh_hz: 144,
-        x: 0,
-        y: 0,
-        is_primary: true,
         is_virtual: true,
-        scale_percent: 100,
+        ..DisplayDescriptor::default()
     };
 
     assert_eq!(display_tab_label(&win_display_1), "显示屏 1");

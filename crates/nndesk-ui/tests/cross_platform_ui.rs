@@ -485,7 +485,11 @@ fn platform_adaptive_shortcuts_cover_macbook_and_linux_alternatives() {
     );
 
     let mac_list = settings_shortcut_labels_for_os(DeviceOs::MacOs);
-    assert!(mac_list.iter().all(|(_, text)| text.contains("⌃⌥")));
+    assert!(
+        mac_list
+            .iter()
+            .all(|(_, text)| text.contains("⌃⌥") || text.contains("⌥⇧"))
+    );
     let linux_list = settings_shortcut_labels_for_os(DeviceOs::Linux);
     assert!(linux_list.iter().any(|(_, text)| text.contains("[ / ]")));
 }
@@ -697,6 +701,7 @@ fn capability_gating_ack_state_machine_local_display_spec_and_permission_banner_
         supports_display_mode_switch: true,
         supports_display_scale_switch: false,
         supports_quick_launch: false,
+        supports_remote_terminal: false,
         missing_permissions: vec!["屏幕录制".to_owned()],
     };
 
@@ -771,12 +776,7 @@ fn capability_gating_ack_state_machine_local_display_spec_and_permission_banner_
     assert_eq!(from_window.refresh_hz, 120);
 
     let from_bridge = resolve_local_display_spec(
-        Some(VirtualDisplaySpec {
-            width: 3440,
-            height: 1440,
-            refresh_hz: 165,
-            make_primary: true,
-        }),
+        Some(VirtualDisplaySpec::super_screen(3440, 1440, 165)),
         Some((1280.0, 720.0)),
         1.0,
         Some(60),
@@ -955,6 +955,8 @@ fn make_streaming_snapshot(remote_os: Option<DeviceOs>) -> ViewerSessionSnapshot
         negotiated: None,
         displays: Vec::new(),
         active_display_id: Some(0),
+        subscribed_displays: Vec::new(),
+        force_relay: false,
         remote_os,
         remote_capabilities: None,
         telemetry: TelemetrySnapshot::default(),

@@ -54,6 +54,8 @@ pub struct FileTransferView {
     pub(crate) local_new_folder_input: Entity<InputState>,
     pub(crate) remote_new_folder_input: Entity<InputState>,
     pub(crate) transfers: Vec<TransferProgressItem>,
+    pub(crate) confirming_cancel_transfer: Option<TransferId>,
+    pub(crate) confirming_cancel_all: bool,
     pub(crate) seen_completed_transfers: HashSet<TransferId>,
     pub(crate) notice: Option<(u64, NoticeKind, String)>,
     pub(crate) notice_generation: u64,
@@ -141,6 +143,8 @@ impl FileTransferView {
             local_new_folder_input,
             remote_new_folder_input,
             transfers,
+            confirming_cancel_transfer: None,
+            confirming_cancel_all: false,
             seen_completed_transfers,
             notice: None,
             notice_generation: 0,
@@ -325,6 +329,12 @@ impl Render for FileTransferView {
                     let mut handled = false;
                     if view.local_quick_jump_open || view.remote_quick_jump_open {
                         view.close_quick_jump(cx);
+                        handled = true;
+                    }
+                    if view.confirming_cancel_transfer.take().is_some()
+                        || std::mem::take(&mut view.confirming_cancel_all)
+                    {
+                        cx.notify();
                         handled = true;
                     }
                     if view.local_pane.creating_folder && !view.local_pane.creating_folder_busy {

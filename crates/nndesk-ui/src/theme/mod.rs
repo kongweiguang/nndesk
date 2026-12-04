@@ -21,7 +21,10 @@ pub mod ui_popup;
 pub mod ui_surface;
 
 pub use metrics::UiMetrics;
-pub use palette::{ThemePalette, contrast_ratio, contrasting_foreground, resolve_palette};
+pub use palette::{
+    ThemePalette, contrast_ratio, contrasting_foreground, resolve_palette,
+    resolve_terminal_indexed_color, resolve_terminal_rgb,
+};
 pub use ui_motion::{OpacityTransition, UI_TRANSITION_DURATION, motion_allowed};
 
 /// 记录用户当前选择的主题偏好与减动效开关，作为窗口渲染时的只读全局投影源。
@@ -82,6 +85,11 @@ pub struct ThemeTokens {
     pub os_macos: Hsla,
     pub os_linux: Hsla,
     pub os_offline: Hsla,
+    pub term_bg: Hsla,
+    pub term_fg: Hsla,
+    pub term_cursor: Hsla,
+    pub term_selection: Hsla,
+    pub term_ansi: [Hsla; 16],
     pub radius_sm: Pixels,
     pub radius_ctrl: Pixels,
     pub radius_panel: Pixels,
@@ -153,6 +161,11 @@ impl ThemeTokens {
             os_macos: colors.os_macos,
             os_linux: colors.os_linux,
             os_offline: colors.os_offline,
+            term_bg: colors.term_bg,
+            term_fg: colors.term_fg,
+            term_cursor: colors.term_cursor,
+            term_selection: colors.term_selection,
+            term_ansi: colors.term_ansi,
             radius_sm: px(4.0),
             radius_ctrl: px(6.0),
             radius_panel: px(10.0),

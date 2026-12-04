@@ -1,4 +1,4 @@
-//! 一体化 `270px` Hero 桌面预览卡与紧贴 4 格动作条（文件传输、观看模式、端口映射、⊞ 更多）。
+//! 一体化 `270px` Hero 桌面预览卡与紧贴 5 格平衡动作条（`文件传输 | 观看模式 | 终端 | 端口映射 | ⊞`）。
 //!
 //! 严格维持单层圆角容器与极简无技术噪点视觉；设备活跃远控时展示柔和蓝色状态条、
 //! `断开所有远控` 与居中 `已建立远程连接 / 显示远控窗口` 聚焦入口，杜绝重复新建会话。
@@ -23,7 +23,10 @@ use crate::{
     theme::ThemeTokens,
 };
 
-/// 渲染一体化 Hero 桌面预览卡（含活跃远控状态条与居中聚焦态）及紧贴 4 格动作条。
+/// Hero 底部动作条固定动作枚举，用于测试与审查校验 1:1 对齐 UU 远程的 5 格顺序。
+pub const HERO_ACTION_LABELS: [&str; 5] = ["文件传输", "观看模式", "终端", "端口映射", "⊞"];
+
+/// 渲染一体化 Hero 桌面预览卡（含活跃远控状态条与居中聚焦态）及紧贴 5 格平衡动作条。
 pub fn render_hero_card(
     view: &MainConsoleView,
     device: &Device,
@@ -243,6 +246,7 @@ pub fn render_hero_card(
         )
         .child(
             div()
+                .id("device-hero-action-bar")
                 .w_full()
                 .h(theme.metrics.hero_action_height)
                 .flex_shrink_0()
@@ -289,12 +293,28 @@ pub fn render_hero_card(
                 ))
                 .child(hero_action_cell(
                     HeroActionCellSpec {
+                        id: "hero-act-terminal",
+                        icon: IconName::SquareTerminal,
+                        label: Some("终端"),
+                        border_right: true,
+                        compact_width: false,
+                        active: view.terminal_opening_for == Some(device_id),
+                        tip: Some("打开远程持久化终端"),
+                    },
+                    theme,
+                    cx.listener(move |view, _, _, cx| {
+                        view.open_terminal_for(device_id, cx);
+                    }),
+                ))
+                .child(hero_action_cell(
+                    HeroActionCellSpec {
                         id: "hero-act-port-forward",
                         icon: IconName::Network,
                         label: Some("端口映射"),
                         border_right: true,
                         compact_width: false,
-                        active: false,
+                        active: view.port_forward_drawer_open
+                            && view.port_forward_drawer_device_id == Some(device_id),
                         tip: None,
                     },
                     theme,
@@ -405,7 +425,7 @@ struct HeroActionCellSpec {
     tip: Option<&'static str>,
 }
 
-/// 渲染 Hero 下方紧贴动作条的单个等分格（前 3 格 `flex_1`，第 4 格固定 `56px`）。
+/// 渲染 Hero 下方紧贴动作条的单个等分格（前 4 格 `flex_1`，第 5 格固定 `52px` 容纳 `⊞`）。
 fn hero_action_cell(
     spec: HeroActionCellSpec,
     theme: ThemeTokens,
@@ -414,7 +434,8 @@ fn hero_action_cell(
     div()
         .id(spec.id)
         .h_full()
-        .when(spec.compact_width, |cell| cell.w(px(56.0)).flex_shrink_0())
+        .cursor_pointer()
+        .when(spec.compact_width, |cell| cell.w(px(52.0)).flex_shrink_0())
         .when(!spec.compact_width, |cell| cell.flex_1().min_w_0())
         .when(spec.border_right, |cell| {
             cell.border_r_1().border_color(theme.border)
@@ -423,7 +444,8 @@ fn hero_action_cell(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(7.0))
+        .gap(px(6.0))
+        .px(px(6.0))
         .text_size(theme.text_sm)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.foreground)
@@ -439,6 +461,8 @@ fn hero_action_cell(
         } else {
             theme.muted
         }))
-        .when_some(spec.label, |cell, text| cell.child(text))
+        .when_some(spec.label, |cell, text| {
+            cell.child(div().truncate().child(text))
+        })
         .into_any_element()
 }

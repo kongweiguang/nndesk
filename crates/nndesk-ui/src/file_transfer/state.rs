@@ -275,3 +275,22 @@ pub fn display_path_label(current_path: &str) -> String {
         current_path.to_owned()
     }
 }
+
+/// 根据剩余未传字节数与实时字节吞吐率估算剩余传输时间文本（如 `剩余 14s` / `剩余 2m 08s`）。
+pub fn format_transfer_eta(remaining_bytes: u64, throughput_bytes_per_sec: u64) -> Option<String> {
+    if remaining_bytes == 0 || throughput_bytes_per_sec == 0 {
+        return None;
+    }
+    let secs = remaining_bytes.div_ceil(throughput_bytes_per_sec);
+    if secs >= 3600 {
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        Some(format!("剩余 {h}h {m:02}m"))
+    } else if secs >= 60 {
+        let m = secs / 60;
+        let s = secs % 60;
+        Some(format!("剩余 {m}m {s:02}s"))
+    } else {
+        Some(format!("剩余 {secs}s"))
+    }
+}

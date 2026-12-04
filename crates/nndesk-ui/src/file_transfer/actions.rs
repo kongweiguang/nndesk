@@ -368,37 +368,56 @@ impl FileTransferView {
         .detach();
     }
 
-    /// 暂停单条传输任务并刷新队列。
+    /// 在后台线程暂停单条传输任务并刷新队列。
     pub(crate) fn pause_transfer(&mut self, id: TransferId, cx: &mut Context<Self>) {
-        match self.bridge.pause_transfer(id) {
-            Ok(()) => {
-                self.transfers = self.bridge.transfers();
-                cx.notify();
-            }
-            Err(err) => self.show_notice(NoticeKind::Error, err, cx),
-        }
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { bridge.pause_transfer(id).map(|()| bridge.transfers()) })
+                .await;
+            let _ = this.update(cx, |view, cx| match res {
+                Ok(items) => view.apply_transfer_snapshot(items, cx),
+                Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+            });
+        })
+        .detach();
     }
 
-    /// 恢复单条已暂停传输任务并刷新队列。
+    /// 在后台线程恢复单条已暂停传输任务并刷新队列。
     pub(crate) fn resume_transfer(&mut self, id: TransferId, cx: &mut Context<Self>) {
-        match self.bridge.resume_transfer(id) {
-            Ok(()) => {
-                self.transfers = self.bridge.transfers();
-                cx.notify();
-            }
-            Err(err) => self.show_notice(NoticeKind::Error, err, cx),
-        }
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { bridge.resume_transfer(id).map(|()| bridge.transfers()) })
+                .await;
+            let _ = this.update(cx, |view, cx| match res {
+                Ok(items) => view.apply_transfer_snapshot(items, cx),
+                Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+            });
+        })
+        .detach();
     }
 
-    /// 取消单条传输任务并刷新队列。
+    /// 在后台线程取消单条传输任务并刷新队列。
     pub(crate) fn cancel_transfer(&mut self, id: TransferId, cx: &mut Context<Self>) {
-        match self.bridge.cancel_transfer(id) {
-            Ok(()) => {
-                self.transfers = self.bridge.transfers();
-                self.show_notice(NoticeKind::Info, "已取消传输任务", cx);
-            }
-            Err(err) => self.show_notice(NoticeKind::Error, err, cx),
-        }
+        self.confirming_cancel_transfer = None;
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { bridge.cancel_transfer(id).map(|()| bridge.transfers()) })
+                .await;
+            let _ = this.update(cx, |view, cx| match res {
+                Ok(items) => {
+                    view.apply_transfer_snapshot(items, cx);
+                    view.show_notice(NoticeKind::Info, "已取消传输任务", cx);
+                }
+                Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+            });
+        })
+        .detach();
     }
 
     /// 在后台线程重试单条失败或已取消的传输任务并刷新队列，避免远端拨号与 RPC 阻塞 GPUI 主线程。
@@ -445,15 +464,24 @@ impl FileTransferView {
         }
     }
 
-    /// 批量取消全部未完结传输任务。
+    /// 在后台线程批量取消全部未完结传输任务。
     pub(crate) fn cancel_all_transfers(&mut self, cx: &mut Context<Self>) {
-        match self.bridge.cancel_all_transfers() {
-            Ok(()) => {
-                self.transfers = self.bridge.transfers();
-                self.show_notice(NoticeKind::Info, "已取消全部未完结传输任务", cx);
-            }
-            Err(err) => self.show_notice(NoticeKind::Error, err, cx),
-        }
+        self.confirming_cancel_all = false;
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { bridge.cancel_all_transfers().map(|()| bridge.transfers()) })
+                .await;
+            let _ = this.update(cx, |view, cx| match res {
+                Ok(items) => {
+                    view.apply_transfer_snapshot(items, cx);
+                    view.show_notice(NoticeKind::Info, "已取消全部未完结传输任务", cx);
+                }
+                Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+            });
+        })
+        .detach();
     }
 
     /// 清除全部已完成/已取消/已失败的历史传输记录，并同步修剪已见完成任务集合。

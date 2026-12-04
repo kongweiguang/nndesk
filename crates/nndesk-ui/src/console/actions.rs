@@ -1,23 +1,23 @@
-//! 主控制台业务动作与状态协调方法：导航切换、快照刷新、设置与界面偏好自动保存、会话发起与文件传输操作。
+//! 主控制台业务动作与状态协调方法：导航切换、快照刷新、无阻塞终端/文件传输/端口映射调度。
 //!
-//! 拆分自 `console/mod.rs` 以保持视图定义与业务编排清晰高内聚。
+//! 设置自动保存与自定义中继切换拆分至 `console/actions_settings.rs`，保持单文件 `<500` 行高内聚。
 //!
 //! @author kongweiguang
 
 use std::{sync::Arc, time::Duration};
 
-use gpui_kit::{Context, Window};
-use nndesk_application::ports::{storage::AppSettings, transport::RelayPolicy};
+use gpui_kit::Context;
 use nndesk_domain::{AccessMode, Device, DeviceId, StreamProfile, TransferId};
+use uuid::Uuid;
 
+pub use super::actions_settings::relay_policy_matches_url;
 use crate::{
-    bridge::{SessionLaunchRequest, UiExtraPreferences},
+    bridge::SessionLaunchRequest,
     console::{ConsoleNav, ConsoleNotice, MainConsoleView, NoticeKind},
-    theme::apply_theme_preference,
 };
 
 impl MainConsoleView {
-    /// 静默刷新设备、mDNS 发现、系统权限状态、最新本机协助票据/PIN、设置修订号、账号、应用更新与文件传输快照，遵循无抖动原则绝不插入临时加载占位。
+    /// 静默刷新设备、mDNS 发现、权限状态、协助票据/PIN、设置修订号、账号、更新与文件/端口快照。
     pub fn refresh_snapshots(&mut self, cx: &mut Context<Self>) {
         self.node_status = self.bridge.local_node_status();
         self.permission_state = self.bridge.platform_permission_state();
@@ -32,7 +32,10 @@ impl MainConsoleView {
         self.devices = self.bridge.devices();
         self.lan_peers = self.bridge.discovered_lan_peers();
         self.transfers = self.bridge.transfers();
-        self.port_forward_rules = self.bridge.port_forward_rules();
+        let pf_target = self
+            .port_forward_drawer_device_id
+            .or_else(|| self.selected_device().map(|d| d.id));
+        self.refresh_port_forward_rules_for(pf_target);
         self.account_snapshot = self.bridge.account_snapshot();
         self.update_status = self.bridge.update_status();
         if let ConsoleNav::Device(id) = self.active_nav
@@ -47,8 +50,16 @@ impl MainConsoleView {
         cx.notify();
     }
 
-    /// 切换导航目标并收起残留的设备上下文浮层与右侧抽屉；进入账号或设置前记住原页面便于顶部按钮二次切回。
-    pub(crate) fn select_nav(&mut self, nav: ConsoleNav, cx: &mut Context<Self>) {
+    /// 按指定设备 ID 刷新端口映射规则列表（未指定时回退全局规则列表）。
+    pub(crate) fn refresh_port_forward_rules_for(&mut self, device_id: Option<DeviceId>) {
+        self.port_forward_rules = match device_id {
+            Some(id) => self.bridge.port_forward_rules_for(id),
+            None => self.bridge.port_forward_rules(),
+        };
+    }
+
+    /// 切换导航目标并收起残留的设备上下文浮层与右侧抽屉；进入账号或设置前记住原页面便于二次切回。
+    pub fn select_nav(&mut self, nav: ConsoleNav, cx: &mut Context<Self>) {
         let is_top_panel = matches!(nav, ConsoleNav::Settings | ConsoleNav::Account);
         if !is_top_panel {
             self.last_non_settings_nav = nav;
@@ -63,7 +74,14 @@ impl MainConsoleView {
         self.more_actions_open = false;
         self.file_drawer_open = false;
         self.port_forward_drawer_open = false;
+        self.confirming_cancel_transfer = None;
         cx.notify();
+    }
+
+    /// 供会话控制中心「配置快捷键」跨窗直达主控台「设置 → 键盘」分页。
+    pub fn open_keyboard_settings_tab(&mut self, cx: &mut Context<Self>) {
+        self.settings_tab = crate::console::settings_view::SettingsTab::Keyboard;
+        self.select_nav(ConsoleNav::Settings, cx);
     }
 
     /// 顶部账号图标切换：非账号页时进入「账号与同步」，已在账号页时切回先前页面。
@@ -204,29 +222,74 @@ impl MainConsoleView {
         }
     }
 
-    /// 优先拉起独立双栏文件传输窗口；仅当桥接层尚未接入独立窗口时回退到右侧文件传输抽屉。
+    /// 在后台线程拉起指定设备的独立原生远程终端窗口（未建链时自动按需建立轻量 Plane 0+3 会话，绝不阻塞 UI）。
+    pub(crate) fn open_terminal_for(&mut self, device_id: DeviceId, cx: &mut Context<Self>) {
+        if self.terminal_opening_for.is_some() {
+            return;
+        }
+        self.device_menu_open = false;
+        self.more_actions_open = false;
+        self.terminal_opening_for = Some(device_id);
+        let target_name = self
+            .devices
+            .iter()
+            .find(|d| d.id == device_id)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| "远端设备".to_owned());
+        self.show_notice(
+            NoticeKind::Info,
+            format!("正在连接 {target_name} 的远程持久化终端…"),
+            cx,
+        );
+
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { bridge.open_terminal(device_id) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.terminal_opening_for = None;
+                match result {
+                    Ok(()) => view.show_notice(
+                        NoticeKind::Success,
+                        format!("已打开 {target_name} 的远程终端窗口"),
+                        cx,
+                    ),
+                    Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 优先异步拉起独立双栏文件传输窗口；仅当桥接层尚未接入独立窗口时回退到右侧文件传输抽屉。
     pub(crate) fn open_file_transfer_for(&mut self, device_id: DeviceId, cx: &mut Context<Self>) {
         self.device_menu_open = false;
         self.more_actions_open = false;
-        match self.bridge.open_file_transfer_window(device_id) {
-            Ok(()) => {
-                cx.notify();
-            }
-            Err(err) if err.contains("尚未接入独立文件传输窗口") => {
-                self.open_file_drawer(device_id, cx);
-            }
-            Err(err) => {
-                self.show_notice(NoticeKind::Error, err, cx);
-            }
-        }
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { bridge.open_file_transfer_window(device_id) })
+                .await;
+            let _ = this.update(cx, |view, cx| match result {
+                Ok(()) => cx.notify(),
+                Err(err) if err.contains("尚未接入独立文件传输窗口") => {
+                    view.open_file_drawer(device_id, cx);
+                }
+                Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+            });
+        })
+        .detach();
     }
 
-    /// 打开指定设备对应的右侧文件传输抽屉并同步最新任务快照（与端口映射抽屉互斥）。
+    /// 打开指定设备对应的右侧文件传输抽屉并启动进度刷新轮询。
     pub(crate) fn open_file_drawer(&mut self, device_id: DeviceId, cx: &mut Context<Self>) {
         self.open_file_drawer_for(Some(device_id), cx);
     }
 
-    /// 供组合根（如远控会话窗跨窗跳转）或控制台内打开文件传输抽屉，可选指定目标设备。
+    /// 供组合根或控制台内打开文件传输抽屉，可选指定目标设备并在打开期间刷新流式进度。
     pub fn open_file_drawer_for(&mut self, device_id: Option<DeviceId>, cx: &mut Context<Self>) {
         let resolved = device_id
             .or_else(|| self.selected_device().map(|device| device.id))
@@ -234,21 +297,50 @@ impl MainConsoleView {
         self.port_forward_drawer_open = false;
         self.device_menu_open = false;
         self.more_actions_open = false;
+        self.confirming_cancel_transfer = None;
         self.file_drawer_device_id = resolved;
+        let was_open = self.file_drawer_open;
         self.file_drawer_open = true;
         self.pending_root_focus = true;
         self.transfers = self.bridge.transfers();
+        if !was_open {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(450))
+                        .await;
+                    let keep_polling = this
+                        .update(cx, |view, cx| {
+                            if !view.file_drawer_open {
+                                return false;
+                            }
+                            let next = view.bridge.transfers();
+                            if next != view.transfers {
+                                view.transfers = next;
+                                cx.notify();
+                            }
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep_polling {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         cx.notify();
     }
 
     /// 关闭文件传输抽屉并将键盘焦点安全交还控制台根节点。
     pub(crate) fn close_file_drawer(&mut self, cx: &mut Context<Self>) {
         self.file_drawer_open = false;
+        self.confirming_cancel_transfer = None;
         self.pending_root_focus = true;
         cx.notify();
     }
 
-    /// 供组合根（如远控会话窗跨窗跳转）或控制台内打开端口映射管理抽屉，可选指定目标设备。
+    /// 供组合根或控制台内打开端口映射管理抽屉，按设备严格加载映射规则。
     pub fn open_port_forward_drawer_for(
         &mut self,
         device_id: Option<DeviceId>,
@@ -264,7 +356,7 @@ impl MainConsoleView {
         self.port_forward_drawer_open = true;
         self.pending_root_focus = true;
         self.port_forward_error = None;
-        self.port_forward_rules = self.bridge.port_forward_rules();
+        self.refresh_port_forward_rules_for(resolved);
         cx.notify();
     }
 
@@ -276,24 +368,126 @@ impl MainConsoleView {
         cx.notify();
     }
 
-    /// 取消进行中的文件传输并刷新任务列表。
-    pub(crate) fn cancel_transfer(&mut self, transfer_id: TransferId, cx: &mut Context<Self>) {
-        match self.bridge.cancel_transfer(transfer_id) {
-            Ok(()) => {
-                self.transfers = self.bridge.transfers();
-                self.show_notice(NoticeKind::Info, "已取消文件传输任务", cx);
-            }
-            Err(err) => self.show_notice(NoticeKind::Error, err, cx),
+    /// 在后台线程启停指定端口映射规则，避免远端隧道启停阻塞 UI。
+    pub(crate) fn toggle_port_forward_rule_async(
+        &mut self,
+        device_id: DeviceId,
+        rule_id: Uuid,
+        next_enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.port_forward_busy {
+            return;
         }
-    }
-
-    /// 在后台线程重试失败或取消的文件传输任务并刷新任务列表，避免远端拨号与 RPC 阻塞 GPUI 主渲染线程。
-    pub(crate) fn retry_transfer(&mut self, transfer_id: TransferId, cx: &mut Context<Self>) {
-        self.show_notice(NoticeKind::Info, "正在重试传输…", cx);
-
+        self.port_forward_busy = true;
+        cx.notify();
         let bridge = Arc::clone(&self.bridge);
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    bridge.toggle_port_forward_rule(device_id, rule_id, next_enabled)?;
+                    Ok::<_, String>(bridge.port_forward_rules_for(device_id))
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.port_forward_busy = false;
+                match res {
+                    Ok(rules) => {
+                        view.port_forward_rules = rules;
+                        view.port_forward_error = None;
+                        view.show_notice(
+                            NoticeKind::Info,
+                            if next_enabled {
+                                "端口映射隧道已启动"
+                            } else {
+                                "端口映射隧道已停止"
+                            },
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        view.port_forward_error = Some(err.clone());
+                        view.show_notice(NoticeKind::Error, err, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 在后台线程移除指定端口映射规则。
+    pub(crate) fn remove_port_forward_rule_async(
+        &mut self,
+        device_id: Option<DeviceId>,
+        rule_id: Uuid,
+        cx: &mut Context<Self>,
+    ) {
+        if self.port_forward_busy {
+            return;
+        }
+        self.port_forward_busy = true;
+        cx.notify();
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    bridge.remove_port_forward_rule(rule_id)?;
+                    Ok::<_, String>(match device_id {
+                        Some(id) => bridge.port_forward_rules_for(id),
+                        None => bridge.port_forward_rules(),
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.port_forward_busy = false;
+                match res {
+                    Ok(rules) => {
+                        view.port_forward_rules = rules;
+                        view.port_forward_error = None;
+                        view.show_notice(NoticeKind::Info, "已移除端口映射规则", cx);
+                    }
+                    Err(err) => {
+                        view.port_forward_error = Some(err.clone());
+                        view.show_notice(NoticeKind::Error, err, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 在后台线程取消进行中的文件传输并刷新任务列表。
+    pub(crate) fn cancel_transfer(&mut self, transfer_id: TransferId, cx: &mut Context<Self>) {
+        self.confirming_cancel_transfer = None;
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    bridge
+                        .cancel_transfer(transfer_id)
+                        .map(|()| bridge.transfers())
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| match res {
+                Ok(transfers) => {
+                    view.transfers = transfers;
+                    view.show_notice(NoticeKind::Info, "已取消文件传输任务", cx);
+                }
+                Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// 在后台线程重试失败或取消的文件传输任务并刷新任务列表。
+    pub(crate) fn retry_transfer(&mut self, transfer_id: TransferId, cx: &mut Context<Self>) {
+        self.show_notice(NoticeKind::Info, "正在重试传输…", cx);
+        let bridge = Arc::clone(&self.bridge);
+        cx.spawn(async move |this, cx| {
+            let res = cx
                 .background_executor()
                 .spawn(async move {
                     bridge
@@ -301,7 +495,7 @@ impl MainConsoleView {
                         .map(|_| bridge.transfers())
                 })
                 .await;
-            let _ = this.update(cx, |view, cx| match result {
+            let _ = this.update(cx, |view, cx| match res {
                 Ok(transfers) => {
                     view.transfers = transfers;
                     view.show_notice(NoticeKind::Success, "已重新加入传输队列", cx);
@@ -310,157 +504,5 @@ impl MainConsoleView {
             });
         })
         .detach();
-    }
-
-    /// 修改核心设置草稿后立即触发乐观 revision 自动保存；失败时保留草稿并在固定提示区告警。
-    pub(crate) fn commit_settings_change(
-        &mut self,
-        mutator: impl FnOnce(&mut AppSettings),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mut next = self.settings_draft.clone();
-        mutator(&mut next);
-        self.settings_draft = next.clone();
-        apply_theme_preference(
-            self.settings_draft.theme,
-            self.settings_draft.reduce_motion,
-            window.appearance(),
-            cx,
-        );
-        match self
-            .bridge
-            .save_settings(next, self.settings_committed_revision)
-        {
-            Ok(saved) => {
-                self.settings_committed_revision = saved.revision;
-                self.settings_draft = saved;
-                self.node_status = self.bridge.local_node_status();
-                self.share_ticket = self.bridge.local_share_ticket();
-                self.settings_save_error = None;
-                self.settings_status_note = Some(format!(
-                    "已自动保存（修订号 #{}）",
-                    self.settings_committed_revision
-                ));
-            }
-            Err(err) => {
-                self.settings_save_error = Some(err);
-                self.settings_status_note = None;
-            }
-        }
-        cx.notify();
-    }
-
-    /// 修改扩展界面偏好后立即保存至桥接，失败时回滚至持久化快照并反馈真实原因。
-    pub(crate) fn commit_ui_prefs_change(
-        &mut self,
-        mutator: impl FnOnce(&mut UiExtraPreferences),
-        cx: &mut Context<Self>,
-    ) {
-        let previous = self.ui_prefs.clone();
-        let mut next = previous.clone();
-        mutator(&mut next);
-        match self.bridge.save_ui_preferences(next.clone()) {
-            Ok(()) => {
-                self.ui_prefs = next;
-                self.settings_save_error = None;
-                self.settings_status_note = Some("已自动保存偏好设置".to_owned());
-            }
-            Err(err) => {
-                self.ui_prefs = previous;
-                self.settings_save_error = Some(err);
-                self.settings_status_note = None;
-            }
-        }
-        cx.notify();
-    }
-
-    /// 将持久化后的 `AppSettings` 同步回草稿、修订号与自定义中继输入框（确保登录自动切中继后界面立刻一致）。
-    pub(crate) fn sync_settings_from_saved(
-        &mut self,
-        saved: AppSettings,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.settings_committed_revision = saved.revision;
-        match &saved.relay_policy {
-            RelayPolicy::Custom(urls) => {
-                self.editing_custom_relay = true;
-                let joined = urls.join(", ");
-                self.custom_relay_input.update(cx, |state, cx| {
-                    state.set_value(joined, window, cx);
-                });
-            }
-            _ => {
-                self.editing_custom_relay = false;
-            }
-        }
-        self.settings_draft = saved;
-        self.node_status = self.bridge.local_node_status();
-        self.share_ticket = self.bridge.local_share_ticket();
-        self.settings_save_error = None;
-        cx.notify();
-    }
-
-    /// 非阻塞一键切换至自建私有中继：在后台线程调用桥接并同步刷新设置草稿与自定义中继输入框。
-    pub(crate) fn apply_custom_relay_async(
-        &mut self,
-        relay_url: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let trimmed = relay_url.trim().to_owned();
-        if trimmed.is_empty() || self.relay_switch_busy {
-            return;
-        }
-        self.relay_switch_busy = true;
-        cx.notify();
-
-        let bridge = Arc::clone(&self.bridge);
-        let target_for_bg = trimmed.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { bridge.apply_custom_relay(&target_for_bg) })
-                .await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.relay_switch_busy = false;
-                match result {
-                    Ok(saved) => {
-                        view.sync_settings_from_saved(saved, window, cx);
-                        view.settings_status_note = Some(format!(
-                            "已切换至自建中继（修订号 #{}）",
-                            view.settings_committed_revision
-                        ));
-                        view.show_notice(
-                            NoticeKind::Success,
-                            format!("已切换并启用自建中继：{trimmed}"),
-                            cx,
-                        );
-                    }
-                    Err(err) => {
-                        view.settings_save_error = Some(err.clone());
-                        view.show_notice(NoticeKind::Error, err, cx);
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-}
-
-/// 判断当前中继策略是否已启用指定自建中继地址（忽略首尾空白与末尾斜杠及大小写差异）。
-pub fn relay_policy_matches_url(policy: &RelayPolicy, relay_url: &str) -> bool {
-    let target = relay_url.trim().trim_end_matches('/');
-    if target.is_empty() {
-        return false;
-    }
-    match policy {
-        RelayPolicy::Custom(urls) => urls.iter().any(|item| {
-            item.trim()
-                .trim_end_matches('/')
-                .eq_ignore_ascii_case(target)
-        }),
-        RelayPolicy::DefaultN0 | RelayPolicy::Disabled => false,
     }
 }

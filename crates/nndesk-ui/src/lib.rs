@@ -12,15 +12,16 @@ pub mod bridge;
 pub mod console;
 pub mod file_transfer;
 pub mod session;
+pub mod terminal;
 pub mod theme;
 
 pub use bridge::{
-    AccountSessionSnapshot, AssistAuthMode, CursorShapeUpdate, DisplayModeDescriptor,
-    FsDirectoryListing, HostPlatformCapabilities, InMemoryUiBridge, InstalledAppDescriptor,
-    LocalNodeStatus, MacKeyMapping, MacModifierTarget, PortForwardRuleView, RemoteFsEntry,
-    RemoteFsEntryKind, ServerProbeResult, SessionCommandBridge, SessionLaunchRequest,
-    SystemControlAck, SystemControlKind, TransferProgressItem, UiAppBridge, UiExtraPreferences,
-    UpdatePhase, UpdateStatusSnapshot,
+    AccountSessionSnapshot, AssistAuthMode, AudioDeviceItem, CursorShapeUpdate,
+    DisplayModeDescriptor, FsDirectoryListing, HostPlatformCapabilities, InMemoryUiBridge,
+    InstalledAppDescriptor, LocalNodeStatus, MacKeyMapping, MacModifierTarget, PortForwardRuleView,
+    RemoteFsEntry, RemoteFsEntryKind, ServerProbeResult, SessionCommandBridge,
+    SessionLaunchRequest, SystemControlAck, SystemControlKind, TransferProgressItem, UiAppBridge,
+    UiExtraPreferences, UpdatePhase, UpdateStatusSnapshot,
 };
 pub use console::{
     ConsoleNav, MainConsoleView, quick_assist_local::permission_banner_summary,
@@ -45,6 +46,10 @@ pub use session::{
         WHEEL_MICRO_STEPS_PER_NOTCH, WHEEL_PIXELS_PER_NOTCH, compute_cursor_overlay_bounds,
         map_scroll_delta_to_wheel,
     },
+};
+pub use terminal::{
+    InMemoryTerminalBridge, RemoteTerminalView, TerminalSelection, TerminalSessionBridge,
+    TerminalView, compute_terminal_grid_dimensions, encode_terminal_keystroke,
 };
 pub use theme::{
     ActiveThemePreferences, ThemePalette, ThemeTokens, UI_TRANSITION_DURATION, UiMetrics,

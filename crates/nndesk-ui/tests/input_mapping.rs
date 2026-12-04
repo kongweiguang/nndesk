@@ -38,9 +38,11 @@ fn local_reserved_shortcuts_match_strictly_and_never_leak_to_remote() {
         ("right", LocalShortcutAction::NextDisplay),
         ("ArrowRight", LocalShortcutAction::NextDisplay),
         ("m", LocalShortcutAction::ToggleControlCenter),
-        ("g", LocalShortcutAction::ToggleCursorMode),
+        ("enter", LocalShortcutAction::ToggleCursorMode),
+        ("g", LocalShortcutAction::ToggleHideFullscreenStrip),
         ("h", LocalShortcutAction::ToggleTelemetryHud),
         ("u", LocalShortcutAction::ToggleMiniWindow),
+        ("t", LocalShortcutAction::OpenRemoteTerminal),
         ("end", LocalShortcutAction::SendCtrlAltDel),
         ("break", LocalShortcutAction::SendCtrlAltDel),
     ];
@@ -84,7 +86,7 @@ fn local_reserved_shortcuts_match_strictly_and_never_leak_to_remote() {
     };
     assert_eq!(InputBridge::match_local_shortcut(&ctrl_alt_shift_f), None);
 
-    // Alt+Shift+V 精准命中远程游戏模式切换，带额外 Ctrl 时不误拦
+    // Alt+Shift+V 精准命中观看模式切换，带额外 Ctrl 时不误拦
     let alt_shift_v = Keystroke {
         modifiers: Modifiers {
             alt: true,
@@ -96,7 +98,7 @@ fn local_reserved_shortcuts_match_strictly_and_never_leak_to_remote() {
     };
     assert_eq!(
         InputBridge::match_local_shortcut(&alt_shift_v),
-        Some(LocalShortcutAction::ToggleGameMode)
+        Some(LocalShortcutAction::ToggleViewOnly)
     );
     let ctrl_alt_shift_v = Keystroke {
         modifiers: Modifiers {

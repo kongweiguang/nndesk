@@ -6,10 +6,10 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_application::{RemotePowerAction, SystemControlKind};
 use nndesk_domain::PrivacyScreenMode;
 
-use crate::bridge::SystemControlAck;
+#[path = "ack_tracker_apply.rs"]
+mod apply;
 
 /// 系统控制回执最长等待超时（8 秒）：若被控端未在期限内返回 Ack，则清理挂起态并提示重试。
 pub const SYSTEM_CONTROL_ACK_TIMEOUT: Duration = Duration::from_secs(8);
@@ -34,7 +34,7 @@ pub struct AckOutcome {
 
 impl AckOutcome {
     /// 构造常规无显示拓扑变化的回执反馈。
-    fn simple(tone: BannerTone, message: impl Into<String>) -> Self {
+    pub(super) fn simple(tone: BannerTone, message: impl Into<String>) -> Self {
         Self {
             tone,
             message: message.into(),
@@ -345,220 +345,6 @@ impl SystemControlAckTracker {
         }
 
         outcomes
-    }
-
-    /// 消费一条来自被控端的 `ControlMessage::SystemControlAck` 回执，按 `accepted` 真值提交或丢弃挂起态。
-    pub fn apply_ack(&mut self, ack: &SystemControlAck) -> AckOutcome {
-        let custom_detail = ack
-            .detail
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        match ack.action {
-            SystemControlKind::PrivacyScreen => {
-                let target = self.pending_privacy_screen.take().map(|op| op.target);
-                if ack.accepted {
-                    let fallback = if self.privacy_screen_enabled {
-                        PrivacyScreenMode::Off
-                    } else {
-                        PrivacyScreenMode::BlackoutCurtain
-                    };
-                    let committed = target.unwrap_or(fallback);
-                    self.privacy_mode = committed;
-                    self.privacy_screen_enabled = committed != PrivacyScreenMode::Off;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        match committed {
-                            PrivacyScreenMode::Off => "被控端防窥模式已关闭",
-                            PrivacyScreenMode::BlackoutCurtain => "被控端隐私屏保已开启",
-                            PrivacyScreenMode::MonitorPowerOff => "已关闭被控端物理显示屏",
-                        }
-                        .to_owned()
-                    });
-                    AckOutcome::simple(BannerTone::Success, msg)
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("被控端防窥模式操作失败：{d}"))
-                        .unwrap_or_else(|| "被控端拒绝切换防窥模式".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::LockRemoteInput => {
-                let target = self.pending_remote_input_lock.take().map(|op| op.target);
-                if ack.accepted {
-                    let committed = target.unwrap_or(!self.remote_input_locked);
-                    self.remote_input_locked = committed;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if committed {
-                            "已锁定远端键鼠".to_owned()
-                        } else {
-                            "已解锁远端键鼠".to_owned()
-                        }
-                    });
-                    AckOutcome::simple(BannerTone::Success, msg)
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("锁定远端键鼠失败：{d}"))
-                        .unwrap_or_else(|| "被控端拒绝切换键鼠锁定".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::MuteHostAudio => {
-                let target = self.pending_host_mute.take().map(|op| op.target);
-                if ack.accepted {
-                    let committed = target.unwrap_or(!self.host_muted);
-                    self.host_muted = committed;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if committed {
-                            "已静音被控端外放".to_owned()
-                        } else {
-                            "已取消被控端静音".to_owned()
-                        }
-                    });
-                    AckOutcome::simple(BannerTone::Success, msg)
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("被控端静音切换失败：{d}"))
-                        .unwrap_or_else(|| "被控端拒绝切换静音状态".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::MicPassthrough => {
-                let target = self.pending_mic_passthrough.take().map(|op| op.target);
-                if ack.accepted {
-                    let committed = target.unwrap_or(!self.mic_passthrough_enabled);
-                    self.mic_passthrough_enabled = committed;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if committed {
-                            "麦克风透传已开启".to_owned()
-                        } else {
-                            "麦克风透传已关闭".to_owned()
-                        }
-                    });
-                    AckOutcome::simple(BannerTone::Success, msg)
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("麦克风透传切换失败：{d}"))
-                        .unwrap_or_else(|| "被控端不支持或拒绝麦克风透传".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::HardwareCodec => {
-                let target = self.pending_hardware_codec.take().map(|op| op.target);
-                if ack.accepted {
-                    let committed = target.unwrap_or(!self.hardware_codec_enabled);
-                    self.hardware_codec_enabled = committed;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if committed {
-                            "本次会话已启用硬件编解码".to_owned()
-                        } else {
-                            "本次会话已切换为软件编解码".to_owned()
-                        }
-                    });
-                    AckOutcome::simple(BannerTone::Success, msg)
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("切换硬件编解码失败：{d}"))
-                        .unwrap_or_else(|| "被控端不支持切换硬件编解码".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::VirtualDisplay => {
-                self.pending_virtual_display = None;
-                if ack.accepted {
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: custom_detail.unwrap_or("超级屏虚拟显示器已启用").to_owned(),
-                        virtual_display_accepted: true,
-                        displays_restored: false,
-                    }
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("启用超级屏失败：{d}"))
-                        .unwrap_or_else(|| "被控端不支持或拒绝创建虚拟显示器".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::RestoreDisplays => {
-                self.pending_restore_displays = None;
-                if ack.accepted {
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: custom_detail.unwrap_or("已恢复物理显示器拓扑").to_owned(),
-                        virtual_display_accepted: false,
-                        displays_restored: true,
-                    }
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("恢复物理显示器失败：{d}"))
-                        .unwrap_or_else(|| "被控端未能恢复物理显示器拓扑".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::DisplayMode => {
-                self.pending_display_mode = None;
-                if ack.accepted {
-                    AckOutcome::simple(
-                        BannerTone::Success,
-                        custom_detail.unwrap_or("远端显示器分辨率已切换"),
-                    )
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("切换远端分辨率失败：{d}"))
-                        .unwrap_or_else(|| "被控端不支持或拒绝切换目标分辨率".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::DisplayScale => {
-                self.pending_display_scale = None;
-                if ack.accepted {
-                    AckOutcome::simple(
-                        BannerTone::Success,
-                        custom_detail.unwrap_or("远端显示器缩放比例已生效"),
-                    )
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("修改远端缩放失败：{d}"))
-                        .unwrap_or_else(|| "被控端不支持或拒绝修改缩放比例".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::LaunchApp => {
-                if ack.accepted {
-                    AckOutcome::simple(
-                        BannerTone::Success,
-                        custom_detail.unwrap_or("已在远端启动应用"),
-                    )
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("远端启动应用失败：{d}"))
-                        .unwrap_or_else(|| "被控端拒绝启动指定应用".to_owned());
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-            SystemControlKind::PowerAction(power) => {
-                let action_label = match power {
-                    RemotePowerAction::LockScreen => "远端锁屏",
-                    RemotePowerAction::SignOut => "注销远端会话",
-                    RemotePowerAction::Restart => "重启远端设备",
-                    RemotePowerAction::Shutdown => "关闭远端设备",
-                    RemotePowerAction::SendCtrlAltDel => "发送 Ctrl+Alt+Del",
-                };
-                if ack.accepted {
-                    AckOutcome::simple(
-                        BannerTone::Success,
-                        custom_detail
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| format!("被控端已执行：{action_label}")),
-                    )
-                } else {
-                    let msg = custom_detail
-                        .map(|d| format!("{action_label}失败：{d}"))
-                        .unwrap_or_else(|| format!("被控端拒绝执行：{action_label}"));
-                    AckOutcome::simple(BannerTone::Error, msg)
-                }
-            }
-        }
     }
 
     /// 在断线或会话代次切换时清空所有未确认挂起状态，避免旧会话状态串扰。

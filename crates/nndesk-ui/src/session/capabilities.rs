@@ -35,6 +35,7 @@ pub enum SessionFeature {
     DisplayModeSwitch,
     DisplayScaleSwitch,
     QuickLaunch,
+    RemoteTerminal,
 }
 
 /// 单项远控功能的启用决策与可读中文灰显原因。
@@ -145,6 +146,11 @@ pub fn evaluate_feature_capability(
                 "{os_name} 被控端暂不支持远程快速启动应用{missing_hint}"
             ))
         }
+        SessionFeature::RemoteTerminal if !caps.supports_remote_terminal => {
+            ControlCapabilityDecision::disabled(format!(
+                "{os_name} 被控端暂未启用远程持久化终端{missing_hint}"
+            ))
+        }
         _ => ControlCapabilityDecision::allowed(),
     }
 }
@@ -194,12 +200,11 @@ pub fn resolve_local_display_spec(
         && spec.width >= 640
         && spec.height >= 480
     {
-        return VirtualDisplaySpec {
-            width: spec.width,
-            height: spec.height,
-            refresh_hz: spec.refresh_hz.clamp(30, 360),
-            make_primary: true,
-        };
+        return VirtualDisplaySpec::super_screen(
+            spec.width,
+            spec.height,
+            spec.refresh_hz.clamp(30, 360),
+        );
     }
 
     let sf = if scale_factor.is_finite() && scale_factor > 0.0 {
@@ -220,12 +225,7 @@ pub fn resolve_local_display_spec(
         .unwrap_or((1920, 1080));
 
     let hz = refresh_hz.unwrap_or(60).clamp(30, 360);
-    VirtualDisplaySpec {
-        width,
-        height,
-        refresh_hz: hz,
-        make_primary: true,
-    }
+    VirtualDisplaySpec::super_screen(width, height, hz)
 }
 
 /// 判定是否允许在画布上叠加 0ms 远端硬件光标所需的无窗口纯状态参数。
@@ -251,7 +251,10 @@ pub struct CustomCursorGateInput {
 pub fn evaluate_custom_cursor_render(input: CustomCursorGateInput) -> bool {
     if !input.supports_local_cursor_hiding
         || !input.is_streaming
-        || input.cursor_mode != CursorMode::DesktopLocal
+        || !matches!(
+            input.cursor_mode,
+            CursorMode::DesktopLocal | CursorMode::Smart
+        )
         || !input.cursor_overlay_active
         || input.has_blocking_overlay
     {

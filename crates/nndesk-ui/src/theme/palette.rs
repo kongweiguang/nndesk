@@ -56,6 +56,11 @@ pub struct ThemePalette {
     pub os_macos: Hsla,
     pub os_linux: Hsla,
     pub os_offline: Hsla,
+    pub term_bg: Hsla,
+    pub term_fg: Hsla,
+    pub term_cursor: Hsla,
+    pub term_selection: Hsla,
+    pub term_ansi: [Hsla; 16],
 }
 
 /// 按明暗模式返回 `design.md` 第 3.1 章定义的精确语义色板。
@@ -127,6 +132,28 @@ fn light_palette() -> ThemePalette {
         os_macos: rgb(0x27272A).into(),
         os_linux: rgb(0xEA580C).into(),
         os_offline: rgb(0x9CA3AF).into(),
+        term_bg: rgb(0xFAFBFC).into(),
+        term_fg: rgb(0x1E293B).into(),
+        term_cursor: rgb(0x2563EB).into(),
+        term_selection: accent.opacity(0.18),
+        term_ansi: [
+            rgb(0x1E293B).into(),
+            rgb(0xDC2626).into(),
+            rgb(0x15803D).into(),
+            rgb(0xB45309).into(),
+            rgb(0x1D4ED8).into(),
+            rgb(0x7E22CE).into(),
+            rgb(0x0E7490).into(),
+            rgb(0x475569).into(),
+            rgb(0x64748B).into(),
+            rgb(0xEF4444).into(),
+            rgb(0x16A34A).into(),
+            rgb(0xD97706).into(),
+            rgb(0x2563EB).into(),
+            rgb(0x9333EA).into(),
+            rgb(0x0891B2).into(),
+            rgb(0x0F172A).into(),
+        ],
     }
 }
 
@@ -190,6 +217,28 @@ fn dark_palette() -> ThemePalette {
         os_macos: rgb(0x3F3F46).into(),
         os_linux: rgb(0xEA580C).into(),
         os_offline: rgb(0x6B7280).into(),
+        term_bg: rgb(0x0F1218).into(),
+        term_fg: rgb(0xE2E8F0).into(),
+        term_cursor: rgb(0x60A5FA).into(),
+        term_selection: accent.opacity(0.28),
+        term_ansi: [
+            rgb(0x1E2430).into(),
+            rgb(0xF87171).into(),
+            rgb(0x4ADE80).into(),
+            rgb(0xFBBF24).into(),
+            rgb(0x60A5FA).into(),
+            rgb(0xC084FC).into(),
+            rgb(0x22D3EE).into(),
+            rgb(0xCBD5E1).into(),
+            rgb(0x64748B).into(),
+            rgb(0xFCA5A5).into(),
+            rgb(0x86EFAC).into(),
+            rgb(0xFDE047).into(),
+            rgb(0x93C5FD).into(),
+            rgb(0xD8B4FE).into(),
+            rgb(0x67E8F9).into(),
+            rgb(0xF8FAFC).into(),
+        ],
     }
 }
 
@@ -229,4 +278,30 @@ pub fn contrasting_foreground(
     } else {
         light_foreground
     }
+}
+
+/// 将终端 24-bit TrueColor 数据字节转换为 GPUI `Hsla`（终端输出本身为数据色，集中于色板模块转换避免视图层出现 `rgb`）。
+pub fn resolve_terminal_rgb(r: u8, g: u8, b: u8) -> Hsla {
+    let hex = (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
+    rgb(hex).into()
+}
+
+/// 将 xterm-256 色索引解析为当前浅/深主题下的 `Hsla`：
+/// - `0..=15` 取主题语义调校的 ANSI 16 色，兼顾浅色与深色背景可读对比度；
+/// - `16..=231` 按标准 6×6×6 立方体计算；
+/// - `232..=255` 按 24 级线性灰度阶梯计算。
+pub fn resolve_terminal_indexed_color(index: u8, ansi_palette: &[Hsla; 16]) -> Hsla {
+    if index < 16 {
+        return ansi_palette[usize::from(index)];
+    }
+    if index < 232 {
+        let offset = index - 16;
+        let r_idx = offset / 36;
+        let g_idx = (offset % 36) / 6;
+        let b_idx = offset % 6;
+        let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+        return resolve_terminal_rgb(level(r_idx), level(g_idx), level(b_idx));
+    }
+    let gray = 8u8.saturating_add((index - 232).saturating_mul(10));
+    resolve_terminal_rgb(gray, gray, gray)
 }

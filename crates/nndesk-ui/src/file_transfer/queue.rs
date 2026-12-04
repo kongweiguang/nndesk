@@ -21,7 +21,7 @@ use crate::{
     bridge::TransferProgressItem,
     file_transfer::{
         FileTransferView,
-        state::{format_bytes, format_throughput},
+        state::{format_bytes, format_throughput, format_transfer_eta},
     },
     theme::ThemeTokens,
 };
@@ -79,7 +79,8 @@ pub fn render_transfer_queue(
         );
     } else {
         for item in &view.transfers {
-            rows = rows.child(render_transfer_row(item, theme, cx));
+            let confirming = view.confirming_cancel_transfer == Some(item.task.id);
+            rows = rows.child(render_transfer_row(item, confirming, theme, cx));
         }
     }
 
@@ -157,17 +158,41 @@ pub fn render_transfer_queue(
                                     view.resume_all_transfers(cx);
                                 })),
                         )
-                        .child(
-                            Button::new("ft-queue-cancel-all")
-                                .ghost()
-                                .xsmall()
-                                .disabled(!has_active)
-                                .icon(IconName::X)
-                                .label("全部取消")
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.cancel_all_transfers(cx);
-                                })),
-                        )
+                        .when(!view.confirming_cancel_all, |bar| {
+                            bar.child(
+                                Button::new("ft-queue-cancel-all")
+                                    .ghost()
+                                    .xsmall()
+                                    .disabled(!has_active)
+                                    .icon(IconName::X)
+                                    .label("全部取消")
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.confirming_cancel_all = true;
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .when(view.confirming_cancel_all, |bar| {
+                            bar.child(
+                                Button::new("ft-queue-cancel-all-keep")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("返回")
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.confirming_cancel_all = false;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("ft-queue-cancel-all-confirm")
+                                    .danger()
+                                    .xsmall()
+                                    .label("确认全部取消")
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.cancel_all_transfers(cx);
+                                    })),
+                            )
+                        })
                         .child(
                             Button::new("ft-queue-clear-finished")
                                 .ghost()
@@ -203,7 +228,7 @@ fn render_queue_table_header(theme: ThemeTokens) -> AnyElement {
         .text_color(theme.subtle)
         .child(div().w(px(180.0)).flex_shrink_0().child("名称"))
         .child(div().w(px(196.0)).flex_shrink_0().child("状态"))
-        .child(div().w(px(80.0)).flex_shrink_0().child("大小"))
+        .child(div().w(px(96.0)).flex_shrink_0().child("大小"))
         .child(div().flex_1().min_w_0().child("发送路径"))
         .child(div().flex_1().min_w_0().child("接收路径"))
         .child(
@@ -216,9 +241,10 @@ fn render_queue_table_header(theme: ThemeTokens) -> AnyElement {
         .into_any_element()
 }
 
-/// 渲染单条文件传输任务表格行：方向图标、进度条、实时吞吐/校验状态与单任务控制按钮。
+/// 渲染单条文件传输任务表格行：方向图标、流式进度条、实时吞吐/ETA/BLAKE3 校验与行内二次取消确认。
 fn render_transfer_row(
     item: &TransferProgressItem,
+    confirming_cancel: bool,
     theme: ThemeTokens,
     cx: &mut Context<FileTransferView>,
 ) -> AnyElement {
@@ -227,6 +253,7 @@ fn render_transfer_row(
     let state = task.state;
     let ratio = task.progress_ratio().clamp(0.0, 1.0);
     let pct = (ratio * 100.0).round() as u32;
+    let remaining = task.total_bytes.saturating_sub(task.transferred_bytes);
 
     let (dir_icon, src_path, dst_path) = match task.direction {
         TransferDirection::Upload => (
@@ -243,16 +270,18 @@ fn render_transfer_row(
 
     let (status_text, bar_color, status_color) = match state {
         TransferState::Queued => ("排队等待中".to_owned(), theme.accent, theme.muted),
-        TransferState::InProgress => (
-            format!(
-                "{pct}% · {}",
-                format_throughput(item.throughput_bytes_per_sec)
-            ),
-            theme.accent,
-            theme.accent,
-        ),
+        TransferState::InProgress => {
+            let speed = format_throughput(item.throughput_bytes_per_sec);
+            let txt =
+                if let Some(eta) = format_transfer_eta(remaining, item.throughput_bytes_per_sec) {
+                    format!("{pct}% · {speed} · {eta}")
+                } else {
+                    format!("{pct}% · {speed}")
+                };
+            (txt, theme.accent, theme.accent)
+        }
         TransferState::Paused => (format!("{pct}% · 已暂停"), theme.subtle, theme.muted),
-        TransferState::Verifying => ("校验中 · BLAKE3".to_owned(), theme.accent, theme.accent),
+        TransferState::Verifying => ("尾包 BLAKE3 核验中".to_owned(), theme.accent, theme.accent),
         TransferState::Completed => ("已完成 · BLAKE3 ✓".to_owned(), theme.success, theme.success),
         TransferState::Cancelled => ("已取消".to_owned(), theme.subtle, theme.subtle),
         TransferState::Failed => (
@@ -264,6 +293,19 @@ fn render_transfer_row(
             theme.danger,
         ),
     };
+    let size_label = if matches!(state, TransferState::InProgress | TransferState::Paused) {
+        format!(
+            "{}/{}",
+            format_bytes(task.transferred_bytes),
+            format_bytes(task.total_bytes)
+        )
+    } else {
+        format_bytes(task.total_bytes)
+    };
+    let needs_confirm = matches!(
+        state,
+        TransferState::InProgress | TransferState::Paused | TransferState::Verifying
+    ) && task.transferred_bytes > 0;
 
     let can_pause = state == TransferState::InProgress;
     let can_resume = state == TransferState::Paused;
@@ -339,12 +381,12 @@ fn render_transfer_row(
         )
         .child(
             div()
-                .w(px(80.0))
+                .w(px(96.0))
                 .flex_shrink_0()
                 .font_family(ThemeTokens::mono_font_family())
                 .text_color(theme.muted)
                 .truncate()
-                .child(format_bytes(task.total_bytes)),
+                .child(size_label),
         )
         .child(
             div()
@@ -396,16 +438,51 @@ fn render_transfer_row(
                             })),
                     )
                 })
-                .when(can_cancel, |actions| {
+                .when(can_cancel && !confirming_cancel, |actions| {
                     actions.child(
                         Button::new(SharedString::from(format!("ft-row-cancel-{transfer_id}")))
                             .ghost()
                             .xsmall()
                             .label("取消")
                             .on_click(cx.listener(move |view, _, _, cx| {
-                                view.cancel_transfer(transfer_id, cx);
+                                if needs_confirm {
+                                    view.confirming_cancel_transfer = Some(transfer_id);
+                                    cx.notify();
+                                } else {
+                                    view.cancel_transfer(transfer_id, cx);
+                                }
                             })),
                     )
+                })
+                .when(can_cancel && confirming_cancel, |actions| {
+                    actions
+                        .child(
+                            Button::new(SharedString::from(format!(
+                                "ft-row-cancel-keep-{transfer_id}"
+                            )))
+                            .ghost()
+                            .xsmall()
+                            .label("返回")
+                            .on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.confirming_cancel_transfer = None;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!(
+                                "ft-row-cancel-confirm-{transfer_id}"
+                            )))
+                            .danger()
+                            .xsmall()
+                            .label("确认")
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    view.cancel_transfer(transfer_id, cx);
+                                },
+                            )),
+                        )
                 })
                 .when(can_retry, |actions| {
                     actions.child(
