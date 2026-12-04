@@ -16,11 +16,8 @@ use std::{
 use crossbeam_channel::{Receiver, Sender, bounded};
 use nndesk_application::{
     AppError,
-    ports::media::{
-        CursorInfo, EncodedFrame, EncodedPacketMeta, EncoderConfig, ScreenCapturer, VideoEncoder,
-    },
+    ports::media::{CursorInfo, EncodedFrame, ScreenCapturer},
 };
-use nndesk_domain::VideoCodecKind;
 use tracing::{debug, warn};
 use windows::{
     Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D},
@@ -29,14 +26,18 @@ use windows::{
 
 use crate::{
     capture::{win_dxgi::DxgiScreenCapturer, win_dxgi_gpu::GpuCaptureOutcome},
-    codec::{win_mf_enc::MfHardwareEncoder, win_nvenc_native::NvencNativeEncoder},
+    codec::{
+        win_mf_enc::MfHardwareEncoder, win_mf_enc_vram::VramEncoderBackend,
+        win_nvenc_native::NvencNativeEncoder,
+    },
     frame_pool::FrameBufferPool,
     input::CursorStateTracker,
     pipeline::{
         elevate_current_thread_priority,
         host_runner::{
             EncoderPipelineShape, HostMediaConfig, HostMediaRunner, HostPipelineCommand,
-            sleep_for_frame_pacing, target_frame_interval,
+            pin_reconfigure_to_captured_dimensions, sleep_for_frame_pacing, target_frame_interval,
+            track_captured_dimensions,
         },
         still_keepalive::{
             PacketDispatchInput, PacketDispatchOutcome, SharedHostCounters, StillPacingTracker,
@@ -45,53 +46,6 @@ use crate::{
     },
 };
 
-enum VramEncoderBackend {
-    Mf(Box<MfHardwareEncoder>),
-    NativeNvenc(Box<NvencNativeEncoder>),
-}
-
-impl VramEncoderBackend {
-    fn kind(&self) -> VideoCodecKind {
-        match self {
-            Self::Mf(e) => e.kind(),
-            Self::NativeNvenc(e) => e.kind(),
-        }
-    }
-
-    fn d3d11_device(&self) -> Option<&ID3D11Device> {
-        match self {
-            Self::Mf(e) => e.d3d11_device(),
-            Self::NativeNvenc(e) => Some(e.d3d11_device()),
-        }
-    }
-
-    fn request_keyframe(&mut self) {
-        match self {
-            Self::Mf(e) => e.request_keyframe(),
-            Self::NativeNvenc(e) => e.request_keyframe(),
-        }
-    }
-
-    fn reconfigure(&mut self, cfg: &EncoderConfig) -> Result<(), AppError> {
-        match self {
-            Self::Mf(e) => e.reconfigure(cfg),
-            Self::NativeNvenc(e) => e.reconfigure(cfg),
-        }
-    }
-
-    fn encode_d3d11_texture(
-        &mut self,
-        texture: &ID3D11Texture2D,
-        capture_timestamp_us: u64,
-        out: &mut Vec<u8>,
-    ) -> Result<EncodedPacketMeta, AppError> {
-        match self {
-            Self::Mf(e) => e.encode_d3d11_texture(texture, capture_timestamp_us, out),
-            Self::NativeNvenc(e) => e.encode_d3d11_texture(texture, capture_timestamp_us, out),
-        }
-    }
-}
-
 impl HostMediaRunner {
     /// 启动基于 Media Foundation 硬件 MFT 的 Windows 纯显存（VRAM）零拷贝采集 + 硬编管线运行器。
     pub fn spawn_vram_zero_copy(
@@ -99,7 +53,7 @@ impl HostMediaRunner {
         config: HostMediaConfig,
         fallback_pool: FrameBufferPool,
     ) -> Result<Self, AppError> {
-        spawn_vram_runner_with_backend(
+        spawn_vram_runner(
             VramEncoderBackend::Mf(Box::new(encoder)),
             config,
             fallback_pool,
@@ -112,7 +66,7 @@ impl HostMediaRunner {
         config: HostMediaConfig,
         fallback_pool: FrameBufferPool,
     ) -> Result<Self, AppError> {
-        spawn_vram_runner_with_backend(
+        spawn_vram_runner(
             VramEncoderBackend::NativeNvenc(Box::new(encoder)),
             config,
             fallback_pool,
@@ -120,7 +74,7 @@ impl HostMediaRunner {
     }
 }
 
-fn spawn_vram_runner_with_backend(
+fn spawn_vram_runner(
     encoder: VramEncoderBackend,
     config: HostMediaConfig,
     fallback_pool: FrameBufferPool,
@@ -136,26 +90,24 @@ fn spawn_vram_runner_with_backend(
     let (cursor_tx, cursor_rx) = bounded::<CursorInfo>(config.cursor_queue_depth.max(1));
     let stop_flag = Arc::new(AtomicBool::new(false));
     let counters = Arc::new(SharedHostCounters::new(config.initial_frame_seq));
-
-    let stop_t = Arc::clone(&stop_flag);
-    let cnt_t = Arc::clone(&counters);
+    let ctx = VramHostLoopContext {
+        capturer,
+        encoder,
+        config,
+        cmd_rx,
+        encoded_tx,
+        cursor_tx,
+        stop_flag: Arc::clone(&stop_flag),
+        counters: Arc::clone(&counters),
+    };
     let join_handle = thread::Builder::new()
         .name("nndesk-host-vram".to_owned())
         .spawn(move || {
             elevate_current_thread_priority();
-            run_vram_host_loop(VramHostLoopContext {
-                capturer,
-                encoder,
-                config,
-                cmd_rx,
-                encoded_tx,
-                cursor_tx,
-                stop_flag: stop_t,
-                counters: cnt_t,
-            });
+            run_vram_host_loop(ctx);
         })
         .map_err(|err| AppError::Media(format!("启动 VRAM 零拷贝被控端线程失败：{err}")))?;
-    Ok(HostMediaRunner::from_worker_parts(
+    Ok(HostMediaRunner::from_parts(
         cmd_tx,
         encoded_rx,
         cursor_rx,
@@ -190,6 +142,7 @@ struct VramLoopState {
     encoded_scratch: Vec<u8>,
     cursor_tracker: CursorStateTracker,
     frame_interval: Duration,
+    captured_dimensions: Option<(u32, u32)>,
     last_pipeline_shape: Option<EncoderPipelineShape>,
     still_cache: Option<StillFrameCache>,
     still_pacing: StillPacingTracker,
@@ -279,6 +232,12 @@ impl VramLoopState {
                         let ts = self
                             .still_pacing
                             .next_monotonic_timestamp_us(snapshot.capture_timestamp_us);
+                        let _ = track_captured_dimensions(
+                            &mut self.captured_dimensions,
+                            &mut self.last_pipeline_shape,
+                            snapshot.width,
+                            snapshot.height,
+                        );
                         self.encoder.request_keyframe();
                         let (disc, dev_changed) = self.encode_and_dispatch(
                             &snapshot.texture,
@@ -349,7 +308,8 @@ impl VramLoopState {
                     self.pending_idr_reencode = true;
                     self.idr_reencode_non_keyframe_attempts = 0;
                 }
-                HostPipelineCommand::Reconfigure(cfg) => {
+                HostPipelineCommand::Reconfigure(mut cfg) => {
+                    pin_reconfigure_to_captured_dimensions(&mut cfg, self.captured_dimensions);
                     self.frame_interval = target_frame_interval(cfg.target_fps);
                     let next_shape = EncoderPipelineShape::from_config(&cfg);
                     let shape_changed = self
@@ -382,6 +342,7 @@ impl VramLoopState {
                     if let Err(err) = self.capturer.select_display(display_id) {
                         warn!("VRAM 采集切换显示器 #{display_id} 失败：{err}");
                     } else {
+                        self.captured_dimensions = None;
                         self.clear_still_cache();
                         self.pending_idr_reencode = true;
                         self.idr_reencode_non_keyframe_attempts = 0;
@@ -406,6 +367,7 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
         encoded_scratch: Vec::with_capacity(256 * 1024),
         cursor_tracker: CursorStateTracker::new(),
         frame_interval: target_frame_interval(ctx.config.target_fps),
+        captured_dimensions: None,
         last_pipeline_shape: None,
         still_cache: None,
         still_pacing: StillPacingTracker::new(ctx.config.keepalive_interval, Instant::now()),
@@ -441,12 +403,24 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                     .counters
                     .access_lost_events
                     .fetch_add(1, Ordering::Relaxed);
+                state.captured_dimensions = None;
                 state.clear_still_cache();
                 state.pending_idr_reencode = true;
                 state.encoder.request_keyframe();
                 thread::sleep(Duration::from_millis(20));
             }
             Ok(GpuCaptureOutcome::Frame(frame)) => {
+                if track_captured_dimensions(
+                    &mut state.captured_dimensions,
+                    &mut state.last_pipeline_shape,
+                    frame.width,
+                    frame.height,
+                ) {
+                    state.clear_still_cache();
+                    state.pending_idr_reencode = true;
+                    state.idr_reencode_non_keyframe_attempts = 0;
+                    state.encoder.request_keyframe();
+                }
                 if let Some(cursor) = frame.cursor.clone()
                     && let Some(delta) = state.cursor_tracker.filter_delta(cursor)
                 {

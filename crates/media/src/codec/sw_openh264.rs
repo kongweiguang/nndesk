@@ -118,9 +118,20 @@ impl OpenH264Encoder {
         Ok(true)
     }
 
-    /// 构造复用内部 `i420_scratch` 缓冲的 `YUVSlices` 输入视图。
-    fn prepare_i420_input(&mut self, frame: &CapturedFrame) -> Result<I420Layout, AppError> {
-        let layout = I420Layout::packed(frame.width, frame.height)?;
+    /// 构造复用内部 `i420_scratch` 缓冲的 `YUVSlices` 输入视图（支持奇数采集分辨率零拷贝向偶数对齐裁剪）。
+    fn prepare_i420_input(
+        &mut self,
+        frame: &CapturedFrame,
+        target_w: u32,
+        target_h: u32,
+    ) -> Result<I420Layout, AppError> {
+        if frame.width < target_w || frame.height < target_h {
+            return Err(AppError::Media(format!(
+                "OpenH264 输入帧尺寸 {}x{} 小于目标编码尺寸 {target_w}x{target_h}",
+                frame.width, frame.height
+            )));
+        }
+        let layout = I420Layout::packed(target_w, target_h)?;
         match frame.pixel_format {
             PixelFormat::Bgra8 => {
                 bgra_to_i420_into(
@@ -132,15 +143,17 @@ impl OpenH264Encoder {
                 )?;
             }
             PixelFormat::Nv12 => {
-                let nv12_layout = Nv12Layout::with_strides(
-                    frame.width,
-                    frame.height,
-                    frame.stride,
-                    frame.stride,
-                )?;
+                let nv12_layout =
+                    Nv12Layout::with_strides(target_w, target_h, frame.stride, frame.stride)?;
                 nv12_to_i420_into(&frame.data, nv12_layout, layout, &mut self.i420_scratch)?;
             }
             PixelFormat::I420 => {
+                if frame.width != target_w || frame.height != target_h {
+                    return Err(AppError::Media(format!(
+                        "OpenH264 I420 输入需正偶数尺寸，实际 {}x{}",
+                        frame.width, frame.height
+                    )));
+                }
                 if frame.data.len() < layout.total_len {
                     return Err(AppError::Media("输入 I420 帧长度不足".to_owned()));
                 }
@@ -187,7 +200,26 @@ impl VideoEncoder for OpenH264Encoder {
         out: &mut Vec<u8>,
     ) -> Result<EncodedPacketMeta, AppError> {
         let started = Instant::now();
-        let layout = self.prepare_i420_input(frame)?;
+        if frame.width < 2 || frame.height < 2 {
+            return Err(AppError::Media(format!(
+                "OpenH264 输入帧分辨率过小：{}x{}",
+                frame.width, frame.height
+            )));
+        }
+        let target_w = frame.width & !1;
+        let target_h = frame.height & !1;
+        if target_w != self.config.width || target_h != self.config.height {
+            let mut next_cfg = self.config.clone();
+            next_cfg.width = target_w;
+            next_cfg.height = target_h;
+            self.encoder = build_openh264_encoder(&next_cfg)?;
+            self.config = next_cfg;
+            self.param_cache.clear();
+            self.force_next_keyframe = true;
+            self.last_rebuild_at = started;
+            self.rebuild_count = self.rebuild_count.saturating_add(1);
+        }
+        let layout = self.prepare_i420_input(frame, target_w, target_h)?;
 
         if self.force_next_keyframe {
             self.encoder.force_intra_frame();

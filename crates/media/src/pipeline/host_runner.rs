@@ -23,73 +23,22 @@ use nndesk_application::{
 };
 use tracing::{debug, warn};
 
-pub use crate::pipeline::still_keepalive::HostMediaStats;
 pub(crate) use crate::pipeline::still_keepalive::{
-    EncoderPipelineShape, sleep_for_frame_pacing, target_frame_interval,
+    EncoderPipelineShape, pin_reconfigure_to_captured_dimensions, sleep_for_frame_pacing,
+    target_frame_interval, track_captured_dimensions,
 };
+pub use crate::pipeline::{HostMediaConfig, HostPipelineCommand, still_keepalive::HostMediaStats};
 use crate::{
     frame_pool::FrameBufferPool,
     input::CursorStateTracker,
     pipeline::{
         elevate_current_thread_priority, join_with_deadline,
         still_keepalive::{
-            DEFAULT_STILL_KEEPALIVE_INTERVAL, PacketDispatchInput, PacketDispatchOutcome,
-            SharedHostCounters, StillPacingTracker, UnchangedEncodeAction, dispatch_encoded_packet,
-            synthesize_initial_bgra_snapshot,
+            PacketDispatchInput, PacketDispatchOutcome, SharedHostCounters, StillPacingTracker,
+            UnchangedEncodeAction, dispatch_encoded_packet, synthesize_initial_bgra_snapshot,
         },
     },
 };
-
-/// 被控端媒体管线启动参数。
-#[derive(Clone, Debug)]
-pub struct HostMediaConfig {
-    pub initial_display_id: u16,
-    pub target_fps: u16,
-    pub capture_timeout_ms: u32,
-    pub encoded_queue_depth: usize,
-    pub cursor_queue_depth: usize,
-    /// 首帧序号（默认 `1`）；热重建 `HostMediaRunner` 时延续旧实例的 `next_frame_seq()` 防止序号倒退。
-    pub initial_frame_seq: u64,
-    /// 画面细化收敛后的静态保活重复 P 帧间隔（默认 `750ms` ≈ `1.33fps`）。
-    pub keepalive_interval: Duration,
-}
-
-impl Default for HostMediaConfig {
-    fn default() -> Self {
-        Self {
-            initial_display_id: 0,
-            target_fps: 60,
-            capture_timeout_ms: 16,
-            encoded_queue_depth: 4,
-            cursor_queue_depth: 16,
-            initial_frame_seq: 1,
-            keepalive_interval: DEFAULT_STILL_KEEPALIVE_INTERVAL,
-        }
-    }
-}
-
-impl HostMediaConfig {
-    /// 指定起始帧序号（下限钳制为 `1`），用于跨媒体运行器热重建保持单调递增序列号。
-    pub fn with_initial_frame_seq(mut self, seq: u64) -> Self {
-        self.initial_frame_seq = seq.max(1);
-        self
-    }
-
-    /// 自定义静态画面细化完成后的保活脉冲周期（供集成与回归测试确定性缩短保活节拍）。
-    pub fn with_keepalive_interval(mut self, interval: Duration) -> Self {
-        self.keepalive_interval = interval;
-        self
-    }
-}
-
-/// 异步控制层向被控端媒体线程下发的热更新指令。
-#[derive(Clone, Debug)]
-pub enum HostPipelineCommand {
-    RequestIdr,
-    Reconfigure(EncoderConfig),
-    SwitchDisplay(u16),
-    Stop,
-}
 
 /// 被控端独立 OS 线程媒体管线运行器。
 pub struct HostMediaRunner {
@@ -114,41 +63,35 @@ impl HostMediaRunner {
         let (cursor_tx, cursor_rx) = bounded::<CursorInfo>(config.cursor_queue_depth.max(1));
         let stop_flag = Arc::new(AtomicBool::new(false));
         let counters = Arc::new(SharedHostCounters::new(config.initial_frame_seq));
-
-        let stop_for_thread = Arc::clone(&stop_flag);
-        let counters_for_thread = Arc::clone(&counters);
-
+        let ctx = HostLoopContext {
+            capturer,
+            encoder,
+            config,
+            recycle_pool,
+            cmd_rx,
+            encoded_tx,
+            cursor_tx,
+            stop_flag: Arc::clone(&stop_flag),
+            counters: Arc::clone(&counters),
+        };
         let join_handle = thread::Builder::new()
             .name("nndesk-host-media".to_owned())
             .spawn(move || {
                 elevate_current_thread_priority();
-                run_host_loop(HostLoopContext {
-                    capturer,
-                    encoder,
-                    config,
-                    recycle_pool,
-                    cmd_rx,
-                    encoded_tx,
-                    cursor_tx,
-                    stop_flag: stop_for_thread,
-                    counters: counters_for_thread,
-                });
+                run_host_loop(ctx);
             })
             .map_err(|err| AppError::Media(format!("启动被控端媒体线程失败：{err}")))?;
-
-        Ok(Self {
+        Ok(Self::from_parts(
             cmd_tx,
             encoded_rx,
             cursor_rx,
             stop_flag,
             counters,
-            join_handle: Some(join_handle),
-        })
+            join_handle,
+        ))
     }
 
-    /// 供平台专属显存零拷贝运行器构造 `HostMediaRunner` 实例。
-    #[cfg(windows)]
-    pub(crate) fn from_worker_parts(
+    pub(crate) fn from_parts(
         cmd_tx: Sender<HostPipelineCommand>,
         encoded_rx: Receiver<EncodedFrame>,
         cursor_rx: Receiver<CursorInfo>,
@@ -212,6 +155,10 @@ impl HostMediaRunner {
 
     /// 在给定 `ShutdownDeadline` 内优雅停止采集与编码线程并回收全部硬件资源。
     pub fn shutdown(&mut self, deadline: ShutdownDeadline) -> Result<(), AppError> {
+        self.stop_runner(deadline)
+    }
+
+    fn stop_runner(&mut self, deadline: ShutdownDeadline) -> Result<(), AppError> {
         self.stop_flag.store(true, Ordering::Release);
         let _ = self.cmd_tx.try_send(HostPipelineCommand::Stop);
         join_with_deadline(&mut self.join_handle, deadline, "nndesk-host-media")
@@ -220,13 +167,7 @@ impl HostMediaRunner {
 
 impl Drop for HostMediaRunner {
     fn drop(&mut self) {
-        self.stop_flag.store(true, Ordering::Release);
-        let _ = self.cmd_tx.try_send(HostPipelineCommand::Stop);
-        let _ = join_with_deadline(
-            &mut self.join_handle,
-            ShutdownDeadline::from_timeout(Duration::from_secs(2)),
-            "nndesk-host-media",
-        );
+        let _ = self.stop_runner(ShutdownDeadline::from_timeout(Duration::from_secs(2)));
     }
 }
 
@@ -253,6 +194,7 @@ struct HostLoopState {
     encoded_scratch: Vec<u8>,
     cursor_tracker: CursorStateTracker,
     frame_interval: Duration,
+    captured_dimensions: Option<(u32, u32)>,
     last_pipeline_shape: Option<EncoderPipelineShape>,
     still_frame: Option<CapturedFrame>,
     still_pacing: StillPacingTracker,
@@ -334,6 +276,12 @@ impl HostLoopState {
                 snapshot.capture_timestamp_us = self
                     .still_pacing
                     .next_monotonic_timestamp_us(snapshot.capture_timestamp_us);
+                let _ = track_captured_dimensions(
+                    &mut self.captured_dimensions,
+                    &mut self.last_pipeline_shape,
+                    snapshot.width,
+                    snapshot.height,
+                );
                 self.encoder.request_keyframe();
                 let disc = self.encode_and_dispatch(&snapshot, false);
                 self.still_pacing
@@ -389,7 +337,8 @@ impl HostLoopState {
                     self.pending_idr_reencode = true;
                     self.idr_reencode_non_keyframe_attempts = 0;
                 }
-                HostPipelineCommand::Reconfigure(cfg) => {
+                HostPipelineCommand::Reconfigure(mut cfg) => {
+                    pin_reconfigure_to_captured_dimensions(&mut cfg, self.captured_dimensions);
                     self.frame_interval = target_frame_interval(cfg.target_fps);
                     let next_shape = EncoderPipelineShape::from_config(&cfg);
                     let shape_changed = self
@@ -410,6 +359,7 @@ impl HostLoopState {
                         warn!("切换采集显示器 #{display_id} 失败：{err}");
                     } else {
                         self.active_display_id = display_id;
+                        self.captured_dimensions = None;
                         self.clear_still_frame();
                         self.pending_idr_reencode = true;
                         self.idr_reencode_non_keyframe_attempts = 0;
@@ -436,6 +386,7 @@ fn run_host_loop(ctx: HostLoopContext) {
         encoded_scratch: Vec::with_capacity(256 * 1024),
         cursor_tracker: CursorStateTracker::new(),
         frame_interval: target_frame_interval(ctx.config.target_fps),
+        captured_dimensions: None,
         last_pipeline_shape: None,
         still_frame: None,
         still_pacing: StillPacingTracker::new(ctx.config.keepalive_interval, Instant::now()),
@@ -468,12 +419,24 @@ fn run_host_loop(ctx: HostLoopContext) {
                     .counters
                     .access_lost_events
                     .fetch_add(1, Ordering::Relaxed);
+                state.captured_dimensions = None;
                 state.clear_still_frame();
                 state.pending_idr_reencode = true;
                 state.encoder.request_keyframe();
                 thread::sleep(Duration::from_millis(20));
             }
             Ok(CaptureOutcome::Frame(mut frame)) => {
+                if track_captured_dimensions(
+                    &mut state.captured_dimensions,
+                    &mut state.last_pipeline_shape,
+                    frame.width,
+                    frame.height,
+                ) {
+                    state.clear_still_frame();
+                    state.pending_idr_reencode = true;
+                    state.idr_reencode_non_keyframe_attempts = 0;
+                    state.encoder.request_keyframe();
+                }
                 frame.capture_timestamp_us = state
                     .still_pacing
                     .next_monotonic_timestamp_us(frame.capture_timestamp_us);
@@ -484,16 +447,15 @@ fn run_host_loop(ctx: HostLoopContext) {
                 }
                 let disconnected = state.encode_and_dispatch(&frame, false);
                 state.clear_still_frame();
-                if !disconnected {
-                    state.still_pacing.on_motion_frame(Instant::now());
-                    state.counters.in_keepalive.store(false, Ordering::Release);
-                    state.still_frame = Some(frame);
-                } else {
+                if disconnected {
                     if let Some(pool) = &state.recycle_pool {
                         pool.recycle(frame.data);
                     }
                     break;
                 }
+                state.still_pacing.on_motion_frame(Instant::now());
+                state.counters.in_keepalive.store(false, Ordering::Release);
+                state.still_frame = Some(frame);
                 sleep_for_frame_pacing(
                     tick_start,
                     state.frame_interval,

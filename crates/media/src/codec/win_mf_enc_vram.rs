@@ -14,7 +14,7 @@ use nndesk_domain::VideoCodecKind;
 use tracing::warn;
 use windows::Win32::{
     Graphics::{
-        Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D},
+        Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Device, ID3D11Texture2D},
         Dxgi::Common::{
             DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_NV12,
             DXGI_FORMAT_P010,
@@ -22,7 +22,7 @@ use windows::Win32::{
     },
     Media::MediaFoundation::{
         CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate,
-        CODECAPI_AVEncCommonMeanBitRate,
+        CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncVideoForceKeyFrame,
     },
 };
 
@@ -38,7 +38,55 @@ use crate::codec::{
         D3d11VideoScalingConverter, VideoScaleSpec, clamp_encode_dimensions,
         downscale_captured_frame_into, prepare_cpu_input_bytes,
     },
+    win_nvenc_native::NvencNativeEncoder,
 };
+
+pub(crate) enum VramEncoderBackend {
+    Mf(Box<MfHardwareEncoder>),
+    NativeNvenc(Box<NvencNativeEncoder>),
+}
+
+impl VramEncoderBackend {
+    pub(crate) fn kind(&self) -> VideoCodecKind {
+        match self {
+            Self::Mf(e) => e.kind(),
+            Self::NativeNvenc(e) => e.kind(),
+        }
+    }
+
+    pub(crate) fn d3d11_device(&self) -> Option<&ID3D11Device> {
+        match self {
+            Self::Mf(e) => e.d3d11_device(),
+            Self::NativeNvenc(e) => Some(e.d3d11_device()),
+        }
+    }
+
+    pub(crate) fn request_keyframe(&mut self) {
+        match self {
+            Self::Mf(e) => e.request_keyframe(),
+            Self::NativeNvenc(e) => e.request_keyframe(),
+        }
+    }
+
+    pub(crate) fn reconfigure(&mut self, cfg: &EncoderConfig) -> Result<(), AppError> {
+        match self {
+            Self::Mf(e) => e.reconfigure(cfg),
+            Self::NativeNvenc(e) => e.reconfigure(cfg),
+        }
+    }
+
+    pub(crate) fn encode_d3d11_texture(
+        &mut self,
+        texture: &ID3D11Texture2D,
+        capture_timestamp_us: u64,
+        out: &mut Vec<u8>,
+    ) -> Result<EncodedPacketMeta, AppError> {
+        match self {
+            Self::Mf(e) => e.encode_d3d11_texture(texture, capture_timestamp_us, out),
+            Self::NativeNvenc(e) => e.encode_d3d11_texture(texture, capture_timestamp_us, out),
+        }
+    }
+}
 
 impl MfHardwareEncoder {
     /// 直接接收 GPU `ID3D11Texture2D`（BGRA8 / NV12 / P010）执行纯 VRAM 零 CPU 拷贝编码；
@@ -198,6 +246,48 @@ impl MfHardwareEncoder {
             .ok_or_else(|| AppError::Media("VideoProcessor 初始化状态异常".to_owned()))?;
         let yuv_tex = vp.convert_bgra_to_yuv(texture)?;
         Ok(Some(yuv_tex))
+    }
+
+    /// 预览下一帧单调递增时间戳与当前目标帧率对应的帧时长（100ns 单位）。
+    pub(crate) fn peek_next_sample_timing(&self) -> (i64, i64) {
+        let fps = u64::from(self.config.target_fps.max(1));
+        let duration_100ns = (10_000_000 / fps) as i64;
+        (self.next_sample_time_100ns, duration_100ns)
+    }
+
+    /// 若挂起强制 IDR 请求，在投喂前通过 `CODECAPI_AVEncVideoForceKeyFrame` 下发并清零标记。
+    pub(crate) fn apply_pending_keyframe_request(&mut self) {
+        if self.force_next_keyframe {
+            if let Some(api) = &self.codec_api {
+                let _ = codec_api_set_u32(api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
+            }
+            self.force_next_keyframe = false;
+        }
+    }
+
+    /// 拉取硬件输出比特流、补全 IDR 内联参数集并封装 `EncodedPacketMeta`。
+    pub(crate) fn finish_encoded_frame(
+        &mut self,
+        started: Instant,
+        out: &mut Vec<u8>,
+    ) -> Result<EncodedPacketMeta, AppError> {
+        let (produced, clean_point) = self.pull_encoded_output(out)?;
+        let summary = if produced {
+            let s = self.param_cache.inspect_and_update(self.codec, out);
+            self.param_cache
+                .ensure_parameter_sets_on_idr(self.codec, s, out);
+            s
+        } else {
+            Default::default()
+        };
+        let is_keyframe = clean_point || summary.has_idr;
+
+        Ok(EncodedPacketMeta {
+            is_keyframe,
+            encode_time_us: started.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
+            is_hdr10: self.negotiated.is_hdr10(),
+            is_chroma_444: self.negotiated.is_chroma_444(),
+        })
     }
 }
 

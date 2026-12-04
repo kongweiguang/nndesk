@@ -5,6 +5,7 @@
 
 pub mod host_runner;
 pub mod still_keepalive;
+mod viewer_recovery;
 pub mod viewer_runner;
 #[cfg(windows)]
 pub mod win_vram_host;
@@ -14,18 +15,69 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{AppError, ShutdownDeadline};
+use nndesk_application::{AppError, ShutdownDeadline, ports::media::EncoderConfig};
 
-pub use host_runner::{HostMediaConfig, HostMediaRunner, HostMediaStats, HostPipelineCommand};
+pub use host_runner::{HostMediaRunner, HostMediaStats};
 pub use still_keepalive::{
     DEFAULT_STILL_KEEPALIVE_INTERVAL, STILL_FRAME_REFINEMENT_COUNT,
     STILL_FRAME_REFINEMENT_INTERVAL, STILL_REFINEMENT_CONVERGED_BYTES, StillPacingTracker,
     UnchangedEncodeAction,
 };
 pub use viewer_runner::{
-    DECODER_REBUILD_ERROR_THRESHOLD, DecoderRebuilder, ViewerIdrNeededCallback, ViewerMediaRunner,
-    ViewerMediaStats,
+    DECODER_REBUILD_ERROR_THRESHOLD, DecoderRebuilder, VIEWER_IDR_STALL_RETRY_INTERVAL,
+    ViewerIdrNeededCallback, ViewerMediaRunner, ViewerMediaStats,
 };
+
+/// 被控端媒体管线启动参数。
+#[derive(Clone, Debug)]
+pub struct HostMediaConfig {
+    pub initial_display_id: u16,
+    pub target_fps: u16,
+    pub capture_timeout_ms: u32,
+    pub encoded_queue_depth: usize,
+    pub cursor_queue_depth: usize,
+    /// 首帧序号（默认 `1`）；热重建 `HostMediaRunner` 时延续旧实例的 `next_frame_seq()` 防止序号倒退。
+    pub initial_frame_seq: u64,
+    /// 画面细化收敛后的静态保活重复 P 帧间隔（默认 `750ms` ≈ `1.33fps`）。
+    pub keepalive_interval: Duration,
+}
+
+impl Default for HostMediaConfig {
+    fn default() -> Self {
+        Self {
+            initial_display_id: 0,
+            target_fps: 60,
+            capture_timeout_ms: 16,
+            encoded_queue_depth: 4,
+            cursor_queue_depth: 16,
+            initial_frame_seq: 1,
+            keepalive_interval: DEFAULT_STILL_KEEPALIVE_INTERVAL,
+        }
+    }
+}
+
+impl HostMediaConfig {
+    /// 指定起始帧序号（下限钳制为 `1`），用于跨媒体运行器热重建保持单调递增序列号。
+    pub fn with_initial_frame_seq(mut self, seq: u64) -> Self {
+        self.initial_frame_seq = seq.max(1);
+        self
+    }
+
+    /// 自定义静态画面细化完成后的保活脉冲周期（供集成与回归测试确定性缩短保活节拍）。
+    pub fn with_keepalive_interval(mut self, interval: Duration) -> Self {
+        self.keepalive_interval = interval;
+        self
+    }
+}
+
+/// 异步控制层向被控端媒体线程下发的热更新指令。
+#[derive(Clone, Debug)]
+pub enum HostPipelineCommand {
+    RequestIdr,
+    Reconfigure(EncoderConfig),
+    SwitchDisplay(u16),
+    Stop,
+}
 
 /// 将当前媒体专用 OS 线程提升至高于普通优先级，并在 Windows 上初始化该线程专属的 COM 多线程套间。
 pub fn elevate_current_thread_priority() {

@@ -82,7 +82,7 @@ pub use pipeline::{
     HostMediaConfig, HostMediaRunner, HostMediaStats, HostPipelineCommand,
     STILL_FRAME_REFINEMENT_COUNT, STILL_FRAME_REFINEMENT_INTERVAL,
     STILL_REFINEMENT_CONVERGED_BYTES, StillPacingTracker, UnchangedEncodeAction,
-    ViewerIdrNeededCallback, ViewerMediaRunner, ViewerMediaStats,
+    VIEWER_IDR_STALL_RETRY_INTERVAL, ViewerIdrNeededCallback, ViewerMediaRunner, ViewerMediaStats,
 };
 
 /// 返回媒体层默认的推荐串流配置（均衡 60fps HEVC/H.264 模式），便于组合根初始化探针。

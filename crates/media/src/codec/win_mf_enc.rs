@@ -12,7 +12,7 @@ use std::{
 
 use nndesk_application::{
     AppError,
-    ports::media::{EncodedPacketMeta, EncoderConfig, H264ProfileHint},
+    ports::media::{EncoderConfig, H264ProfileHint},
 };
 use nndesk_domain::VideoCodecKind;
 use tracing::{debug, warn};
@@ -23,8 +23,8 @@ use windows::{
             Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010},
         },
         Media::MediaFoundation::{
-            CODECAPI_AVEncVideoForceKeyFrame, ICodecAPI, IMFActivate, IMFSample, IMFTransform,
-            MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+            ICodecAPI, IMFActivate, IMFSample, IMFTransform, MF_E_NOTACCEPTING,
+            MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
             MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
             MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
         },
@@ -42,7 +42,7 @@ use crate::{
             find_hardware_mfts, query_output_stream_requirements, read_encoded_sample_into_vec,
             unlock_and_query_async,
         },
-        win_mf_d3d::{MfD3d11Context, codec_api_set_u32, try_attach_or_reuse_d3d11_manager},
+        win_mf_d3d::{MfD3d11Context, try_attach_or_reuse_d3d11_manager},
         win_mf_tuning::{
             D3d11VideoScalingConverter, NegotiatedInputFormat,
             apply_low_latency_codec_api_with_hint, configure_encoder_types_with_hint,
@@ -237,8 +237,8 @@ impl MfHardwareEncoder {
         let mut rebuilt = Self::new_internal(self.codec, next_cfg.clone(), hint, reused_d3d)
             .or_else(|_| Self::new_internal(self.codec, next_cfg, hint, None))?;
         if explicit_cap {
-            rebuilt.max_width = self.max_width;
-            rebuilt.max_height = self.max_height;
+            rebuilt.max_width = cap_w;
+            rebuilt.max_height = cap_h;
             rebuilt.explicit_cap_set = true;
         } else {
             rebuilt.max_width = cap_w.max(MF_HARDWARE_DEFAULT_MAX_WIDTH);
@@ -354,48 +354,6 @@ impl MfHardwareEncoder {
         })
     }
 
-    /// 预览下一帧单调递增时间戳与当前目标帧率对应的帧时长（100ns 单位）。
-    pub(crate) fn peek_next_sample_timing(&self) -> (i64, i64) {
-        let fps = u64::from(self.config.target_fps.max(1));
-        let duration_100ns = (10_000_000 / fps) as i64;
-        (self.next_sample_time_100ns, duration_100ns)
-    }
-
-    /// 若挂起强制 IDR 请求，在投喂前通过 `CODECAPI_AVEncVideoForceKeyFrame` 下发并清零标记。
-    pub(crate) fn apply_pending_keyframe_request(&mut self) {
-        if self.force_next_keyframe {
-            if let Some(api) = &self.codec_api {
-                let _ = codec_api_set_u32(api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
-            }
-            self.force_next_keyframe = false;
-        }
-    }
-
-    /// 拉取硬件输出比特流、补全 IDR 内联参数集并封装 `EncodedPacketMeta`。
-    pub(crate) fn finish_encoded_frame(
-        &mut self,
-        started: Instant,
-        out: &mut Vec<u8>,
-    ) -> Result<EncodedPacketMeta, AppError> {
-        let (produced, clean_point) = self.pull_encoded_output(out)?;
-        let summary = if produced {
-            let s = self.param_cache.inspect_and_update(self.codec, out);
-            self.param_cache
-                .ensure_parameter_sets_on_idr(self.codec, s, out);
-            s
-        } else {
-            Default::default()
-        };
-        let is_keyframe = clean_point || summary.has_idr;
-
-        Ok(EncodedPacketMeta {
-            is_keyframe,
-            encode_time_us: started.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
-            is_hdr10: self.negotiated.is_hdr10(),
-            is_chroma_444: self.negotiated.is_chroma_444(),
-        })
-    }
-
     /// 推送单个 `IMFSample` 进入硬件编码器，仅在 `ProcessInput` 成功后消耗异步 `need_input` 令牌。
     pub(crate) fn feed_input_sample(&mut self, sample: &IMFSample) -> Result<(), AppError> {
         if self.events.is_async() {
@@ -434,7 +392,10 @@ impl MfHardwareEncoder {
     }
 
     /// 拉取硬件编码器输出比特流。
-    fn pull_encoded_output(&mut self, out: &mut Vec<u8>) -> Result<(bool, bool), AppError> {
+    pub(crate) fn pull_encoded_output(
+        &mut self,
+        out: &mut Vec<u8>,
+    ) -> Result<(bool, bool), AppError> {
         out.clear();
         if self.events.is_async() {
             let deadline = Instant::now() + Duration::from_millis(ASYNC_ENCODE_EVENT_TIMEOUT_MS);

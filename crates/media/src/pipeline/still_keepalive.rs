@@ -421,6 +421,36 @@ impl EncoderPipelineShape {
     }
 }
 
+/// 将实测采集帧尺寸对齐到正偶数，并与当前活跃采集尺寸比对：
+/// - 返回 `true` 表示流中途发生了实际分辨率/DPI 跳变（需清空静帧缓存并在首帧强制发出带新参数集的 IDR）；
+/// - 同步刷新 `last_pipeline_shape` 中的宽高，杜绝后续 ABR `Reconfigure` 携带旧初始尺寸触发编码器反复重建抖动。
+pub(crate) fn track_captured_dimensions(
+    captured_dimensions: &mut Option<(u32, u32)>,
+    last_pipeline_shape: &mut Option<EncoderPipelineShape>,
+    raw_width: u32,
+    raw_height: u32,
+) -> bool {
+    let aligned = ((raw_width & !1).max(2), (raw_height & !1).max(2));
+    let mid_stream_changed = captured_dimensions.is_some_and(|prev| prev != aligned);
+    *captured_dimensions = Some(aligned);
+    if let Some(shape) = last_pipeline_shape {
+        shape.width = aligned.0;
+        shape.height = aligned.1;
+    }
+    mid_stream_changed
+}
+
+/// 用当前活跃采集尺寸覆盖外部 `Reconfigure` 指令中的旧协商宽高，防止 ABR 周期调码率把新分辨率打回初始尺寸。
+pub(crate) fn pin_reconfigure_to_captured_dimensions(
+    cfg: &mut nndesk_application::ports::media::EncoderConfig,
+    captured_dimensions: Option<(u32, u32)>,
+) {
+    if let Some((cap_w, cap_h)) = captured_dimensions {
+        cfg.width = cap_w;
+        cfg.height = cap_h;
+    }
+}
+
 /// 按目标帧间隔分片睡眠限速，以 4ms 短片循环同时监听 `stop_flag` 与控制指令通道。
 pub(crate) fn sleep_for_frame_pacing<C>(
     tick_start: Instant,

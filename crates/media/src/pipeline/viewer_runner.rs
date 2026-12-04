@@ -1,7 +1,7 @@
 //! 主控端专用高优先级解码管线线程（`ViewerMediaRunner`）：
 //! 通过有界 `crossbeam-channel` 零阻塞接收编码帧，驱动 `VideoDecoder` 写入深度=1 的 `AtomicLatestFrameSlot`；
-//! 解码报错时立即触发 `on_idr_needed` 回调请求 IDR，连续解码失败 ≥3 次自动用缓存 `VPS/SPS/PPS` 参数集原地重建解码器，
-//! 并同步记录单帧 `encode_time_us + decode_time_us` 供 HUD 显示真实 `ms frm.`。
+//! 解码报错、入站满队丢包、冲刷后孤立 P 帧返回 `Ok(None)` 时立即触发 `on_idr_needed` 回调请求 IDR，
+//! 在未真正解出 IDR 关键帧前每 `500ms` 自动周期催促自愈，连续报错 ≥3 次自动原地热重建解码器。
 //!
 //! @author kongweiguang
 
@@ -20,20 +20,26 @@ use nndesk_application::{
     ports::media::{DecodedFrame, EncodedFrame, VideoDecoder},
 };
 use nndesk_domain::VideoCodecKind;
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec, compute_frame_delay_ms};
+use nndesk_protocol::{FrameFlags, compute_frame_delay_ms};
 use tracing::{info, warn};
 
 use crate::{
     codec::{DecoderFactory, annex_b::ParameterSetCache},
     frame_pool::{AtomicLatestFrameSlot, FrameBufferPool},
-    pipeline::{elevate_current_thread_priority, join_with_deadline},
+    pipeline::{
+        elevate_current_thread_priority, join_with_deadline,
+        viewer_recovery::{
+            ORPHAN_NONE_STREAK_THRESHOLD, ViewerIdrRecoveryState, prime_rebuilt_decoder,
+            publish_decoded_frame,
+        },
+    },
 };
 
 /// 连续解码报错触发解码器原地热重建的阈值（≥3 次）。
 pub const DECODER_REBUILD_ERROR_THRESHOLD: u32 = 3;
 
-/// 解码线程触发 `on_idr_needed` 回调的最小节流合并窗口（150ms），避免同一受损 GOP 制造重复 IDR 风暴。
-const VIEWER_IDR_CALLBACK_COALESCE: Duration = Duration::from_millis(150);
+/// 解码线程进入 `awaiting_idr` 等待态后，若迟迟未收到有效 IDR 解出画面，自动周期催促 `on_idr_needed` 的间隔（500ms）。
+pub const VIEWER_IDR_STALL_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 
 /// 解码器需要远端立即补发 IDR 关键帧时的无耦合通知回调。
 pub type ViewerIdrNeededCallback = Arc<dyn Fn() + Send + Sync>;
@@ -42,7 +48,6 @@ pub type ViewerIdrNeededCallback = Arc<dyn Fn() + Send + Sync>;
 pub type DecoderRebuilder =
     Box<dyn FnMut(VideoCodecKind, bool) -> Result<Box<dyn VideoDecoder>, AppError> + Send>;
 
-/// 主控端解码线程输入指令枚举。
 enum ViewerCommand {
     Packet(EncodedFrame),
     Flush,
@@ -68,14 +73,14 @@ impl ViewerMediaStats {
     }
 }
 
-struct SharedViewerCounters {
-    decoded_frames: AtomicU64,
-    decode_errors: AtomicU64,
-    decoder_rebuilds: AtomicU64,
-    dropped_input_packets: AtomicU64,
-    overwritten_decoded_frames: AtomicU64,
-    last_encode_time_us: AtomicU32,
-    last_decode_time_us: AtomicU32,
+pub(crate) struct SharedViewerCounters {
+    pub(crate) decoded_frames: AtomicU64,
+    pub(crate) decode_errors: AtomicU64,
+    pub(crate) decoder_rebuilds: AtomicU64,
+    pub(crate) dropped_input_packets: AtomicU64,
+    pub(crate) overwritten_decoded_frames: AtomicU64,
+    pub(crate) last_encode_time_us: AtomicU32,
+    pub(crate) last_decode_time_us: AtomicU32,
 }
 
 impl SharedViewerCounters {
@@ -109,6 +114,7 @@ pub struct ViewerMediaRunner {
     input_tx: Sender<ViewerCommand>,
     latest_slot: Arc<AtomicLatestFrameSlot<DecodedFrame>>,
     needs_idr: Arc<AtomicBool>,
+    input_drop_flag: Arc<AtomicBool>,
     on_idr_needed: Arc<Mutex<Option<ViewerIdrNeededCallback>>>,
     stop_flag: Arc<AtomicBool>,
     counters: Arc<SharedViewerCounters>,
@@ -116,7 +122,7 @@ pub struct ViewerMediaRunner {
 }
 
 impl ViewerMediaRunner {
-    /// 启动高优先级解码 OS 线程；连续解码失败 ≥3 次时默认通过 `DecoderFactory::create` 原地热重建硬件/软件解码器。
+    /// 启动高优先级解码 OS 线程；连续解码失败 ≥3 次时默认通过 `DecoderFactory::create` 原地热重建解码器。
     pub fn spawn(
         decoder: Box<dyn VideoDecoder>,
         input_queue_depth: usize,
@@ -130,7 +136,7 @@ impl ViewerMediaRunner {
         )
     }
 
-    /// 启动带自定义原地重建工厂的高优先级解码线程（支持外置回归测试无硬件确定性注入故障与恢复校验）。
+    /// 启动带自定义原地重建工厂的高优先级解码线程。
     pub fn spawn_with_rebuilder(
         decoder: Box<dyn VideoDecoder>,
         input_queue_depth: usize,
@@ -140,6 +146,7 @@ impl ViewerMediaRunner {
         let (input_tx, input_rx) = bounded::<ViewerCommand>(input_queue_depth.max(2));
         let latest_slot = Arc::new(AtomicLatestFrameSlot::<DecodedFrame>::new());
         let needs_idr = Arc::new(AtomicBool::new(false));
+        let input_drop_flag = Arc::new(AtomicBool::new(false));
         let on_idr_needed = Arc::new(Mutex::new(None));
         let stop_flag = Arc::new(AtomicBool::new(false));
         let counters = Arc::new(SharedViewerCounters::new());
@@ -150,12 +157,12 @@ impl ViewerMediaRunner {
             input_rx,
             latest_slot: Arc::clone(&latest_slot),
             needs_idr: Arc::clone(&needs_idr),
+            input_drop_flag: Arc::clone(&input_drop_flag),
             on_idr_needed: Arc::clone(&on_idr_needed),
             recycle_pool,
             stop_flag: Arc::clone(&stop_flag),
             counters: Arc::clone(&counters),
         };
-
         let join_handle = thread::Builder::new()
             .name("nndesk-viewer-media".to_owned())
             .spawn(move || {
@@ -168,6 +175,7 @@ impl ViewerMediaRunner {
             input_tx,
             latest_slot,
             needs_idr,
+            input_drop_flag,
             on_idr_needed,
             stop_flag,
             counters,
@@ -175,19 +183,23 @@ impl ViewerMediaRunner {
         })
     }
 
-    /// 注册或更新解码报错时的即时 IDR 请求回调（150ms 节流合并窗口内立即异步通知发送 `RequestIdr`）。
+    /// 注册或更新解码需要 IDR 时的通知回调；若绑定前解码线程已处于等待 IDR 状态则立即触发一次消除竞态。
     pub fn set_on_idr_needed(&self, callback: ViewerIdrNeededCallback) {
+        let immediate = Arc::clone(&callback);
         if let Ok(mut guard) = self.on_idr_needed.lock() {
             *guard = Some(callback);
         }
+        if self.needs_idr.load(Ordering::Acquire) {
+            immediate();
+        }
     }
 
-    /// 原子消费一次解码线程上报的“解码出错急需 IDR 自愈”信号。
+    /// 原子消费一次解码线程上报的“急需 IDR 自愈”信号。
     pub fn take_decoder_idr_request(&self) -> bool {
         self.needs_idr.swap(false, Ordering::AcqRel)
     }
 
-    /// 零阻塞向解码线程投递一帧压缩包；若解码队列已满则返回 `false` 并计入丢弃统计。
+    /// 零阻塞向解码线程投递一帧压缩包；若解码队列已满则返回 `false`、计入丢弃统计并标记解码参考链断裂待恢复。
     pub fn try_submit_encoded(&self, packet: EncodedFrame) -> bool {
         match self.input_tx.try_send(ViewerCommand::Packet(packet)) {
             Ok(()) => true,
@@ -195,6 +207,7 @@ impl ViewerMediaRunner {
                 self.counters
                     .dropped_input_packets
                     .fetch_add(1, Ordering::Relaxed);
+                self.input_drop_flag.store(true, Ordering::Release);
                 false
             }
             Err(TrySendError::Disconnected(_)) => false,
@@ -224,6 +237,10 @@ impl ViewerMediaRunner {
 
     /// 在给定 `ShutdownDeadline` 内优雅停止解码线程、唤醒所有渲染等待方并回收硬件解码器。
     pub fn shutdown(&mut self, deadline: ShutdownDeadline) -> Result<(), AppError> {
+        self.stop_runner(deadline)
+    }
+
+    fn stop_runner(&mut self, deadline: ShutdownDeadline) -> Result<(), AppError> {
         self.stop_flag.store(true, Ordering::Release);
         self.latest_slot.close();
         let _ = self.input_tx.try_send(ViewerCommand::Stop);
@@ -233,14 +250,7 @@ impl ViewerMediaRunner {
 
 impl Drop for ViewerMediaRunner {
     fn drop(&mut self) {
-        self.stop_flag.store(true, Ordering::Release);
-        self.latest_slot.close();
-        let _ = self.input_tx.try_send(ViewerCommand::Stop);
-        let _ = join_with_deadline(
-            &mut self.join_handle,
-            ShutdownDeadline::from_timeout(Duration::from_secs(2)),
-            "nndesk-viewer-media",
-        );
+        let _ = self.stop_runner(ShutdownDeadline::from_timeout(Duration::from_secs(2)));
     }
 }
 
@@ -250,94 +260,11 @@ struct ViewerLoopContext {
     input_rx: Receiver<ViewerCommand>,
     latest_slot: Arc<AtomicLatestFrameSlot<DecodedFrame>>,
     needs_idr: Arc<AtomicBool>,
+    input_drop_flag: Arc<AtomicBool>,
     on_idr_needed: Arc<Mutex<Option<ViewerIdrNeededCallback>>>,
     recycle_pool: Option<FrameBufferPool>,
     stop_flag: Arc<AtomicBool>,
     counters: Arc<SharedViewerCounters>,
-}
-
-/// 置位 `needs_idr` 并在 150ms 节流合并窗口内立即触发外部 `on_idr_needed` 回调。
-fn signal_viewer_idr_needed(
-    needs_idr: &AtomicBool,
-    on_idr_needed: &Mutex<Option<ViewerIdrNeededCallback>>,
-    last_fired_at: &mut Option<Instant>,
-) {
-    needs_idr.store(true, Ordering::Release);
-    let now = Instant::now();
-    if let Some(prev) = *last_fired_at
-        && now.saturating_duration_since(prev) < VIEWER_IDR_CALLBACK_COALESCE
-    {
-        return;
-    }
-    let cb = on_idr_needed.lock().ok().and_then(|g| g.clone());
-    if let Some(cb) = cb {
-        *last_fired_at = Some(now);
-        cb();
-    }
-}
-
-/// 记录成功解码帧及其编码+解码耗时，并原子推入最新帧槽。
-fn publish_decoded_frame(
-    decoded: DecodedFrame,
-    encode_time_us: u32,
-    latest_slot: &AtomicLatestFrameSlot<DecodedFrame>,
-    recycle_pool: Option<&FrameBufferPool>,
-    counters: &SharedViewerCounters,
-) {
-    counters
-        .last_encode_time_us
-        .store(encode_time_us, Ordering::Relaxed);
-    counters
-        .last_decode_time_us
-        .store(decoded.decode_time_us, Ordering::Relaxed);
-    counters.decoded_frames.fetch_add(1, Ordering::Relaxed);
-    if let Some(overwritten) = latest_slot.push(decoded) {
-        counters
-            .overwritten_decoded_frames
-            .fetch_add(1, Ordering::Relaxed);
-        if let Some(pool) = recycle_pool {
-            pool.recycle(overwritten.data);
-        }
-    }
-}
-
-/// 使用已缓存的 `VPS/SPS/PPS` 预热刚刚原地重建的新解码器，并在当前包自身为 IDR 时立即重试解码。
-fn prime_rebuilt_decoder(
-    decoder: &mut dyn VideoDecoder,
-    codec: VideoCodecKind,
-    param_cache: &ParameterSetCache,
-    current_packet: &EncodedFrame,
-    current_has_idr: bool,
-) -> Option<DecodedFrame> {
-    let param_prefix = param_cache.to_annex_b_parameter_sets(codec);
-    if current_has_idr {
-        let mut retry_payload = current_packet.payload.clone();
-        let summary = ParameterSetCache::new().inspect_and_update(codec, &retry_payload);
-        param_cache.ensure_parameter_sets_on_idr(codec, summary, &mut retry_payload);
-        let retry_pkt = EncodedFrame {
-            header: VideoFrameHeader {
-                payload_len: retry_payload.len() as u32,
-                ..current_packet.header
-            },
-            payload: retry_payload,
-        };
-        return decoder.decode(&retry_pkt).ok().flatten();
-    }
-    if !param_prefix.is_empty() {
-        let ps_pkt = EncodedFrame {
-            header: VideoFrameHeader::new(
-                0,
-                current_packet.header.capture_timestamp_us,
-                current_packet.header.display_id,
-                WireVideoCodec::from_domain(codec),
-                FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT),
-                param_prefix.len() as u32,
-            ),
-            payload: param_prefix,
-        };
-        let _ = decoder.decode(&ps_pkt);
-    }
-    None
 }
 
 fn run_viewer_loop(ctx: ViewerLoopContext) {
@@ -347,6 +274,7 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
         input_rx,
         latest_slot,
         needs_idr,
+        input_drop_flag,
         on_idr_needed,
         recycle_pool,
         stop_flag,
@@ -355,14 +283,17 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
 
     let mut consecutive_errors: u32 = 0;
     let mut param_cache = ParameterSetCache::new();
-    let mut last_idr_cb_at: Option<Instant> = None;
+    let mut idr_guard = ViewerIdrRecoveryState::default();
 
     while !stop_flag.load(Ordering::Acquire) {
+        if input_drop_flag.swap(false, Ordering::AcqRel) {
+            idr_guard.mark_idr_needed(&needs_idr, &on_idr_needed, Instant::now());
+        }
         match input_rx.recv_timeout(Duration::from_millis(20)) {
             Ok(ViewerCommand::Stop) => break,
             Ok(ViewerCommand::Flush) => {
                 consecutive_errors = 0;
-                last_idr_cb_at = None;
+                idr_guard.on_flush(Instant::now());
                 decoder.flush();
                 if let Some(old) = latest_slot.clear()
                     && let Some(pool) = &recycle_pool
@@ -377,18 +308,31 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
                     .unwrap_or_else(|_| decoder.kind());
                 if pkt_codec != decoder.kind() {
                     param_cache.clear();
+                    idr_guard.saw_idr_since_reset = false;
+                    idr_guard.orphan_none_streak = 0;
                     if let Ok(switched) = rebuilder(pkt_codec, decoder.is_hardware()) {
                         decoder = switched;
                         counters.decoder_rebuilds.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 let au_summary = param_cache.inspect_and_update(pkt_codec, &packet.payload);
+                let pkt_is_idr = au_summary.has_idr
+                    || packet
+                        .header
+                        .frame_flags()
+                        .is_ok_and(FrameFlags::is_key_frame);
+                if pkt_is_idr {
+                    idr_guard.saw_idr_since_reset = true;
+                    idr_guard.orphan_none_streak = 0;
+                }
 
                 match decoder.decode(&packet) {
                     Ok(Some(decoded)) => {
                         consecutive_errors = 0;
-                        if au_summary.has_idr {
-                            last_idr_cb_at = None;
+                        idr_guard.orphan_none_streak = 0;
+                        idr_guard.post_flush_deadline = None;
+                        if pkt_is_idr {
+                            idr_guard.on_idr_decoded(&needs_idr);
                         }
                         publish_decoded_frame(
                             decoded,
@@ -400,6 +344,21 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
                     }
                     Ok(None) => {
                         consecutive_errors = 0;
+                        if !pkt_is_idr
+                            && packet.header.frame_seq > 0
+                            && !packet.payload.is_empty()
+                            && !idr_guard.saw_idr_since_reset
+                        {
+                            idr_guard.orphan_none_streak =
+                                idr_guard.orphan_none_streak.saturating_add(1);
+                            if idr_guard.orphan_none_streak >= ORPHAN_NONE_STREAK_THRESHOLD {
+                                idr_guard.mark_idr_needed(
+                                    &needs_idr,
+                                    &on_idr_needed,
+                                    Instant::now(),
+                                );
+                            }
+                        }
                     }
                     Err(err) => {
                         consecutive_errors = consecutive_errors.saturating_add(1);
@@ -409,7 +368,7 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
                             frame_seq = packet.header.frame_seq,
                             "主控端单帧解码失败：{err}"
                         );
-                        signal_viewer_idr_needed(&needs_idr, &on_idr_needed, &mut last_idr_cb_at);
+                        idr_guard.mark_idr_needed(&needs_idr, &on_idr_needed, Instant::now());
 
                         if consecutive_errors >= DECODER_REBUILD_ERROR_THRESHOLD {
                             let prefer_hw = decoder.is_hardware();
@@ -428,8 +387,11 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
                                         pkt_codec,
                                         &param_cache,
                                         &packet,
-                                        au_summary.has_idr,
+                                        pkt_is_idr,
                                     ) {
+                                        if pkt_is_idr {
+                                            idr_guard.on_idr_decoded(&needs_idr);
+                                        }
                                         publish_decoded_frame(
                                             recovered,
                                             packet.header.encode_time_us,
@@ -449,10 +411,13 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
                     }
                 }
                 if decoder.take_idr_request() {
-                    signal_viewer_idr_needed(&needs_idr, &on_idr_needed, &mut last_idr_cb_at);
+                    idr_guard.mark_idr_needed(&needs_idr, &on_idr_needed, Instant::now());
                 }
+                idr_guard.poll_periodic_retry(&needs_idr, &on_idr_needed, Instant::now());
             }
-            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                idr_guard.poll_periodic_retry(&needs_idr, &on_idr_needed, Instant::now());
+            }
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
