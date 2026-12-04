@@ -1,15 +1,18 @@
-//! Windows DXGI/GDI 内存态分辨率切换、拒止物理屏“假成功”与分辨率-DPI 记忆联动实现。
-//!
-//! 设计约束：
-//! - `ChangeDisplaySettingsExW` 一律使用 `CDS_TYPE(0)`（`dwFlags = 0` 内存临时态），绝不触碰注册表；
-//! - 物理屏模式不匹配或回弹至旧分辨率时拒绝返回假成功，显式抛出 `PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE`；
-//! - 分辨率切换成功后自动应用并联动该分辨率记忆的 DPI 档位，用户手动调 DPI 时自动持久化记忆到 `display_dpi_memory.json`。
+//! Windows DXGI/GDI 内存态分辨率切换（`dwFlags = 0`）、拒止物理屏“假成功”与分辨率-DPI 记忆联动实现。
 //!
 //! @author kongweiguang
 
 use nndesk_application::ports::system::DisplayModeDescriptor;
 
 use crate::error::InfraError;
+
+#[cfg(not(windows))]
+fn unsupported_win_display(feature: &'static str, reason: &str) -> InfraError {
+    InfraError::Unsupported {
+        feature,
+        reason: reason.to_owned(),
+    }
+}
 
 /// 枚举指定显示器过滤去重后的分辨率列表入口。
 pub(crate) fn list_modes_entry(display_id: u16) -> Result<Vec<DisplayModeDescriptor>, InfraError> {
@@ -20,10 +23,10 @@ pub(crate) fn list_modes_entry(display_id: u16) -> Result<Vec<DisplayModeDescrip
     #[cfg(not(windows))]
     {
         let _ = display_id;
-        Err(InfraError::Unsupported {
-            feature: "display_mode_switch",
-            reason: "当前非 Windows 平台，不支持查询 Windows 显示器分辨率档位".to_owned(),
-        })
+        Err(unsupported_win_display(
+            "display_mode_switch",
+            "当前非 Windows 平台，不支持查询 Windows 显示器分辨率档位",
+        ))
     }
 }
 
@@ -41,10 +44,10 @@ pub(crate) fn set_mode_entry(
     #[cfg(not(windows))]
     {
         let _ = (display_id, width, height, refresh_hz);
-        Err(InfraError::Unsupported {
-            feature: "display_mode_switch",
-            reason: "当前非 Windows 平台，不支持切换 Windows 显示器分辨率".to_owned(),
-        })
+        Err(unsupported_win_display(
+            "display_mode_switch",
+            "当前非 Windows 平台，不支持切换 Windows 显示器分辨率",
+        ))
     }
 }
 
@@ -57,10 +60,10 @@ pub(crate) fn get_scale_entry(display_id: u16) -> Result<u16, InfraError> {
     #[cfg(not(windows))]
     {
         let _ = display_id;
-        Err(InfraError::Unsupported {
-            feature: "display_scale_switch",
-            reason: "当前非 Windows 平台，不支持读取 Windows 系统 DPI 缩放比例".to_owned(),
-        })
+        Err(unsupported_win_display(
+            "display_scale_switch",
+            "当前非 Windows 平台，不支持读取 Windows 系统 DPI 缩放比例",
+        ))
     }
 }
 
@@ -73,10 +76,10 @@ pub(crate) fn set_scale_entry(display_id: u16, scale_percent: u16) -> Result<(),
     #[cfg(not(windows))]
     {
         let _ = (display_id, scale_percent);
-        Err(InfraError::Unsupported {
-            feature: "display_scale_switch",
-            reason: "当前非 Windows 平台，不支持修改 Windows 系统 DPI 缩放比例".to_owned(),
-        })
+        Err(unsupported_win_display(
+            "display_scale_switch",
+            "当前非 Windows 平台，不支持修改 Windows 系统 DPI 缩放比例",
+        ))
     }
 }
 
@@ -127,7 +130,6 @@ mod win_impl {
             win_display_ccd_scale::{
                 SavedDpiScale, apply_ccd_scale_percent_for_device,
                 get_ccd_scale_percent_for_device, persist_dpi_memory_snapshot, with_dpi_memory,
-                write_ccd_dpi_scale_raw,
             },
             win_display_mode::{
                 DisplayRestoreTracker, PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE,
@@ -296,6 +298,10 @@ mod win_impl {
         }
         let device_name = resolve_active_device_name(display_id)?;
         let original = read_current_saved_resolution(&device_name)?;
+        // 在切换分辨率改变 CCD 推荐原点前，先快照变更前的真实百分比 DPI 供断开会话时无漂移还原。
+        let pre_switch_dpi = get_ccd_scale_percent_for_device(&device_name)
+            .ok()
+            .map(|scale_percent| SavedDpiScale { scale_percent });
         let supported = enumerate_supported_modes(&device_name)?;
 
         let Some(chosen) = select_closest_physical_mode(&supported, width, height, refresh_hz)
@@ -324,34 +330,14 @@ mod win_impl {
             });
         }
 
-        let wide_name = to_wide_null(&device_name);
-        let dm = DEVMODEW {
-            dmSize: size_of::<DEVMODEW>() as u16,
-            dmPelsWidth: chosen.width,
-            dmPelsHeight: chosen.height,
-            dmDisplayFrequency: u32::from(chosen.refresh_hz.max(30)),
-            dmBitsPerPel: if chosen.bits_per_pel >= 16 {
-                chosen.bits_per_pel
-            } else {
-                32
-            },
-            dmFields: DEVMODE_FIELD_FLAGS(
-                DM_PELSWIDTH.0 | DM_PELSHEIGHT.0 | DM_DISPLAYFREQUENCY.0 | DM_BITSPERPEL.0,
-            ),
-            ..Default::default()
-        };
-
-        // SAFETY: 强制使用 `CDS_TYPE(0)`（`dwFlags = 0` 内存临时态），绝不写入注册表。
-        let rc = unsafe {
-            ChangeDisplaySettingsExW(
-                PCWSTR(wide_name.as_ptr()),
-                Some(&dm),
-                None,
-                CDS_TYPE(0),
-                None,
-            )
-        };
-        if rc != DISP_CHANGE_SUCCESSFUL {
+        let rc = apply_volatile_devmode(
+            &device_name,
+            chosen.width,
+            chosen.height,
+            u32::from(chosen.refresh_hz.max(30)),
+            chosen.bits_per_pel,
+        );
+        if rc != DISP_CHANGE_SUCCESSFUL.0 {
             return Err(InfraError::SystemControl {
                 action: "set_display_mode",
                 reason: format!(
@@ -359,7 +345,7 @@ mod win_impl {
                     chosen.width,
                     chosen.height,
                     chosen.refresh_hz,
-                    format_disp_change_error(rc.0)
+                    format_disp_change_error(rc)
                 ),
             });
         }
@@ -371,6 +357,9 @@ mod win_impl {
                 reason: "显示器恢复表锁已中毒".to_owned(),
             })?;
             guard.record_resolution_if_absent(device_name.clone(), original);
+            if let Some(orig_dpi) = pre_switch_dpi {
+                guard.record_dpi_scale_if_absent(device_name.clone(), orig_dpi);
+            }
         }
 
         // 联动应用该分辨率档位记忆（或智能默认）的最适系统 DPI 缩放比例。
@@ -435,47 +424,27 @@ mod win_impl {
         let mut failures = Vec::new();
         let mut succeeded_resolutions = Vec::new();
         for (device_name, saved) in resolutions {
-            let wide_name = to_wide_null(&device_name);
-            let dm = DEVMODEW {
-                dmSize: size_of::<DEVMODEW>() as u16,
-                dmPelsWidth: saved.width,
-                dmPelsHeight: saved.height,
-                dmDisplayFrequency: saved.refresh_hz,
-                dmBitsPerPel: saved.bits_per_pel,
-                dmFields: DEVMODE_FIELD_FLAGS(
-                    DM_PELSWIDTH.0 | DM_PELSHEIGHT.0 | DM_DISPLAYFREQUENCY.0 | DM_BITSPERPEL.0,
-                ),
-                ..Default::default()
-            };
-            // SAFETY: 使用易失性 `CDS_TYPE(0)`（`dwFlags = 0`）恢复会话前原始分辨率。
-            let rc = unsafe {
-                ChangeDisplaySettingsExW(
-                    PCWSTR(wide_name.as_ptr()),
-                    Some(&dm),
-                    None,
-                    CDS_TYPE(0),
-                    None,
-                )
-            };
-            if rc == DISP_CHANGE_SUCCESSFUL {
+            let rc = apply_volatile_devmode(
+                &device_name,
+                saved.width,
+                saved.height,
+                saved.refresh_hz,
+                saved.bits_per_pel,
+            );
+            if rc == DISP_CHANGE_SUCCESSFUL.0 {
                 succeeded_resolutions.push(device_name);
             } else {
                 failures.push(format!(
                     "恢复 {device_name} 分辨率失败：{}",
-                    format_disp_change_error(rc.0)
+                    format_disp_change_error(rc)
                 ));
             }
         }
 
         let mut succeeded_dpi = Vec::new();
         for (device_name, saved) in dpi_scales {
-            match write_ccd_dpi_scale_raw(
-                &device_name,
-                saved.adapter_id,
-                saved.source_id,
-                saved.scale_rel,
-            ) {
-                Ok(()) => succeeded_dpi.push(device_name),
+            match apply_ccd_scale_percent_for_device(&device_name, saved.scale_percent, true) {
+                Ok(_) => succeeded_dpi.push(device_name),
                 Err(err) => failures.push(err.to_string()),
             }
         }
@@ -495,6 +464,32 @@ mod win_impl {
                 action: "restore_display_settings",
                 reason: failures.join("；"),
             })
+        }
+    }
+
+    fn apply_volatile_devmode(device_name: &str, w: u32, h: u32, hz: u32, bpp: u32) -> i32 {
+        let wide_name = to_wide_null(device_name);
+        let dm = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            dmPelsWidth: w,
+            dmPelsHeight: h,
+            dmDisplayFrequency: hz,
+            dmBitsPerPel: if bpp >= 16 { bpp } else { 32 },
+            dmFields: DEVMODE_FIELD_FLAGS(
+                DM_PELSWIDTH.0 | DM_PELSHEIGHT.0 | DM_DISPLAYFREQUENCY.0 | DM_BITSPERPEL.0,
+            ),
+            ..Default::default()
+        };
+        // SAFETY: 强制使用 `CDS_TYPE(0)`（`dwFlags = 0` 内存临时态），绝不触碰注册表。
+        unsafe {
+            ChangeDisplaySettingsExW(
+                PCWSTR(wide_name.as_ptr()),
+                Some(&dm),
+                None,
+                CDS_TYPE(0),
+                None,
+            )
+            .0
         }
     }
 }

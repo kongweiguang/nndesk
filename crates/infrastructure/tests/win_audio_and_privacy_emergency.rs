@@ -9,12 +9,12 @@ use std::{
 };
 
 use nndesk_application::ports::audio::AudioEndpointPort;
-use nndesk_domain::PrivacyScreenMode;
+use nndesk_domain::{AudioDeviceBrief, PrivacyScreenMode};
 use nndesk_infrastructure::{
     AudioEndpointBackend, CaptureEndpointInfo, DefaultCaptureSnapshot, InfraError,
     LLKHF_INJECTED_FLAG, PhysicalEmergencyHotkeyTracker, SystemControlAdapter,
     SystemControlBackend, VK_LCONTROL_CODE, VK_LMENU_CODE, VK_P_CODE, WindowsAudioEndpointManager,
-    audio_endpoint_state_path, classify_virtual_microphone_rank,
+    audio_endpoint_state_path, classify_virtual_microphone_rank, deduplicate_audio_device_briefs,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -168,9 +168,32 @@ fn virtual_mic_wal_crash_recovery_never_leaves_physical_mic_muted() -> TestResul
         Some(2)
     );
     assert_eq!(
+        classify_virtual_microphone_rank("麦克风 (UU远程虚拟音频设备)"),
+        Some(4)
+    );
+    assert_eq!(
         classify_virtual_microphone_rank("Microphone Array (Realtek(R) Audio)"),
         None
     );
+
+    // 验证多路同名音频端点保序去重且优先保留活跃默认端点 GUID
+    let deduped = deduplicate_audio_device_briefs(vec![
+        AudioDeviceBrief {
+            id: "{nvidia-pin-idle}".to_owned(),
+            name: "PHL 279P1 (NVIDIA High Definition Audio)".to_owned(),
+            is_default: false,
+            is_virtual: false,
+        },
+        AudioDeviceBrief {
+            id: "{nvidia-pin-active}".to_owned(),
+            name: "PHL 279P1 (NVIDIA High Definition Audio)".to_owned(),
+            is_default: true,
+            is_virtual: false,
+        },
+    ]);
+    assert_eq!(deduped.len(), 1);
+    assert_eq!(deduped[0].id, "{nvidia-pin-active}");
+    assert!(deduped[0].is_default);
 
     let dir = tempfile::tempdir()?;
     let state_file = audio_endpoint_state_path(dir.path());

@@ -205,6 +205,16 @@ mod sys_ioctl {
         Some(first)
     }
 
+    struct OwnedRawHandle(isize);
+    impl Drop for OwnedRawHandle {
+        fn drop(&mut self) {
+            if self.0 != 0 && self.0 != INVALID_HANDLE_VALUE.0 as isize {
+                // SAFETY: RAII 配对释放有效内核句柄，杜绝早退泄漏。
+                let _ = unsafe { CloseHandle(HANDLE(self.0 as *mut c_void)) };
+            }
+        }
+    }
+
     pub(super) fn parsec_ioctl(
         code: u32,
         in_buf: &[u8; 32],
@@ -240,8 +250,23 @@ mod sys_ioctl {
                 user_action_hint: "请以管理员或系统服务运行".to_owned(),
             });
         }
+        let _dev_guard = OwnedRawHandle(handle);
 
-        let event = unsafe { CreateEventW(ptr::null(), 0, 0, ptr::null()) };
+        // SAFETY: `GetOverlappedResult(..., bWait=TRUE)` 规范要求必须绑定手动重置（`manual_reset = 1`）专用事件句柄。
+        let event = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+        if event == 0 {
+            let err = unsafe { GetLastError() };
+            return Err(VirtualDisplayDiagnostic {
+                kind: VirtualDisplayDiagKind::DriverHandshakeTimeout,
+                message: format!(
+                    "创建 Parsec VDD Overlapped 事件句柄失败（错误码 {}）",
+                    err.0
+                ),
+                user_action_hint: "请检查系统内核句柄配额后重试".to_owned(),
+            });
+        }
+        let _evt_guard = OwnedRawHandle(event);
+
         let mut overlapped = RawOverlapped {
             internal: 0,
             internal_high: 0,
@@ -265,10 +290,6 @@ mod sys_ioctl {
             if r == 0 && GetLastError() == ERROR_IO_PENDING {
                 r = GetOverlappedResult(handle, &overlapped, &mut transferred, 1);
             }
-            if event != 0 {
-                let _ = CloseHandle(HANDLE(event as *mut c_void));
-            }
-            let _ = CloseHandle(HANDLE(handle as *mut c_void));
             r
         };
         if ok == 0 {
@@ -313,9 +334,10 @@ mod sys_ioctl {
                 user_action_hint: "请以管理员或系统服务运行".to_owned(),
             });
         }
+        let _dev_guard = OwnedRawHandle(handle);
         let mut returned = 0u32;
         let ok = unsafe {
-            let r = DeviceIoControl(
+            DeviceIoControl(
                 handle,
                 code,
                 packet.as_ptr().cast::<c_void>(),
@@ -324,9 +346,7 @@ mod sys_ioctl {
                 0,
                 &mut returned,
                 ptr::null_mut(),
-            );
-            let _ = CloseHandle(HANDLE(handle as *mut c_void));
-            r
+            )
         };
         if ok == 0 {
             return Err(VirtualDisplayDiagnostic {

@@ -35,6 +35,7 @@ use crate::{
     error::InfraError,
     platform::win_audio_endpoint::{
         CaptureEndpointInfo, DefaultCaptureSnapshot, classify_virtual_microphone_rank,
+        deduplicate_audio_device_briefs, is_virtual_render_endpoint_name,
     },
 };
 
@@ -350,8 +351,7 @@ pub(crate) fn enumerate_active_render_endpoints()
                 let is_default = default_render_id
                     .as_deref()
                     .is_some_and(|def| def.eq_ignore_ascii_case(&id));
-                let is_virtual = classify_virtual_microphone_rank(&friendly_name).is_some()
-                    || friendly_name.to_ascii_lowercase().contains("virtual");
+                let is_virtual = is_virtual_render_endpoint_name(&friendly_name);
                 out.push(nndesk_domain::AudioDeviceBrief {
                     id,
                     name: friendly_name,
@@ -360,7 +360,7 @@ pub(crate) fn enumerate_active_render_endpoints()
                 });
             }
         }
-        Ok(out)
+        Ok(deduplicate_audio_device_briefs(out))
     }
 }
 

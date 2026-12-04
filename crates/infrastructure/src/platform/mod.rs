@@ -90,8 +90,9 @@ pub use mac_service::{
     launch_agent_plist_path, mac_permission_settings_url, render_launch_agent_plist,
 };
 pub use pty_buffer::{
-    PTY_REATTACH_REDRAW_DELAY, PTY_REPLAY_RING_CAPACITY_BYTES, PtyReplayRingBuffer,
-    ResolvedShellSpec, Utf8ChunkAccumulator, decorate_shell_program, resolve_shell_spec,
+    ConhostFilterOutcome, ConhostHandshakeFilter, PTY_REATTACH_REDRAW_DELAY,
+    PTY_REPLAY_RING_CAPACITY_BYTES, PtyReplayRingBuffer, ResolvedShellSpec, Utf8ChunkAccumulator,
+    decorate_shell_program, resolve_shell_spec,
 };
 pub use pty_session::{PersistentPtyManager, PtyTeardownObserver, PtyTeardownPhase};
 pub use virtual_display::{
@@ -113,7 +114,8 @@ pub use win_audio_endpoint::{
     AUDIO_ENDPOINT_STATE_FILENAME, AUDIO_ENDPOINT_STATE_SCHEMA_VERSION, AudioEndpointBackend,
     CaptureEndpointInfo, DefaultCaptureSnapshot, PersistedAudioEndpointState, VirtualMicRouteGuard,
     WindowsAudioEndpointManager, WindowsPolicyConfigBackend, audio_endpoint_state_path,
-    classify_virtual_microphone_rank, recover_audio_endpoint_on_startup,
+    classify_virtual_microphone_rank, deduplicate_audio_device_briefs,
+    is_virtual_render_endpoint_name, recover_audio_endpoint_on_startup,
     select_best_virtual_microphone,
 };
 pub use win_display_mode::{

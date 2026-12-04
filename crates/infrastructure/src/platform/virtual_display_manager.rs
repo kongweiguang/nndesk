@@ -45,6 +45,7 @@ const MAX_VIRTUAL_REFRESH_HZ: u16 = 240;
 struct VirtualDisplayState {
     active_handles: Vec<VirtualDisplayHandle>,
     active_idd_slots: Vec<PluggedIddSlot>,
+    in_process_slots: Vec<u8>,
     baseline_snapshot: Option<DisplayTopologySnapshot>,
 }
 
@@ -187,13 +188,17 @@ impl SystemVirtualDisplayPort {
             if !guard.active_handles.iter().any(|item| item == &handle) {
                 guard.active_handles.push(handle.clone());
             }
-            if let Some(idd_slot) = maybe_idd_slot
-                && !guard
+            if let Some(idd_slot) = maybe_idd_slot {
+                if !guard.in_process_slots.contains(&idd_slot.slot) {
+                    guard.in_process_slots.push(idd_slot.slot);
+                }
+                if !guard
                     .active_idd_slots
                     .iter()
                     .any(|s| s.slot == idd_slot.slot)
-            {
-                guard.active_idd_slots.push(idd_slot);
+                {
+                    guard.active_idd_slots.push(idd_slot);
+                }
             }
         }
         self.sync_persisted_state()?;
@@ -354,8 +359,10 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
             guard
                 .active_idd_slots
                 .retain(|item| item.slot != target_slot);
+            guard.in_process_slots.retain(|&s| s != target_slot);
             if guard.active_handles.is_empty() {
                 guard.active_idd_slots.clear();
+                guard.in_process_slots.clear();
                 guard.baseline_snapshot = None;
             }
         }
@@ -369,11 +376,12 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
             failures.push(format!("load_persisted_state: {err}"));
         }
 
-        let (handles, idd_slots, baseline) = {
+        let (handles, idd_slots, in_proc_slots, baseline) = {
             let guard = self.lock_state()?;
             (
                 guard.active_handles.clone(),
                 guard.active_idd_slots.clone(),
+                guard.in_process_slots.clone(),
                 guard.baseline_snapshot.clone(),
             )
         };
@@ -400,23 +408,47 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
         }
 
         let mut restored = Vec::new();
+        let mut destroyed_in_proc_slots = Vec::new();
         for handle in handles {
+            let slot_id = slot_from_token(&handle.token).unwrap_or(handle.slot);
             match self.backend.destroy_virtual_display(&handle) {
-                Ok(()) => restored.push(handle),
+                Ok(()) => {
+                    if in_proc_slots.contains(&slot_id) {
+                        destroyed_in_proc_slots.push(slot_id);
+                    }
+                    restored.push(handle);
+                }
                 Err(err) => failures.push(format!("display_id={}: {err}", handle.display_id)),
             }
         }
-        if !idd_slots.is_empty()
-            && let Err(err) = self.backend.unplug_persisted_idd_slots(&idd_slots)
+        let remaining_idd_slots: Vec<PluggedIddSlot> = idd_slots
+            .into_iter()
+            .filter(|s| !destroyed_in_proc_slots.contains(&s.slot))
+            .collect();
+        let mut remaining_unplugged_ok = true;
+        if !remaining_idd_slots.is_empty()
+            && let Err(err) = self
+                .backend
+                .unplug_persisted_idd_slots(&remaining_idd_slots)
         {
+            remaining_unplugged_ok = false;
             failures.push(format!("unplug_idd_slots: {err}"));
         }
 
         {
             let mut guard = self.lock_state()?;
             guard.active_handles.retain(|item| !restored.contains(item));
-            if guard.active_handles.is_empty() {
+            guard
+                .in_process_slots
+                .retain(|s| !destroyed_in_proc_slots.contains(s));
+            guard
+                .active_idd_slots
+                .retain(|s| !destroyed_in_proc_slots.contains(&s.slot));
+            if remaining_unplugged_ok {
                 guard.active_idd_slots.clear();
+            }
+            if guard.active_handles.is_empty() && guard.active_idd_slots.is_empty() {
+                guard.in_process_slots.clear();
                 guard.baseline_snapshot = None;
             }
         }

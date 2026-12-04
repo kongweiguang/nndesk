@@ -1,9 +1,10 @@
-//! 持久化 PTY 后台读取循环、Windows ConPTY `\x1b[6n` 光标继承握手代答、两阶段重绘与销毁阶段类型。
+//! 持久化 PTY 后台读取循环、Windows ConPTY `\x1b[6n` 跨块握手代答、子进程退出监听与两阶段重绘实现。
 //!
 //! 根因治本说明：
-//! - `portable-pty` 在 Windows 上默认以 `PSUEDOCONSOLE_INHERIT_CURSOR` 创建 `ConPTY`，`conhost.exe` 启动瞬间
-//!   会先输出 `\x1b[6n`（DSR 光标位置查询）并**阻塞一切子进程标准输出与输入解析**，直至收到 `\x1b[1;1R`；
-//! - 本模块在检测到 `\x1b[6n` 瞬间立即向 PTY 输入流回写 `\x1b[1;1R` 并置位 `conhost_ready`，彻底根除 ConPTY 冷启动死锁。
+//! - 使用 `Utf8ChunkAccumulator` + `ConhostHandshakeFilter` 两级流式状态机，保证无论底层 `read()` 在何处切分
+//!   3 字节中文、4 字节 Emoji 或 `\x1b[?9001h` / `\x1b[6n` 控制序列，均零 `U+FFFD` 乱码且 100% 准确回写 `\x1b[1;1R`；
+//! - 针对 Windows ConPTY 在子进程 `exit` 后仍因 `HPCON` 未释放而阻塞 `ReadFile` 的内核特性，通过零轮询阻塞 `child.wait()`
+//!   监听真实 `ExitStatus::exit_code()` 并释放 `MasterPty` 闭合伪控制台管道，使远端终端自然退出瞬间准确上报真实退出码。
 //!
 //! @author kongweiguang
 
@@ -19,10 +20,10 @@ use std::{
 };
 
 use nndesk_application::ports::terminal::TerminalOutputChunk;
-use portable_pty::{MasterPty, PtySize};
+use portable_pty::{Child, MasterPty, PtySize};
 
 use crate::platform::pty_buffer::{
-    PTY_REATTACH_REDRAW_DELAY, PtyReplayRingBuffer, Utf8ChunkAccumulator,
+    ConhostHandshakeFilter, PTY_REATTACH_REDRAW_DELAY, PtyReplayRingBuffer, Utf8ChunkAccumulator,
 };
 
 /// 终端会话销毁阶段审计枚举，供集成测试精确断言 4 步无死锁销毁顺序。
@@ -44,7 +45,7 @@ pub type PtyTeardownObserver = Arc<Mutex<Vec<(String, PtyTeardownPhase)>>>;
 /// PTY 输入写端跨线程共享锁类型别名。
 pub(crate) type SharedPtyWriter = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
 
-/// 单个会话在读取线程与控制路径间共享的输出状态与条件变量。
+/// 单个会话在读取线程、子进程退出监视器与控制路径间共享的输出状态与条件变量。
 pub(crate) struct SharedSessionOutput {
     pub(crate) inner: Mutex<SharedSessionBuffer>,
     pub(crate) notify: Condvar,
@@ -54,6 +55,7 @@ pub(crate) struct SharedSessionOutput {
 pub(crate) struct SharedSessionBuffer {
     pub(crate) replay_ring: PtyReplayRingBuffer,
     pub(crate) pending_chunks: VecDeque<TerminalOutputChunk>,
+    pub(crate) natural_exit_code: Option<i32>,
     pub(crate) alive: bool,
 }
 
@@ -64,6 +66,7 @@ impl SharedSessionOutput {
             inner: Mutex::new(SharedSessionBuffer {
                 replay_ring: PtyReplayRingBuffer::new(replay_capacity_bytes),
                 pending_chunks: VecDeque::new(),
+                natural_exit_code: None,
                 alive: true,
             }),
             notify: Condvar::new(),
@@ -89,6 +92,49 @@ impl SharedSessionOutput {
             }
         }
     }
+}
+
+/// 阻塞等待子进程退出的零轮询监视器：捕获真实 `exit_code`，并在自然退出时释放 `MasterPty`（触发 Windows `ClosePseudoConsole` 使读取线程收到 EOF）。
+pub(crate) fn spawn_child_exit_watcher(
+    session_id: &str,
+    mut child: Box<dyn Child + Send + Sync>,
+    master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
+    stdin_writer: SharedPtyWriter,
+    shared_output: Arc<SharedSessionOutput>,
+    cancel_pair: Arc<(Mutex<bool>, Condvar)>,
+    closing: Arc<AtomicBool>,
+) -> Option<JoinHandle<()>> {
+    thread::Builder::new()
+        .name(format!("nndesk-pty-wait-{session_id}"))
+        .spawn(move || {
+            let code = child
+                .wait()
+                .map(|status| i32::try_from(status.exit_code()).unwrap_or(1))
+                .unwrap_or(0);
+            if let Ok(mut g) = shared_output.inner.lock() {
+                g.natural_exit_code = Some(code);
+            }
+            if closing.load(Ordering::SeqCst) {
+                return;
+            }
+            // 给 ConPTY 最多 25ms 排空子进程退出前最后刷出的字节，若会话正在主动关闭则立即被 Condvar 唤醒。
+            let (lock, cvar) = &*cancel_pair;
+            if let Ok(g) = lock.lock()
+                && !*g
+            {
+                let _ = cvar.wait_timeout(g, Duration::from_millis(25));
+            }
+            if closing.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Ok(mut wg) = stdin_writer.lock() {
+                let _ = wg.take();
+            }
+            if let Ok(mut mg) = master.lock() {
+                let _ = mg.take();
+            }
+        })
+        .ok()
 }
 
 /// 执行重连附着时的两阶段 `30ms` 间隔 `resize(rows-1) -> resize(rows)` 全屏重绘唤醒。
@@ -144,7 +190,7 @@ pub(crate) fn trigger_reattach_two_stage_resize(
         .ok()
 }
 
-/// 后台 PTY 读取主循环：处理 Windows ConPTY DSR 握手、UTF-8 跨块防截断，并双写环形历史缓冲与实时增量队列。
+/// 后台 PTY 读取主循环：处理跨块 UTF-8 与 ConPTY DSR 握手，采集真实退出码，并双写环形历史与实时增量队列。
 pub(crate) fn run_pty_reader_loop(
     session_id: String,
     mut reader: Box<dyn Read + Send>,
@@ -155,6 +201,7 @@ pub(crate) fn run_pty_reader_loop(
     const MAX_PENDING_CHUNKS: usize = 4096;
     let mut raw_buf = [0u8; 8192];
     let mut utf8_acc = Utf8ChunkAccumulator::new();
+    let mut conhost_filter = ConhostHandshakeFilter::new();
     let mut exit_reason: Option<String> = None;
 
     loop {
@@ -163,20 +210,20 @@ pub(crate) fn run_pty_reader_loop(
             Ok(n) => {
                 let mut valid = utf8_acc.push_chunk(&raw_buf[..n]);
                 if cfg!(windows) {
-                    if contains_subslice(&valid, b"\x1b[6n") {
-                        if let Ok(mut wg) = stdin_writer.lock()
-                            && let Some(ref mut w) = *wg
-                        {
-                            let _ = w.write_all(b"\x1b[1;1R");
-                            let _ = w.flush();
-                        }
-                        valid = remove_subslice(&valid, b"\x1b[6n");
+                    let outcome = conhost_filter.filter_chunk(&valid);
+                    if outcome.need_dsr_reply
+                        && let Ok(mut wg) = stdin_writer.lock()
+                        && let Some(ref mut w) = *wg
+                    {
+                        let _ = w.write_all(b"\x1b[1;1R");
+                        let _ = w.flush();
                     }
-                    if contains_subslice(&valid, b"\x1b[?9001h") {
-                        valid = remove_subslice(&valid, b"\x1b[?9001h");
+                    if outcome.is_conhost_ready
+                        && !shared_output.conhost_ready.swap(true, Ordering::Release)
+                    {
+                        shared_output.notify.notify_all();
                     }
-                    shared_output.conhost_ready.store(true, Ordering::Release);
-                    shared_output.notify.notify_all();
+                    valid = outcome.clean_bytes;
                 }
 
                 if !valid.is_empty()
@@ -203,7 +250,12 @@ pub(crate) fn run_pty_reader_loop(
         }
     }
 
-    let tail = utf8_acc.flush_eof();
+    let mut tail = Vec::new();
+    if cfg!(windows) {
+        tail.extend(conhost_filter.flush_eof());
+    }
+    tail.extend(utf8_acc.flush_eof());
+
     if let Ok(mut guard) = shared_output.inner.lock() {
         if !tail.is_empty() {
             guard.replay_ring.push(&tail);
@@ -214,33 +266,13 @@ pub(crate) fn run_pty_reader_loop(
             });
         }
         guard.alive = false;
+        let exit_code = guard.natural_exit_code.unwrap_or(0);
         shared_output.conhost_ready.store(true, Ordering::Release);
         guard.pending_chunks.push_back(TerminalOutputChunk::Exited {
             session_id,
-            exit_code: 0,
+            exit_code,
             reason: exit_reason,
         });
         shared_output.notify.notify_all();
     }
-}
-
-fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
-}
-
-fn remove_subslice(haystack: &[u8], needle: &[u8]) -> Vec<u8> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return haystack.to_vec();
-    }
-    let mut out = Vec::with_capacity(haystack.len());
-    let mut idx = 0usize;
-    while idx < haystack.len() {
-        if idx + needle.len() <= haystack.len() && &haystack[idx..idx + needle.len()] == needle {
-            idx += needle.len();
-        } else {
-            out.push(haystack[idx]);
-            idx += 1;
-        }
-    }
-    out
 }

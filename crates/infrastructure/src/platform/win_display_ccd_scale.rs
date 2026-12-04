@@ -55,12 +55,10 @@ struct DisplayConfigSourceDpiScaleSet {
     scale_rel: i32,
 }
 
-/// 会话修改 DPI 前保存的原始 CCD 相对缩放快照。
+/// 会话修改分辨率或 DPI 前保存的原始绝对缩放百分比（避免分辨率变更平移 CCD `min_scale_rel` 导致还原漂移）。
 #[derive(Clone, Copy)]
 pub(crate) struct SavedDpiScale {
-    pub(crate) adapter_id: LUID,
-    pub(crate) source_id: u32,
-    pub(crate) scale_rel: i32,
+    pub(crate) scale_percent: u16,
 }
 
 static DPI_MEMORY_CACHE: OnceLock<Mutex<Option<ResolutionDpiMemory>>> = OnceLock::new();
@@ -120,9 +118,7 @@ pub(crate) fn apply_ccd_scale_percent_for_device(
     let target_rel =
         compute_relative_dpi_scale(effective_pct, dpi_get.min_scale_rel, dpi_get.max_scale_rel)?;
     let original_dpi = SavedDpiScale {
-        adapter_id,
-        source_id,
-        scale_rel: dpi_get.cur_scale_rel,
+        scale_percent: ccd_relative_to_dpi_percent(dpi_get.min_scale_rel, dpi_get.cur_scale_rel),
     };
     write_ccd_dpi_scale_raw(device_name, adapter_id, source_id, target_rel)?;
     Ok((original_dpi, effective_pct))

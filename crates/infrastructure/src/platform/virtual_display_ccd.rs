@@ -20,7 +20,7 @@ use windows::Win32::{
         QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, QUERY_DISPLAY_CONFIG_FLAGS, QueryDisplayConfig,
         SDC_ALLOW_CHANGES, SDC_APPLY, SDC_USE_SUPPLIED_DISPLAY_CONFIG, SetDisplayConfig,
     },
-    Foundation::{ERROR_SUCCESS, POINTL},
+    Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, POINTL},
 };
 
 #[cfg(windows)]
@@ -225,41 +225,50 @@ pub(crate) fn restore_host_topology_snapshot(
     }
 }
 
-/// 查询 Windows CCD 路径与模式表。
+/// 查询 Windows CCD 路径与模式表（内置 `ERROR_INSUFFICIENT_BUFFER` 重试以容忍虚拟屏热插拔瞬态并发）。
 #[cfg(windows)]
 fn query_ccd_buffers(
     flags: QUERY_DISPLAY_CONFIG_FLAGS,
 ) -> Result<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>), InfraError> {
-    let mut path_count = 0u32;
-    let mut mode_count = 0u32;
-    // SAFETY: 只读查询 CCD 缓冲区尺寸。
-    let rc = unsafe { GetDisplayConfigBufferSizes(flags, &mut path_count, &mut mode_count) };
-    if rc != ERROR_SUCCESS {
-        return Err(InfraError::VirtualDisplay {
-            reason: format!("GetDisplayConfigBufferSizes 失败（Win32 错误码 {}）", rc.0),
-        });
-    }
-    let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
-    let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
-    // SAFETY: 缓冲区长度与 `GetDisplayConfigBufferSizes` 返回值严格一致。
-    let qrc = unsafe {
-        QueryDisplayConfig(
-            flags,
-            &mut path_count,
-            paths.as_mut_ptr(),
-            &mut mode_count,
-            modes.as_mut_ptr(),
-            None,
-        )
-    };
-    if qrc != ERROR_SUCCESS {
+    const MAX_ATTEMPTS: usize = 3;
+    for attempt in 0..MAX_ATTEMPTS {
+        let mut path_count = 0u32;
+        let mut mode_count = 0u32;
+        // SAFETY: 只读查询 CCD 缓冲区尺寸。
+        let rc = unsafe { GetDisplayConfigBufferSizes(flags, &mut path_count, &mut mode_count) };
+        if rc != ERROR_SUCCESS {
+            return Err(InfraError::VirtualDisplay {
+                reason: format!("GetDisplayConfigBufferSizes 失败（Win32 错误码 {}）", rc.0),
+            });
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+        // SAFETY: 缓冲区长度与 `GetDisplayConfigBufferSizes` 返回值严格一致。
+        let qrc = unsafe {
+            QueryDisplayConfig(
+                flags,
+                &mut path_count,
+                paths.as_mut_ptr(),
+                &mut mode_count,
+                modes.as_mut_ptr(),
+                None,
+            )
+        };
+        if qrc == ERROR_SUCCESS {
+            paths.truncate(path_count as usize);
+            modes.truncate(mode_count as usize);
+            return Ok((paths, modes));
+        }
+        if qrc == ERROR_INSUFFICIENT_BUFFER && attempt + 1 < MAX_ATTEMPTS {
+            continue;
+        }
         return Err(InfraError::VirtualDisplay {
             reason: format!("QueryDisplayConfig 失败（Win32 错误码 {}）", qrc.0),
         });
     }
-    paths.truncate(path_count as usize);
-    modes.truncate(mode_count as usize);
-    Ok((paths, modes))
+    Err(InfraError::VirtualDisplay {
+        reason: "QueryDisplayConfig 多次重试后缓冲区仍不足".to_owned(),
+    })
 }
 
 /// 纯内存态提交 CCD 显示配置（不含 `SDC_SAVE_TO_DATABASE`，绝不持久化污染系统库）。

@@ -240,7 +240,7 @@ fn run_curtain_gui_loop(
     };
 
     // SAFETY: 在当前消息泵线程安装 `WH_KEYBOARD_LL` 监听物理键盘 `Ctrl+Alt+P` 紧急退出。
-    let kb_hook: Option<HHOOK> = unsafe {
+    let mut kb_hook: Option<HHOOK> = unsafe {
         SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_kb_proc), Some(hinstance), 0).ok()
     };
 
@@ -277,6 +277,11 @@ fn run_curtain_gui_loop(
                 }
             }
             if should_quit {
+                HOOK_CMD_HWND.store(0, Ordering::Release);
+                if let Some(hook) = kb_hook.take() {
+                    // SAFETY: 销毁命令窗口前先卸载键盘钩子，杜绝向已销毁句柄投递消息。
+                    let _ = unsafe { UnhookWindowsHookEx(hook) };
+                }
                 // SAFETY: 退出消息泵前销毁隐藏命令窗口。
                 unsafe {
                     let _ = DestroyWindow(cmd_hwnd);
@@ -316,7 +321,7 @@ fn run_curtain_gui_loop(
     }
 
     HOOK_CMD_HWND.store(0, Ordering::Release);
-    if let Some(hook) = kb_hook {
+    if let Some(hook) = kb_hook.take() {
         // SAFETY: 配对卸载低级键盘钩子。
         let _ = unsafe { UnhookWindowsHookEx(hook) };
     }

@@ -11,35 +11,73 @@ use std::{
 };
 
 use nndesk_application::{
-    AppError,
+    AppError, TerminalScreenGrid,
     ports::terminal::{PersistentTerminalPort, TerminalOutputChunk},
 };
 use nndesk_infrastructure::{
-    ClipboardChunkAssembler, MemoryClipboardBackend, PersistentPtyManager, PtyReplayRingBuffer,
-    PtyTeardownPhase, SAFE_SINGLE_FRAME_PNG_BUDGET_BYTES, SystemClipboardPort,
+    ClipboardChunkAssembler, ConhostHandshakeFilter, MemoryClipboardBackend, PersistentPtyManager,
+    PtyReplayRingBuffer, PtyTeardownPhase, SAFE_SINGLE_FRAME_PNG_BUDGET_BYTES, SystemClipboardPort,
     Utf8ChunkAccumulator, decode_file_uri_list, encode_file_uri_list, encode_rgba_to_png,
     encode_rgba_to_png_fitting_budget, split_clipboard_image_chunks,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// 验证 `Utf8ChunkAccumulator` 在任意单字节切片边界下零乱码还原多字节中文与 Emoji，
-/// 且 `PtyReplayRingBuffer` 溢出淘汰时始终对齐合法 UTF-8 字符起点。
+/// 验证 `Utf8ChunkAccumulator`、`ConhostHandshakeFilter` 与 `TerminalScreenGrid` 在 1/2/3 字节任意跨块切分下：
+/// - 3 字节中文、4 字节 Emoji 与 ANSI 24-bit 彩色序列零 `U+FFFD` 乱码；
+/// - 跨块切分的 `\x1b[?9001h` + `\x1b[6n` 准确触发一次 DSR 应答且绝不在 `\x1b[?9001h` 阶段提前误标 `is_conhost_ready`；
+/// - `PtyReplayRingBuffer` 滑窗截断落入 ANSI CSI 中间时自动跳过悬空参数尾部，不泄露 `38;2;...m` 残字。
 #[test]
 fn utf8_accumulator_and_replay_ring_preserve_multibyte_boundaries() -> TestResult {
-    let sample = "远程终端持久化测试🚀你好世界——UTF8跨块零乱码验证🔥END";
+    let sample = "\x1b[38;2;0;200;120m远程终端持久化测试🚀你好世界——UTF8跨块零乱码验证🔥\x1b[0mEND";
     let raw = sample.as_bytes();
 
-    // 逐字节喂入（最严苛的跨块切割）
-    let mut acc = Utf8ChunkAccumulator::new();
-    let mut rebuilt = Vec::new();
-    for &b in raw {
-        rebuilt.extend_from_slice(&acc.push_chunk(&[b]));
+    for chunk_size in [1usize, 2, 3, 5, 7] {
+        let mut acc = Utf8ChunkAccumulator::new();
+        let mut rebuilt = Vec::new();
+        let mut grid = TerminalScreenGrid::new(24, 80, 200);
+        for slice in raw.chunks(chunk_size) {
+            let valid = acc.push_chunk(slice);
+            assert!(
+                std::str::from_utf8(&valid).is_ok(),
+                "chunk_size={chunk_size} 输出了非完整 UTF-8 片段"
+            );
+            grid.feed_bytes(&valid);
+            rebuilt.extend_from_slice(&valid);
+        }
+        let eof_tail = acc.flush_eof();
+        grid.feed_bytes(&eof_tail);
+        rebuilt.extend_from_slice(&eof_tail);
+        let text = std::str::from_utf8(&rebuilt)?;
+        assert_eq!(text, sample);
+        assert!(!text.contains('\u{FFFD}'));
+        let row0: String = grid
+            .visible_row(0)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|c| !c.flags.wide_spacer)
+            .map(|c| c.ch)
+            .collect();
+        assert!(row0.contains("远程终端持久化测试"));
+        assert!(row0.contains("你好世界"));
     }
-    rebuilt.extend_from_slice(&acc.flush_eof());
-    assert_eq!(std::str::from_utf8(&rebuilt)?, sample);
 
-    // 环形缓冲在中文字符中间发生淘汰时，导出快照仍必须是 100% 合法 UTF-8 且不含替换符
+    // 验证 ConPTY 初始控制序列（即便先输出 `\x1b[?25l` 清屏属性后再跨块切分 `\x1b[?9001h\x1b[6n`）准确触发 DSR 应答
+    let mut filter = ConhostHandshakeFilter::new();
+    let r0 = filter.filter_chunk(b"\x1b[?25l");
+    assert_eq!(r0.clean_bytes, b"\x1b[?25l");
+    assert!(!r0.need_dsr_reply && !r0.is_conhost_ready);
+    let r1 = filter.filter_chunk(b"\x1b[?90");
+    assert!(r1.clean_bytes.is_empty() && !r1.need_dsr_reply && !r1.is_conhost_ready);
+    let r2 = filter.filter_chunk(b"01h\x1b[");
+    assert!(r2.clean_bytes.is_empty() && !r2.need_dsr_reply && !r2.is_conhost_ready);
+    let r3 = filter.filter_chunk(b"6n");
+    assert!(r3.clean_bytes.is_empty() && r3.need_dsr_reply && r3.is_conhost_ready);
+    let r4 = filter.filter_chunk("中文提示符>".as_bytes());
+    assert_eq!(std::str::from_utf8(&r4.clean_bytes)?, "中文提示符>");
+    assert!(!r4.need_dsr_reply && r4.is_conhost_ready);
+
+    // 验证环形缓冲在中文字符或 ANSI CSI 序列中间淘汰时，快照既无 `\u{FFFD}` 也无裸 `38;2;...m` 残片
     let mut ring = PtyReplayRingBuffer::new(64);
     for _ in 0..10 {
         ring.push(sample.as_bytes());
@@ -48,7 +86,9 @@ fn utf8_accumulator_and_replay_ring_preserve_multibyte_boundaries() -> TestResul
     let snap = ring.snapshot();
     let snap_str = std::str::from_utf8(&snap)?;
     assert!(!snap_str.contains('\u{FFFD}'));
-    assert!(snap_str.ends_with("🔥END"));
+    assert!(!snap_str.starts_with("38;2;"));
+    assert!(!snap_str.starts_with("[38;2;"));
+    assert!(snap_str.ends_with("END"));
     Ok(())
 }
 
@@ -108,7 +148,20 @@ fn persistent_pty_enforces_5_cap_replays_utf8_and_tears_down_in_exact_4_steps() 
     assert_eq!(attached_info.cols, 100);
     assert!(String::from_utf8_lossy(&replay).contains("NNDESK_UTF8_你好终端"));
 
-    // 3. 销毁 term-1，严格断言无死锁 4 步销毁顺序
+    // 3. 验证子进程自然退出时采集真实非零退出码（exit 42 -> exit_code == 42，绝非硬编码 0）
+    mgr.write_stdin("term-2", "exit 42\r\n".as_bytes())?;
+    let exit_deadline = Instant::now() + Duration::from_secs(6);
+    let mut observed_exit_code = None;
+    while Instant::now() < exit_deadline && observed_exit_code.is_none() {
+        for chunk in mgr.wait_output("term-2", Duration::from_millis(200))? {
+            if let TerminalOutputChunk::Exited { exit_code, .. } = chunk {
+                observed_exit_code = Some(exit_code);
+            }
+        }
+    }
+    assert_eq!(observed_exit_code, Some(42));
+
+    // 4. 销毁 term-1，严格断言无死锁 4 步销毁顺序
     observer.lock().unwrap().clear();
     mgr.kill_session("term-1")?;
     let phases: Vec<PtyTeardownPhase> = observer

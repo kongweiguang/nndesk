@@ -1,10 +1,10 @@
-//! 持久化 PTY 终端字节流无损拼接缓冲：`Utf8ChunkAccumulator`、`1 MiB` 环形回放缓冲与跨平台 Shell 探测。
+//! 持久化 PTY 终端字节流无损拼接缓冲：`Utf8ChunkAccumulator`、ConPTY 跨块握手过滤器、`1 MiB` 环形回放缓冲与 Shell 探测。
 //!
 //! 设计原因与约束：
-//! - 伪终端底层管道 `read()` 随时可能在 3 字节中文或 4 字节 Emoji 中间截断，`Utf8ChunkAccumulator`
-//!   暂存末尾 1~3 个合法 UTF-8 前缀字节直至下一块到达，根除跨块 `U+FFFD` 乱码；
-//! - `PtyReplayRingBuffer` 限制单会话最多保留 `1 MiB` 历史输出，并在滑窗淘汰旧字节时自动对齐下一个 UTF-8 字符起点；
-//! - Windows 自动按 `pwsh.exe -> powershell.exe -> cmd.exe` 探测并注入 `chcp 65001` 与 UTF-8 控制台编码防中文乱码。
+//! - 伪终端底层管道 `read()` 随时可能在 3 字节中文、4 字节 Emoji 或 ConPTY 初始控制序列（`\x1b[?9001h` / `\x1b[6n`）
+//!   中间截断：`Utf8ChunkAccumulator` 暂存末尾 1~3 个合法 UTF-8 前缀字节根除 `U+FFFD` 乱码，`ConhostHandshakeFilter`
+//!   暂存跨块前缀确保 `\x1b[6n` 100% 触发 `\x1b[1;1R` 应答且绝不提前误标 `conhost_ready`；
+//! - `PtyReplayRingBuffer` 在容量滑窗淘汰时同步跳过残缺 UTF-8 续字节与被截断的半截 ANSI CSI/OSC 转义尾部。
 //!
 //! @author kongweiguang
 
@@ -20,6 +20,9 @@ pub const PTY_REPLAY_RING_CAPACITY_BYTES: usize = 1024 * 1024;
 
 /// 重连附着时强制 `vim` / `htop` / `claude` 全屏重绘的两阶段 `resize(rows-1) -> resize(rows)` 间隔（30ms）。
 pub const PTY_REATTACH_REDRAW_DELAY: Duration = Duration::from_millis(30);
+
+const CONHOST_DSR_QUERY: &[u8] = b"\x1b[6n";
+const CONHOST_WIN32_INPUT_ENABLE: &[u8] = b"\x1b[?9001h";
 
 /// 防多字节 UTF-8 字符被 PTY `read()` 跨块截断的流式拼接器。
 #[derive(Clone, Debug, Default)]
@@ -70,14 +73,12 @@ impl Utf8ChunkAccumulator {
                     let after_valid = &rest[valid_len..];
                     match err.error_len() {
                         None => {
-                            // `None` 代表末尾 1~3 字节是合法多字节字符的前半截，留到下一次 read 拼接。
                             let n = after_valid.len().min(3);
                             self.tail[..n].copy_from_slice(&after_valid[..n]);
                             self.tail_len = n;
                             break;
                         }
                         Some(invalid_len) => {
-                            // 真正的非法字节：以标准替换符兜底并跳过损坏字节，绝不卡死后续流。
                             out.extend_from_slice("\u{FFFD}".as_bytes());
                             rest = &after_valid[invalid_len..];
                         }
@@ -98,7 +99,101 @@ impl Utf8ChunkAccumulator {
     }
 }
 
-/// 固定容量（默认 `1 MiB`）、保证 UTF-8 字符起点对齐的终端历史回放环形缓冲区。
+/// Windows ConPTY 启动期跨块控制序列过滤器：支持任意字节边界切分的 `\x1b[6n` 与 `\x1b[?9001h` 识别与剥离。
+#[derive(Clone, Debug, Default)]
+pub struct ConhostHandshakeFilter {
+    pending: Vec<u8>,
+    answered_dsr: bool,
+    scanned_bytes: usize,
+}
+
+/// 单次经过 `ConhostHandshakeFilter` 处理后的过滤结果。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConhostFilterOutcome {
+    /// 剥离 ConPTY 握手控制码后的干净终端输出字节。
+    pub clean_bytes: Vec<u8>,
+    /// 本块是否完整匹配到 `\x1b[6n` 光标查询（需立即回写 `\x1b[1;1R`）。
+    pub need_dsr_reply: bool,
+    /// `conhost.exe` 是否已完成 `\x1b[6n` 光标握手（可安全放行首条 `write_stdin`）。
+    pub is_conhost_ready: bool,
+}
+
+impl ConhostHandshakeFilter {
+    /// 构造初始启动期 ConPTY 握手过滤器。
+    pub const fn new() -> Self {
+        Self {
+            pending: Vec::new(),
+            answered_dsr: false,
+            scanned_bytes: 0,
+        }
+    }
+
+    /// 处理一段 UTF-8 合法字节块：在收到 `\x1b[6n` 前持续跨块扫描（即使 `conhost.exe` 先发送了 `\x1b[2J`/`\x1b[?25l` 也不提前退出）。
+    pub fn filter_chunk(&mut self, incoming: &[u8]) -> ConhostFilterOutcome {
+        const MAX_HANDSHAKE_WINDOW_BYTES: usize = 8192;
+        if self.answered_dsr && self.scanned_bytes >= MAX_HANDSHAKE_WINDOW_BYTES {
+            return ConhostFilterOutcome {
+                clean_bytes: incoming.to_vec(),
+                need_dsr_reply: false,
+                is_conhost_ready: true,
+            };
+        }
+
+        let mut buf = Vec::with_capacity(self.pending.len() + incoming.len());
+        buf.append(&mut self.pending);
+        buf.extend_from_slice(incoming);
+        self.scanned_bytes = self.scanned_bytes.saturating_add(incoming.len());
+
+        let mut clean = Vec::with_capacity(buf.len());
+        let mut need_dsr_reply = false;
+        let mut idx = 0usize;
+
+        while idx < buf.len() {
+            let rem = &buf[idx..];
+            if !self.answered_dsr && rem.starts_with(CONHOST_DSR_QUERY) {
+                self.answered_dsr = true;
+                need_dsr_reply = true;
+                idx += CONHOST_DSR_QUERY.len();
+                continue;
+            }
+            if rem.starts_with(CONHOST_WIN32_INPUT_ENABLE) {
+                idx += CONHOST_WIN32_INPUT_ENABLE.len();
+                continue;
+            }
+            if !self.answered_dsr
+                && self.scanned_bytes < MAX_HANDSHAKE_WINDOW_BYTES
+                && is_proper_prefix_of_handshake(rem)
+            {
+                self.pending.extend_from_slice(rem);
+                break;
+            }
+            clean.push(buf[idx]);
+            idx += 1;
+        }
+
+        let ready = self.answered_dsr || self.scanned_bytes >= MAX_HANDSHAKE_WINDOW_BYTES;
+        ConhostFilterOutcome {
+            clean_bytes: clean,
+            need_dsr_reply,
+            is_conhost_ready: ready,
+        }
+    }
+
+    /// 流结束时刷出任何未成型的暂存前缀字节。
+    pub fn flush_eof(&mut self) -> Vec<u8> {
+        self.answered_dsr = true;
+        std::mem::take(&mut self.pending)
+    }
+}
+
+fn is_proper_prefix_of_handshake(slice: &[u8]) -> bool {
+    !slice.is_empty()
+        && ((slice.len() < CONHOST_DSR_QUERY.len() && CONHOST_DSR_QUERY.starts_with(slice))
+            || (slice.len() < CONHOST_WIN32_INPUT_ENABLE.len()
+                && CONHOST_WIN32_INPUT_ENABLE.starts_with(slice)))
+}
+
+/// 固定容量（默认 `1 MiB`）、保证 UTF-8 字符起点与 ANSI 转义起点对齐的终端历史回放环形缓冲区。
 #[derive(Clone, Debug)]
 pub struct PtyReplayRingBuffer {
     capacity: usize,
@@ -131,15 +226,15 @@ impl PtyReplayRingBuffer {
         self.buf.is_empty()
     }
 
-    /// 追加一段完整 UTF-8 终端输出；若超出容量则从头部淘汰旧字节并对齐至下一个合法 UTF-8 起始字节。
+    /// 追加一段完整 UTF-8 终端输出；若超出容量则淘汰旧字节并对齐至完整 UTF-8 字符及非残缺 ANSI 序列边界。
     pub fn push(&mut self, data: &[u8]) {
         if data.is_empty() {
             return;
         }
         if data.len() >= self.capacity {
             self.buf.clear();
-            let tail = &data[data.len() - self.capacity..];
-            let aligned = trim_leading_utf8_continuations(tail);
+            let cut_offset = data.len() - self.capacity;
+            let aligned = align_clean_replay_slice(data, cut_offset);
             self.buf.extend(aligned.iter().copied());
             return;
         }
@@ -147,10 +242,16 @@ impl PtyReplayRingBuffer {
         let total = self.buf.len() + data.len();
         if total > self.capacity {
             let to_drop = total - self.capacity;
+            let mut dropped_tail_in_csi = false;
             for _ in 0..to_drop {
-                let _ = self.buf.pop_front();
+                if let Some(b) = self.buf.pop_front() {
+                    if b == 0x1b {
+                        dropped_tail_in_csi = true;
+                    } else if dropped_tail_in_csi && is_csi_final_byte(b) {
+                        dropped_tail_in_csi = false;
+                    }
+                }
             }
-            // 继续剥离最多 3 个 UTF-8 续字节（`10xxxxxx`），防止回放首字符残缺。
             let mut guard_steps = 0usize;
             while guard_steps < 3
                 && self
@@ -160,6 +261,9 @@ impl PtyReplayRingBuffer {
             {
                 let _ = self.buf.pop_front();
                 guard_steps += 1;
+            }
+            if dropped_tail_in_csi {
+                skip_dangling_csi_tail(&mut self.buf);
             }
         }
         self.buf.extend(data.iter().copied());
@@ -179,12 +283,55 @@ const fn is_utf8_continuation_byte(byte: u8) -> bool {
     (byte & 0b1100_0000) == 0b1000_0000
 }
 
-fn trim_leading_utf8_continuations(bytes: &[u8]) -> &[u8] {
-    let mut idx = 0usize;
-    while idx < bytes.len() && idx < 3 && is_utf8_continuation_byte(bytes[idx]) {
-        idx += 1;
+const fn is_csi_final_byte(byte: u8) -> bool {
+    matches!(byte, 0x40..=0x7E)
+}
+
+fn skip_dangling_csi_tail(buf: &mut VecDeque<u8>) {
+    let mut steps = 0usize;
+    while steps < 32 {
+        let Some(&front) = buf.front() else {
+            break;
+        };
+        if front == 0x1b {
+            break;
+        }
+        let _ = buf.pop_front();
+        steps += 1;
+        if is_csi_final_byte(front) {
+            break;
+        }
     }
-    &bytes[idx..]
+}
+
+fn align_clean_replay_slice(full: &[u8], mut start: usize) -> &[u8] {
+    let mut guard = 0usize;
+    while start < full.len() && guard < 3 && is_utf8_continuation_byte(full[start]) {
+        start += 1;
+        guard += 1;
+    }
+    let lookback_start = start.saturating_sub(32);
+    if let Some(rel_esc) = full[lookback_start..start].iter().rposition(|&b| b == 0x1b) {
+        let esc_idx = lookback_start + rel_esc;
+        let already_closed = full[esc_idx + 1..start]
+            .iter()
+            .any(|&b| is_csi_final_byte(b));
+        if !already_closed {
+            let mut steps = 0usize;
+            while start < full.len() && steps < 32 {
+                let b = full[start];
+                if b == 0x1b {
+                    break;
+                }
+                start += 1;
+                steps += 1;
+                if is_csi_final_byte(b) {
+                    break;
+                }
+            }
+        }
+    }
+    &full[start..]
 }
 
 /// 解析后的跨平台 Shell 启动规格（可执行文件路径、UTF-8/登录启动参数与界面显示标签）。
@@ -202,7 +349,6 @@ pub fn resolve_shell_spec(preferred: Option<&str>) -> ResolvedShellSpec {
     if let Some(explicit) = preferred.map(str::trim).filter(|s| !s.is_empty()) {
         return decorate_shell_program(explicit);
     }
-
     #[cfg(windows)]
     {
         for candidate in ["pwsh.exe", "powershell.exe", "cmd.exe"] {
@@ -212,7 +358,6 @@ pub fn resolve_shell_spec(preferred: Option<&str>) -> ResolvedShellSpec {
         }
         decorate_shell_program("cmd.exe")
     }
-
     #[cfg(not(windows))]
     {
         if let Ok(env_shell) = env::var("SHELL")
@@ -255,7 +400,6 @@ pub fn decorate_shell_program(program: &str) -> ResolvedShellSpec {
             },
         };
     }
-
     if stem == "cmd" || stem == "cmd.exe" {
         return ResolvedShellSpec {
             program: program.to_owned(),
@@ -263,12 +407,29 @@ pub fn decorate_shell_program(program: &str) -> ResolvedShellSpec {
             display_name: "Command Prompt".to_owned(),
         };
     }
-
     ResolvedShellSpec {
         program: program.to_owned(),
         args: vec!["-l".to_owned()],
         display_name: stem,
     }
+}
+
+/// 根据 `ResolvedShellSpec` 构造注入 `xterm-256color`、UTF-8 环境变量与用户主目录的 `portable_pty::CommandBuilder`。
+pub(crate) fn build_pty_command(spec: &ResolvedShellSpec) -> portable_pty::CommandBuilder {
+    let mut cmd = portable_pty::CommandBuilder::new(&spec.program);
+    cmd.args(&spec.args);
+    for (k, v) in [
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+        ("PYTHONIOENCODING", "utf-8"),
+        ("PYTHONUTF8", "1"),
+    ] {
+        cmd.env(k, v);
+    }
+    if let Some(home) = dirs::home_dir().filter(|p| p.is_dir()) {
+        cmd.cwd(home);
+    }
+    cmd
 }
 
 #[cfg(windows)]
@@ -286,10 +447,11 @@ fn find_executable_in_path_or_standard(exe_name: &str) -> Option<PathBuf> {
     }
     if let Some(path_os) = env::var_os("PATH") {
         for dir in env::split_paths(&path_os) {
-            // 跳过 WindowsApps 下的 0 字节 MSIX AppExecLink 重解析桩：
-            // 该类桩在 Session 0 派生的用户令牌 `--terminal-helper` 下会触发 ERROR_CANT_ACCESS_FILE (1920) 且冷激活极慢。
-            let dir_lower = dir.to_string_lossy().to_ascii_lowercase();
-            if dir_lower.contains(r"\microsoft\windowsapps") {
+            if dir
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .contains(r"\microsoft\windowsapps")
+            {
                 continue;
             }
             let full = dir.join(exe_name);
@@ -298,16 +460,18 @@ fn find_executable_in_path_or_standard(exe_name: &str) -> Option<PathBuf> {
             }
         }
     }
-    if exe_name.eq_ignore_ascii_case("powershell.exe") {
-        let sys_ps = PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
-        if is_real_unpackaged_binary(&sys_ps) {
-            return Some(sys_ps);
-        }
-    }
-    if exe_name.eq_ignore_ascii_case("cmd.exe") {
-        let sys_cmd = PathBuf::from(r"C:\Windows\System32\cmd.exe");
-        if is_real_unpackaged_binary(&sys_cmd) {
-            return Some(sys_cmd);
+    for (name, fallback) in [
+        (
+            "powershell.exe",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        ),
+        ("cmd.exe", r"C:\Windows\System32\cmd.exe"),
+    ] {
+        if exe_name.eq_ignore_ascii_case(name) {
+            let sys_bin = PathBuf::from(fallback);
+            if is_real_unpackaged_binary(&sys_bin) {
+                return Some(sys_bin);
+            }
         }
     }
     None

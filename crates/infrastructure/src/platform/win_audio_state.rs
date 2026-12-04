@@ -1,4 +1,4 @@
-//! 虚拟麦克风录音端点识别分级与 `audio_endpoint_state.json` 崩溃安全原子持久化读写子模块。
+//! 虚拟麦克风录音端点识别分级、多路同名端点去重与 `audio_endpoint_state.json` 崩溃安全持久化子模块。
 //!
 //! @author kongweiguang
 
@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use nndesk_domain::AudioDeviceBrief;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -60,10 +61,12 @@ pub struct PersistedAudioEndpointState {
     pub switched_at_unix_ms: i64,
 }
 
-/// 识别虚拟声卡录音端点并返回优先级（`0` 最高，`None` 表示普通物理麦克风）。
+/// 识别中英文虚拟声卡录音端点并返回优先级（`0` 最高，`None` 表示普通物理麦克风）。
 pub fn classify_virtual_microphone_rank(friendly_name: &str) -> Option<u8> {
-    let lower = friendly_name.to_ascii_lowercase();
-    if lower.contains("nndesk") && (lower.contains("virtual") || lower.contains("mic")) {
+    let lower = friendly_name.to_lowercase();
+    if lower.contains("nndesk")
+        && (lower.contains("virtual") || lower.contains("mic") || lower.contains("虚拟"))
+    {
         return Some(0);
     }
     if lower.contains("cable output")
@@ -83,12 +86,49 @@ pub fn classify_virtual_microphone_rank(friendly_name: &str) -> Option<u8> {
     }
     if lower.contains("todesk virtual audio")
         || lower.contains("gameviewer")
+        || lower.contains("uu远程虚拟")
         || lower.contains("oray virtual")
         || lower.contains("virtual microphone")
+        || lower.contains("虚拟音频")
+        || lower.contains("虚拟声卡")
+        || lower.contains("虚拟麦克风")
     {
         return Some(4);
     }
     None
+}
+
+/// 判断播放输出设备名称是否属于已知中英文虚拟扬声器端点。
+pub fn is_virtual_render_endpoint_name(friendly_name: &str) -> bool {
+    let lower = friendly_name.to_lowercase();
+    classify_virtual_microphone_rank(friendly_name).is_some()
+        || lower.contains("virtual")
+        || lower.contains("虚拟音频")
+        || lower.contains("虚拟声卡")
+        || lower.contains("虚拟扬声器")
+}
+
+/// 对音频输入/输出设备列表做保序去重：消除多路 DP/HDMI（如 NVIDIA HDA）同名重复 Pin，冲突时优先保留 `is_default` 活跃端点。
+pub fn deduplicate_audio_device_briefs(devices: Vec<AudioDeviceBrief>) -> Vec<AudioDeviceBrief> {
+    let mut out: Vec<AudioDeviceBrief> = Vec::with_capacity(devices.len());
+    for candidate in devices {
+        let cid = candidate.id.trim();
+        let cname = candidate.name.trim();
+        if cid.is_empty() && cname.is_empty() {
+            continue;
+        }
+        if let Some(existing) = out.iter_mut().find(|item| {
+            (!cid.is_empty() && item.id.trim().eq_ignore_ascii_case(cid))
+                || (!cname.is_empty() && item.name.trim().eq_ignore_ascii_case(cname))
+        }) {
+            if candidate.is_default && !existing.is_default {
+                *existing = candidate;
+            }
+            continue;
+        }
+        out.push(candidate);
+    }
+    out
 }
 
 /// 从在线录音端点列表中挑选最佳虚拟麦克风（支持按指定 ID/名称子串优先匹配）。
@@ -100,10 +140,10 @@ pub fn select_best_virtual_microphone<'a>(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let pref_lower = pref.to_ascii_lowercase();
+        let pref_lower = pref.to_lowercase();
         if let Some(exact) = endpoints.iter().find(|ep| {
             ep.id.eq_ignore_ascii_case(pref)
-                || ep.friendly_name.to_ascii_lowercase().contains(&pref_lower)
+                || ep.friendly_name.to_lowercase().contains(&pref_lower)
         }) {
             return Some(exact);
         }

@@ -302,8 +302,18 @@ impl IddDriverController {
         match self.transport.parsec_add_display() {
             Ok(driver_index) => {
                 if guard.parsec_keepalive.is_none() {
-                    guard.parsec_keepalive =
-                        ParsecKeepaliveHandle::spawn(Arc::clone(&self.transport)).ok();
+                    match ParsecKeepaliveHandle::spawn(Arc::clone(&self.transport)) {
+                        Ok(hb) => guard.parsec_keepalive = Some(hb),
+                        Err(err) => {
+                            let _ = self.transport.parsec_remove_display(driver_index);
+                            return Err(VirtualDisplayDiagnostic {
+                                kind: VirtualDisplayDiagKind::DriverHandshakeTimeout,
+                                message: format!("Parsec VDD 100ms 保活线程启动失败：{err}"),
+                                user_action_hint: "请检查系统线程资源或改用 WHQL MttVDD 驱动"
+                                    .to_owned(),
+                            });
+                        }
+                    }
                 }
                 guard.active_slots.push(PluggedIddSlot {
                     slot,
@@ -442,6 +452,16 @@ impl IddDriverController {
                 .amyuni_set_slot(entry.slot, false)
                 .map_err(VirtualDisplayDiagnostic::into_infra_error),
             IddDriverProtocol::PreAttachedIdd => Ok(()),
+        }
+    }
+}
+
+impl Drop for IddDriverController {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.state.lock()
+            && let Some(mut hb) = guard.parsec_keepalive.take()
+        {
+            hb.stop();
         }
     }
 }

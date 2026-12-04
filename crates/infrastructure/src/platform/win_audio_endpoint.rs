@@ -22,7 +22,8 @@ use nndesk_domain::AudioDeviceBrief;
 pub use crate::platform::win_audio_state::{
     AUDIO_ENDPOINT_STATE_FILENAME, AUDIO_ENDPOINT_STATE_SCHEMA_VERSION, CaptureEndpointInfo,
     DefaultCaptureSnapshot, PersistedAudioEndpointState, audio_endpoint_state_path,
-    classify_virtual_microphone_rank, select_best_virtual_microphone,
+    classify_virtual_microphone_rank, deduplicate_audio_device_briefs,
+    is_virtual_render_endpoint_name, select_best_virtual_microphone,
 };
 use crate::{
     error::InfraError,
@@ -376,7 +377,8 @@ impl VirtualMicRouteGuard {
 
 impl AudioEndpointPort for WindowsAudioEndpointManager {
     fn list_output_devices(&self) -> Result<Vec<AudioDeviceBrief>, AppError> {
-        Ok(self.backend.list_active_render_endpoints()?)
+        let raw = self.backend.list_active_render_endpoints()?;
+        Ok(deduplicate_audio_device_briefs(raw))
     }
 
     fn list_input_devices(&self) -> Result<Vec<AudioDeviceBrief>, AppError> {
@@ -385,7 +387,7 @@ impl AudioEndpointPort for WindowsAudioEndpointManager {
             .get_default_capture_snapshot()
             .unwrap_or_default();
         let endpoints = self.backend.list_active_capture_endpoints()?;
-        Ok(endpoints
+        let mapped = endpoints
             .into_iter()
             .map(|ep| {
                 let is_default = defaults
@@ -399,7 +401,8 @@ impl AudioEndpointPort for WindowsAudioEndpointManager {
                     is_virtual: ep.is_virtual_mic,
                 }
             })
-            .collect())
+            .collect();
+        Ok(deduplicate_audio_device_briefs(mapped))
     }
 
     fn activate_virtual_mic_as_default(

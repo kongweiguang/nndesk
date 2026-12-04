@@ -26,13 +26,13 @@ use nndesk_application::{
 use nndesk_domain::{
     MAX_PERSISTENT_TERMINAL_SESSIONS, TerminalSessionInfo, validate_terminal_dimensions,
 };
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{ChildKiller, MasterPty, PtySize, native_pty_system};
 
 pub use crate::platform::pty_reader::{PtyTeardownObserver, PtyTeardownPhase};
 use crate::platform::{
-    pty_buffer::resolve_shell_spec,
+    pty_buffer::{build_pty_command, resolve_shell_spec},
     pty_reader::{
-        SharedPtyWriter, SharedSessionOutput, run_pty_reader_loop,
+        SharedPtyWriter, SharedSessionOutput, run_pty_reader_loop, spawn_child_exit_watcher,
         trigger_reattach_two_stage_resize,
     },
 };
@@ -41,11 +41,12 @@ struct ManagedPtySession {
     info: TerminalSessionInfo,
     master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
     stdin_writer: SharedPtyWriter,
-    child: Option<Box<dyn Child + Send + Sync>>,
+    killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
     shared_output: Arc<SharedSessionOutput>,
     closing: Arc<AtomicBool>,
     cancel_pair: Arc<(Mutex<bool>, Condvar)>,
     resize_epoch: Arc<AtomicU64>,
+    wait_join: Option<JoinHandle<()>>,
     reader_join: Option<JoinHandle<()>>,
     redraw_joins: Vec<JoinHandle<()>>,
 }
@@ -145,18 +146,22 @@ impl PersistentPtyManager {
         self.record_phase(session_id, PtyTeardownPhase::CloseStdinStream);
 
         // 第 3 步：终止子进程并立即释放 MasterPty（关闭伪控制台管道使阻塞 read 立即返回 EOF）
-        if let Some(mut child) = entry.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Ok(mut kg) = entry.killer.lock()
+            && let Some(mut killer) = kg.take()
+        {
+            let _ = killer.kill();
         }
         if let Ok(mut master_guard) = entry.master.lock() {
             let _ = master_guard.take();
         }
         self.record_phase(session_id, PtyTeardownPhase::KillChildAndDropPty);
 
-        // 第 4 步：锁外 join 读取线程与重绘辅助线程
+        // 第 4 步：锁外 join 子进程等待线程、重绘线程与后台读取线程
         for handle in entry.redraw_joins.drain(..) {
             let _ = handle.join();
+        }
+        if let Some(wait_h) = entry.wait_join.take() {
+            let _ = wait_h.join();
         }
         if let Some(reader) = entry.reader_join.take() {
             let _ = reader.join();
@@ -235,8 +240,7 @@ impl PersistentTerminalPort for PersistentPtyManager {
             }
         }
 
-        let pty_system = native_pty_system();
-        let pair = pty_system
+        let pair = native_pty_system()
             .openpty(PtySize {
                 rows,
                 cols,
@@ -245,15 +249,7 @@ impl PersistentTerminalPort for PersistentPtyManager {
             })
             .map_err(|err| AppError::Internal(format!("创建伪终端 PTY 失败：{err}")))?;
 
-        let mut cmd = CommandBuilder::new(&resolved_shell.program);
-        cmd.args(&resolved_shell.args);
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("COLORTERM", "truecolor");
-        cmd.env("PYTHONIOENCODING", "utf-8");
-        cmd.env("PYTHONUTF8", "1");
-        if let Some(home) = dirs::home_dir().filter(|p| p.is_dir()) {
-            cmd.cwd(home);
-        }
+        let cmd = build_pty_command(&resolved_shell);
 
         let child = pair.slave.spawn_command(cmd).map_err(|err| {
             AppError::Internal(format!(
@@ -262,6 +258,7 @@ impl PersistentTerminalPort for PersistentPtyManager {
             ))
         })?;
         drop(pair.slave);
+        let killer = child.clone_killer();
 
         let reader = pair
             .master
@@ -272,9 +269,22 @@ impl PersistentTerminalPort for PersistentPtyManager {
             .take_writer()
             .map_err(|err| AppError::Internal(format!("获取 PTY 输入流失败：{err}")))?;
 
+        let master_arc = Arc::new(Mutex::new(Some(pair.master)));
         let stdin_writer: SharedPtyWriter = Arc::new(Mutex::new(Some(writer)));
         let shared_output = SharedSessionOutput::new(self.replay_capacity_bytes);
         let closing = Arc::new(AtomicBool::new(false));
+        let cancel_pair = Arc::new((Mutex::new(false), Condvar::new()));
+
+        let wait_join = spawn_child_exit_watcher(
+            &info.session_id,
+            child,
+            Arc::clone(&master_arc),
+            Arc::clone(&stdin_writer),
+            Arc::clone(&shared_output),
+            Arc::clone(&cancel_pair),
+            Arc::clone(&closing),
+        );
+
         let reader_output = Arc::clone(&shared_output);
         let reader_writer = Arc::clone(&stdin_writer);
         let reader_closing = Arc::clone(&closing);
@@ -297,13 +307,14 @@ impl PersistentTerminalPort for PersistentPtyManager {
 
         let managed = ManagedPtySession {
             info: info.clone(),
-            master: Arc::new(Mutex::new(Some(pair.master))),
+            master: master_arc,
             stdin_writer,
-            child: Some(child),
+            killer: Mutex::new(Some(killer)),
             shared_output,
             closing,
-            cancel_pair: Arc::new((Mutex::new(false), Condvar::new())),
+            cancel_pair,
             resize_epoch: Arc::new(AtomicU64::new(0)),
+            wait_join,
             reader_join: Some(reader_join),
             redraw_joins: Vec::new(),
         };
@@ -355,11 +366,7 @@ impl PersistentTerminalPort for PersistentPtyManager {
         let updated_info = entry.info.clone();
 
         if alive {
-            for finished in entry.redraw_joins.drain(..) {
-                if finished.is_finished() {
-                    let _ = finished.join();
-                }
-            }
+            entry.redraw_joins.retain(|h| !h.is_finished());
             if let Some(handle) = trigger_reattach_two_stage_resize(
                 &entry.master,
                 &entry.cancel_pair,
