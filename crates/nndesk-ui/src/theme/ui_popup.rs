@@ -214,8 +214,8 @@ pub fn submenu_cascade_row(
         )
 }
 
-/// 构造按远端平台能力置灰的不可用菜单行：同时提供悬停 Tooltip 与**点击弹出明确中文原因及引导 Toast**，
-/// 彻底消除“用户点击置灰项却没有任何反馈”的体验死角。
+/// 构造按远端平台能力置灰的不可用菜单行（默认右侧标签 `"不支持"`）：
+/// 同时提供悬停 Tooltip 与点击弹出明确中文原因及引导 Toast。
 pub fn submenu_option_row_disabled(
     id: impl Into<ElementId>,
     theme: ThemeTokens,
@@ -223,7 +223,21 @@ pub fn submenu_option_row_disabled(
     reason: impl Into<SharedString>,
     on_disabled_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    submenu_option_row_disabled_with_badge(id, theme, label, "不支持", reason, on_disabled_click)
+}
+
+/// 构造带自定义右侧短状态标签（如 `"需虚拟屏驱动"` 或 `"不支持"`）的置灰菜单行：
+/// 同时提供悬停 Tooltip 与**点击弹出明确中文原因及引导 Toast**，彻底消除点击无反馈与误导性原因标签。
+pub fn submenu_option_row_disabled_with_badge(
+    id: impl Into<ElementId>,
+    theme: ThemeTokens,
+    label: impl Into<SharedString>,
+    badge: impl Into<SharedString>,
+    reason: impl Into<SharedString>,
+    on_disabled_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let tip = reason.into();
+    let badge_text = badge.into();
     div()
         .id(id)
         .h(theme.metrics.cc_sub_item_height)
@@ -251,7 +265,7 @@ pub fn submenu_option_row_disabled(
                 .flex_shrink_0()
                 .text_size(px(10.5))
                 .text_color(theme.subtle)
-                .child("不支持"),
+                .child(badge_text),
         )
 }
 

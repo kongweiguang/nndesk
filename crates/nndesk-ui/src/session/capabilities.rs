@@ -38,10 +38,11 @@ pub enum SessionFeature {
     RemoteTerminal,
 }
 
-/// 单项远控功能的启用决策与可读中文灰显原因。
+/// 单项远控功能的启用决策、右侧短状态标签与可读中文灰显原因。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ControlCapabilityDecision {
     pub enabled: bool,
+    pub disabled_badge: Option<&'static str>,
     pub disabled_reason: Option<String>,
 }
 
@@ -50,16 +51,28 @@ impl ControlCapabilityDecision {
     pub const fn allowed() -> Self {
         Self {
             enabled: true,
+            disabled_badge: None,
             disabled_reason: None,
         }
     }
 
-    /// 构造禁用状态决策及面向用户的清晰中文原因。
+    /// 构造默认 `"不支持"` 短标签的禁用状态决策及面向用户的清晰中文原因。
     pub fn disabled(reason: impl Into<String>) -> Self {
+        Self::disabled_with_badge("不支持", reason)
+    }
+
+    /// 构造带自定义短标签（如 `"需虚拟屏驱动"`）的禁用状态决策与详细引导原因。
+    pub fn disabled_with_badge(badge: &'static str, reason: impl Into<String>) -> Self {
         Self {
             enabled: false,
+            disabled_badge: Some(badge),
             disabled_reason: Some(reason.into()),
         }
+    }
+
+    /// 返回置灰菜单行右侧展示的精炼原因标签（默认回退为 `"不支持"`）。
+    pub fn badge_or_default(&self) -> &'static str {
+        self.disabled_badge.unwrap_or("不支持")
     }
 }
 
@@ -109,9 +122,16 @@ pub fn evaluate_feature_capability(
             ))
         }
         SessionFeature::VirtualDisplay if !caps.supports_virtual_display => {
-            ControlCapabilityDecision::disabled(format!(
-                "{os_name} 被控端未启用虚拟显示器，暂不支持超级屏"
-            ))
+            if remote_os == Some(DeviceOs::Windows) {
+                ControlCapabilityDecision::disabled_with_badge(
+                    "需虚拟屏驱动",
+                    "Windows 被控端尚未安装签名 IddCx 虚拟屏驱动（如 MttVDD / Parsec VDD / Amyuni），安装后即可启用扩展虚拟屏与超级屏",
+                )
+            } else {
+                ControlCapabilityDecision::disabled(format!(
+                    "{os_name} 被控端暂不支持虚拟显示器与超级屏{missing_hint}"
+                ))
+            }
         }
         SessionFeature::CtrlAltDel if !caps.supports_ctrl_alt_del => {
             ControlCapabilityDecision::disabled(format!(

@@ -57,6 +57,19 @@ pub use control_center_quality::{
     resolve_chroma_hdr_transition,
 };
 
+/// 顶栏弹出层（安全卡片、虚拟屏选择器、页签右键菜单）的 `deferred` 绘制优先级，严格高于基础画布与遥测 HUD。
+pub const DEFERRED_PRIORITY_TOPBAR_POPOVER: usize = 10;
+/// 控制中心一级主菜单的 `deferred` 绘制优先级。
+pub const DEFERRED_PRIORITY_CC_MAIN: usize = 20;
+/// 控制中心二级级联子菜单的 `deferred` 绘制优先级（叠在一级主菜单之上）。
+pub const DEFERRED_PRIORITY_CC_SUBMENU: usize = 21;
+/// 控制中心三级飞出面板的 `deferred` 绘制优先级（叠在二级子菜单之上）。
+pub const DEFERRED_PRIORITY_CC_FLYOUT: usize = 22;
+/// 危险电源操作二次确认模态遮罩的 `deferred` 绘制优先级。
+pub const DEFERRED_PRIORITY_MODAL: usize = 30;
+/// 窗口底部状态/置灰引导 Toast 的最高 `deferred` 绘制优先级，确保菜单展开时点击置灰项提示始终置顶可见。
+pub const DEFERRED_PRIORITY_TOAST: usize = 40;
+
 /// 控制中心分辨率档位选择状态。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ResolutionPreset {

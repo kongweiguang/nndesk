@@ -4,19 +4,20 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{Context, IntoElement, Render, Window, div, prelude::*, px};
+use gpui_kit::{Context, IntoElement, Render, Window, deferred, div, prelude::*, px};
 use nndesk_domain::{CursorMode, SessionPhase};
 
 use crate::{
     session::{
-        RemoteSessionView,
+        DEFERRED_PRIORITY_MODAL, DEFERRED_PRIORITY_TOAST, RemoteSessionView,
         capabilities::{BannerTone, should_refresh_local_display_spec},
         control_center, fullscreen_hud,
         lifecycle::resolve_window_local_display_spec,
         overlays::{
             self, render_phase_overlay, render_power_confirm_overlay, render_uac_warning_bar,
         },
-        telemetry_hud, topbar,
+        telemetry_hud::{self, should_render_telemetry_hud},
+        topbar,
         video_canvas::{self, ViewportGeometry},
     },
     theme::ThemeTokens,
@@ -138,7 +139,13 @@ impl Render for RemoteSessionView {
         let theme = ThemeTokens::current(window, cx);
         let fullscreen = self.fullscreen_hud.is_active();
         let elapsed_text = self.formatted_elapsed();
-        let effective_res = self.effective_resolution();
+        let viewport = window.viewport_size();
+        let show_hud = should_render_telemetry_hud(
+            self.hud_visible,
+            self.has_blocking_overlay(),
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+        );
         let phase_overlay = render_phase_overlay(self, theme, cx);
         let reconnecting_attempt = match self.snapshot.phase {
             SessionPhase::Reconnecting { attempt } => Some(attempt),
@@ -216,10 +223,10 @@ impl Render for RemoteSessionView {
                     .flex()
                     .flex_col()
                     .child(video_canvas::render(self, current_scale_factor, theme, cx))
-                    .when(self.hud_visible, |vp| {
+                    .when(show_hud, |vp| {
                         vp.child(telemetry_hud::render(
                             elapsed_text,
-                            effective_res,
+                            self.effective_resolution(),
                             &self.snapshot.telemetry,
                             theme,
                         ))
@@ -254,7 +261,10 @@ impl Render for RemoteSessionView {
                 win.child(control_center::render(self, theme, window, cx))
             })
             .when_some(self.pending_power_confirm, |win, action| {
-                win.child(render_power_confirm_overlay(self, action, theme, cx))
+                win.child(
+                    deferred(render_power_confirm_overlay(self, action, theme, cx))
+                        .with_priority(DEFERRED_PRIORITY_MODAL),
+                )
             })
             .when_some(self.banner_note.clone(), |win, (_, tone, text)| {
                 let (icon, bg, fg, border) = match tone {
@@ -278,16 +288,19 @@ impl Render for RemoteSessionView {
                     ),
                 };
                 win.child(
-                    div()
-                        .absolute()
-                        .bottom(px(16.0))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(crate::theme::ui_surface::toast_pill(
-                            theme, icon, bg, fg, border, text,
-                        )),
+                    deferred(
+                        div()
+                            .absolute()
+                            .bottom(px(16.0))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(crate::theme::ui_surface::toast_pill(
+                                theme, icon, bg, fg, border, text,
+                            )),
+                    )
+                    .with_priority(DEFERRED_PRIORITY_TOAST),
                 )
             })
     }

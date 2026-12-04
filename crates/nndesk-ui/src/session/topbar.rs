@@ -17,7 +17,7 @@ use nndesk_domain::{AccessMode, TransportPathKind};
 
 use crate::{
     session::{
-        RemoteSessionView,
+        DEFERRED_PRIORITY_TOPBAR_POPOVER, RemoteSessionView,
         capabilities::{BannerTone, SessionFeature},
         input_bridge::current_local_os,
         topbar_tabs::render_display_tabs_cluster,
@@ -146,7 +146,7 @@ pub fn render(
                                             .snap_to_window_with_margin(px(8.0))
                                             .child(render_security_popover(view, theme, cx)),
                                     )
-                                    .with_priority(2),
+                                    .with_priority(DEFERRED_PRIORITY_TOPBAR_POPOVER),
                                 ),
                             )
                         }),

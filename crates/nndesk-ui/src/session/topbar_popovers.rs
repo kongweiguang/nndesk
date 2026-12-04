@@ -26,7 +26,7 @@ use crate::{
         ThemeTokens,
         ui_popup::{
             PopupSwitchRowSpec, popup_divider, popup_surface, popup_switch_row,
-            submenu_group_title, submenu_option_row, submenu_option_row_disabled,
+            submenu_group_title, submenu_option_row, submenu_option_row_disabled_with_badge,
         },
     },
 };
@@ -185,39 +185,50 @@ pub fn render_display_picker_popover(
                 })),
             );
     } else {
+        let badge = vd_cap.badge_or_default();
         let r1 = vd_cap
             .disabled_reason
             .unwrap_or_else(|| "远端不支持虚拟显示器".to_owned());
         let r2 = r1.clone();
-        let r3 = r1.clone();
         panel = panel
-            .child(submenu_option_row_disabled(
+            .child(submenu_option_row_disabled_with_badge(
                 "topbar-add-vd-local",
                 theme,
                 local_label,
+                badge,
                 r1.clone(),
                 cx.listener(move |view, _, _, cx| {
                     view.show_banner_with_tone(BannerTone::Info, r1.clone(), cx);
                 }),
             ))
-            .child(submenu_option_row_disabled(
+            .child(submenu_option_row_disabled_with_badge(
                 "topbar-add-vd-4k",
                 theme,
                 "切换超级屏 · 4K @ 120Hz",
+                badge,
                 r2.clone(),
                 cx.listener(move |view, _, _, cx| {
                     view.show_banner_with_tone(BannerTone::Info, r2.clone(), cx);
                 }),
             ))
-            .child(submenu_option_row_disabled(
-                "topbar-add-vd-physical",
-                theme,
-                "仅使用物理显示器",
-                r3.clone(),
-                cx.listener(move |view, _, _, cx| {
-                    view.show_banner_with_tone(BannerTone::Info, r3.clone(), cx);
-                }),
-            ));
+            .child(
+                submenu_option_row(
+                    "topbar-add-vd-physical",
+                    theme,
+                    "仅使用物理显示器",
+                    !has_virtual,
+                    false,
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.display_picker_open = false;
+                    if has_virtual {
+                        view.restore_physical_displays(window, cx);
+                    } else {
+                        view.restore_canvas_capture_state(window, cx);
+                    }
+                })),
+            );
     }
 
     div()

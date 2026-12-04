@@ -24,19 +24,24 @@ use nndesk_ui::{
     file_transfer::state::format_transfer_eta,
     gpui_kit::{Keystroke, Modifiers, px},
     session::{
-        BitrateChoice,
+        BitrateChoice, DEFERRED_PRIORITY_CC_FLYOUT, DEFERRED_PRIORITY_CC_MAIN,
+        DEFERRED_PRIORITY_CC_SUBMENU, DEFERRED_PRIORITY_MODAL, DEFERRED_PRIORITY_TOAST,
+        DEFERRED_PRIORITY_TOPBAR_POPOVER,
         capabilities::{CustomCursorGateInput, evaluate_custom_cursor_render},
         control_center::{ControlCenterEntry, ControlCenterFlyout, ControlCenterState},
         control_center_submenus::MINI_OPACITY_STEPS,
         evaluate_bitrate_slider_event, resolve_chroma_hdr_transition,
         telemetry_hud::{
             FrameDelaySeverity, classify_frame_delay_severity, compute_frame_delay_ms,
-            format_hud_resolution_summary,
+            format_hud_resolution_summary, should_render_telemetry_hud,
         },
         topbar::{display_tab_label, format_display_tab_title},
         video_canvas::ScaleMode,
     },
-    theme::ui_popup::{submenu_cascade_row, submenu_option_row, submenu_option_row_danger},
+    theme::ui_popup::{
+        submenu_cascade_row, submenu_option_row, submenu_option_row_danger,
+        submenu_option_row_disabled_with_badge,
+    },
 };
 
 /// 构造两台独立设备的内存桥接夹具，用于验证按设备隔离的端口映射规则与冲突推荐。
@@ -410,5 +415,69 @@ fn remote_terminal_bridge_quota_replay_selection_copy_and_theme_contrast_work() 
         let _ = submenu_cascade_row("test-cas", tokens, "自定义", None, true);
         let _ = submenu_option_row_danger("test-danger-restart", tokens, "重启被控端…");
         let _ = submenu_option_row_danger("test-danger-shutdown", tokens, "关闭被控端…");
+    }
+}
+
+#[test]
+fn overlay_z_priority_opaque_popups_and_virtual_display_driver_badge_work() {
+    // 1. 严格递增的 `deferred` 绘序优先级：顶栏浮层 < 控制中心一级 < 二级 < 三级 < 模态确认 < 置顶 Toast
+    let priorities = [
+        DEFERRED_PRIORITY_TOPBAR_POPOVER,
+        DEFERRED_PRIORITY_CC_MAIN,
+        DEFERRED_PRIORITY_CC_SUBMENU,
+        DEFERRED_PRIORITY_CC_FLYOUT,
+        DEFERRED_PRIORITY_MODAL,
+        DEFERRED_PRIORITY_TOAST,
+    ];
+    assert!(priorities[0] > 0 && priorities.windows(2).all(|pair| pair[0] < pair[1]));
+
+    // 2. 紧凑小窗（如 520×340）无菜单时保留 HUD，展开菜单时自动避让；标准大窗展开菜单时 HUD 共存
+    assert!(should_render_telemetry_hud(true, false, 520.0, 340.0));
+    assert!(!should_render_telemetry_hud(true, true, 520.0, 340.0));
+    assert!(should_render_telemetry_hud(true, true, 1280.0, 720.0));
+    assert!(!should_render_telemetry_hud(false, false, 1280.0, 720.0));
+
+    // 3. 浅/深双主题浮层表面与边框必须 100% 不透明，保证窄窗折叠重叠与暗底白字上方零透底
+    for dark in [false, true] {
+        let tokens = ThemeTokens::from_dark(dark, px(16.0));
+        assert_eq!(tokens.popup_surface.a, 1.0);
+        assert_eq!(tokens.popup_border.a, 1.0);
+        let _ = submenu_option_row_disabled_with_badge(
+            "test-vd-driver-badge",
+            tokens,
+            "切换使用超级屏",
+            "需虚拟屏驱动",
+            "Windows 被控端尚未安装签名 IddCx 虚拟屏驱动",
+            |_, _, _| {},
+        );
+    }
+
+    // 4. 虚拟屏置灰文案：Windows 缺少 IddCx 驱动显示 `"需虚拟屏驱动"`，非 Windows 平台显示 `"不支持"`
+    let no_vd_caps = nndesk_application::HostPlatformCapabilities {
+        supports_virtual_display: false,
+        ..Default::default()
+    };
+    let win_vd = evaluate_feature_capability(
+        SessionFeature::VirtualDisplay,
+        Some(DeviceOs::Windows),
+        Some(&no_vd_caps),
+    );
+    assert!(!win_vd.enabled);
+    assert_eq!(win_vd.badge_or_default(), "需虚拟屏驱动");
+    assert!(
+        win_vd
+            .disabled_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("IddCx"))
+    );
+
+    for os in [DeviceOs::MacOs, DeviceOs::Linux] {
+        let other_vd = evaluate_feature_capability(
+            SessionFeature::VirtualDisplay,
+            Some(os),
+            Some(&no_vd_caps),
+        );
+        assert!(!other_vd.enabled);
+        assert_eq!(other_vd.badge_or_default(), "不支持");
     }
 }

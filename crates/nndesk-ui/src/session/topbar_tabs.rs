@@ -5,7 +5,8 @@
 
 use crate::{
     session::{
-        RemoteSessionView, capabilities::BannerTone, topbar_popovers::render_display_picker_popover,
+        DEFERRED_PRIORITY_TOPBAR_POPOVER, RemoteSessionView, capabilities::BannerTone,
+        topbar_popovers::render_display_picker_popover,
     },
     theme::{
         ThemeTokens,
@@ -244,7 +245,7 @@ pub fn render_display_tabs_cluster(
                                         cx,
                                     )),
                             )
-                            .with_priority(2),
+                            .with_priority(DEFERRED_PRIORITY_TOPBAR_POPOVER),
                         ),
                     )
                 }),
@@ -356,7 +357,7 @@ pub fn render_display_tabs_cluster(
                                     .snap_to_window_with_margin(px(8.0))
                                     .child(render_display_picker_popover(view, theme, cx)),
                             )
-                            .with_priority(2),
+                            .with_priority(DEFERRED_PRIORITY_TOPBAR_POPOVER),
                         ),
                     )
                 }),

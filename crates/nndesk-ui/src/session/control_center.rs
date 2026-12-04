@@ -12,6 +12,7 @@ use gpui_kit::{
 
 use crate::{
     session::{
+        DEFERRED_PRIORITY_CC_FLYOUT, DEFERRED_PRIORITY_CC_MAIN, DEFERRED_PRIORITY_CC_SUBMENU,
         RemoteSessionView,
         control_center_submenus::{render_flyout, render_submenu, submenu_width_for},
         input_bridge::{LocalShortcutAction, current_local_os, format_local_shortcut},
@@ -253,7 +254,7 @@ pub fn render(
                     .snap_to_window_with_margin(px(8.0))
                     .child(main_menu_el),
             )
-            .with_priority(1),
+            .with_priority(DEFERRED_PRIORITY_CC_MAIN),
         )
         .when_some(submenu_entry, |layer, entry| {
             let sub_top = (top_offset_px + f32::from(submenu_top_offset(entry, theme)))
@@ -280,7 +281,7 @@ pub fn render(
                         .snap_to_window_with_margin(px(8.0))
                         .child(render_submenu(view, entry, px(max_panel_h), theme, cx)),
                 )
-                .with_priority(2),
+                .with_priority(DEFERRED_PRIORITY_CC_SUBMENU),
             );
 
             if let Some(flyout) = flyout_kind {
@@ -298,7 +299,7 @@ pub fn render(
                             .snap_to_window_with_margin(px(8.0))
                             .child(render_flyout(view, flyout, px(max_panel_h), theme, cx)),
                     )
-                    .with_priority(3),
+                    .with_priority(DEFERRED_PRIORITY_CC_FLYOUT),
                 )
             } else {
                 layer

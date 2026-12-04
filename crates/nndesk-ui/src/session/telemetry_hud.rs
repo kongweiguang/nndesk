@@ -80,6 +80,26 @@ pub fn format_hud_resolution_summary(
     }
 }
 
+/// 判定当前视口与弹层状态下是否应渲染右下角性能监控浮窗（HUD）：
+/// - 用户关闭 HUD 时不渲染；
+/// - 无弹出菜单/确认框时始终渲染（含 `520×340` 小窗模式）；
+/// - 当控制中心、顶栏浮层或确认模态框展开且窗口处于紧凑小窗尺寸（`< 680×460`）时，自动避让隐藏 HUD，
+///   防止窄小视口内菜单边缘将 HUD 文本裁成半截残字，菜单收起后立即恢复显示。
+pub fn should_render_telemetry_hud(
+    hud_visible: bool,
+    has_open_overlay: bool,
+    viewport_width: f32,
+    viewport_height: f32,
+) -> bool {
+    if !hud_visible {
+        return false;
+    }
+    if has_open_overlay && (viewport_width < 680.0 || viewport_height < 460.0) {
+        return false;
+    }
+    true
+}
+
 /// 渲染位于画布右下角（避开远端任务栏）的半透明等宽性能监控浮窗。
 pub fn render(
     elapsed_text: String,

@@ -20,6 +20,7 @@ use crate::{
         ui_popup::{
             compact_pill, popup_divider, submenu_cascade_row, submenu_group_title,
             submenu_option_row, submenu_option_row_disabled,
+            submenu_option_row_disabled_with_badge,
         },
     },
 };
@@ -334,10 +335,11 @@ pub fn render_display_submenu(
             );
         }
     } else {
+        let badge = vd_cap.badge_or_default();
         let reason = vd_cap
             .disabled_reason
             .unwrap_or_else(|| "远端不支持虚拟超级屏".to_owned());
-        panel = panel.child(submenu_option_row_disabled(
+        panel = panel.child(submenu_option_row_disabled_with_badge(
             "sub-vd-enable",
             theme,
             if has_super_screen || has_virtual {
@@ -345,6 +347,7 @@ pub fn render_display_submenu(
             } else {
                 "切换使用超级屏"
             },
+            badge,
             reason.clone(),
             cx.listener(move |view, _, _, cx| {
                 view.show_banner_with_tone(BannerTone::Info, reason.clone(), cx);
