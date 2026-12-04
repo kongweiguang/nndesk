@@ -17,6 +17,9 @@ use nndesk_application::ports::media::PixelFormat;
 
 /// 默认单块缓冲区回收池允许保留的最大容量上限（64 MiB），防止极端分辨率切换后常驻内存膨胀。
 const DEFAULT_MAX_RETAINED_BYTES: usize = 64 * 1024 * 1024;
+/// 生产管线统一的 4K BGRA8（3840x2160x4 ≈ 33.2 MiB + 对齐余量）帧缓冲池单块回收上限（40 MiB），
+/// 彻底避免 4K 画面在宿主采集与主控解码路径因 16/32 MiB 过小上限被每帧丢弃并反复堆分配。
+pub const DEFAULT_FRAME_POOL_MAX_BYTES: usize = 40 * 1024 * 1024;
 
 /// 复用帧缓冲池，通过有界无锁队列循环回收 `Vec<u8>`，稳态推流阶段实现零每帧堆分配。
 #[derive(Clone, Debug)]

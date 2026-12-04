@@ -29,7 +29,7 @@ pub enum BitrateChoice {
     /// 自动（防冻动态码率，默认上限 45 Mbps，适配 1440p/4K 局域网高清直连）
     #[default]
     Auto,
-    /// 固定档位预设（kbps：30_000 / 14_000 / 8_000）
+    /// 固定档位预设（kbps：50_000 / 14_000 / 8_000）
     Preset(u32),
     /// 手动自定义码率（kbps：4_000..=120_000）
     Custom(u32),
@@ -42,8 +42,8 @@ impl BitrateChoice {
     pub const MAX_CUSTOM_MBPS: u32 = 120;
     /// 自动防冻档位默认码率上限（kbps），与 `StreamProfile::balanced()` 保持一致。
     pub const AUTO_MAX_KBPS: u32 = 45_000;
-    /// 原画档位码率上限（kbps）。
-    pub const ORIGINAL_KBPS: u32 = 30_000;
+    /// 原画档位码率上限（kbps），高于自动档形成严格单调画质阶梯。
+    pub const ORIGINAL_KBPS: u32 = 50_000;
     /// 超清档位码率上限（kbps）。
     pub const ULTRA_HD_KBPS: u32 = 14_000;
     /// 高清档位码率上限（kbps）。
@@ -131,8 +131,8 @@ pub fn render_quality_submenu(
             cx,
         ))
         .child(bitrate_pill(
-            "sub-br-30m",
-            "原画 30M",
+            "sub-br-50m",
+            "原画 50M",
             BitrateChoice::Preset(BitrateChoice::ORIGINAL_KBPS),
             bitrate_choice == BitrateChoice::Preset(BitrateChoice::ORIGINAL_KBPS),
             theme,
@@ -223,7 +223,11 @@ pub fn render_quality_submenu(
                         } else {
                             theme.foreground
                         })
-                        .child(format!("{custom_mbps} Mbps")),
+                        .child(if bitrate_choice.is_auto() {
+                            "自适应".to_owned()
+                        } else {
+                            format!("{custom_mbps} Mbps")
+                        }),
                 )
                 .child(stepper_btn(
                     "sub-br-custom-inc",

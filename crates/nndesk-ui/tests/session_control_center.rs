@@ -160,11 +160,11 @@ fn bitrate_choice_auto_highlight_survives_fps_and_chroma_changes_and_custom_clam
         "切换帧率或 4:4:4 绝不能破坏「自动」码率高亮"
     );
 
-    // 预设档位：原画 30M / 超清 14M / 高清 8M
-    let preset_30m = BitrateChoice::Preset(BitrateChoice::ORIGINAL_KBPS);
-    preset_30m.apply_to_profile(&mut profile);
-    assert_eq!(profile.max_bitrate_kbps, 30_000);
-    assert!(!preset_30m.is_auto());
+    // 预设档位：原画 50M / 超清 14M / 高清 8M（严格单调高于自动 45M）
+    let preset_50m = BitrateChoice::Preset(BitrateChoice::ORIGINAL_KBPS);
+    preset_50m.apply_to_profile(&mut profile);
+    assert_eq!(profile.max_bitrate_kbps, 50_000);
+    assert!(!preset_50m.is_auto());
 
     // 自定义码率步进与 4M..=120M 钳制
     choice = BitrateChoice::Custom(4_000).step_custom(-10);

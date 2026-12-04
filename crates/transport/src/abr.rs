@@ -307,13 +307,35 @@ impl AbrController {
         Self::new(AbrConfig::from_profile(profile))
     }
 
-    /// 热更新目标 `StreamProfile` 上下限（如控制中心切换画质档位），不断开连接即刻收敛。
+    /// 热更新目标 `StreamProfile` 上下限（如控制中心切换画质档位或帧率），不断开连接即刻生效。
+    ///
+    /// 当链路当前健康且用户主动上调了画质/帧率上限（例如从高清 8M 切到原画 50M / 144 帧）时，
+    /// 直接将当前码率/帧率跃迁至新档位的安全初始值（受当前路径上限钳制），避免用户点击后等待数秒慢爬。
     pub fn reconfigure_from_profile(&mut self, profile: &StreamProfile) {
         let new_config = AbrConfig::from_profile(profile);
+        let max_increased = new_config.max_bitrate_kbps > self.config.max_bitrate_kbps;
+        let fps_increased = new_config.max_fps > self.config.max_fps;
+        let last_rtt_ms = self.last_raw_rtt_ms.unwrap_or(0.0).max(0.0) as u32;
+        let path_cap = new_config.effective_path_bitrate_cap(self.last_path, last_rtt_ms) as f32;
+
+        if self.prev_congestion == CongestionLevel::Healthy && max_increased {
+            let boost = (new_config.initial_bitrate_kbps as f32).min(path_cap);
+            self.current_bitrate_kbps = self.current_bitrate_kbps.max(boost);
+        }
         self.current_bitrate_kbps = self.current_bitrate_kbps.clamp(
             new_config.min_bitrate_kbps as f32,
             new_config.max_bitrate_kbps as f32,
         );
+
+        if self.prev_congestion == CongestionLevel::Healthy
+            && fps_increased
+            && matches!(
+                self.last_path,
+                TransportPathKind::DirectLan | TransportPathKind::DirectWan
+            )
+        {
+            self.current_fps = self.current_fps.max(new_config.max_fps);
+        }
         self.current_fps = self
             .current_fps
             .clamp(new_config.min_fps, new_config.max_fps);
@@ -679,13 +701,23 @@ impl AbrController {
                 if path_changed {
                     self.healthy_streak = 1;
                     let target = if path_upgraded {
+                        // 即使建链初期处于 Connecting/Relay 时宿主将 `initial_bitrate_kbps` 压低至 2.5 Mbps，
+                        // 升级至直连 LAN/WAN 时仍必须按档位上下限中点立即跃迁至清晰码率，彻底杜绝局域网慢爬糊屏。
+                        let profile_midpoint = self
+                            .config
+                            .min_bitrate_kbps
+                            .saturating_add(self.config.max_bitrate_kbps)
+                            / 2;
+                        let healthy_baseline = self
+                            .config
+                            .initial_bitrate_kbps
+                            .max(profile_midpoint)
+                            .clamp(self.config.min_bitrate_kbps, self.config.max_bitrate_kbps)
+                            as f32;
                         let boost_target = match self.last_path {
-                            TransportPathKind::DirectLan => {
-                                (self.config.initial_bitrate_kbps as f32).min(cap_kbps)
-                            }
-                            TransportPathKind::DirectWan => (self.config.initial_bitrate_kbps
-                                as f32)
-                                .min(12_000.0)
+                            TransportPathKind::DirectLan => healthy_baseline.min(cap_kbps),
+                            TransportPathKind::DirectWan => healthy_baseline
+                                .min(16_000.0)
                                 .max(self.config.min_bitrate_kbps as f32)
                                 .min(cap_kbps),
                             _ => self.current_bitrate_kbps.min(cap_kbps),

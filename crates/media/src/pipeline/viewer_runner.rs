@@ -78,6 +78,7 @@ impl SharedViewerCounters {
 pub struct ViewerMediaRunner {
     input_tx: Sender<ViewerCommand>,
     latest_slot: Arc<AtomicLatestFrameSlot<DecodedFrame>>,
+    needs_idr: Arc<AtomicBool>,
     stop_flag: Arc<AtomicBool>,
     counters: Arc<SharedViewerCounters>,
     join_handle: Option<JoinHandle<()>>,
@@ -92,10 +93,12 @@ impl ViewerMediaRunner {
     ) -> Result<Self, AppError> {
         let (input_tx, input_rx) = bounded::<ViewerCommand>(input_queue_depth.max(2));
         let latest_slot = Arc::new(AtomicLatestFrameSlot::<DecodedFrame>::new());
+        let needs_idr = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::new(AtomicBool::new(false));
         let counters = Arc::new(SharedViewerCounters::new());
 
         let slot_for_thread = Arc::clone(&latest_slot);
+        let needs_idr_for_thread = Arc::clone(&needs_idr);
         let stop_for_thread = Arc::clone(&stop_flag);
         let counters_for_thread = Arc::clone(&counters);
 
@@ -107,6 +110,7 @@ impl ViewerMediaRunner {
                     decoder,
                     input_rx,
                     slot_for_thread,
+                    needs_idr_for_thread,
                     recycle_pool,
                     stop_for_thread,
                     counters_for_thread,
@@ -117,10 +121,16 @@ impl ViewerMediaRunner {
         Ok(Self {
             input_tx,
             latest_slot,
+            needs_idr,
             stop_flag,
             counters,
             join_handle: Some(join_handle),
         })
+    }
+
+    /// 原子消费一次解码线程上报的“解码出错急需 IDR 自愈”信号，供接收泵立即切入 `awaiting_idr` 闭环止血。
+    pub fn take_decoder_idr_request(&self) -> bool {
+        self.needs_idr.swap(false, Ordering::AcqRel)
     }
 
     /// 零阻塞向解码线程投递一帧压缩包；若解码队列已满则返回 `false` 并计入丢弃统计（不阻塞网络接收循环）。
@@ -175,19 +185,23 @@ impl Drop for ViewerMediaRunner {
     }
 }
 
-/// 主控端解码线程主循环：接收编码帧 → 硬件/软件解码 → 覆写深度=1 最新帧槽并回收被淘汰帧缓冲。
+/// 主控端解码线程主循环：接收编码帧 → 硬件/软件解码 → 覆写深度=1 最新帧槽并回收被淘汰帧缓冲；
+/// 连续解码报错时自动 `flush()` 清空受损 DPB 并置位 `needs_idr` 通知接收泵即时切入 `awaiting_idr` 自愈。
 fn run_viewer_loop(
     mut decoder: Box<dyn VideoDecoder>,
     input_rx: Receiver<ViewerCommand>,
     latest_slot: Arc<AtomicLatestFrameSlot<DecodedFrame>>,
+    needs_idr: Arc<AtomicBool>,
     recycle_pool: Option<FrameBufferPool>,
     stop_flag: Arc<AtomicBool>,
     counters: Arc<SharedViewerCounters>,
 ) {
+    let mut consecutive_errors: u32 = 0;
     while !stop_flag.load(Ordering::Acquire) {
         match input_rx.recv_timeout(Duration::from_millis(20)) {
             Ok(ViewerCommand::Stop) => break,
             Ok(ViewerCommand::Flush) => {
+                consecutive_errors = 0;
                 decoder.flush();
                 if let Some(old) = latest_slot.clear()
                     && let Some(pool) = &recycle_pool
@@ -197,6 +211,7 @@ fn run_viewer_loop(
             }
             Ok(ViewerCommand::Packet(packet)) => match decoder.decode(&packet) {
                 Ok(Some(decoded)) => {
+                    consecutive_errors = 0;
                     counters
                         .last_decode_time_us
                         .store(decoded.decode_time_us, Ordering::Relaxed);
@@ -210,9 +225,17 @@ fn run_viewer_loop(
                         }
                     }
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    consecutive_errors = 0;
+                }
                 Err(err) => {
+                    consecutive_errors = consecutive_errors.saturating_add(1);
                     counters.decode_errors.fetch_add(1, Ordering::Relaxed);
+                    needs_idr.store(true, Ordering::Release);
+                    if consecutive_errors >= 2 {
+                        decoder.flush();
+                        consecutive_errors = 0;
+                    }
                     warn!("主控端单帧解码失败：{err}");
                 }
             },

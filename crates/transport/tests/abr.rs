@@ -468,10 +468,10 @@ fn connecting_or_relay_upgrade_to_lan_immediately_boosts_bitrate_and_fps() {
         now += Duration::from_millis(300);
     }
 
-    // 路径立即升级为 DirectLan（2ms RTT，0% 丢包）：首拍即跃迁至 24 Mbps & 60fps，不再从 2.5 Mbps 慢爬。
+    // 路径立即升级为 DirectLan（2ms RTT，0% 丢包）：首拍即跃迁至档位中点（26 Mbps）与 60fps，不再从 2.5 Mbps 慢爬。
     let upgraded = abr.observe(&sample(TransportPathKind::DirectLan, 2, 0.0, 0, now));
     assert_eq!(upgraded.reason, AbrAdjustmentReason::PathChanged);
-    assert_eq!(upgraded.recommended_bitrate_kbps, 24_000);
+    assert_eq!(upgraded.recommended_bitrate_kbps, 26_000);
     assert_eq!(upgraded.recommended_fps, 60);
 }
 
@@ -575,4 +575,60 @@ fn sliding_window_loss_filters_micro_spikes_and_preserves_real_bursts() {
         (real_burst - 15.0).abs() < 0.05,
         "真实大样本突发丢包必须即时直通，实际={real_burst}%"
     );
+}
+
+/// 回归测试：还原真实 `host_pumps` 启动路径——当建链瞬间位于 `Connecting` 且将 `abr_cfg.initial_bitrate_kbps`
+/// 压低至 2500 kbps 时，一旦 Iroh 完成打洞/发现切至 `DirectLan`，ABR 必须按档位中点（23.5 Mbps）立即跃迁，
+/// 绝不能被低初始码率锁死在 2.5 Mbps 慢爬糊屏。
+#[test]
+fn connecting_low_initial_bitrate_still_jumps_to_profile_midpoint_on_lan_upgrade() {
+    let balanced = StreamProfile::balanced();
+    let mut cfg = AbrConfig::from_profile(&balanced);
+    // 精确复现 `host_pumps.rs` 在 Connecting 瞬间写入 2500 kbps 初始码率的真实场景。
+    cfg.initial_bitrate_kbps =
+        initial_bitrate_for_path(&balanced, TransportPathKind::Connecting, 0);
+    assert_eq!(cfg.initial_bitrate_kbps, 2_500);
+
+    let mut abr = AbrController::new(cfg);
+    let t0 = Instant::now();
+    let first = abr.observe(&sample(TransportPathKind::Connecting, 25, 0.0, 0, t0));
+    assert_eq!(first.recommended_bitrate_kbps, 2_500);
+
+    // 250ms 后升级为 DirectLan：首拍必须跃迁至 balanced 中点 23_500 kbps & 60fps！
+    let upgraded = abr.observe(&sample(
+        TransportPathKind::DirectLan,
+        2,
+        0.0,
+        0,
+        t0 + Duration::from_millis(300),
+    ));
+    assert_eq!(upgraded.reason, AbrAdjustmentReason::PathChanged);
+    assert_eq!(upgraded.recommended_bitrate_kbps, 23_500);
+    assert_eq!(upgraded.recommended_fps, 60);
+}
+
+/// 回归测试：在局域网健康态下用户手动在控制中心上调画质/帧率（如从 8M/60fps 切到 120M/144fps），
+/// `reconfigure_from_profile` 必须立刻响应提速而不让用户傻等数秒慢爬。
+#[test]
+fn manual_profile_upgrade_on_healthy_lan_boosts_immediately() {
+    let mut low = StreamProfile::balanced();
+    low.max_bitrate_kbps = 8_000;
+    low.min_bitrate_kbps = 1_500;
+    low.target_fps = 60;
+
+    let mut abr = AbrController::from_profile(&low);
+    let t0 = Instant::now();
+    let _ = abr.observe(&sample(TransportPathKind::DirectLan, 2, 0.0, 0, t0));
+    assert!(abr.current_bitrate_kbps() <= 8_000);
+    assert_eq!(abr.current_fps(), 60);
+
+    // 用户手动切至高刷游戏档位（144fps / 8..120 Mbps）：健康态下立即跃迁至新档位清晰码率与 144fps。
+    let high = StreamProfile::high_refresh_game();
+    abr.reconfigure_from_profile(&high);
+    assert!(
+        abr.current_bitrate_kbps() >= 60_000,
+        "手动上调档位应立即提速，实际={}",
+        abr.current_bitrate_kbps()
+    );
+    assert_eq!(abr.current_fps(), 144);
 }

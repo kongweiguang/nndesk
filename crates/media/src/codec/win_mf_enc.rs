@@ -60,7 +60,7 @@ use crate::{
             prepare_cpu_input_bytes, renegotiate_encoder_output_type,
         },
     },
-    frame_pool::FrameBufferPool,
+    frame_pool::{DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool},
 };
 
 /// 单帧异步硬件编码输入/输出事件等待超时（毫秒），杜绝驱动异常引起无限阻塞。
@@ -451,7 +451,7 @@ impl MfHardwareEncoder {
             nv12_scratch: Vec::new(),
             alt_format_scratch: Vec::new(),
             scaled_cpu_scratch: Vec::new(),
-            fallback_pool: FrameBufferPool::new(4, 32 * 1024 * 1024),
+            fallback_pool: FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES),
             force_next_keyframe: true,
             next_sample_time_100ns: 0,
             param_cache: ParameterSetCache::new(),

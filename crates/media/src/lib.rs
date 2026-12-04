@@ -59,8 +59,8 @@ pub use color::{
     nv12_to_i420_into, p010_to_bgra_into, yuv444_to_bgra_into,
 };
 pub use frame_pool::{
-    AtomicLatestFrameSlot, FrameBufferPool, FramePoolStats, FrameSurface, GpuSurfaceBackend,
-    LatestSlotStats, PooledBuffer,
+    AtomicLatestFrameSlot, DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool, FramePoolStats,
+    FrameSurface, GpuSurfaceBackend, LatestSlotStats, PooledBuffer,
 };
 pub use input::{
     CursorStateTracker, DesktopRect, HardwareScancode, InputInjectorFactory, VirtualDesktopBounds,

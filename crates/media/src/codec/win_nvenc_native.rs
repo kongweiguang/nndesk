@@ -56,7 +56,7 @@ use crate::{
         },
     },
     color::{ColorSpace, I420Layout, Nv12Layout, i420_to_bgra_into, nv12_to_bgra_into},
-    frame_pool::FrameBufferPool,
+    frame_pool::{DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool},
 };
 
 pub use crate::codec::win_nvenc_config::{
@@ -321,7 +321,7 @@ impl NvencNativeEncoder {
             frame_index: 0,
             param_cache: ParameterSetCache::new(),
             cpu_bgra_scratch: Vec::new(),
-            fallback_pool: FrameBufferPool::new(4, 32 * 1024 * 1024),
+            fallback_pool: FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES),
         })
     }
 

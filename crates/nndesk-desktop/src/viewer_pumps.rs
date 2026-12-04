@@ -17,7 +17,10 @@ use nndesk_application::{
     ports::media::{AudioFrame, AudioPlayer, EncodedFrame},
 };
 use nndesk_domain::{AccessMode, TelemetrySnapshot};
-use nndesk_media::{CpalAudioPlayer, DecoderFactory, FrameBufferPool, ViewerMediaRunner};
+use nndesk_media::{
+    CpalAudioPlayer, DEFAULT_FRAME_POOL_MAX_BYTES, DecoderFactory, FrameBufferPool,
+    ViewerMediaRunner,
+};
 use nndesk_protocol::{DatagramPacket, FrameFlags};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -28,8 +31,6 @@ use crate::{
     viewer_session::{ActiveViewerPipelines, LiveViewerSession},
 };
 
-/// 4K BGRA8（3840x2160x4 ≈ 33.2 MiB）帧缓冲池单块回收上限（40 MiB），避免 4K 解码帧无法入池被每帧重分配。
-const VIEWER_FRAME_POOL_MAX_BYTES: usize = 40 * 1024 * 1024;
 /// 主控端解码输入队列深度：留足 8 帧突发吸收余量，避免 60~144fps 微抖动误丢中间 P 帧破坏参考链。
 const VIEWER_DECODE_QUEUE_DEPTH: usize = 8;
 
@@ -137,7 +138,7 @@ pub(crate) async fn start_viewer_pipelines(
     let (backend, decoder) =
         DecoderFactory::create(negotiated.selected_codec, session.prefer_hardware_decoder())?;
     let hw_decoder = Arc::new(AtomicBool::new(backend.is_hardware()));
-    let pool = FrameBufferPool::new(4, VIEWER_FRAME_POOL_MAX_BYTES);
+    let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
     let runner = ViewerMediaRunner::spawn(decoder, VIEWER_DECODE_QUEUE_DEPTH, Some(pool))?;
     let slot = runner.latest_frame_slot();
     session.bind_latest_slot(slot);
@@ -207,14 +208,24 @@ pub(crate) async fn start_viewer_pipelines(
             let is_keyframe = (incoming.header.flags & FrameFlags::KEY_FRAME) != 0;
             let rtt_ms = rtt_video.load(Ordering::Relaxed) / 1000;
             let now = Instant::now();
+            // 若解码线程刚刚报告解码错误，立即在接收泵侧同步切入 `awaiting_idr`，0ms 截断后续损坏 P 帧。
+            let decoder_errored = r_video
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .is_some_and(ViewerMediaRunner::take_decoder_idr_request);
+            let mut request_idr = if decoder_errored && !is_keyframe {
+                recovery_gate.on_submit_dropped(rtt_ms, now)
+            } else {
+                false
+            };
             let decision = recovery_gate.on_incoming_frame(
                 incoming.header.frame_seq,
                 is_keyframe,
                 rtt_ms,
                 now,
             );
-
-            let mut request_idr = decision.request_idr;
+            request_idr |= decision.request_idr;
             if decision.submit_to_decoder {
                 let submitted = r_video
                     .lock()
@@ -676,7 +687,7 @@ async fn handle_hot_stream_renegotiation(args: &ViewerControlRxArgs, next_neg: S
     let codec = next_neg.selected_codec;
     let rebuilt = tokio::task::spawn_blocking(move || {
         let (backend, decoder) = DecoderFactory::create(codec, prefer_hw)?;
-        let pool = FrameBufferPool::new(4, VIEWER_FRAME_POOL_MAX_BYTES);
+        let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
         let runner = ViewerMediaRunner::spawn(decoder, VIEWER_DECODE_QUEUE_DEPTH, Some(pool))?;
         Ok::<_, AppError>((backend.is_hardware(), runner))
     })

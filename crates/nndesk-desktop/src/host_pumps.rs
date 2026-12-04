@@ -21,8 +21,8 @@ use nndesk_application::{
 };
 use nndesk_domain::{AccessMode, SessionId};
 use nndesk_media::{
-    AudioCapturerFactory, FrameBufferPool, HostMediaConfig, HostMediaRunner,
-    STREAM_AUDIO_SAMPLE_RATE, has_audio_capture_endpoint,
+    AudioCapturerFactory, DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool, HostMediaConfig,
+    HostMediaRunner, STREAM_AUDIO_SAMPLE_RATE, has_audio_capture_endpoint,
 };
 use nndesk_protocol::DatagramPacket;
 use nndesk_transport::{
@@ -125,7 +125,7 @@ pub async fn spawn_session_pumps(
     peer: Arc<IrohPeerTransport>,
 ) -> Result<RunningHostSession, AppError> {
     let session_cancel = parent_cancel.child_token();
-    let pool = FrameBufferPool::new(4, 16 * 1024 * 1024);
+    let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
     let clamped_profile = build_clamped_stream_profile(&record.initial_profile, &record.negotiated);
     let initial_stats = peer.stats();
     let path_initial_kbps = initial_bitrate_for_path(

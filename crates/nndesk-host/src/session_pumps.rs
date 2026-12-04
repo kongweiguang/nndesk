@@ -343,7 +343,7 @@ pub async fn spawn_session_pumps(
     peer: Arc<IrohPeerTransport>,
 ) -> Result<RunningHostSession, AppError> {
     let session_cancel = parent_cancel.child_token();
-    let pool = FrameBufferPool::new(4, 16 * 1024 * 1024);
+    let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
     let negotiated_profile =
         build_negotiated_stream_profile(&deps.default_profile, &record.negotiated);
     let initial_stats = peer.stats();

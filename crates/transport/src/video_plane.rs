@@ -235,9 +235,19 @@ pub enum VideoWriteOutcome {
     ConnectionClosed,
 }
 
+/// 读取当前连接累计有效净出网字节数（优先采用活跃路径 `sent_bytes - lost_bytes` 扣除丢包重传，
+/// 防止高丢包重传被误判为发送队列已排空从而诱发中继 bufferbloat）。
+fn net_wire_tx_bytes(conn: &Connection) -> u64 {
+    if let Some(stats) = inspect_connection_path(conn).path_stats {
+        stats.sent_bytes.saturating_sub(stats.lost_bytes)
+    } else {
+        conn.stats().udp_tx.bytes
+    }
+}
+
 /// 当前活跃 GoP 的单向保序 QUIC 流与已写字节水位追踪器。
 ///
-/// 通过比对流内已写字节与 QUIC 连接累计实际出网 `udp_tx.bytes`，在不阻塞等待逐帧 `send.stopped()` RTT 的前提下，
+/// 通过比对流内已写字节与活跃路径累计有效净出网字节数，在不阻塞等待逐帧 `send.stopped()` RTT 的前提下，
 /// 精准感知慢速链路发送缓冲区积压，避免多秒级 bufferbloat。
 struct ActiveGopStream {
     send: SendStream,
@@ -246,28 +256,37 @@ struct ActiveGopStream {
 }
 
 impl ActiveGopStream {
-    /// 绑定一条新开启的 GoP QUIC Uni-Stream 并记录建流时的底层出网字节基线。
+    /// 绑定一条新开启的 GoP QUIC Uni-Stream 并记录建流时的有效净出网字节基线。
     fn new(send: SendStream, conn: &Connection) -> Self {
         Self {
             send,
             bytes_written: 0,
-            tx_base_bytes: conn.stats().udp_tx.bytes,
+            tx_base_bytes: net_wire_tx_bytes(conn),
         }
     }
 
-    /// 估算当前滞留在 QUIC 协议栈尚未发出到 UDP 套接字的字节数。
+    /// 估算当前滞留在 QUIC 协议栈尚未有效送出的字节数。
     fn estimated_unsent_bytes(&self, conn: &Connection) -> u64 {
-        let tx_delta = conn.stats().udp_tx.bytes.saturating_sub(self.tx_base_bytes);
+        let tx_delta = net_wire_tx_bytes(conn).saturating_sub(self.tx_base_bytes);
         self.bytes_written.saturating_sub(tx_delta)
     }
 
     /// 记账刚刚写入该 GoP 流的字节数；当估算积压归零时同步刷新基线，防止其他平面出网流量长期拉偏估算。
     fn record_written(&mut self, bytes: usize, conn: &Connection) {
-        let tx_now = conn.stats().udp_tx.bytes;
+        let tx_now = net_wire_tx_bytes(conn);
         let tx_delta = tx_now.saturating_sub(self.tx_base_bytes);
         let remaining = self.bytes_written.saturating_sub(tx_delta);
         self.bytes_written = remaining.saturating_add(bytes as u64);
         self.tx_base_bytes = tx_now;
+    }
+
+    /// 当旧 GoP 字节均已出网时优雅关闭流尾（FIN），仅在仍有未出网积压时 `reset()` 止损。
+    fn supersede_gracefully(mut self, conn: &Connection, code: VarInt) {
+        if self.estimated_unsent_bytes(conn) == 0 {
+            let _ = self.send.finish();
+        } else {
+            let _ = self.send.reset(code);
+        }
     }
 
     /// 主动重置当前 GoP 流以立即止损并释放流控窗口。
@@ -361,11 +380,11 @@ pub(crate) async fn run_video_sender(
             }
         };
 
-        // 若新帧是 IDR，则废弃旧 GoP 流并开启新流（正常参考链刷新，不计入拥塞丢帧）。
+        // 若新帧是 IDR，则优雅收尾或废弃旧 GoP 流并开启新流（正常参考链刷新，不计入拥塞丢帧）。
         // 若尚未打开 GoP 流（首帧或旧流因拥塞重置），同样懒创建新流。
         if is_keyframe {
             if let Some(old_gop) = active_gop.take() {
-                old_gop.reset(reset_code);
+                old_gop.supersede_gracefully(&conn, reset_code);
                 backlog
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())

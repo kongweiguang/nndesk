@@ -202,7 +202,7 @@ async fn rebuild_media_runner(
         encoded_queue_depth: 4,
         cursor_queue_depth: 16,
     };
-    let pool = FrameBufferPool::new(4, 16 * 1024 * 1024);
+    let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
     let new_runner = start_host_media_runner(
         &effective_deps,
         codec,
