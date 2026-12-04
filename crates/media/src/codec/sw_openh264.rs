@@ -319,7 +319,7 @@ fn build_openh264_encoder(cfg: &EncoderConfig) -> Result<Encoder, AppError> {
     let bps = cfg
         .bitrate_kbps
         .saturating_mul(1000)
-        .clamp(256_000, 100_000_000);
+        .clamp(256_000, 500_000_000);
     let fps = f32::from(cfg.target_fps.clamp(1, 240));
     let oh_cfg = Oh264Config::new()
         .bitrate(BitRate::from_bps(bps))
@@ -332,7 +332,9 @@ fn build_openh264_encoder(cfg: &EncoderConfig) -> Result<Encoder, AppError> {
         .skip_frames(false)
         .sps_pps_strategy(SpsPpsStrategy::ConstantId)
         .intra_frame_period(IntraFramePeriod::from_num_frames(
-            u32::from(cfg.target_fps.max(1)).saturating_mul(60),
+            u32::from(cfg.target_fps.max(1))
+                .saturating_mul(60)
+                .max(3_600),
         ))
         .vui(VuiConfig::bt709())
         .debug(false);

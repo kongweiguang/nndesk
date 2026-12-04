@@ -1,5 +1,5 @@
 //! Windows DXGI 纯显存（VRAM）零拷贝采集载体、同适配器 LUID 校验、D3D11 设备构造、
-//! GPU 默认纹理缓存及脏区/硬件光标元数据提取辅助模块。
+//! GPU 默认纹理缓存及脏区/硬件光标元数据提取（含 `GetCursorInfo` 二次校验）辅助模块。
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use std::mem::size_of;
 
 use nndesk_application::{
     AppError,
-    ports::media::{CursorInfo, DirtyRect, PixelFormat},
+    ports::media::{CursorInfo, DirtyRect, DisplayInfo, PixelFormat},
 };
 use nndesk_protocol::CursorShapeUpdate;
 use windows::{
@@ -37,10 +37,11 @@ use windows::{
 use crate::{
     capture::{
         cursor::{
-            convert_color_pointer_to_rgba, convert_masked_color_pointer_to_rgba,
-            convert_monochrome_pointer_to_rgba,
+            CursorVisibilityCheckInput, convert_color_pointer_to_rgba,
+            convert_masked_color_pointer_to_rgba, convert_monochrome_pointer_to_rgba,
+            resolve_cursor_visibility_with_os_check,
         },
-        win_dxgi_enum::query_os_cursor_visible,
+        win_dxgi_enum::query_os_cursor_snapshot,
     },
     frame_pool::{FrameSurface, GpuSurfaceBackend},
 };
@@ -227,98 +228,82 @@ impl DxgiMetadataExtractor {
         }
     }
 
+    /// 切屏或重建桌面复制会话时重置已缓存形状指纹，确保新显示器首次光标变化完整推送。
+    pub(crate) fn reset_for_display_change(&mut self) {
+        self.last_shape_id = None;
+        self.pending_cursor = None;
+    }
+
     /// 取出当前累积待发送的光标增量状态。
     pub(crate) fn take_pending_cursor(&mut self) -> Option<CursorInfo> {
         self.pending_cursor.take()
     }
 
-    /// 提取当前帧硬件光标位置、可见性及形状增量并合入待发送槽（避免纯光标帧被跳过时丢失形状）。
+    /// 当 `AcquireNextFrame` 返回 `WAIT_TIMEOUT` 时使用 Win32 `GetCursorInfo` 轻量轮询光标增量，
+    /// 保证模态窗口拖拽或硬件光标未唤醒复制接口时鼠标依然跟手可见。
+    pub(crate) fn poll_os_cursor_on_timeout(&mut self, display_info: &DisplayInfo) {
+        let os_cursor = query_os_cursor_snapshot().map(|s| (s.showing, s.screen_x, s.screen_y));
+        if let Some((visible, rel_pos)) =
+            resolve_cursor_visibility_with_os_check(CursorVisibilityCheckInput {
+                mouse_updated: false,
+                dxgi_visible: self.last_cursor_visible,
+                dxgi_pos: self.last_cursor_pos,
+                os_cursor,
+                display_origin: (display_info.x, display_info.y),
+                display_size: (display_info.width, display_info.height),
+                prev_visible: self.last_cursor_visible,
+                prev_pos: self.last_cursor_pos,
+            })
+        {
+            self.last_cursor_visible = visible;
+            self.last_cursor_pos = rel_pos;
+            let latest = CursorInfo {
+                x: rel_pos.0,
+                y: rel_pos.1,
+                visible,
+                shape_update: None,
+            };
+            let previous = self.pending_cursor.take();
+            self.pending_cursor = Some(merge_cursor_updates(previous, latest));
+        }
+    }
+
+    /// 提取当前帧硬件光标位置、可见性（结合 `GetCursorInfo(CURSOR_SHOWING)` 二次交叉校验）及形状增量。
     pub(crate) fn update_cursor(
         &mut self,
         duplication: &IDXGIOutputDuplication,
         info: &DXGI_OUTDUPL_FRAME_INFO,
+        display_info: &DisplayInfo,
     ) {
         let mouse_updated = info.LastMouseUpdateTime != 0;
         let shape_updated = info.PointerShapeBufferSize != 0;
-        if !mouse_updated && !shape_updated {
-            return;
-        }
-        if mouse_updated {
-            let mut visible = info.PointerPosition.Visible.as_bool();
-            if !visible && self.last_cursor_visible && query_os_cursor_visible() {
-                visible = true;
-            }
-            self.last_cursor_visible = visible;
-            self.last_cursor_pos = (
+        let os_cursor = query_os_cursor_snapshot().map(|s| (s.showing, s.screen_x, s.screen_y));
+
+        let pos_delta = resolve_cursor_visibility_with_os_check(CursorVisibilityCheckInput {
+            mouse_updated,
+            dxgi_visible: info.PointerPosition.Visible.as_bool(),
+            dxgi_pos: (
                 info.PointerPosition.Position.x,
                 info.PointerPosition.Position.y,
-            );
+            ),
+            os_cursor,
+            display_origin: (display_info.x, display_info.y),
+            display_size: (display_info.width, display_info.height),
+            prev_visible: self.last_cursor_visible,
+            prev_pos: self.last_cursor_pos,
+        });
+
+        if pos_delta.is_none() && !shape_updated {
+            return;
+        }
+        if let Some((visible, rel_pos)) = pos_delta {
+            self.last_cursor_visible = visible;
+            self.last_cursor_pos = rel_pos;
         }
 
         let mut shape_update: Option<CursorShapeUpdate> = None;
         if shape_updated {
-            let size = info.PointerShapeBufferSize as usize;
-            if self.pointer_shape_buf.len() < size {
-                self.pointer_shape_buf.resize(size, 0);
-            }
-            let mut req_size = 0u32;
-            let mut shape_info = DXGI_OUTDUPL_POINTER_SHAPE_INFO::default();
-            // SAFETY: 仅在持有当前帧期间调用 `GetFramePointerShape`，缓冲区长度 >= 所需字节数。
-            let got_shape = unsafe {
-                duplication.GetFramePointerShape(
-                    info.PointerShapeBufferSize,
-                    self.pointer_shape_buf.as_mut_ptr().cast(),
-                    &mut req_size,
-                    &mut shape_info,
-                )
-            };
-            if got_shape.is_ok() {
-                let raw = &self.pointer_shape_buf[..size.min(req_size as usize)];
-                let hx = u16::try_from(shape_info.HotSpot.x.max(0)).unwrap_or(0);
-                let hy = u16::try_from(shape_info.HotSpot.y.max(0)).unwrap_or(0);
-                let converted = match shape_info.Type {
-                    t if t == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR.0 as u32 => {
-                        convert_color_pointer_to_rgba(
-                            raw,
-                            shape_info.Width,
-                            shape_info.Height,
-                            shape_info.Pitch,
-                            hx,
-                            hy,
-                            self.last_cursor_visible,
-                        )
-                    }
-                    t if t == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME.0 as u32 => {
-                        convert_monochrome_pointer_to_rgba(
-                            raw,
-                            shape_info.Width,
-                            shape_info.Height,
-                            shape_info.Pitch,
-                            hx,
-                            hy,
-                            self.last_cursor_visible,
-                        )
-                    }
-                    t if t == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MASKED_COLOR.0 as u32 => {
-                        convert_masked_color_pointer_to_rgba(
-                            raw,
-                            shape_info.Width,
-                            shape_info.Height,
-                            shape_info.Pitch,
-                            hx,
-                            hy,
-                            self.last_cursor_visible,
-                        )
-                    }
-                    _ => None,
-                };
-                if let Some(update) = converted
-                    && self.last_shape_id != Some(update.shape_id)
-                {
-                    self.last_shape_id = Some(update.shape_id);
-                    shape_update = Some(update);
-                }
-            }
+            shape_update = self.extract_pointer_shape(duplication, info);
         }
 
         let latest = CursorInfo {
@@ -329,6 +314,76 @@ impl DxgiMetadataExtractor {
         };
         let previous = self.pending_cursor.take();
         self.pending_cursor = Some(merge_cursor_updates(previous, latest));
+    }
+
+    /// 从当前 DXGI 帧提取光标位图并转换为 RGBA32（对单色/反色 XOR 光标自动补全深色实心核与 1px 白边 Halo）。
+    fn extract_pointer_shape(
+        &mut self,
+        duplication: &IDXGIOutputDuplication,
+        info: &DXGI_OUTDUPL_FRAME_INFO,
+    ) -> Option<CursorShapeUpdate> {
+        let size = info.PointerShapeBufferSize as usize;
+        if self.pointer_shape_buf.len() < size {
+            self.pointer_shape_buf.resize(size, 0);
+        }
+        let mut req_size = 0u32;
+        let mut shape_info = DXGI_OUTDUPL_POINTER_SHAPE_INFO::default();
+        // SAFETY: 仅在持有当前帧期间调用 `GetFramePointerShape`，缓冲区长度 >= 所需字节数。
+        let got_shape = unsafe {
+            duplication.GetFramePointerShape(
+                info.PointerShapeBufferSize,
+                self.pointer_shape_buf.as_mut_ptr().cast(),
+                &mut req_size,
+                &mut shape_info,
+            )
+        };
+        if got_shape.is_err() {
+            return None;
+        }
+        let raw = &self.pointer_shape_buf[..size.min(req_size as usize)];
+        let hx = u16::try_from(shape_info.HotSpot.x.max(0)).unwrap_or(0);
+        let hy = u16::try_from(shape_info.HotSpot.y.max(0)).unwrap_or(0);
+        let converted = match shape_info.Type {
+            t if t == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR.0 as u32 => {
+                convert_color_pointer_to_rgba(
+                    raw,
+                    shape_info.Width,
+                    shape_info.Height,
+                    shape_info.Pitch,
+                    hx,
+                    hy,
+                    self.last_cursor_visible,
+                )
+            }
+            t if t == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME.0 as u32 => {
+                convert_monochrome_pointer_to_rgba(
+                    raw,
+                    shape_info.Width,
+                    shape_info.Height,
+                    shape_info.Pitch,
+                    hx,
+                    hy,
+                    self.last_cursor_visible,
+                )
+            }
+            t if t == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MASKED_COLOR.0 as u32 => {
+                convert_masked_color_pointer_to_rgba(
+                    raw,
+                    shape_info.Width,
+                    shape_info.Height,
+                    shape_info.Pitch,
+                    hx,
+                    hy,
+                    self.last_cursor_visible,
+                )
+            }
+            _ => None,
+        }?;
+        if self.last_shape_id == Some(converted.shape_id) {
+            return None;
+        }
+        self.last_shape_id = Some(converted.shape_id);
+        Some(converted)
     }
 
     /// 提取当前帧的精确脏区矩形列表，供静态跳过与后续局部优化使用。

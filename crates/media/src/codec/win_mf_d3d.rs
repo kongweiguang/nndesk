@@ -131,6 +131,7 @@ fn codec_api_set_raw(
 }
 
 /// D3D11 设备、上下文及 MF DXGI 设备管理器组合体，用于驱动支持 D3D11 加速的硬件 MFT。
+#[derive(Clone)]
 pub struct MfD3d11Context {
     pub device: ID3D11Device,
     pub context: ID3D11DeviceContext,
@@ -220,12 +221,14 @@ pub fn create_d3d11_context_for_backend(
     }
 }
 
-/// 若硬件 MFT 声明 `MF_SA_D3D11_AWARE`，尝试为其绑定 D3D11 设备管理器以启用显存路径加速。
-pub fn try_attach_d3d11_manager(
+/// 若硬件 MFT 声明 `MF_SA_D3D11_AWARE`，优先复用已存在的 `MfD3d11Context` 绑定设备管理器，
+/// 确保分辨率热重建时底层 `ID3D11Device` 保持不变，避免打断共享设备的 DXGI 采集会话。
+pub fn try_attach_or_reuse_d3d11_manager(
     transform: &IMFTransform,
     backend: CodecBackendKind,
+    existing: Option<MfD3d11Context>,
 ) -> Option<MfD3d11Context> {
-    // SAFETY: 查询 `MF_SA_D3D11_AWARE` 后再下发 `MFT_MESSAGE_SET_D3D_MANAGER`。
+    // SAFETY: 查询 `MF_SA_D3D11_AWARE` 后下发 `MFT_MESSAGE_SET_D3D_MANAGER`。
     unsafe {
         let aware = transform
             .GetAttributes()
@@ -235,6 +238,15 @@ pub fn try_attach_d3d11_manager(
             != 0;
         if !aware {
             return None;
+        }
+        if let Some(ctx) = existing {
+            let raw_mgr = ctx.manager.as_raw() as usize;
+            if transform
+                .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, raw_mgr)
+                .is_ok()
+            {
+                return Some(ctx);
+            }
         }
         let ctx = create_d3d11_context_for_backend(backend).ok()?;
         let raw_mgr = ctx.manager.as_raw() as usize;
@@ -247,6 +259,14 @@ pub fn try_attach_d3d11_manager(
             None
         }
     }
+}
+
+/// 若硬件 MFT 声明 `MF_SA_D3D11_AWARE`，尝试为其绑定新创建的 D3D11 设备管理器以启用显存路径加速。
+pub fn try_attach_d3d11_manager(
+    transform: &IMFTransform,
+    backend: CodecBackendKind,
+) -> Option<MfD3d11Context> {
+    try_attach_or_reuse_d3d11_manager(transform, backend, None)
 }
 
 /// 解码器 D3D11 NV12 staging 纹理缓存（同时校验宽、高与像素格式变化）。

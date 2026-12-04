@@ -15,11 +15,12 @@ pub use audio::win_wasapi_notify::{
     WasapiDefaultDeviceWatcher, is_wasapi_device_invalidated_error,
 };
 pub use audio::{
-    AudioHotRebindTracker, CpalMicrophoneCapturer, DEFAULT_AUDIO_FRAME_MS,
-    DEFAULT_AUDIO_REBIND_BACKOFF, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE,
-    build_pcm_audio_frame,
+    AudioHotRebindTracker, AudioRenderReferenceTap, CpalMicrophoneCapturer, DEFAULT_AUDIO_FRAME_MS,
+    DEFAULT_AUDIO_REBIND_BACKOFF, OPUS_AUDIO_FRAME_MS, STREAM_AUDIO_CHANNELS,
+    STREAM_AUDIO_SAMPLE_RATE, build_pcm_audio_frame,
     capture::{AudioCapturerFactory, CpalAudioCapturer},
-    decode_pcm16_le_to_f32, encode_f32_to_pcm16_le, has_audio_capture_endpoint,
+    decode_pcm16_le_to_f32, default_playback_reference_tap, encode_f32_to_pcm16_le,
+    enumerate_audio_input_devices, enumerate_audio_output_devices, has_audio_capture_endpoint,
     has_audio_playback_endpoint, is_stream_device_invalidated, is_virtual_mic_render_endpoint_name,
     player::CpalAudioPlayer,
     probe_virtual_mic_render_device, resample_and_remix_f32, samples_per_frame,
@@ -27,8 +28,10 @@ pub use audio::{
 #[cfg(windows)]
 pub use capture::win_dxgi_gpu::{GpuCaptureOutcome, GpuCapturedFrame};
 pub use capture::{
-    CaptureBackendKind, CaptureFactory, HostCaptureAndInput, compute_display_scale_percent,
+    CaptureBackendKind, CaptureFactory, HostCaptureAndInput, MS_BASIC_RENDER_DEVICE_ID,
+    MS_BASIC_RENDER_VENDOR_ID, compute_display_scale_percent, is_microsoft_basic_render_adapter,
     is_virtual_display_device_string, normalize_display_scale_percent,
+    normalize_monitor_model_name, should_include_dxgi_adapter_output,
 };
 pub use codec::{
     CodecBackendKind, CodecDescriptor, CodecProbeReport, DecoderFactory, EncoderFactory,
@@ -43,7 +46,9 @@ pub use codec::{
         D3d11VideoColorConverter, create_dxgi_surface_sample, readback_texture_to_captured_frame,
         texture_belongs_to_device,
     },
-    win_mf_enc::MfHardwareEncoder,
+    win_mf_enc::{
+        MF_HARDWARE_DEFAULT_MAX_HEIGHT, MF_HARDWARE_DEFAULT_MAX_WIDTH, MfHardwareEncoder,
+    },
     win_mf_tuning::{
         HardwareFormatSupport, NegotiatedInputFormat, probe_hardware_encoder_format_support,
     },
@@ -73,8 +78,11 @@ pub use nndesk_application::ports::media::{
     VirtualDisplayPort, VirtualDisplaySpec,
 };
 pub use pipeline::{
-    HostMediaConfig, HostMediaRunner, HostMediaStats, HostPipelineCommand, ViewerMediaRunner,
-    ViewerMediaStats,
+    DECODER_REBUILD_ERROR_THRESHOLD, DEFAULT_STILL_KEEPALIVE_INTERVAL, DecoderRebuilder,
+    HostMediaConfig, HostMediaRunner, HostMediaStats, HostPipelineCommand,
+    STILL_FRAME_REFINEMENT_COUNT, STILL_FRAME_REFINEMENT_INTERVAL,
+    STILL_REFINEMENT_CONVERGED_BYTES, StillPacingTracker, UnchangedEncodeAction,
+    ViewerIdrNeededCallback, ViewerMediaRunner, ViewerMediaStats,
 };
 
 /// 返回媒体层默认的推荐串流配置（均衡 60fps HEVC/H.264 模式），便于组合根初始化探针。

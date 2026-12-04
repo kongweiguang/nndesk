@@ -174,10 +174,13 @@ fn collect_mac_display_bindings() -> Vec<MacDisplayBinding> {
         } else {
             name
         };
+        let model_name = crate::capture::normalize_monitor_model_name(&display_name);
+        let scale_percent = item.scale_percent.max(100);
         bindings.push(MacDisplayBinding {
             info: DisplayInfo {
                 id: idx as u16,
                 name: display_name,
+                model_name,
                 width: item.pixel_width.max(1),
                 height: item.pixel_height.max(1),
                 refresh_hz: item.refresh_hz.max(1),
@@ -185,7 +188,8 @@ fn collect_mac_display_bindings() -> Vec<MacDisplayBinding> {
                 y: item.logical_y,
                 is_primary: item.is_primary != 0,
                 is_virtual: item.is_virtual != 0,
-                scale_percent: item.scale_percent.max(100),
+                scale_percent,
+                dpi_scale_percent: scale_percent,
             },
             cg_display_id: item.cg_display_id,
         });

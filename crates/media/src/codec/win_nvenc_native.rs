@@ -636,7 +636,24 @@ impl VideoEncoder for NvencNativeEncoder {
             self.config = cfg.clone();
             return Ok(());
         }
-        let rebuilt = Self::new_with_profile_hint(self.codec, cfg.clone(), self.h264_profile_hint)?;
+        // 分辨率/色度/位深变化时优先在现有 NVIDIA D3D11Device 上平滑重建 NVENC 会话，
+        // 避免更换 ID3D11Device 指针打断共享设备的 DXGI Desktop Duplication 会话。
+        let api = self.handle.api;
+        let reused_device = self.device.clone();
+        let reused_context = self.context.clone();
+        let hint = self.h264_profile_hint;
+        let preserved_index = self.frame_index;
+        let mut rebuilt = Self::new_with_device(
+            api,
+            self.codec,
+            cfg.clone(),
+            hint,
+            reused_device,
+            reused_context,
+        )
+        .or_else(|_| Self::new_with_profile_hint(self.codec, cfg.clone(), hint))?;
+        rebuilt.frame_index = preserved_index;
+        rebuilt.force_next_keyframe = true;
         *self = rebuilt;
         Ok(())
     }

@@ -4,6 +4,7 @@
 //! @author kongweiguang
 
 pub mod host_runner;
+pub mod still_keepalive;
 pub mod viewer_runner;
 #[cfg(windows)]
 pub mod win_vram_host;
@@ -16,7 +17,15 @@ use std::{
 use nndesk_application::{AppError, ShutdownDeadline};
 
 pub use host_runner::{HostMediaConfig, HostMediaRunner, HostMediaStats, HostPipelineCommand};
-pub use viewer_runner::{ViewerMediaRunner, ViewerMediaStats};
+pub use still_keepalive::{
+    DEFAULT_STILL_KEEPALIVE_INTERVAL, STILL_FRAME_REFINEMENT_COUNT,
+    STILL_FRAME_REFINEMENT_INTERVAL, STILL_REFINEMENT_CONVERGED_BYTES, StillPacingTracker,
+    UnchangedEncodeAction,
+};
+pub use viewer_runner::{
+    DECODER_REBUILD_ERROR_THRESHOLD, DecoderRebuilder, ViewerIdrNeededCallback, ViewerMediaRunner,
+    ViewerMediaStats,
+};
 
 /// 将当前媒体专用 OS 线程提升至高于普通优先级，并在 Windows 上初始化该线程专属的 COM 多线程套间。
 pub fn elevate_current_thread_priority() {

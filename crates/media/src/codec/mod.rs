@@ -27,6 +27,10 @@ pub mod win_mf_dec;
 #[cfg(windows)]
 pub mod win_mf_enc;
 #[cfg(windows)]
+mod win_mf_enc_vram;
+#[cfg(windows)]
+pub mod win_mf_probe;
+#[cfg(windows)]
 pub mod win_mf_tuning;
 #[cfg(windows)]
 pub mod win_nvenc_config;

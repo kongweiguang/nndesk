@@ -1,5 +1,5 @@
-//! 启动期硬件编解码能力探测与打分：扫描 Windows Media Foundation Hardware MFT（NVENC / AMF / QSV）
-//! 与 OpenH264 软编解兜底，输出有序候选列表及协议握手用的 `CodecCapabilities`。
+//! 启动期硬件编解码能力探测与打分：扫描原生 NVENC、Windows Media Foundation Hardware MFT（NVENC / AMF / QSV）、
+//! macOS VideoToolbox 及 OpenH264 软编解兜底，输出有序候选列表及协议 v3 握手用的 `CodecCapabilities`。
 //!
 //! @author kongweiguang
 
@@ -81,10 +81,16 @@ impl CodecProbeReport {
         self.decoders.iter().any(|entry| entry.is_hardware)
     }
 
-    /// 返回作为被控端（编码侧）对外声明的协议能力清单，如实反映本机已探测到的真实编码能力（含原生 NVENC 4:4:4 / 10-bit 与系统音频采集就绪度）。
+    /// 返回作为被控端（编码侧）对外声明的协议能力清单，如实反映 NVENC / QSV / AMF 的 4:4:4 与 10-bit HDR10
+    /// 真实硬件能力、互斥约束、真 Opus 支持及本机可用音频输出/输入设备列表。
     pub fn host_capabilities(&self) -> CodecCapabilities {
         let mut caps = build_role_capabilities(&self.encoders);
-        caps.supports_opus_audio = crate::audio::has_audio_capture_endpoint();
+        let can_capture_audio = crate::audio::has_audio_capture_endpoint();
+        caps.supports_opus_audio = can_capture_audio;
+        caps.supports_true_opus = can_capture_audio;
+        caps.audio_output_devices = crate::audio::enumerate_audio_output_devices();
+        caps.audio_input_devices = crate::audio::enumerate_audio_input_devices();
+
         #[cfg(windows)]
         {
             if self
@@ -97,16 +103,26 @@ impl CodecProbeReport {
                 caps.supports_yuv444 |= nv_caps.h264_yuv444 || nv_caps.hevc_yuv444;
                 caps.supports_hdr10 |= nv_caps.hevc_10bit;
             }
-            if self
-                .encoders
-                .iter()
-                .any(|entry| entry.is_hardware && entry.codec == VideoCodecKind::Hevc)
-            {
+            if self.encoders.iter().any(|entry| {
+                entry.is_hardware
+                    && entry.backend != CodecBackendKind::NvencNative
+                    && entry.codec == VideoCodecKind::Hevc
+            }) {
                 let mf_hevc = crate::codec::win_mf_tuning::probe_hardware_encoder_format_support(
                     VideoCodecKind::Hevc,
                 );
                 caps.supports_hdr10 |= mf_hevc.supports_p010;
                 caps.supports_yuv444 |= mf_hevc.supports_ayuv;
+            }
+            if self.encoders.iter().any(|entry| {
+                entry.is_hardware
+                    && entry.backend != CodecBackendKind::NvencNative
+                    && entry.codec == VideoCodecKind::H264
+            }) {
+                let mf_h264 = crate::codec::win_mf_tuning::probe_hardware_encoder_format_support(
+                    VideoCodecKind::H264,
+                );
+                caps.supports_yuv444 |= mf_h264.supports_ayuv;
             }
         }
         #[cfg(target_os = "macos")]
@@ -118,15 +134,23 @@ impl CodecProbeReport {
                 caps.supports_hdr10 = true;
             }
         }
+        // D3D11 / VideoToolbox 硬件管线在 8-bit AYUV (4:4:4) 与 10-bit P010 (HDR10) 表面格式间严格互斥。
+        caps.yuv444_hdr_mutually_exclusive = true;
         caps
     }
 
-    /// 返回作为主控端（解码侧）对外声明的协议能力清单，仅包含本机真实可解码的视频格式（含 10-bit P010 / 4:4:4 AYUV 实测探测）与音频播放就绪度。
+    /// 返回作为主控端（解码侧）对外声明的协议能力清单，仅包含本机真实可解码的视频格式（含 D3D11VA P010 / AYUV 实测）
+    /// 与真 Opus 音频播放能力。
     pub fn viewer_capabilities(&self) -> CodecCapabilities {
         let mut caps = build_role_capabilities(&self.decoders);
         caps.prefers_constrained_baseline =
             best_h264_decoder_requires_constrained_baseline(&self.decoders);
-        caps.supports_opus_audio = crate::audio::has_audio_playback_endpoint();
+        let can_play_audio = crate::audio::has_audio_playback_endpoint();
+        caps.supports_opus_audio = can_play_audio;
+        caps.supports_true_opus = can_play_audio;
+        caps.audio_output_devices = crate::audio::enumerate_audio_output_devices();
+        caps.audio_input_devices = crate::audio::enumerate_audio_input_devices();
+
         #[cfg(windows)]
         {
             if self
@@ -160,6 +184,7 @@ impl CodecProbeReport {
                 caps.supports_hdr10 = true;
             }
         }
+        caps.yuv444_hdr_mutually_exclusive = true;
         caps
     }
 }
@@ -241,9 +266,6 @@ pub fn probe_local_codecs() -> CodecProbeReport {
 
     #[cfg(target_os = "linux")]
     {
-        // 运行时 dlopen 探测 NVENC/VA-API 与 /dev/dri 权限并记录诊断；
-        // 当前 Linux 实际编解码路径走 OpenH264 软编解兜底，不虚报未实现的硬件编解码器，
-        // 从而确保 `prefers_constrained_baseline = true` 驱动对端硬编切兼容档位。
         let _linux_diag = crate::codec::linux_probe::probe_linux_hardware_codecs();
     }
 
@@ -283,8 +305,14 @@ pub fn probe_local_codecs() -> CodecProbeReport {
     let viewer_caps = report.viewer_capabilities();
     report.capabilities.supports_hdr10 = host_caps.supports_hdr10 && viewer_caps.supports_hdr10;
     report.capabilities.supports_yuv444 = host_caps.supports_yuv444 && viewer_caps.supports_yuv444;
+    report.capabilities.yuv444_hdr_mutually_exclusive =
+        host_caps.yuv444_hdr_mutually_exclusive || viewer_caps.yuv444_hdr_mutually_exclusive;
     report.capabilities.supports_opus_audio =
         host_caps.supports_opus_audio && viewer_caps.supports_opus_audio;
+    report.capabilities.supports_true_opus =
+        host_caps.supports_true_opus && viewer_caps.supports_true_opus;
+    report.capabilities.audio_output_devices = host_caps.audio_output_devices;
+    report.capabilities.audio_input_devices = host_caps.audio_input_devices;
     report
 }
 
@@ -302,8 +330,7 @@ pub fn classify_mft_backend(friendly_name: &str) -> CodecBackendKind {
     }
 }
 
-/// 由编解码探测列表生成双向通用 `CodecCapabilities`：无软兜底的 HEVC 仅在编码与解码**同时可用**时宣告，
-/// 彻底避免单边缺失主机在握手阶段选中不可用编码器/解码器导致建链必败。
+/// 由编解码探测列表生成双向通用 `CodecCapabilities`：无软兜底的 HEVC 仅在编码与解码**同时可用**时宣告。
 pub fn build_capabilities_from_descriptors(
     encoders: &[CodecDescriptor],
     decoders: &[CodecDescriptor],
@@ -321,17 +348,20 @@ pub fn build_capabilities_from_descriptors(
         supported_codecs,
         supports_yuv444: false,
         supports_hdr10: false,
+        yuv444_hdr_mutually_exclusive: true,
         max_width: if has_hw { 3840 } else { 1920 },
         max_height: if has_hw { 2160 } else { 1080 },
         max_fps: if has_hw { 144 } else { 60 },
         supports_virtual_display: false,
         supports_opus_audio: false,
+        supports_true_opus: false,
         prefers_constrained_baseline: best_h264_decoder_requires_constrained_baseline(decoders),
+        audio_output_devices: Vec::new(),
+        audio_input_devices: Vec::new(),
     }
 }
 
-/// 判断给定解码器列表中得分最高的 H.264 解码器是否退化为 OpenH264 软件解码（或缺失硬件 H.264 解码）：
-/// 若为软件解码则必须置位 `prefers_constrained_baseline = true`，驱动对端硬编切入兼容档位防止花屏。
+/// 判断给定解码器列表中得分最高的 H.264 解码器是否退化为 OpenH264 软件解码。
 fn best_h264_decoder_requires_constrained_baseline(decoders: &[CodecDescriptor]) -> bool {
     let best_h264 = decoders
         .iter()
@@ -355,11 +385,15 @@ fn build_role_capabilities(descriptors: &[CodecDescriptor]) -> CodecCapabilities
         supported_codecs,
         supports_yuv444: false,
         supports_hdr10: false,
+        yuv444_hdr_mutually_exclusive: true,
         max_width: if has_hw { 3840 } else { 1920 },
         max_height: if has_hw { 2160 } else { 1080 },
         max_fps: if has_hw { 144 } else { 60 },
         supports_virtual_display: false,
         supports_opus_audio: false,
+        supports_true_opus: false,
         prefers_constrained_baseline: !has_hw,
+        audio_output_devices: Vec::new(),
+        audio_input_devices: Vec::new(),
     }
 }

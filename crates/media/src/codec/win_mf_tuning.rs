@@ -6,11 +6,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    mem::{ManuallyDrop, size_of},
-    ptr,
-    sync::OnceLock,
-};
+use std::{mem::ManuallyDrop, ptr};
 
 use nndesk_application::{
     AppError,
@@ -46,8 +42,7 @@ use windows::{
             CODECAPI_AVEncCommonQualityVsSpeed, CODECAPI_AVEncCommonRateControlMode,
             CODECAPI_AVEncCommonRealTime, CODECAPI_AVEncH264CABACEnable,
             CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
-            CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate, IMFTransform, MF_MT_MPEG2_PROFILE,
-            MFT_INPUT_TYPES_Attributes, MFT_OUTPUT_TYPES_Attributes, MFT_REGISTER_TYPE_INFO,
+            CODECAPI_AVLowLatencyMode, ICodecAPI, IMFTransform, MF_MT_MPEG2_PROFILE,
             MFVideoFormat_AYUV, MFVideoFormat_NV12, MFVideoFormat_P010,
             eAVEncCommonRateControlMode_CBR, eAVEncCommonRateControlMode_LowDelayVBR,
             eAVEncH264VProfile_Base, eAVEncH265VProfile_Main_420_10,
@@ -58,9 +53,7 @@ use windows::{
 
 use crate::{
     codec::{
-        win_mf_common::{
-            MfRuntimeGuard, build_video_media_type, codec_to_mf_subtype, find_hardware_mfts,
-        },
+        win_mf_common::{build_video_media_type, codec_to_mf_subtype},
         win_mf_d3d::{codec_api_set_bool, codec_api_set_u32},
     },
     color::{
@@ -98,104 +91,10 @@ impl NegotiatedInputFormat {
     }
 }
 
-/// 单个硬件 MFT 注册属性中声明的高级像素格式支持探测结果（非侵入式读取，零 GPU 会话开销）。
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct HardwareFormatSupport {
-    pub supports_p010: bool,
-    pub supports_ayuv: bool,
-}
-
-/// 汇总探测指定视频标准下本机全部硬件编码器 MFT 注册声明的 P010 / AYUV 输入能力（不激活硬件会话，结果进程内缓存）。
-pub fn probe_hardware_encoder_format_support(codec: VideoCodecKind) -> HardwareFormatSupport {
-    static H264_CACHE: OnceLock<HardwareFormatSupport> = OnceLock::new();
-    static HEVC_CACHE: OnceLock<HardwareFormatSupport> = OnceLock::new();
-    match codec {
-        VideoCodecKind::H264 => {
-            *H264_CACHE.get_or_init(|| probe_mft_formats_for_codec(codec, true))
-        }
-        VideoCodecKind::Hevc => {
-            *HEVC_CACHE.get_or_init(|| probe_mft_formats_for_codec(codec, true))
-        }
-        _ => HardwareFormatSupport::default(),
-    }
-}
-
-/// 汇总探测指定视频标准下本机全部硬件解码器 MFT 注册声明的 P010 / AYUV 输出能力（不激活硬件会话，结果进程内缓存）。
-pub fn probe_hardware_decoder_format_support(codec: VideoCodecKind) -> HardwareFormatSupport {
-    static H264_CACHE: OnceLock<HardwareFormatSupport> = OnceLock::new();
-    static HEVC_CACHE: OnceLock<HardwareFormatSupport> = OnceLock::new();
-    match codec {
-        VideoCodecKind::H264 => {
-            *H264_CACHE.get_or_init(|| probe_mft_formats_for_codec(codec, false))
-        }
-        VideoCodecKind::Hevc => {
-            *HEVC_CACHE.get_or_init(|| probe_mft_formats_for_codec(codec, false))
-        }
-        _ => HardwareFormatSupport::default(),
-    }
-}
-
-/// 枚举指定方向（编码器读 `MFT_INPUT_TYPES_Attributes`，解码器读 `MFT_OUTPUT_TYPES_Attributes`）的 P010 / AYUV 声明。
-fn probe_mft_formats_for_codec(codec: VideoCodecKind, is_encoder: bool) -> HardwareFormatSupport {
-    let Ok(_rt) = MfRuntimeGuard::acquire() else {
-        return HardwareFormatSupport::default();
-    };
-    let Ok(candidates) = find_hardware_mfts(codec, is_encoder) else {
-        return HardwareFormatSupport::default();
-    };
-    let attr_key = if is_encoder {
-        &MFT_INPUT_TYPES_Attributes
-    } else {
-        &MFT_OUTPUT_TYPES_Attributes
-    };
-    let mut agg = HardwareFormatSupport::default();
-    for cand in &candidates {
-        let one = probe_mft_format_support_attr(&cand.activate, attr_key);
-        agg.supports_p010 |= one.supports_p010;
-        agg.supports_ayuv |= one.supports_ayuv;
-    }
-    agg
-}
-
-/// 在不激活 MFT 实例的前提下读取 `MFT_INPUT_TYPES_Attributes`，快速检测是否声明支持 P010 / AYUV。
-pub fn probe_mft_input_format_support(activate: &IMFActivate) -> HardwareFormatSupport {
-    probe_mft_format_support_attr(activate, &MFT_INPUT_TYPES_Attributes)
-}
-
-/// 在不激活 MFT 实例的前提下读取指定注册类型数组属性，检测是否包含 P010 / AYUV 子类型。
-fn probe_mft_format_support_attr(activate: &IMFActivate, attr_key: &GUID) -> HardwareFormatSupport {
-    // SAFETY: 只读查询 `IMFActivate` 注册属性中的 `MFT_REGISTER_TYPE_INFO` 数组。
-    unsafe {
-        let Ok(byte_len) = activate.GetBlobSize(attr_key) else {
-            return HardwareFormatSupport::default();
-        };
-        let entry_size = size_of::<MFT_REGISTER_TYPE_INFO>();
-        if (byte_len as usize) < entry_size {
-            return HardwareFormatSupport::default();
-        }
-        let mut blob = vec![0u8; byte_len as usize];
-        let mut written = 0u32;
-        if activate
-            .GetBlob(attr_key, &mut blob, Some(&mut written))
-            .is_err()
-        {
-            return HardwareFormatSupport::default();
-        }
-        let count = (written as usize) / entry_size;
-        let mut support = HardwareFormatSupport::default();
-        for idx in 0..count {
-            let offset = idx * entry_size;
-            let info: MFT_REGISTER_TYPE_INFO =
-                std::ptr::read_unaligned(blob.as_ptr().add(offset).cast());
-            if info.guidSubtype == MFVideoFormat_P010 {
-                support.supports_p010 = true;
-            } else if info.guidSubtype == MFVideoFormat_AYUV {
-                support.supports_ayuv = true;
-            }
-        }
-        support
-    }
-}
+pub use crate::codec::win_mf_probe::{
+    HardwareFormatSupport, probe_hardware_decoder_format_support,
+    probe_hardware_encoder_format_support, probe_mft_input_format_support,
+};
 
 /// MF H.264 档次与熵编码配置决策（供硬件 MFT 配置与外置单测共同验证）。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -286,13 +185,13 @@ pub fn apply_low_latency_codec_api_with_hint(
     let mean_bps = cfg
         .bitrate_kbps
         .saturating_mul(1000)
-        .clamp(256_000, 200_000_000);
-    // 允许 1.5x 瞬时突发码率以保证静态画面切入高速运动或高细节文字滚屏时不糊屏。
+        .clamp(256_000, 500_000_000);
+    // 允许 1.5x 瞬时突发码率以保证静态画面切入高速运动或高细节文字滚屏时不糊屏（兼容 500Mbps 自定义码率）。
     let max_bps = mean_bps
         .saturating_add(mean_bps / 2)
-        .clamp(mean_bps, 240_000_000);
+        .clamp(mean_bps, 600_000_000);
     // 0.5 秒稳态 VBV 缓冲（最低 64 KiB），避免滚屏或按需 IDR 瞬间打穿 2 帧小缓冲造成 QP 暴涨糊屏。
-    let vbv_bytes = ((mean_bps / 8) / 2).clamp(65_536, 4_000_000);
+    let vbv_bytes = ((mean_bps / 8) / 2).clamp(65_536, 16_000_000);
     // 60 秒长 GOP：在按需 `RequestIdr` 保障下避免每 2 秒平白强插大 I 帧制造清晰↔模糊呼吸效应。
     let gop_size = fps.saturating_mul(60).clamp(300, 7_200);
     // 高码率/4:4:4/10-bit 偏重极致锐度（70），标准与中继低码率采用均衡偏清晰档位（55）提升文字清晰度。
@@ -373,7 +272,7 @@ pub fn configure_encoder_types_with_hint(
     let bps = cfg
         .bitrate_kbps
         .saturating_mul(1000)
-        .clamp(256_000, 200_000_000);
+        .clamp(256_000, 500_000_000);
     let h264_settings = resolve_mf_h264_profile_settings(h264_profile_hint);
 
     // 1. 尝试 10-bit HEVC（Main10 + P010）；若驱动或平台 MFT 拒绝则自动回退至 8-bit 路径。
@@ -459,7 +358,7 @@ pub fn configure_encoder_types_with_hint(
 }
 
 /// 尝试为 HEVC 硬件编码器协商 Main10 输出与 P010 输入媒体类型。
-fn try_set_hevc_p010(
+pub(crate) fn try_set_hevc_p010(
     transform: &IMFTransform,
     hevc_subtype: &GUID,
     cfg: &EncoderConfig,

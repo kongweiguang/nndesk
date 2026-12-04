@@ -110,9 +110,11 @@ fn enumerate_displays_on_connection(
                 name
             };
 
+            let model_name = crate::capture::normalize_monitor_model_name(&display_name);
             displays.push(DisplayInfo {
                 id: u16::try_from(displays.len()).unwrap_or(u16::MAX),
                 name: display_name,
+                model_name,
                 width: u32::from(crtc_info.width),
                 height: u32::from(crtc_info.height),
                 refresh_hz,
@@ -121,6 +123,7 @@ fn enumerate_displays_on_connection(
                 is_primary: output == primary_output,
                 is_virtual: false,
                 scale_percent: 100,
+                dpi_scale_percent: 100,
             });
         }
     }
@@ -129,6 +132,7 @@ fn enumerate_displays_on_connection(
         displays.push(DisplayInfo {
             id: 0,
             name: format!("X11-Screen-{screen_num}"),
+            model_name: None,
             width: u32::from(screen.width_in_pixels),
             height: u32::from(screen.height_in_pixels),
             refresh_hz: 60,
@@ -137,6 +141,7 @@ fn enumerate_displays_on_connection(
             is_primary: true,
             is_virtual: false,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         });
     } else if !displays.iter().any(|d| d.is_primary) {
         displays[0].is_primary = true;

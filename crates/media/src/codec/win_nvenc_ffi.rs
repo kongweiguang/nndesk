@@ -9,7 +9,7 @@ use std::{
     ffi::{CStr, c_char, c_int, c_void},
     mem::size_of,
     ptr,
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
 };
 
 use nndesk_application::AppError;
@@ -232,6 +232,7 @@ impl<const N: usize> NvEncBuf<N> {
 }
 
 /// NVENC 函数指针签名定义。
+pub type FnCreateInstance = unsafe extern "system" fn(*mut c_void) -> u32;
 pub type FnOpenEncodeSessionEx = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> u32;
 pub type FnGetEncodeGuidCount = unsafe extern "system" fn(*mut c_void, *mut u32) -> u32;
 pub type FnGetEncodeGuids = unsafe extern "system" fn(*mut c_void, *mut GUID, u32, *mut u32) -> u32;
@@ -256,6 +257,8 @@ pub type FnGetLastErrorString = unsafe extern "system" fn(*mut c_void) -> *const
 /// 已动态解析的 `nvEncodeAPI64.dll` 进程级函数表（单例只加载一次，零额外外部依赖）。
 pub struct NvEncodeApi {
     pub driver_max_version: u32,
+    create_instance: FnCreateInstance,
+    instance_lock: Mutex<()>,
     pub open_encode_session_ex: FnOpenEncodeSessionEx,
     pub get_encode_guid_count: FnGetEncodeGuidCount,
     pub get_encode_guids: FnGetEncodeGuids,
@@ -282,6 +285,24 @@ unsafe impl Send for NvEncodeApi {}
 unsafe impl Sync for NvEncodeApi {}
 
 static NVENC_API: OnceLock<Result<NvEncodeApi, String>> = OnceLock::new();
+
+impl NvEncodeApi {
+    /// 重新向 `nvEncodeAPI64.dll` 声明 v12.0 函数表版本。
+    ///
+    /// 根因说明：同进程内若曾激活过 Windows Media Foundation 的 NVIDIA MFT（`nvEncMFTEncoder.dll`），
+    /// 该 MFT 会以驱动最高版本（如 v13.1）调用 `NvEncodeAPICreateInstance` 覆写 DLL 全局版本状态，
+    /// 导致后续原生 v12.0 `nvEncOpenEncodeSessionEx` 报 `NV_ENC_ERR_INVALID_VERSION (15)`；
+    /// 在建会话前加锁刷新一次 v12.0 实例即可彻底免疫 MFT 混合调用干扰。
+    pub(crate) fn refresh_v12_instance(&self) {
+        let _guard = self
+            .instance_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut fn_list = NvEncBuf::<2552>::with_version(NV_ENCODE_API_FUNCTION_LIST_VER);
+        // SAFETY: `fn_list` 尺寸与版本号严格匹配 v12.0 ABI。
+        let _ = unsafe { (self.create_instance)(fn_list.as_mut_ptr()) };
+    }
+}
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -374,7 +395,6 @@ fn load_nvenc_api_once() -> Result<NvEncodeApi, String> {
     }
 
     type FnGetMaxSupportedVersion = unsafe extern "system" fn(*mut u32) -> u32;
-    type FnCreateInstance = unsafe extern "system" fn(*mut c_void) -> u32;
 
     let max_ver_ptr = load_symbol(module, c"NvEncodeAPIGetMaxSupportedVersion")?;
     let create_ptr = load_symbol(module, c"NvEncodeAPICreateInstance")?;
@@ -420,6 +440,8 @@ fn load_nvenc_api_once() -> Result<NvEncodeApi, String> {
         let get_err_ptr = fn_list.read_ptr(304) as *const c_void;
         Ok(NvEncodeApi {
             driver_max_version: max_ver,
+            create_instance,
+            instance_lock: Mutex::new(()),
             get_encode_guid_count: std::mem::transmute::<*const c_void, FnGetEncodeGuidCount>(
                 load_fn(16, "nvEncGetEncodeGUIDCount")?,
             ),

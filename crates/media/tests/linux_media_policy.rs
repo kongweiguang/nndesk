@@ -24,6 +24,7 @@ fn make_display(id: u16, x: i32, y: i32, width: u32, height: u32, primary: bool)
     DisplayInfo {
         id,
         name: format!("DP-{id}"),
+        model_name: None,
         width,
         height,
         refresh_hz: 60,
@@ -32,6 +33,7 @@ fn make_display(id: u16, x: i32, y: i32, width: u32, height: u32, primary: bool)
         is_primary: primary,
         is_virtual: false,
         scale_percent: 100,
+        dpi_scale_percent: 100,
     }
 }
 

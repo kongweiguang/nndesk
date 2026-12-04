@@ -1,7 +1,6 @@
-//! Windows 纯显存（VRAM）零拷贝被控端媒体管线运行器：
-//! 共享同一 `ID3D11Device` 串联 `DxgiScreenCapturer::capture_gpu_frame` → GPU 色彩转换（`D3D11VideoProcessor` / HLSL AYUV 着色器）
-//! → `MfHardwareEncoder` 或 `NvencNativeEncoder`，全程免除 CPU 像素读回；仅在编码器设备指针
-//! 实际变化时重绑采集器（纯改码率零抖动），跨适配器或驱动异常时自动无缝回退。
+//! Windows 纯显存（VRAM）零拷贝与跨 GPU LUID 自适应被控端媒体管线运行器：
+//! 串联 `DxgiScreenCapturer::capture_gpu_frame` → GPU 色彩转换 → `MfHardwareEncoder` / `NvencNativeEncoder`，
+//! 支持动转静 30fps QP 收敛、1~2fps `STILL_KEEPALIVE` 超低体积重复 P 帧保活及首帧 `WAIT_TIMEOUT` 初始快照 0ms IDR 保底。
 //!
 //! @author kongweiguang
 
@@ -14,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use nndesk_application::{
     AppError,
     ports::media::{
@@ -22,7 +21,6 @@ use nndesk_application::{
     },
 };
 use nndesk_domain::VideoCodecKind;
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 use tracing::{debug, warn};
 use windows::{
     Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D},
@@ -38,21 +36,21 @@ use crate::{
         elevate_current_thread_priority,
         host_runner::{
             EncoderPipelineShape, HostMediaConfig, HostMediaRunner, HostPipelineCommand,
-            STILL_FRAME_REFINEMENT_COUNT, STILL_FRAME_REFINEMENT_INTERVAL,
-            STILL_REFINEMENT_CONVERGED_BYTES, SharedHostCounters, sleep_for_frame_pacing,
-            target_frame_interval,
+            sleep_for_frame_pacing, target_frame_interval,
+        },
+        still_keepalive::{
+            PacketDispatchInput, PacketDispatchOutcome, SharedHostCounters, StillPacingTracker,
+            UnchangedEncodeAction, dispatch_encoded_packet,
         },
     },
 };
 
-/// 内部统一封装支持 `ID3D11Texture2D` 显存零拷贝输入的 Windows 硬件编码后端。
 enum VramEncoderBackend {
     Mf(Box<MfHardwareEncoder>),
     NativeNvenc(Box<NvencNativeEncoder>),
 }
 
 impl VramEncoderBackend {
-    /// 返回编码标准类型。
     fn kind(&self) -> VideoCodecKind {
         match self {
             Self::Mf(e) => e.kind(),
@@ -60,7 +58,6 @@ impl VramEncoderBackend {
         }
     }
 
-    /// 返回当前绑定的 `ID3D11Device`（供同设备 DXGI 采集共享零拷贝）。
     fn d3d11_device(&self) -> Option<&ID3D11Device> {
         match self {
             Self::Mf(e) => e.d3d11_device(),
@@ -68,7 +65,6 @@ impl VramEncoderBackend {
         }
     }
 
-    /// 标记下一帧强制输出 IDR。
     fn request_keyframe(&mut self) {
         match self {
             Self::Mf(e) => e.request_keyframe(),
@@ -76,7 +72,6 @@ impl VramEncoderBackend {
         }
     }
 
-    /// 热重配码率、分辨率或色度/色深参数。
     fn reconfigure(&mut self, cfg: &EncoderConfig) -> Result<(), AppError> {
         match self {
             Self::Mf(e) => e.reconfigure(cfg),
@@ -84,7 +79,6 @@ impl VramEncoderBackend {
         }
     }
 
-    /// 直接编码 GPU `ID3D11Texture2D` 纹理。
     fn encode_d3d11_texture(
         &mut self,
         texture: &ID3D11Texture2D,
@@ -112,8 +106,7 @@ impl HostMediaRunner {
         )
     }
 
-    /// 启动基于原生 NVIDIA NVENC DirectX 11 的纯显存（VRAM）零拷贝采集 + 硬编管线运行器，
-    /// 端到端解锁真 4:4:4（HLSL AYUV 着色器）与 10-bit HDR（P010）零 CPU 读回推流。
+    /// 启动基于原生 NVIDIA NVENC DirectX 11 的纯显存（VRAM）零拷贝采集 + 硬编管线运行器。
     pub fn spawn_native_nvenc_zero_copy(
         encoder: NvencNativeEncoder,
         config: HostMediaConfig,
@@ -127,7 +120,6 @@ impl HostMediaRunner {
     }
 }
 
-/// 统一构建共享 `ID3D11Device` 采集器与高优先级 VRAM 零拷贝被控端媒体线程。
 fn spawn_vram_runner_with_backend(
     encoder: VramEncoderBackend,
     config: HostMediaConfig,
@@ -145,9 +137,8 @@ fn spawn_vram_runner_with_backend(
     let stop_flag = Arc::new(AtomicBool::new(false));
     let counters = Arc::new(SharedHostCounters::new(config.initial_frame_seq));
 
-    let stop_for_thread = Arc::clone(&stop_flag);
-    let counters_for_thread = Arc::clone(&counters);
-
+    let stop_t = Arc::clone(&stop_flag);
+    let cnt_t = Arc::clone(&counters);
     let join_handle = thread::Builder::new()
         .name("nndesk-host-vram".to_owned())
         .spawn(move || {
@@ -159,12 +150,11 @@ fn spawn_vram_runner_with_backend(
                 cmd_rx,
                 encoded_tx,
                 cursor_tx,
-                stop_flag: stop_for_thread,
-                counters: counters_for_thread,
+                stop_flag: stop_t,
+                counters: cnt_t,
             });
         })
         .map_err(|err| AppError::Media(format!("启动 VRAM 零拷贝被控端线程失败：{err}")))?;
-
     Ok(HostMediaRunner::from_worker_parts(
         cmd_tx,
         encoded_rx,
@@ -175,7 +165,6 @@ fn spawn_vram_runner_with_backend(
     ))
 }
 
-/// Windows VRAM 零拷贝媒体线程运行上下文。
 struct VramHostLoopContext {
     capturer: DxgiScreenCapturer,
     encoder: VramEncoderBackend,
@@ -187,14 +176,11 @@ struct VramHostLoopContext {
     counters: Arc<SharedHostCounters>,
 }
 
-/// 缓存最近一帧已拷贝至自有显存的画面信息，供画面静止后触发无闪烁画质收敛。
 struct StillFrameCache {
     texture: ID3D11Texture2D,
     display_id: u16,
-    capture_timestamp_us: u64,
 }
 
-/// VRAM 主循环跨帧可变状态，聚合帧序、节拍、静帧画质收敛与编码暂存缓冲，避免长参数列表。
 struct VramLoopState {
     capturer: DxgiScreenCapturer,
     encoder: VramEncoderBackend,
@@ -206,25 +192,24 @@ struct VramLoopState {
     frame_interval: Duration,
     last_pipeline_shape: Option<EncoderPipelineShape>,
     still_cache: Option<StillFrameCache>,
-    still_refinements_left: u8,
+    still_pacing: StillPacingTracker,
     pending_idr_reencode: bool,
     idr_reencode_non_keyframe_attempts: u8,
-    last_encoded_at: Instant,
 }
 
 impl VramLoopState {
-    /// 清空静帧细化缓存（切屏、丢失桌面或底层 D3D11 设备变更时必须立即调用）。
     fn clear_still_cache(&mut self) {
         self.still_cache = None;
-        self.still_refinements_left = 0;
+        self.still_pacing.on_reset();
+        self.counters.in_keepalive.store(false, Ordering::Release);
     }
 
-    /// 编码单张 GPU 显存纹理并投递至发送通道；返回 `(channel_disconnected, encoder_device_changed)`。
     fn encode_and_dispatch(
         &mut self,
         texture: &ID3D11Texture2D,
         display_id: u16,
         capture_timestamp_us: u64,
+        is_keepalive: bool,
     ) -> (bool, bool) {
         let prev_dev_raw = device_raw_addr(self.encoder.d3d11_device());
         let encode_res = self.encoder.encode_d3d11_texture(
@@ -233,65 +218,32 @@ impl VramLoopState {
             &mut self.encoded_scratch,
         );
         let device_changed = device_raw_addr(self.encoder.d3d11_device()) != prev_dev_raw;
-        // 若桌面分辨率变更导致内部重建编码器并更换了 D3D11 设备，立即安全重绑采集器以保持纯 VRAM 零拷贝。
         sync_capturer_device_if_changed(&mut self.capturer, &self.encoder, prev_dev_raw);
 
         match encode_res {
             Ok(meta) if !self.encoded_scratch.is_empty() => {
-                let mut flags = FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT);
-                if meta.is_keyframe {
-                    flags = flags.with(FrameFlags::KEY_FRAME);
-                    self.counters.keyframes.fetch_add(1, Ordering::Relaxed);
-                }
-                if meta.is_hdr10 {
-                    flags = flags.with(FrameFlags::HDR10);
-                }
-                if meta.is_chroma_444 {
-                    flags = flags.with(FrameFlags::CHROMA_444);
-                }
-                let payload = self.encoded_scratch.clone();
-                let header = VideoFrameHeader::new(
-                    self.frame_seq,
-                    capture_timestamp_us,
-                    display_id,
-                    WireVideoCodec::from_domain(self.encoder.kind()),
-                    flags,
-                    payload.len() as u32,
+                let outcome = dispatch_encoded_packet(
+                    &mut self.frame_seq,
+                    &mut self.pending_idr_reencode,
+                    &mut self.idr_reencode_non_keyframe_attempts,
+                    PacketDispatchInput {
+                        codec: self.encoder.kind(),
+                        display_id,
+                        capture_timestamp_us,
+                        meta,
+                        is_keepalive,
+                        payload: self.encoded_scratch.clone(),
+                        encoded_tx: &self.encoded_tx,
+                        counters: &self.counters,
+                    },
                 );
-                self.frame_seq = self.frame_seq.saturating_add(1);
-                self.counters
-                    .next_frame_seq
-                    .store(self.frame_seq, Ordering::Release);
-                self.counters
-                    .last_encode_time_us
-                    .store(meta.encode_time_us, Ordering::Relaxed);
-                self.counters.encoded_frames.fetch_add(1, Ordering::Relaxed);
-
-                match self.encoded_tx.try_send(EncodedFrame { header, payload }) {
-                    Ok(()) => {
-                        if meta.is_keyframe {
-                            self.pending_idr_reencode = false;
-                            self.idr_reencode_non_keyframe_attempts = 0;
-                        } else if self.pending_idr_reencode {
-                            self.idr_reencode_non_keyframe_attempts =
-                                self.idr_reencode_non_keyframe_attempts.saturating_add(1);
-                            if self.idr_reencode_non_keyframe_attempts >= 3 {
-                                self.pending_idr_reencode = false;
-                                self.idr_reencode_non_keyframe_attempts = 0;
-                            }
-                        }
-                        (false, device_changed)
-                    }
-                    Err(TrySendError::Full(_)) => {
-                        self.counters
-                            .dropped_encoded_packets
-                            .fetch_add(1, Ordering::Relaxed);
+                match outcome {
+                    PacketDispatchOutcome::Sent => (false, device_changed),
+                    PacketDispatchOutcome::ChannelFullNeedsIdr => {
                         self.encoder.request_keyframe();
-                        self.pending_idr_reencode = true;
-                        self.idr_reencode_non_keyframe_attempts = 0;
                         (false, device_changed)
                     }
-                    Err(TrySendError::Disconnected(_)) => {
+                    PacketDispatchOutcome::Disconnected => {
                         debug!("VRAM 零拷贝编码输出通道已关闭，主动结束媒体线程");
                         (true, device_changed)
                     }
@@ -308,8 +260,87 @@ impl VramLoopState {
         }
     }
 
-    /// 排空 VRAM 运行器控制指令；仅当编码器重建实际更换了 `ID3D11Device` 时才重绑采集器，
-    /// 纯改码率/帧率热重配零重建采集会话、不强插多余 IDR。
+    fn handle_unchanged_tick(&mut self, cursor_tx: &Sender<CursorInfo>) -> bool {
+        let action = self.still_pacing.poll_unchanged_action(
+            self.pending_idr_reencode,
+            self.still_cache.is_some(),
+            Instant::now(),
+        );
+        let disconnected = match action {
+            UnchangedEncodeAction::IdleNoop => false,
+            UnchangedEncodeAction::BootstrapInitialSnapshotIdr => {
+                match self.capturer.capture_initial_gpu_snapshot() {
+                    Ok(snapshot) => {
+                        if let Some(cursor) = snapshot.cursor
+                            && let Some(delta) = self.cursor_tracker.filter_delta(cursor)
+                        {
+                            let _ = cursor_tx.try_send(delta);
+                        }
+                        let ts = self
+                            .still_pacing
+                            .next_monotonic_timestamp_us(snapshot.capture_timestamp_us);
+                        self.encoder.request_keyframe();
+                        let (disc, dev_changed) = self.encode_and_dispatch(
+                            &snapshot.texture,
+                            snapshot.display_id,
+                            ts,
+                            false,
+                        );
+                        if dev_changed {
+                            self.clear_still_cache();
+                        } else {
+                            self.still_cache = Some(StillFrameCache {
+                                texture: snapshot.texture,
+                                display_id: snapshot.display_id,
+                            });
+                            self.still_pacing
+                                .complete_idr_dispatch(true, Instant::now());
+                        }
+                        disc
+                    }
+                    Err(err) => {
+                        warn!("合成 DXGI 初始桌面 GPU 快照失败：{err}");
+                        false
+                    }
+                }
+            }
+            UnchangedEncodeAction::ImmediateIdrFromCache => self.reencode_cached_vram(true, false),
+            UnchangedEncodeAction::RefinementPFrame => self.reencode_cached_vram(false, false),
+            UnchangedEncodeAction::KeepalivePFrame => self.reencode_cached_vram(false, true),
+        };
+        self.counters
+            .in_keepalive
+            .store(self.still_pacing.is_in_keepalive(), Ordering::Release);
+        disconnected
+    }
+
+    fn reencode_cached_vram(&mut self, force_idr: bool, is_keepalive: bool) -> bool {
+        let Some(cached) = self.still_cache.as_ref() else {
+            return false;
+        };
+        let texture = cached.texture.clone();
+        let display_id = cached.display_id;
+        let ts = self.still_pacing.fresh_reencode_timestamp_us();
+        if force_idr {
+            self.encoder.request_keyframe();
+        }
+        let (disc, dev_changed) = self.encode_and_dispatch(&texture, display_id, ts, is_keepalive);
+        let bytes = self.encoded_scratch.len();
+        if dev_changed {
+            self.clear_still_cache();
+        } else {
+            let now = Instant::now();
+            if force_idr {
+                self.still_pacing.complete_idr_dispatch(false, now);
+            } else if is_keepalive {
+                self.still_pacing.complete_keepalive(now);
+            } else {
+                self.still_pacing.complete_refinement(bytes, now);
+            }
+        }
+        disc
+    }
+
     fn drain_commands(&mut self, cmd_rx: &Receiver<HostPipelineCommand>) -> bool {
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
@@ -341,7 +372,6 @@ impl VramLoopState {
                     if device_changed {
                         self.clear_still_cache();
                     }
-                    // 仅当结构签名变化或底层 D3D11 设备重建时补发 IDR；ABR 纯调码率/帧率保持平滑 P 帧。
                     if shape_changed || device_changed {
                         self.encoder.request_keyframe();
                         self.pending_idr_reencode = true;
@@ -353,7 +383,7 @@ impl VramLoopState {
                         warn!("VRAM 采集切换显示器 #{display_id} 失败：{err}");
                     } else {
                         self.clear_still_cache();
-                        self.pending_idr_reencode = false;
+                        self.pending_idr_reencode = true;
                         self.idr_reencode_non_keyframe_attempts = 0;
                         self.cursor_tracker.reset();
                         self.encoder.request_keyframe();
@@ -366,96 +396,44 @@ impl VramLoopState {
     }
 }
 
-/// 纯显存零拷贝被控端主循环：指令处理 → DXGI GPU 抓取 → `encode_d3d11_texture` → 通道投递。
 fn run_vram_host_loop(ctx: VramHostLoopContext) {
-    let VramHostLoopContext {
-        capturer,
-        encoder,
-        config,
-        cmd_rx,
-        encoded_tx,
-        cursor_tx,
-        stop_flag,
-        counters,
-    } = ctx;
-    let initial_seq = config.initial_frame_seq.max(1);
     let mut state = VramLoopState {
-        capturer,
-        encoder,
-        encoded_tx,
-        counters,
-        frame_seq: initial_seq,
+        capturer: ctx.capturer,
+        encoder: ctx.encoder,
+        encoded_tx: ctx.encoded_tx,
+        counters: ctx.counters,
+        frame_seq: ctx.config.initial_frame_seq.max(1),
         encoded_scratch: Vec::with_capacity(256 * 1024),
         cursor_tracker: CursorStateTracker::new(),
-        frame_interval: target_frame_interval(config.target_fps),
+        frame_interval: target_frame_interval(ctx.config.target_fps),
         last_pipeline_shape: None,
         still_cache: None,
-        still_refinements_left: 0,
+        still_pacing: StillPacingTracker::new(ctx.config.keepalive_interval, Instant::now()),
         pending_idr_reencode: false,
         idr_reencode_non_keyframe_attempts: 0,
-        last_encoded_at: Instant::now(),
     };
 
-    while !stop_flag.load(Ordering::Acquire) {
-        if state.drain_commands(&cmd_rx) {
+    while !ctx.stop_flag.load(Ordering::Acquire) {
+        if state.drain_commands(&ctx.cmd_rx) {
             break;
         }
-
         let tick_start = Instant::now();
-        match state.capturer.capture_gpu_frame(config.capture_timeout_ms) {
+        match state
+            .capturer
+            .capture_gpu_frame(ctx.config.capture_timeout_ms)
+        {
             Ok(GpuCaptureOutcome::Unchanged) => {
                 state
                     .counters
                     .unchanged_polls
                     .fetch_add(1, Ordering::Relaxed);
-                // 静止画面上仅光标移动或形状变更时仍即时推送光标增量，避免光标冻结。
                 if let Some(cursor) = state.capturer.take_pending_cursor()
                     && let Some(delta) = state.cursor_tracker.filter_delta(cursor)
                 {
-                    let _ = cursor_tx.try_send(delta);
+                    let _ = ctx.cursor_tx.try_send(delta);
                 }
-                // 静止桌面收到 RequestIdr 时直接重编缓存显存纹理为 IDR，根治静帧永久卡顿/黑屏。
-                if state.pending_idr_reencode
-                    && let Some(cached) = state.still_cache.as_ref()
-                {
-                    let texture = cached.texture.clone();
-                    let display_id = cached.display_id;
-                    let ts = cached.capture_timestamp_us;
-                    state.encoder.request_keyframe();
-                    let (disconnected, device_changed) =
-                        state.encode_and_dispatch(&texture, display_id, ts);
-                    state.last_encoded_at = Instant::now();
-                    if device_changed {
-                        state.clear_still_cache();
-                    }
-                    if disconnected {
-                        break;
-                    }
-                } else if state.still_refinements_left > 0
-                    && state.last_encoded_at.elapsed() >= STILL_FRAME_REFINEMENT_INTERVAL
-                    && let Some(cached) = state.still_cache.as_ref()
-                {
-                    // 画面刚停止变化时，补编最多 6 帧静止细化 P 帧把运动末帧残留模糊洗清；
-                    // 当编码残差字节已收敛至 <= 2 KiB 时立即提前停帧恢复 0fps 静默。
-                    let texture = cached.texture.clone();
-                    let display_id = cached.display_id;
-                    let ts = cached.capture_timestamp_us;
-                    let (disconnected, device_changed) =
-                        state.encode_and_dispatch(&texture, display_id, ts);
-                    let refined_bytes = state.encoded_scratch.len();
-                    state.last_encoded_at = Instant::now();
-                    if refined_bytes <= STILL_REFINEMENT_CONVERGED_BYTES {
-                        state.still_refinements_left = 0;
-                    } else {
-                        state.still_refinements_left =
-                            state.still_refinements_left.saturating_sub(1);
-                    }
-                    if device_changed {
-                        state.clear_still_cache();
-                    }
-                    if disconnected {
-                        break;
-                    }
+                if state.handle_unchanged_tick(&ctx.cursor_tx) {
+                    break;
                 }
             }
             Ok(GpuCaptureOutcome::AccessLost) => {
@@ -464,6 +442,7 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                     .access_lost_events
                     .fetch_add(1, Ordering::Relaxed);
                 state.clear_still_cache();
+                state.pending_idr_reencode = true;
                 state.encoder.request_keyframe();
                 thread::sleep(Duration::from_millis(20));
             }
@@ -471,29 +450,32 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                 if let Some(cursor) = frame.cursor.clone()
                     && let Some(delta) = state.cursor_tracker.filter_delta(cursor)
                 {
-                    let _ = cursor_tx.try_send(delta);
+                    let _ = ctx.cursor_tx.try_send(delta);
                 }
-                let (disconnected, device_changed) = state.encode_and_dispatch(
-                    &frame.texture,
-                    frame.display_id,
-                    frame.capture_timestamp_us,
-                );
-                state.last_encoded_at = Instant::now();
+                let ts = state
+                    .still_pacing
+                    .next_monotonic_timestamp_us(frame.capture_timestamp_us);
+                let (disconnected, device_changed) =
+                    state.encode_and_dispatch(&frame.texture, frame.display_id, ts, false);
                 if device_changed {
                     state.clear_still_cache();
                 } else {
                     state.still_cache = Some(StillFrameCache {
                         texture: frame.texture,
                         display_id: frame.display_id,
-                        capture_timestamp_us: frame.capture_timestamp_us,
                     });
-                    state.still_refinements_left = STILL_FRAME_REFINEMENT_COUNT;
+                    state.still_pacing.on_motion_frame(Instant::now());
+                    state.counters.in_keepalive.store(false, Ordering::Release);
                 }
                 if disconnected {
                     break;
                 }
-
-                sleep_for_frame_pacing(tick_start, state.frame_interval, &stop_flag, &cmd_rx);
+                sleep_for_frame_pacing(
+                    tick_start,
+                    state.frame_interval,
+                    &ctx.stop_flag,
+                    &ctx.cmd_rx,
+                );
             }
             Err(err) => {
                 warn!("VRAM 零拷贝 DXGI 采集发生错误：{err}");
@@ -503,21 +485,18 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
     }
 }
 
-/// 读取 `Option<&ID3D11Device>` 的原始 COM 接口地址用于判定设备实例是否发生替换。
-fn device_raw_addr(device: Option<&ID3D11Device>) -> usize {
-    device.map_or(0, |dev| dev.as_raw() as usize)
-}
-
-/// 仅当编码器底层 `ID3D11Device` 实际变更时先释放再重绑采集器共享设备，避免无谓重建或双会话并存。
 fn sync_capturer_device_if_changed(
     capturer: &mut DxgiScreenCapturer,
     encoder: &VramEncoderBackend,
     prev_dev_raw: usize,
 ) {
-    let current_dev_raw = device_raw_addr(encoder.d3d11_device());
-    if current_dev_raw != prev_dev_raw
+    if device_raw_addr(encoder.d3d11_device()) != prev_dev_raw
         && let Err(err) = capturer.rebind_shared_device(encoder.d3d11_device().cloned())
     {
-        warn!("编码器设备变更后重绑 DXGI 共享设备失败（将自动回退 SIMD 路径）：{err}");
+        warn!("编码器设备变更后重绑 DXGI 共享设备失败：{err}");
     }
+}
+
+fn device_raw_addr(device: Option<&ID3D11Device>) -> usize {
+    device.map_or(0, |dev| dev.as_raw() as usize)
 }

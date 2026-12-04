@@ -395,6 +395,7 @@ impl ScreenCapturer for SyntheticCapturer {
         Ok(vec![DisplayInfo {
             id: 0,
             name: "Synthetic-Display-0".to_owned(),
+            model_name: None,
             width: self.width,
             height: self.height,
             refresh_hz: 60,
@@ -403,6 +404,7 @@ impl ScreenCapturer for SyntheticCapturer {
             is_primary: true,
             is_virtual: true,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }])
     }
 
@@ -934,6 +936,7 @@ impl ScreenCapturer for StaticDesktopCapturer {
         Ok(vec![DisplayInfo {
             id: 0,
             name: "Static-Display".to_owned(),
+            model_name: None,
             width: self.width,
             height: self.height,
             refresh_hz: 60,
@@ -942,6 +945,7 @@ impl ScreenCapturer for StaticDesktopCapturer {
             is_primary: true,
             is_virtual: true,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }])
     }
 

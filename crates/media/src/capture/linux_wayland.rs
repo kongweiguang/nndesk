@@ -87,6 +87,7 @@ impl WaylandPortalStreamInfo {
         DisplayInfo {
             id: self.display_id,
             name: self.name.clone(),
+            model_name: crate::capture::normalize_monitor_model_name(&self.name),
             width: self.logical_width,
             height: self.logical_height,
             refresh_hz: 60,
@@ -95,6 +96,7 @@ impl WaylandPortalStreamInfo {
             is_primary,
             is_virtual: false,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }
     }
 }

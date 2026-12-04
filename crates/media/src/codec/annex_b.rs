@@ -84,6 +84,26 @@ impl ParameterSetCache {
         }
     }
 
+    /// 导出已缓存的全套 Annex-B 参数集字节流（HEVC: VPS+SPS+PPS；H.264: SPS+PPS），供解码器原地重建后即时预热。
+    pub fn to_annex_b_parameter_sets(&self, codec: VideoCodecKind) -> Vec<u8> {
+        let mut out = Vec::new();
+        if !self.has_complete_sets(codec) {
+            return out;
+        }
+        if codec == VideoCodecKind::Hevc
+            && let Some(vps) = &self.vps
+        {
+            out.extend_from_slice(vps);
+        }
+        if let Some(sps) = &self.sps {
+            out.extend_from_slice(sps);
+        }
+        if let Some(pps) = &self.pps {
+            out.extend_from_slice(pps);
+        }
+        out
+    }
+
     /// 扫描单帧 Annex-B 比特流，更新最新参数集缓存并返回关键帧与参数集存在标记。
     pub fn inspect_and_update(&mut self, codec: VideoCodecKind, data: &[u8]) -> AccessUnitSummary {
         self.inspect_and_track_changes(codec, data).0

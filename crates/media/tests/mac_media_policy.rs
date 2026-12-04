@@ -391,6 +391,7 @@ fn mac_retina_logical_point_coordinate_mapping_is_exact() {
     let retina = DisplayInfo {
         id: 0,
         name: "Built-in Retina Display".to_owned(),
+        model_name: Some("Built-in Retina Display".to_owned()),
         width: 2560,
         height: 1600,
         refresh_hz: 120,
@@ -399,6 +400,7 @@ fn mac_retina_logical_point_coordinate_mapping_is_exact() {
         is_primary: true,
         is_virtual: false,
         scale_percent: 200,
+        dpi_scale_percent: 200,
     };
     let rect = MacLogicalDisplayRect::from_display_info(&retina);
     assert!((rect.logical_width - 1280.0).abs() < 1e-6);
@@ -417,6 +419,7 @@ fn mac_retina_logical_point_coordinate_mapping_is_exact() {
     let left_4k = DisplayInfo {
         id: 1,
         name: "External 4K".to_owned(),
+        model_name: Some("External 4K".to_owned()),
         width: 3840,
         height: 2160,
         refresh_hz: 60,
@@ -425,6 +428,7 @@ fn mac_retina_logical_point_coordinate_mapping_is_exact() {
         is_primary: false,
         is_virtual: false,
         scale_percent: 200,
+        dpi_scale_percent: 200,
     };
     let left_rect = MacLogicalDisplayRect::from_display_info(&left_4k);
     assert_eq!(

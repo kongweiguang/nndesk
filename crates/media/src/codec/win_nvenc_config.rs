@@ -282,8 +282,13 @@ pub(crate) fn open_nvenc_session(
     open.write_ptr(8, device.as_raw());
     open.write_u32(24, NVENCAPI_VERSION);
     let mut session = ptr::null_mut();
-    // SAFETY: 传入有效 NVIDIA `ID3D11Device` 与精确 ABI 尺寸/版本。
-    let status = unsafe { (api.open_encode_session_ex)(open.as_mut_ptr(), &mut session) };
+    // SAFETY: 传入有效 NVIDIA `ID3D11Device` 与精确 ABI 尺寸/版本；若被同进程 NVIDIA MFT 覆写过 DLL 版本状态则自动重刷 v12.0 重试。
+    let mut status = unsafe { (api.open_encode_session_ex)(open.as_mut_ptr(), &mut session) };
+    if status == 15 {
+        api.refresh_v12_instance();
+        session = ptr::null_mut();
+        status = unsafe { (api.open_encode_session_ex)(open.as_mut_ptr(), &mut session) };
+    }
     if status != NV_ENC_SUCCESS || session.is_null() {
         return Err(nvenc_err(
             api,
@@ -378,11 +383,11 @@ pub(crate) fn compute_rate_control_budget(cfg: &EncoderConfig) -> (u32, u32, u32
     let mean_bps = cfg
         .bitrate_kbps
         .saturating_mul(1000)
-        .clamp(256_000, 200_000_000);
+        .clamp(256_000, 500_000_000);
     let max_bps = mean_bps
         .saturating_add(mean_bps / 2)
-        .clamp(mean_bps, 240_000_000);
-    let vbv_bits = (mean_bps / 2).clamp(524_288, 32_000_000);
+        .clamp(mean_bps, 600_000_000);
+    let vbv_bits = (mean_bps / 2).clamp(524_288, 128_000_000);
     (mean_bps, max_bps, vbv_bits)
 }
 

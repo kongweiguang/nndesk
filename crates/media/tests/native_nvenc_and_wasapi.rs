@@ -644,6 +644,7 @@ mod win_wave5_tests {
                     },
                     display_id: 0,
                     payload_len: bitstream.len() as u32,
+                    encode_time_us: meta.encode_time_us,
                 },
                 payload: bitstream.clone(),
             };
@@ -734,6 +735,7 @@ mod win_wave5_tests {
                         },
                         display_id: 0,
                         payload_len: bs.len() as u32,
+                        encode_time_us: meta.encode_time_us,
                     },
                     payload: bs.clone(),
                 };

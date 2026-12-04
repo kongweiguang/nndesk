@@ -344,6 +344,7 @@ mod windows_tests {
         let initial = vec![DisplayInfo {
             id: 0,
             name: "Primary".to_owned(),
+            model_name: None,
             width: 1920,
             height: 1080,
             refresh_hz: 60,
@@ -352,6 +353,7 @@ mod windows_tests {
             is_primary: true,
             is_virtual: false,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }];
         let mut injector = WinSendInputInjector::new(initial);
         assert_eq!(injector.primary_display_id(), Some(0));
@@ -370,6 +372,7 @@ mod windows_tests {
             DisplayInfo {
                 id: 0,
                 name: "Left-Monitor".to_owned(),
+                model_name: Some("Q27G2G3R4B".to_owned()),
                 width: 2560,
                 height: 1440,
                 refresh_hz: 144,
@@ -378,10 +381,12 @@ mod windows_tests {
                 is_primary: false,
                 is_virtual: false,
                 scale_percent: 125,
+                dpi_scale_percent: 125,
             },
             DisplayInfo {
                 id: 2,
                 name: "Virtual-Display".to_owned(),
+                model_name: Some("NNDesk Virtual Display".to_owned()),
                 width: 1920,
                 height: 1080,
                 refresh_hz: 60,
@@ -390,6 +395,7 @@ mod windows_tests {
                 is_primary: true,
                 is_virtual: true,
                 scale_percent: 100,
+                dpi_scale_percent: 100,
             },
         ];
         {
