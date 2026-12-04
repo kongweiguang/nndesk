@@ -45,6 +45,7 @@ impl ScreenCapturer for PatternCapturer {
         Ok(vec![DisplayInfo {
             id: 0,
             name: "Regression Display".to_owned(),
+            model_name: None,
             width: TEST_WIDTH,
             height: TEST_HEIGHT,
             refresh_hz: 30,
@@ -53,6 +54,7 @@ impl ScreenCapturer for PatternCapturer {
             is_primary: true,
             is_virtual: true,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }])
     }
 
@@ -134,6 +136,7 @@ pub fn h264_software_caps() -> CodecCapabilities {
         supports_virtual_display: false,
         supports_opus_audio: false,
         prefers_constrained_baseline: true,
+        ..CodecCapabilities::default()
     }
 }
 
@@ -251,6 +254,7 @@ pub async fn setup_real_host(download_dir: PathBuf, policy: AccessPolicy) -> Rea
         displays: vec![DisplayDescriptor {
             id: 0,
             name: "Regression Display".to_owned(),
+            model_name: None,
             width: TEST_WIDTH,
             height: TEST_HEIGHT,
             refresh_hz: 30,
@@ -259,6 +263,7 @@ pub async fn setup_real_host(download_dir: PathBuf, policy: AccessPolicy) -> Rea
             is_primary: true,
             is_virtual: true,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }],
         default_profile: StreamProfile::balanced(),
     };
@@ -283,9 +288,13 @@ pub async fn setup_real_host(download_dir: PathBuf, policy: AccessPolicy) -> Rea
         file_transfer: Arc::new(FileTransferService::new()),
         clipboard: None,
         system_control: Arc::new(SystemControlAdapter::with_backend(Arc::new(recorder))),
+        audio_endpoint: None,
+        sleep_inhibitor: None,
+        terminal_port: None,
         displays: vec![DisplayInfo {
             id: 0,
             name: "Regression Display".to_owned(),
+            model_name: None,
             width: TEST_WIDTH,
             height: TEST_HEIGHT,
             refresh_hz: 30,
@@ -294,6 +303,7 @@ pub async fn setup_real_host(download_dir: PathBuf, policy: AccessPolicy) -> Rea
             is_primary: true,
             is_virtual: true,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }],
         download_dir,
         download_dir_resolver: Arc::new(move || dl_for_resolver.clone()),

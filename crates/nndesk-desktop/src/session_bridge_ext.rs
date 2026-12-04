@@ -1,0 +1,322 @@
+//! 会话命令桥接扩展动作实现（截屏、诊断导出、拖拽上传、精确窗口句柄操作、音频控制与主/副屏安全退出隔离）：
+//! - 严格保证拆出的独立副屏窗口关闭/退出时仅退订该 `display_id` 并销毁副屏窗口，
+//!   **绝不误断主连接，也绝不误触发远端自动锁屏**！
+//!
+//! @author kongweiguang
+
+use std::{
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use chrono::Utc;
+use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+use nndesk_application::{
+    BulkChannelKind, ControlMessage, RemotePowerAction, ShutdownDeadline, SystemControlKind,
+    ports::media::VirtualDisplaySpec,
+};
+use nndesk_ui::SystemControlAck;
+use tracing::warn;
+
+use super::DesktopSessionBridge;
+use crate::{
+    runtime::WindowCommand,
+    win_window_ops::{
+        set_foreground_window_always_on_top, set_foreground_window_mini_mode,
+        set_foreground_window_opacity, set_session_window_always_on_top,
+        set_session_window_mini_mode, set_session_window_opacity,
+    },
+};
+
+impl DesktopSessionBridge {
+    /// 切换被控端物理扬声器静音状态。
+    pub(super) fn set_host_muted_impl(&self, muted: bool) -> Result<(), String> {
+        let transport = self
+            .session
+            .active_transport()
+            .ok_or_else(|| "当前会话尚未建立连接".to_owned())?;
+        self.session.begin_host_mute_request(muted);
+        let session = Arc::clone(&self.session);
+        self.session.runtime.spawn(async move {
+            if let Err(err) = transport
+                .send_control(&ControlMessage::MuteHostAudio { muted })
+                .await
+            {
+                session.apply_host_mute_ack(false);
+                session.push_system_control_ack(SystemControlAck {
+                    action: SystemControlKind::MuteHostAudio,
+                    accepted: false,
+                    detail: Some(format!("指令发送失败：{err}")),
+                });
+            }
+        });
+        Ok(())
+    }
+
+    /// 切换主控端本地麦克风向被控端反向透传（远端未声明 `supports_mic_passthrough` 时诚实拦截报错，禁止伪造成功）。
+    pub(super) fn set_mic_passthrough_impl(&self, enabled: bool) -> Result<(), String> {
+        let transport = self
+            .session
+            .active_transport()
+            .ok_or_else(|| "当前会话尚未建立连接".to_owned())?;
+        if enabled
+            && self
+                .session
+                .snapshot()
+                .remote_capabilities
+                .as_ref()
+                .is_none_or(|caps| !caps.supports_mic_passthrough)
+        {
+            return Err("远端被控主机未声明支持反向麦克风或语音对讲通道".to_owned());
+        }
+        self.session.set_mic_requested(enabled);
+        if !enabled {
+            self.session.stop_mic_capture_stream();
+        }
+        let session = Arc::clone(&self.session);
+        self.session.runtime.spawn(async move {
+            if let Err(err) = transport
+                .send_control(&ControlMessage::SetMicPassthrough { enabled })
+                .await
+            {
+                if enabled {
+                    session.set_mic_requested(false);
+                    session.stop_mic_capture_stream();
+                }
+                session.push_system_control_ack(SystemControlAck {
+                    action: SystemControlKind::MicPassthrough,
+                    accepted: false,
+                    detail: Some(format!("指令发送失败：{err}")),
+                });
+            }
+        });
+        Ok(())
+    }
+
+    /// 针对当前精确会话窗口设置置顶状态（绝不误依赖 `GetForegroundWindow()`）。
+    pub(super) fn set_always_on_top_impl(&self, enabled: bool) -> Result<(), String> {
+        if let Some(target) = *self.window_target.lock().unwrap_or_else(|p| p.into_inner()) {
+            return set_session_window_always_on_top(&target, enabled);
+        }
+        set_foreground_window_always_on_top(enabled)
+    }
+
+    /// 针对当前精确会话窗口设置不透明度（100%/80%/60%/40%）。
+    pub(super) fn set_window_opacity_impl(&self, opacity: f32) -> Result<(), String> {
+        if let Some(target) = *self.window_target.lock().unwrap_or_else(|p| p.into_inner()) {
+            return set_session_window_opacity(&target, opacity);
+        }
+        set_foreground_window_opacity(opacity)
+    }
+
+    /// 针对当前精确会话窗口切换小窗悬浮监控模式。
+    pub(super) fn set_mini_window_mode_impl(&self, enabled: bool) -> Result<(), String> {
+        if let Some(target) = *self.window_target.lock().unwrap_or_else(|p| p.into_inner()) {
+            return set_session_window_mini_mode(&target, enabled);
+        }
+        set_foreground_window_mini_mode(enabled, self.session.session_id())
+    }
+
+    /// 读取或按需首次探测本机物理主显示器规格。
+    pub(super) fn local_display_spec_impl(&self) -> Option<VirtualDisplaySpec> {
+        if let Some(spec) = self.session.local_display_spec() {
+            return Some(spec);
+        }
+        if self.local_display_probed.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        let displays = nndesk_media::CaptureFactory::enumerate_displays().ok()?;
+        let spec = crate::runtime::primary_local_display_spec(&displays)?;
+        self.session.set_local_display_spec(Some(spec));
+        Some(spec)
+    }
+
+    /// 截取当前窗口（主屏或指定独立副屏）最近一帧画面并导出为 PNG 文件。
+    pub(super) fn capture_screenshot_impl(&self) -> Result<String, String> {
+        let frame = self
+            .session
+            .last_frame_snapshot_for(self.secondary_display_id)
+            .ok_or_else(|| "尚未收到可截取的远端桌面画面".to_owned())?;
+        let dir = self.session.diagnostics_dir.join("screenshots");
+        fs::create_dir_all(&dir).map_err(|err| format!("创建截屏目录失败：{err}"))?;
+        let filename = format!("nndesk-{}.png", Utc::now().format("%Y%m%d-%H%M%S"));
+        let path = dir.join(&filename);
+        let mut rgba = Vec::with_capacity((frame.width * frame.height * 4) as usize);
+        let stride = frame.stride as usize;
+        let row_bytes = (frame.width * 4) as usize;
+        for row in 0..frame.height as usize {
+            let start = row * stride;
+            let end = start + row_bytes;
+            if end > frame.data.len() {
+                return Err("当前画面缓冲区长度不足，无法编码 PNG".to_owned());
+            }
+            for px in frame.data[start..end].as_chunks::<4>().0 {
+                rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+            }
+        }
+        let mut png_bytes = Vec::new();
+        PngEncoder::new(&mut png_bytes)
+            .write_image(&rgba, frame.width, frame.height, ExtendedColorType::Rgba8)
+            .map_err(|err| format!("编码 PNG 截屏失败：{err}"))?;
+        fs::write(&path, &png_bytes).map_err(|err| format!("保存截屏文件失败：{err}"))?;
+        Ok(format!("截屏已保存至 {}", path.display()))
+    }
+
+    /// 导出当前会话网络遥测、编解码协商与多屏订阅诊断报告。
+    pub(super) fn export_diagnostics_impl(&self) -> Result<String, String> {
+        let dir = self.session.diagnostics_dir.join("diagnostics");
+        fs::create_dir_all(&dir).map_err(|err| format!("创建诊断目录失败：{err}"))?;
+        let snap = self.session.snapshot();
+        let report = serde_json::json!({
+            "exported_at": Utc::now().to_rfc3339(),
+            "device_name": self.session.device_name,
+            "session_id": snap.session_id.to_string(),
+            "secondary_display_id": self.secondary_display_id,
+            "detached_displays": self.session.detached_display_ids(),
+            "generation": snap.generation.0,
+            "phase": format!("{:?}", snap.phase),
+            "access_mode": format!("{:?}", snap.access_mode),
+            "force_relay": snap.force_relay,
+            "telemetry": snap.telemetry,
+            "displays": snap.displays,
+            "last_error": snap.last_error,
+        });
+        let path = dir.join(format!(
+            "nndesk-diag-{}.json",
+            Utc::now().format("%Y%m%d-%H%M%S")
+        ));
+        let content = serde_json::to_string_pretty(&report)
+            .map_err(|err| format!("序列化诊断报告失败：{err}"))?;
+        fs::write(&path, content).map_err(|err| format!("写入诊断报告失败：{err}"))?;
+        Ok(format!("诊断日志已导出至 {}", path.display()))
+    }
+
+    /// 上传拖拽到当前远控画布上的本地文件列表（按 `effective_device_id` 精确归属）。
+    pub(super) fn upload_dropped_files_impl(&self, paths: Vec<String>) -> Result<(), String> {
+        if paths.is_empty() {
+            return Err("未提供待上传的本地文件路径".to_owned());
+        }
+        let transport = self
+            .session
+            .active_transport()
+            .ok_or_else(|| "会话未连接，无法上传文件".to_owned())?;
+        if let Some(mgr) = &self.transfer_manager {
+            let endpoint_id = self.session.snapshot().target_endpoint.as_str().to_owned();
+            mgr.spawn_uploads(
+                &self.session.runtime,
+                transport,
+                Some(self.session.effective_device_id()),
+                endpoint_id,
+                paths,
+            );
+            return Ok(());
+        }
+
+        self.session.runtime.spawn(async move {
+            let cancel_flag = Arc::new(AtomicBool::new(false));
+            for local_path in paths {
+                let file_name = Path::new(&local_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("upload.bin")
+                    .to_owned();
+                if let Ok(stream) = transport
+                    .open_bulk_stream(BulkChannelKind::FileTransfer)
+                    .await
+                {
+                    let _ = crate::transfer_manager::upload_file_streaming(
+                        &*stream,
+                        Path::new(&local_path),
+                        file_name,
+                        &cancel_flag,
+                        |_| {},
+                    )
+                    .await;
+                    let _ = stream.close().await;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// 退出窗口或断开连接：若当前为拆出的副屏窗口，仅执行 `merge_display_window` 退订副屏，绝不断主连接！
+    pub(super) fn disconnect_impl(&self, reason: &str) -> Result<(), String> {
+        if let Some(sec_id) = self.secondary_display_id {
+            return self.merge_display_window_internal(sec_id);
+        }
+        let session = Arc::clone(&self.session);
+        let session_id = session.session_id();
+        let window_cmd_tx = self.window_cmd_tx.clone();
+        let reason = reason.to_owned();
+        self.session.runtime.spawn(async move {
+            let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(4));
+            if let Err(err) = session.disconnect_and_stop(&reason, deadline).await {
+                warn!("主控端优雅断开失败：{err}");
+            }
+            if let Some(tx) = window_cmd_tx {
+                let _ = tx.send(WindowCommand::CloseSessionWindow { session_id });
+            }
+        });
+        Ok(())
+    }
+
+    /// 原子执行可选锁屏与断开会话；若当前为拆出的副屏窗口，严禁发送 `LockScreen`，仅退订并关闭副屏窗口！
+    pub(super) fn disconnect_with_auto_lock_impl(
+        &self,
+        lock_before_disconnect: bool,
+    ) -> Result<(), String> {
+        if let Some(sec_id) = self.secondary_display_id {
+            return self.merge_display_window_internal(sec_id);
+        }
+        let session = Arc::clone(&self.session);
+        let session_id = session.session_id();
+        let window_cmd_tx = self.window_cmd_tx.clone();
+        self.session.runtime.spawn(async move {
+            session.set_lock_on_disconnect(false);
+            if lock_before_disconnect && let Some(transport) = session.active_transport() {
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(1500),
+                    transport
+                        .send_control(&ControlMessage::PowerAction(RemotePowerAction::LockScreen)),
+                )
+                .await;
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            let reason = if lock_before_disconnect {
+                "用户断开会话并自动锁屏"
+            } else {
+                "用户主动退出远控"
+            };
+            let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(4));
+            if let Err(err) = session.disconnect_and_stop(reason, deadline).await {
+                warn!("主控端自动锁屏并断开失败：{err}");
+            }
+            if let Some(tx) = window_cmd_tx {
+                let _ = tx.send(WindowCommand::CloseSessionWindow { session_id });
+            }
+        });
+        Ok(())
+    }
+
+    /// 退订指定副屏并通知窗口管理器关闭对应的独立副屏窗口。
+    pub(super) fn merge_display_window_internal(&self, display_id: u16) -> Result<(), String> {
+        let session = Arc::clone(&self.session);
+        let session_id = session.session_id();
+        let window_cmd_tx = self.window_cmd_tx.clone();
+        self.session.runtime.spawn(async move {
+            let _ = session.unsubscribe_detached_display(display_id).await;
+            if let Some(tx) = window_cmd_tx {
+                let _ = tx.send(WindowCommand::CloseSecondaryDisplayWindow {
+                    session_id,
+                    display_id,
+                });
+            }
+        });
+        Ok(())
+    }
+}

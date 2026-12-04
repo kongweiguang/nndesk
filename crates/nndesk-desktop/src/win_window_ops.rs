@@ -1,9 +1,12 @@
-//! Windows 原生窗口属性操作（置顶、半透明透明度、紧凑迷你窗模式）：
-//! 所有操作严格先核验 `GetForegroundWindow()` 属于当前 NNDesk 进程，避免误改其他应用窗口。
+//! 原生会话窗口属性操作（精确绑定会话窗口句柄的置顶、100%/80%/60%/40% 不透明度、紧凑迷你窗模式）：
+//! - 在 GPUI 打开会话窗口（含独立副屏窗口）时直接提取精确原生句柄（Win32 `HWND`），彻底废除易误判的 `GetForegroundWindow()` 依赖；
+//! - 每次调用仍校验 `IsWindow` 与本进程 PID 归属，防止过期句柄越权修改其他窗口；
+//! - 按 `(SessionId, Option<u16>)` 独立记忆进入小窗模式前的屏幕矩形，主窗与拆出副屏互不串台。
 //!
 //! @author kongweiguang
 
 use nndesk_domain::SessionId;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 #[cfg(windows)]
 use std::{
@@ -11,11 +14,62 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-/// 迷你窗逻辑尺寸（96 DPI 基准，与 `windowing.rs` 中 `SESSION_MIN_WIDTH` / `SESSION_MIN_HEIGHT` 对齐）。
+/// 迷你窗逻辑尺寸（96 DPI 基准，与 `windowing` 中 `SESSION_MIN_WIDTH` / `SESSION_MIN_HEIGHT` 对齐）。
 const MINI_WINDOW_WIDTH: i32 = 520;
 const MINI_WINDOW_HEIGHT: i32 = 340;
 /// Windows 100% 缩放标准基准 DPI。
 const STANDARD_DPI: f32 = 96.0;
+
+/// 精确绑定的单个远程会话原生窗口目标标识（区分主会话窗与拆出的独立副屏窗口）。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct SessionWindowTarget {
+    pub session_id: SessionId,
+    pub secondary_display_id: Option<u16>,
+    pub win32_hwnd: Option<isize>,
+    pub x11_window: Option<u64>,
+}
+
+impl SessionWindowTarget {
+    /// 构造尚未关联原生窗口句柄的纯会话逻辑目标（用于无窗口集成测试）。
+    pub fn headless(session_id: SessionId) -> Self {
+        Self {
+            session_id,
+            secondary_display_id: None,
+            win32_hwnd: None,
+            x11_window: None,
+        }
+    }
+
+    /// 从 GPUI `Window` 提取真实平台窗口句柄（Win32 `HWND` / X11 `Window`）并绑定会话与副屏标识。
+    pub fn from_gpui_window(
+        session_id: SessionId,
+        secondary_display_id: Option<u16>,
+        window: &gpui_kit::Window,
+    ) -> Self {
+        let mut win32_hwnd = None;
+        let mut x11_window = None;
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
+            match handle.as_raw() {
+                RawWindowHandle::Win32(h) => {
+                    win32_hwnd = Some(h.hwnd.get());
+                }
+                RawWindowHandle::Xlib(h) => {
+                    x11_window = Some(h.window as u64);
+                }
+                RawWindowHandle::Xcb(h) => {
+                    x11_window = Some(u64::from(h.window.get()));
+                }
+                _ => {}
+            }
+        }
+        Self {
+            session_id,
+            secondary_display_id,
+            win32_hwnd,
+            x11_window,
+        }
+    }
+}
 
 /// 按窗口实际 DPI 计算迷你窗物理像素尺寸（`dpi == 0` 时回退 `1.0` 倍率），
 /// 保证 100%/125%/150%/200% 缩放下迷你窗视觉尺寸一致且不被 `WM_GETMINMAXINFO` 夹死。
@@ -34,7 +88,7 @@ pub fn scale_mini_window_size_for_dpi(dpi: u32) -> (i32, i32) {
 #[cfg(windows)]
 fn mini_window_physical_size(hwnd: windows_sys::Win32::Foundation::HWND) -> (i32, i32) {
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-    // SAFETY: `hwnd` 已校验归属本进程，`GetDpiForWindow` 为只读 DPI 查询 API。
+    // SAFETY: `hwnd` 已校验有效且归属本进程，`GetDpiForWindow` 为只读 DPI 查询 API。
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     scale_mini_window_size_for_dpi(dpi)
 }
@@ -43,29 +97,36 @@ fn mini_window_physical_size(hwnd: windows_sys::Win32::Foundation::HWND) -> (i32
 #[cfg(windows)]
 type SavedWindowRect = (i32, i32, i32, i32);
 
-/// 按会话保存进入迷你窗前的原始窗口屏幕矩形 `(left, top, right, bottom)`，便于退出时无损恢复。
+/// 迷你窗保存键：同时携带 `SessionId` 与可选副屏 `display_id`，防止同会话多屏分窗互相覆盖矩形。
 #[cfg(windows)]
-static SAVED_MINI_RECTS: OnceLock<Mutex<HashMap<SessionId, SavedWindowRect>>> = OnceLock::new();
+type WindowRectKey = (SessionId, Option<u16>);
+
+/// 按窗口键保存进入迷你窗前的原始窗口屏幕矩形 `(left, top, right, bottom)`，便于退出时无损恢复。
+#[cfg(windows)]
+static SAVED_MINI_RECTS: OnceLock<Mutex<HashMap<WindowRectKey, SavedWindowRect>>> = OnceLock::new();
 
 #[cfg(windows)]
-fn saved_mini_rects() -> &'static Mutex<HashMap<SessionId, SavedWindowRect>> {
+fn saved_mini_rects() -> &'static Mutex<HashMap<WindowRectKey, SavedWindowRect>> {
     SAVED_MINI_RECTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 设置当前本进程前台窗口是否置顶（`HWND_TOPMOST` / `HWND_NOTOPMOST`）。
+/// 设置精确绑定的远程会话窗口是否置顶（`HWND_TOPMOST` / `HWND_NOTOPMOST`）。
 #[cfg(windows)]
-pub fn set_foreground_window_always_on_top(enabled: bool) -> Result<(), String> {
+pub fn set_session_window_always_on_top(
+    target: &SessionWindowTarget,
+    enabled: bool,
+) -> Result<(), String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
     };
 
-    let hwnd = foreground_own_window()?;
+    let hwnd = resolve_verified_own_hwnd(target)?;
     let insert_after = if enabled {
         HWND_TOPMOST
     } else {
         HWND_NOTOPMOST
     };
-    // SAFETY: `hwnd` 已校验归属本进程；仅修改 Z-Order，不移动或激活窗口。
+    // SAFETY: `hwnd` 为当前会话窗口的真实有效句柄且已核验归属本进程；仅更新 Z-Order。
     let ok = unsafe {
         SetWindowPos(
             hwnd,
@@ -78,20 +139,24 @@ pub fn set_foreground_window_always_on_top(enabled: bool) -> Result<(), String> 
         )
     };
     if ok == 0 {
-        return Err("设置窗口置顶状态失败（SetWindowPos 返回 0）".to_string());
+        return Err("设置会话窗口置顶状态失败（SetWindowPos 返回 0）".to_owned());
     }
     Ok(())
 }
 
-/// 设置当前本进程前台窗口的整体不透明度（安全夹紧至 `0.4..=1.0`），并在 1.0 时卸载 `WS_EX_LAYERED`。
+/// 设置精确绑定的远程会话窗口整体不透明度（安全夹紧至 `0.4..=1.0`，支持 100%/80%/60%/40%），
+/// 并在恢复 `1.0` 时自动卸载 `WS_EX_LAYERED` 消除额外合成开销。
 #[cfg(windows)]
-pub fn set_foreground_window_opacity(opacity: f32) -> Result<(), String> {
+pub fn set_session_window_opacity(
+    target: &SessionWindowTarget,
+    opacity: f32,
+) -> Result<(), String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetWindowLongW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongW,
         WS_EX_LAYERED,
     };
 
-    let hwnd = foreground_own_window()?;
+    let hwnd = resolve_verified_own_hwnd(target)?;
     let clamped = if opacity.is_finite() {
         opacity.clamp(0.4, 1.0)
     } else {
@@ -99,7 +164,7 @@ pub fn set_foreground_window_opacity(opacity: f32) -> Result<(), String> {
     };
     let alpha = (clamped * 255.0).round().clamp(0.0, 255.0) as u8;
 
-    // SAFETY: `hwnd` 已校验归属本进程；按 Win32 分层窗口协议切换 `WS_EX_LAYERED` 并设置 Alpha 通道。
+    // SAFETY: `hwnd` 已校验有效且归属本进程；按 Win32 分层窗口规范原子切换 `WS_EX_LAYERED` 与 Alpha。
     unsafe {
         let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
         let layered_bit = WS_EX_LAYERED as i32;
@@ -108,7 +173,9 @@ pub fn set_foreground_window_opacity(opacity: f32) -> Result<(), String> {
                 SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | layered_bit);
             }
             if SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA) == 0 {
-                return Err("应用窗口透明度失败（SetLayeredWindowAttributes 返回 0）".to_string());
+                return Err(
+                    "应用会话窗口不透明度失败（SetLayeredWindowAttributes 返回 0）".to_owned(),
+                );
             }
         } else if (ex_style & layered_bit) != 0 {
             let _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
@@ -118,9 +185,13 @@ pub fn set_foreground_window_opacity(opacity: f32) -> Result<(), String> {
     Ok(())
 }
 
-/// 切换当前本进程前台窗口的紧凑迷你窗模式（按当前窗口 DPI 缩放的 520×340 + 置顶），并按 `session_id` 记忆和还原原窗口尺寸位置。
+/// 切换精确绑定的远程会话窗口紧凑迷你窗模式（按窗口实际 DPI 缩放的 `520×340` + 自动置顶），
+/// 退出时精确还原该窗口进入小窗前的屏幕坐标与宽高。
 #[cfg(windows)]
-pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> Result<(), String> {
+pub fn set_session_window_mini_mode(
+    target: &SessionWindowTarget,
+    enabled: bool,
+) -> Result<(), String> {
     use windows_sys::Win32::{
         Foundation::RECT,
         UI::WindowsAndMessaging::{
@@ -129,21 +200,22 @@ pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> 
         },
     };
 
-    let hwnd = foreground_own_window()?;
+    let hwnd = resolve_verified_own_hwnd(target)?;
     let (mini_width, mini_height) = mini_window_physical_size(hwnd);
+    let key = (target.session_id, target.secondary_display_id);
 
     if enabled {
-        // SAFETY: `hwnd` 已校验归属本进程，读取当前外框坐标用于退出迷你窗时还原。
+        // SAFETY: `hwnd` 已校验有效且归属本进程，读取当前外框矩形用于退出小窗时还原。
         let mut rect: RECT = unsafe { std::mem::zeroed() };
         if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
-            return Err("读取当前窗口位置失败（GetWindowRect 返回 0）".to_string());
+            return Err("读取会话窗口位置失败（GetWindowRect 返回 0）".to_owned());
         }
         if let Ok(mut guard) = saved_mini_rects().lock() {
             guard
-                .entry(session_id)
+                .entry(key)
                 .or_insert((rect.left, rect.top, rect.right, rect.bottom));
         }
-        // SAFETY: 按窗口实际 DPI 缩放后的物理像素尺寸调整窗口并置顶，保持左上角锚点不跳动。
+        // SAFETY: 按窗口实际 DPI 缩放后的物理像素尺寸调整当前会话窗口并置顶，保持左上角锚点不跳动。
         let ok = unsafe {
             SetWindowPos(
                 hwnd,
@@ -156,17 +228,17 @@ pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> 
             )
         };
         if ok == 0 {
-            return Err("切换迷你窗模式失败（SetWindowPos 返回 0）".to_string());
+            return Err("切换会话迷你窗模式失败（SetWindowPos 返回 0）".to_owned());
         }
     } else {
         let saved = saved_mini_rects()
             .lock()
             .ok()
-            .and_then(|mut guard| guard.remove(&session_id));
+            .and_then(|mut guard| guard.remove(&key));
         let ok = if let Some((left, top, right, bottom)) = saved {
             let width = (right - left).max(mini_width);
             let height = (bottom - top).max(mini_height);
-            // SAFETY: 还原进入迷你窗前记录的屏幕位置与宽高，并取消置顶。
+            // SAFETY: 还原该会话窗口进入迷你窗前记录的屏幕位置与宽高，并取消置顶。
             unsafe {
                 SetWindowPos(
                     hwnd,
@@ -179,7 +251,7 @@ pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> 
                 )
             }
         } else {
-            // SAFETY: 未记录原矩形时仅取消置顶，保持当前位置尺寸不变。
+            // SAFETY: 未记录原矩形时仅取消该会话窗口置顶，保持当前位置尺寸不变。
             unsafe {
                 SetWindowPos(
                     hwnd,
@@ -193,51 +265,89 @@ pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> 
             }
         };
         if ok == 0 {
-            return Err("退出迷你窗模式失败（SetWindowPos 返回 0）".to_string());
+            return Err("退出会话迷你窗模式失败（SetWindowPos 返回 0）".to_owned());
         }
     }
     Ok(())
 }
 
-/// 获取并校验当前 Windows 前台窗口是否属于本 NNDesk 进程。
-#[cfg(windows)]
-fn foreground_own_window() -> Result<windows_sys::Win32::Foundation::HWND, String> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId,
-    };
+/// 窗口销毁时清理对应会话窗口缓存的迷你窗矩形，防止长生命周期进程残留无用条目。
+pub fn clear_saved_mini_window_rect(target: &SessionWindowTarget) {
+    #[cfg(windows)]
+    if let Ok(mut guard) = saved_mini_rects().lock() {
+        guard.remove(&(target.session_id, target.secondary_display_id));
+    }
+    #[cfg(not(windows))]
+    let _ = target;
+}
 
-    // SAFETY: 只读查询当前前台窗口及其所属进程 PID。
+/// 优先校验并返回会话绑定的精确 `HWND`；仅当未注入显式句柄时返回明确未绑定错误（杜绝误改主控台或其他会话窗）。
+#[cfg(windows)]
+fn resolve_verified_own_hwnd(
+    target: &SessionWindowTarget,
+) -> Result<windows_sys::Win32::Foundation::HWND, String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
+
+    let raw = target
+        .win32_hwnd
+        .filter(|val| *val != 0)
+        .ok_or_else(|| "当前会话尚未绑定有效的原生窗口句柄".to_owned())?;
+    let hwnd = raw as windows_sys::Win32::Foundation::HWND;
+
+    // SAFETY: `IsWindow` 与 `GetWindowThreadProcessId` 均为无副作用只读校验，确认句柄存活且属于本进程。
     unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.is_null() {
-            return Err("当前不存在活跃的前台窗口".to_string());
+        if IsWindow(hwnd) == 0 {
+            return Err("目标远程会话窗口已关闭或句柄已失效".to_owned());
         }
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(hwnd, &mut pid);
         if pid == 0 || pid != std::process::id() {
-            return Err("当前前台窗口不属于 NNDesk 进程，已拒绝修改窗口属性".to_string());
+            return Err("目标窗口句柄不属于当前 NNDesk 进程，已拒绝修改窗口属性".to_owned());
         }
-        Ok(hwnd)
     }
+    Ok(hwnd)
 }
 
-/// 非 Windows 平台占位实现：明确返回不支持说明，不静默假成功。
-#[cfg(not(windows))]
-pub fn set_foreground_window_always_on_top(_enabled: bool) -> Result<(), String> {
-    Err("当前平台暂不支持原生窗口置顶操作".to_string())
+/// 兼容旧签名的置顶入口：要求调用方迁移至精确句柄版 `set_session_window_always_on_top`。
+pub fn set_foreground_window_always_on_top(enabled: bool) -> Result<(), String> {
+    let _ = enabled;
+    Err("请通过绑定精确会话窗口句柄的 set_session_window_always_on_top 修改置顶状态".to_owned())
 }
 
-/// 非 Windows 平台占位实现：明确返回不支持说明，不静默假成功。
-#[cfg(not(windows))]
-pub fn set_foreground_window_opacity(_opacity: f32) -> Result<(), String> {
-    Err("当前平台暂不支持原生窗口透明度调节".to_string())
+/// 兼容旧签名的透明度入口：要求调用方迁移至精确句柄版 `set_session_window_opacity`。
+pub fn set_foreground_window_opacity(opacity: f32) -> Result<(), String> {
+    let _ = opacity;
+    Err("请通过绑定精确会话窗口句柄的 set_session_window_opacity 修改窗口不透明度".to_owned())
 }
 
-/// 非 Windows 平台占位实现：明确返回不支持说明，不静默假成功。
+/// 兼容旧签名的小窗入口：要求调用方迁移至精确句柄版 `set_session_window_mini_mode`。
+pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> Result<(), String> {
+    set_session_window_mini_mode(&SessionWindowTarget::headless(session_id), enabled)
+}
+
+/// 非 Windows 平台：明确返回不支持说明，绝不静默伪造成功态。
 #[cfg(not(windows))]
-pub fn set_foreground_window_mini_mode(
+pub fn set_session_window_always_on_top(
+    _target: &SessionWindowTarget,
     _enabled: bool,
-    _session_id: SessionId,
 ) -> Result<(), String> {
-    Err("当前平台暂不支持原生迷你窗模式".to_string())
+    Err("当前平台暂不支持原生窗口置顶操作".to_owned())
+}
+
+/// 非 Windows 平台：明确返回不支持说明，绝不静默伪造成功态。
+#[cfg(not(windows))]
+pub fn set_session_window_opacity(
+    _target: &SessionWindowTarget,
+    _opacity: f32,
+) -> Result<(), String> {
+    Err("当前平台暂不支持原生窗口不透明度调节".to_owned())
+}
+
+/// 非 Windows 平台：明确返回不支持说明，绝不静默伪造成功态。
+#[cfg(not(windows))]
+pub fn set_session_window_mini_mode(
+    _target: &SessionWindowTarget,
+    _enabled: bool,
+) -> Result<(), String> {
+    Err("当前平台暂不支持原生紧凑小窗模式".to_owned())
 }

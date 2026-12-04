@@ -131,6 +131,7 @@ async fn host_capture_access_denied_propagates_failed_phase_and_uac_warning() {
         displays: vec![nndesk_application::DisplayDescriptor {
             id: 0,
             name: "显示器 1".to_owned(),
+            model_name: None,
             width: 1280,
             height: 720,
             refresh_hz: 60,
@@ -139,6 +140,7 @@ async fn host_capture_access_denied_propagates_failed_phase_and_uac_warning() {
             is_primary: true,
             is_virtual: false,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }],
         default_profile: StreamProfile::balanced(),
     };
@@ -167,6 +169,9 @@ async fn host_capture_access_denied_propagates_failed_phase_and_uac_warning() {
         system_control: Arc::new(nndesk_infrastructure::SystemControlAdapter::with_backend(
             Arc::new(common::RecordingSystemControl::default()),
         )),
+        audio_endpoint: None,
+        sleep_inhibitor: None,
+        terminal_port: None,
         displays: vec![],
         download_dir: dl_dir,
         download_dir_resolver: Arc::new(move || dl_for_resolver.clone()),

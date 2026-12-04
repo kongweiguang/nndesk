@@ -1,49 +1,66 @@
-//! Plane 3 真实 TCP 端口映射运行时（`PortForwardRuntime` + 被控端流桥接）：
-//! - 主控端绑定本地 `TcpListener`，每条入站本地 TCP 连接打开一条独立 Plane 3 `BulkChannelKind::PortForward` 流，
-//!   发送 `Open` 并在收到 `OpenAck { accepted: true }` 后双向转发字节载荷；
-//! - 被控端收到 `Open` 后真实连接目标 TCP 服务（`TcpStream::connect`），回发真实 `OpenAck` 并全双工桥接。
+//! Plane 3 真实 TCP 端口映射运行时（支持按 `device_id`/`session_id` 严格隔离、零阻塞启停与断线重连热替换底层传输不断本地监听端口）：
+//! - 主控端使用非阻塞 `std::net::TcpListener` 同步完成端口冲突检测与绑定（GPUI 主线程零 `block_on`），
+//!   每条入站本地 TCP 连接动态读取 `transport_slot: Arc<RwLock<Arc<dyn PeerTransport>>>` 最新连接句柄打开 Plane 3 流；
+//! - 会话闪断重连或轻量 Plane 0+3 通道刷新后，原地原子热替换 `transport_slot`，本地监听端口零中断。
 //!
 //! @author kongweiguang
 
+#[path = "port_forward_bridge.rs"]
+mod bridge;
+
 use std::{
     collections::HashMap,
+    future::Future,
     net::SocketAddr,
+    pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex, RwLock,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError, BulkChannelKind,
-    ports::transport::{BulkStream, PeerTransport},
-};
-use nndesk_domain::{PortMappingRule, PortProtocol};
-use nndesk_protocol::{BulkFrame, PortForwardFrame};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-    sync::Mutex as AsyncMutex,
-    task::JoinHandle,
-};
+use nndesk_application::{AppError, ports::transport::PeerTransport};
+use nndesk_domain::{DeviceId, PortMappingRule, PortProtocol, SessionId};
+use tokio::{net::TcpListener, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-const PORT_FORWARD_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const PORT_FORWARD_CHUNK_BYTES: usize = 32 * 1024;
+pub use bridge::handle_host_port_forward_stream;
+use bridge::{ViewerTcpTunnelSpec, run_viewer_tcp_tunnel};
+
+/// 当缓存的 `PeerTransport` 因闪断失效时，按需自动建立新传输句柄的异步刷新器类型。
+pub type TransportRefreshFn = Arc<
+    dyn Fn() -> Pin<Box<dyn Future<Output = Result<Arc<dyn PeerTransport>, AppError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// 启动单条端口映射监听时的归属与热恢复上下文。
+#[derive(Clone, Default)]
+pub struct ForwardOwnerContext {
+    pub device_id: Option<DeviceId>,
+    pub session_id: Option<SessionId>,
+    pub refresher: Option<TransportRefreshFn>,
+}
 
 /// 主控端正在监听的单条 TCP 端口映射转发器句柄。
 struct ActiveForwardListener {
+    device_id: Option<DeviceId>,
+    session_id: Option<SessionId>,
     local_addr: SocketAddr,
+    target_host: String,
+    target_port: u16,
+    transport_slot: Arc<RwLock<Arc<dyn PeerTransport>>>,
     cancel: CancellationToken,
     task: JoinHandle<()>,
 }
 
-/// 主控端 Plane 3 TCP 端口映射运行时管理器，统一追踪活跃监听并在关闭时有界清理。
+/// 主控端 Plane 3 TCP 端口映射运行时管理器：同步无锁阻塞查询、按设备隔离归属与连接句柄热替换。
 pub struct PortForwardRuntime {
-    listeners: AsyncMutex<HashMap<Uuid, ActiveForwardListener>>,
+    listeners: Mutex<HashMap<Uuid, ActiveForwardListener>>,
+    rule_owners: Mutex<HashMap<Uuid, DeviceId>>,
     next_stream_id: Arc<AtomicU64>,
 }
 
@@ -57,16 +74,44 @@ impl PortForwardRuntime {
     /// 创建空的端口映射运行时管理器。
     pub fn new() -> Self {
         Self {
-            listeners: AsyncMutex::new(HashMap::new()),
+            listeners: Mutex::new(HashMap::new()),
+            rule_owners: Mutex::new(HashMap::new()),
             next_stream_id: Arc::new(AtomicU64::new(1)),
         }
     }
 
-    /// 基于指定 `PortMappingRule` 与活跃 `PeerTransport` 启动本地 TCP 监听并返回实际绑定地址。
-    pub async fn start_tcp_forward(
+    /// 登记单条端口映射规则所属的 `DeviceId`，用于按设备严格隔离规则列表与防止跨设备串台启用。
+    pub fn bind_rule_owner(&self, rule_id: Uuid, device_id: DeviceId) {
+        self.rule_owners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(rule_id, device_id);
+    }
+
+    /// 查询指定规则绑定的所属 `DeviceId`。
+    pub fn rule_owner(&self, rule_id: Uuid) -> Option<DeviceId> {
+        self.rule_owners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&rule_id)
+            .copied()
+    }
+
+    /// 移除指定规则的设备归属记录。
+    pub fn remove_rule_owner(&self, rule_id: Uuid) {
+        self.rule_owners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&rule_id);
+    }
+
+    /// 在指定 Tokio 运行时上零阻塞绑定本地 TCP 端口并启动转发监听（可在 GPUI 主线程直接调用，绝不 `block_on`）。
+    pub fn start_tcp_forward_with_owner(
         &self,
+        runtime_handle: &tokio::runtime::Handle,
         rule: PortMappingRule,
         transport: Arc<dyn PeerTransport>,
+        owner: ForwardOwnerContext,
     ) -> Result<SocketAddr, AppError> {
         rule.validate()?;
         if rule.protocol != PortProtocol::Tcp {
@@ -74,22 +119,59 @@ impl PortForwardRuntime {
                 "当前端口映射运行时仅支持 TCP 双向隧道".to_owned(),
             ));
         }
-
-        // 若同 rule_id 已在监听，先停旧监听并释放端口再绑定新地址，避免原地更新规则触发 EADDRINUSE。
-        if let Some(old) = self.listeners.lock().await.remove(&rule.id) {
-            old.cancel.cancel();
-            old.task.abort();
-            let _ = old.task.await;
+        if let Some(dev_id) = owner.device_id {
+            self.bind_rule_owner(rule.id, dev_id);
         }
 
+        // 若同一 rule_id 已在相同本地端口与远端目标上监听，直接原地热替换传输句柄，避免关闭重绑触发 Windows EADDRINUSE。
+        if rule.bind_port != 0 {
+            let mut guard = self.listeners.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(existing) = guard.get_mut(&rule.id)
+                && existing.local_addr.port() == rule.bind_port
+                && existing.local_addr.ip().to_string() == rule.bind_host
+                && existing.target_host == rule.target_host
+                && existing.target_port == rule.target_port
+                && !existing.task.is_finished()
+            {
+                if owner.device_id.is_some() {
+                    existing.device_id = owner.device_id;
+                }
+                if owner.session_id.is_some() {
+                    existing.session_id = owner.session_id;
+                }
+                *existing
+                    .transport_slot
+                    .write()
+                    .unwrap_or_else(|p| p.into_inner()) = transport;
+                return Ok(existing.local_addr);
+            }
+        }
+
+        self.stop_tcp_forward_sync(rule.id);
+
         let bind_target = format!("{}:{}", rule.bind_host, rule.bind_port);
-        let listener = TcpListener::bind(&bind_target).await.map_err(|err| {
-            AppError::Transport(format!("绑定本地端口映射地址 {bind_target} 失败：{err}"))
+        let std_listener = std::net::TcpListener::bind(&bind_target).map_err(|err| {
+            AppError::Transport(format!(
+                "本地端口 {} 已被占用或无法绑定（{bind_target}）：{err}",
+                rule.bind_port
+            ))
         })?;
-        let local_addr = listener
+        std_listener
+            .set_nonblocking(true)
+            .map_err(|err| AppError::Transport(format!("配置本地监听非阻塞模式失败：{err}")))?;
+        let local_addr = std_listener
             .local_addr()
             .map_err(|err| AppError::Transport(format!("读取本地监听地址失败：{err}")))?;
 
+        let listener = {
+            let _guard = runtime_handle.enter();
+            TcpListener::from_std(std_listener)
+                .map_err(|err| AppError::Transport(format!("注册异步 TCP 监听器失败：{err}")))?
+        };
+
+        let transport_slot = Arc::new(RwLock::new(transport));
+        let slot_for_loop = Arc::clone(&transport_slot);
+        let refresher = owner.refresher;
         let cancel = CancellationToken::new();
         let cancel_loop = cancel.clone();
         let stream_counter = Arc::clone(&self.next_stream_id);
@@ -97,7 +179,7 @@ impl PortForwardRuntime {
         let remote_host = rule.target_host.clone();
         let remote_port = rule.target_port;
 
-        let task = tokio::spawn(async move {
+        let task = runtime_handle.spawn(async move {
             info!(
                 %rule_id,
                 %local_addr,
@@ -112,7 +194,6 @@ impl PortForwardRuntime {
                         Ok(pair) => pair,
                         Err(err) => {
                             warn!(%rule_id, "本地 TCP 端口映射 accept 失败：{err}");
-                            // 短暂退避，防止文件描述符耗尽（EMFILE）时陷入 100% CPU 紧循环。
                             tokio::select! {
                                 _ = cancel_loop.cancelled() => break,
                                 _ = tokio::time::sleep(Duration::from_millis(50)) => continue,
@@ -120,33 +201,36 @@ impl PortForwardRuntime {
                         }
                     }
                 };
-                let t = Arc::clone(&transport);
-                let host = remote_host.clone();
                 let stream_id = stream_counter.fetch_add(1, Ordering::Relaxed);
-                let conn_cancel = cancel_loop.child_token();
+                let spec = ViewerTcpTunnelSpec {
+                    transport_slot: Arc::clone(&slot_for_loop),
+                    refresher: refresher.clone(),
+                    stream_id,
+                    rule_id,
+                    target_host: remote_host.clone(),
+                    target_port: remote_port,
+                    cancel: cancel_loop.child_token(),
+                };
                 tokio::spawn(async move {
-                    if let Err(err) = run_viewer_tcp_tunnel(
-                        tcp_stream,
-                        t,
-                        stream_id,
-                        rule_id,
-                        host,
-                        remote_port,
-                        conn_cancel,
-                    )
-                    .await
-                    {
+                    if let Err(err) = run_viewer_tcp_tunnel(tcp_stream, spec).await {
                         debug!(%peer_addr, stream_id, "TCP 端口映射子隧道结束：{err}");
                     }
                 });
             }
         });
 
-        let mut guard = self.listeners.lock().await;
+        let target_host_saved = rule.target_host.clone();
+        let target_port_saved = rule.target_port;
+        let mut guard = self.listeners.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(old) = guard.insert(
             rule_id,
             ActiveForwardListener {
+                device_id: owner.device_id,
+                session_id: owner.session_id,
                 local_addr,
+                target_host: target_host_saved,
+                target_port: target_port_saved,
+                transport_slot,
                 cancel,
                 task,
             },
@@ -157,33 +241,140 @@ impl PortForwardRuntime {
         Ok(local_addr)
     }
 
-    /// 返回当前正在监听的本地端口映射数量。
-    pub async fn active_count(&self) -> usize {
-        self.listeners.lock().await.len()
+    /// 兼容异步调用入口：在当前 Tokio 运行时启动本地 TCP 监听（若监听参数变更则先异步等待旧套接字彻底释放）。
+    pub async fn start_tcp_forward(
+        &self,
+        rule: PortMappingRule,
+        transport: Arc<dyn PeerTransport>,
+    ) -> Result<SocketAddr, AppError> {
+        let needs_stop = {
+            let guard = self.listeners.lock().unwrap_or_else(|p| p.into_inner());
+            guard.get(&rule.id).is_some_and(|existing| {
+                rule.bind_port == 0
+                    || existing.local_addr.port() != rule.bind_port
+                    || existing.local_addr.ip().to_string() != rule.bind_host
+                    || existing.target_host != rule.target_host
+                    || existing.target_port != rule.target_port
+                    || existing.task.is_finished()
+            })
+        };
+        if needs_stop {
+            self.stop_tcp_forward(rule.id).await;
+        }
+        self.start_tcp_forward_with_owner(
+            &tokio::runtime::Handle::current(),
+            rule,
+            transport,
+            ForwardOwnerContext::default(),
+        )
     }
 
-    /// 返回指定规则绑定的本地监听地址（若处于活跃态）。
-    pub async fn local_addr(&self, rule_id: Uuid) -> Option<SocketAddr> {
+    /// 当主控会话建链或闪断重连成功后，原地原子热替换归属该 `session_id` 或 `device_id` 的全部监听器底层传输句柄，
+    /// 本地监听端口（`TcpListener`）保持不断连、不重绑。
+    pub fn rebind_transport_for_session(
+        &self,
+        session_id: SessionId,
+        device_id: Option<DeviceId>,
+        fresh_transport: Arc<dyn PeerTransport>,
+    ) -> usize {
+        let mut rebound = 0usize;
+        let mut guard = self.listeners.lock().unwrap_or_else(|p| p.into_inner());
+        for listener in guard.values_mut() {
+            let matches_session = listener.session_id == Some(session_id);
+            let matches_device = device_id.is_some() && listener.device_id == device_id;
+            if matches_session || matches_device {
+                listener.session_id = Some(session_id);
+                *listener
+                    .transport_slot
+                    .write()
+                    .unwrap_or_else(|p| p.into_inner()) = Arc::clone(&fresh_transport);
+                rebound += 1;
+            }
+        }
+        rebound
+    }
+
+    /// 同步读取当前全部活跃监听数量（零阻塞）。
+    pub fn active_count_sync(&self) -> usize {
         self.listeners
             .lock()
-            .await
+            .unwrap_or_else(|p| p.into_inner())
+            .len()
+    }
+
+    /// 同步统计归属指定会话或设备的活跃端口映射数量（供会话窗顶栏 `🔗 N` 角标零阻塞读取）。
+    pub fn active_count_for_session(
+        &self,
+        session_id: SessionId,
+        device_id: Option<DeviceId>,
+    ) -> usize {
+        self.listeners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .filter(|item| {
+                item.session_id == Some(session_id)
+                    || (device_id.is_some() && item.device_id == device_id)
+            })
+            .count()
+    }
+
+    /// 异步兼容入口：返回当前正在监听的本地端口映射数量。
+    pub async fn active_count(&self) -> usize {
+        self.active_count_sync()
+    }
+
+    /// 同步读取指定规则绑定的本地监听地址。
+    pub fn local_addr_sync(&self, rule_id: Uuid) -> Option<SocketAddr> {
+        self.listeners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .get(&rule_id)
             .map(|item| item.local_addr)
     }
 
-    /// 返回当前全部活跃端口映射规则及其实际绑定的本地监听地址快照。
-    pub async fn snapshot_bound_addrs(&self) -> HashMap<Uuid, SocketAddr> {
+    /// 异步兼容入口：返回指定规则绑定的本地监听地址。
+    pub async fn local_addr(&self, rule_id: Uuid) -> Option<SocketAddr> {
+        self.local_addr_sync(rule_id)
+    }
+
+    /// 同步获取全部活跃端口映射规则及其实时本地监听地址快照（GPUI 主线程安全，零 `block_on`）。
+    pub fn snapshot_bound_addrs_sync(&self) -> HashMap<Uuid, SocketAddr> {
         self.listeners
             .lock()
-            .await
+            .unwrap_or_else(|p| p.into_inner())
             .iter()
             .map(|(id, item)| (*id, item.local_addr))
             .collect()
     }
 
-    /// 停止并回收指定规则对应的本地 TCP 监听器；若规则未在监听则返回 `false`。
+    /// 异步兼容入口：返回当前全部活跃端口映射规则及本地监听地址快照。
+    pub async fn snapshot_bound_addrs(&self) -> HashMap<Uuid, SocketAddr> {
+        self.snapshot_bound_addrs_sync()
+    }
+
+    /// 同步停止指定规则的本地 TCP 监听器并立即释放端口（零阻塞）。
+    pub fn stop_tcp_forward_sync(&self, rule_id: Uuid) -> bool {
+        let removed = self
+            .listeners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&rule_id);
+        let Some(item) = removed else {
+            return false;
+        };
+        item.cancel.cancel();
+        item.task.abort();
+        true
+    }
+
+    /// 停止并有界等待指定规则对应的本地 TCP 监听器回收。
     pub async fn stop_tcp_forward(&self, rule_id: Uuid) -> bool {
-        let removed = self.listeners.lock().await.remove(&rule_id);
+        let removed = self
+            .listeners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&rule_id);
         let Some(item) = removed else {
             return false;
         };
@@ -196,7 +387,7 @@ impl PortForwardRuntime {
     /// 停止全部本地 TCP 端口映射监听器并回收后台任务。
     pub async fn shutdown_all(&self) {
         let active: Vec<ActiveForwardListener> = {
-            let mut guard = self.listeners.lock().await;
+            let mut guard = self.listeners.lock().unwrap_or_else(|p| p.into_inner());
             guard.drain().map(|(_, item)| item).collect()
         };
         for item in active {
@@ -205,229 +396,4 @@ impl PortForwardRuntime {
             let _ = tokio::time::timeout(Duration::from_millis(500), item.task).await;
         }
     }
-}
-
-/// 被控端处理单条 Plane 3 `PortForward` 批量流：真实连接目标 TCP 服务并双向转发载荷。
-pub async fn handle_host_port_forward_stream(
-    stream: Box<dyn BulkStream>,
-    cancel: CancellationToken,
-) {
-    let Ok(Some(BulkFrame::PortForward(PortForwardFrame::Open {
-        stream_id,
-        protocol,
-        target_host,
-        target_port,
-        ..
-    }))) = stream.recv_frame().await
-    else {
-        let _ = stream.close().await;
-        return;
-    };
-
-    if protocol != PortProtocol::Tcp {
-        let _ = stream
-            .send_frame(&BulkFrame::PortForward(PortForwardFrame::OpenAck {
-                stream_id,
-                accepted: false,
-                reason: Some("被控端当前仅支持 TCP 端口映射协议".to_owned()),
-            }))
-            .await;
-        let _ = stream.close().await;
-        return;
-    }
-
-    let connect_res = tokio::time::timeout(
-        PORT_FORWARD_CONNECT_TIMEOUT,
-        TcpStream::connect((target_host.as_str(), target_port)),
-    )
-    .await;
-
-    let tcp = match connect_res {
-        Ok(Ok(tcp)) => tcp,
-        Ok(Err(err)) => {
-            let _ = stream
-                .send_frame(&BulkFrame::PortForward(PortForwardFrame::OpenAck {
-                    stream_id,
-                    accepted: false,
-                    reason: Some(format!(
-                        "被控端连接目标 {target_host}:{target_port} 失败：{err}"
-                    )),
-                }))
-                .await;
-            let _ = stream.close().await;
-            return;
-        }
-        Err(_) => {
-            let _ = stream
-                .send_frame(&BulkFrame::PortForward(PortForwardFrame::OpenAck {
-                    stream_id,
-                    accepted: false,
-                    reason: Some(format!("被控端连接目标 {target_host}:{target_port} 超时")),
-                }))
-                .await;
-            let _ = stream.close().await;
-            return;
-        }
-    };
-
-    if stream
-        .send_frame(&BulkFrame::PortForward(PortForwardFrame::OpenAck {
-            stream_id,
-            accepted: true,
-            reason: None,
-        }))
-        .await
-        .is_err()
-    {
-        let _ = stream.close().await;
-        return;
-    }
-
-    bridge_tcp_and_bulk(tcp, stream, stream_id, cancel).await;
-}
-
-/// 主控端为单条本地 TCP 客户端打开 Plane 3 `PortForward` 流，等待 `OpenAck` 并双向转发。
-async fn run_viewer_tcp_tunnel(
-    tcp: TcpStream,
-    transport: Arc<dyn PeerTransport>,
-    stream_id: u64,
-    rule_id: Uuid,
-    target_host: String,
-    target_port: u16,
-    cancel: CancellationToken,
-) -> Result<(), AppError> {
-    let stream = transport
-        .open_bulk_stream(BulkChannelKind::PortForward)
-        .await?;
-    stream
-        .send_frame(&BulkFrame::PortForward(PortForwardFrame::Open {
-            stream_id,
-            rule_id,
-            protocol: PortProtocol::Tcp,
-            target_host,
-            target_port,
-        }))
-        .await?;
-
-    let ack_frame = tokio::select! {
-        _ = cancel.cancelled() => {
-            let _ = stream.close().await;
-            return Err(AppError::Cancelled("端口映射握手期间监听已停止".to_owned()));
-        }
-        res = tokio::time::timeout(PORT_FORWARD_CONNECT_TIMEOUT, stream.recv_frame()) => {
-            match res {
-                Ok(frame_res) => frame_res?,
-                Err(_) => {
-                    let _ = stream.close().await;
-                    return Err(AppError::Transport("等待对端端口映射 OpenAck 握手超时".to_owned()));
-                }
-            }
-        }
-    };
-
-    match ack_frame {
-        Some(BulkFrame::PortForward(PortForwardFrame::OpenAck {
-            stream_id: ack_id,
-            accepted: true,
-            ..
-        })) if ack_id == stream_id => {}
-        Some(BulkFrame::PortForward(PortForwardFrame::OpenAck { reason, .. })) => {
-            let _ = stream.close().await;
-            return Err(AppError::Transport(
-                reason.unwrap_or_else(|| "对端拒绝端口映射隧道".to_owned()),
-            ));
-        }
-        other => {
-            let _ = stream.close().await;
-            return Err(AppError::Transport(format!(
-                "端口映射握手收到非预期响应：{other:?}"
-            )));
-        }
-    }
-
-    bridge_tcp_and_bulk(tcp, stream, stream_id, cancel).await;
-    Ok(())
-}
-
-/// 全双工桥接单条 `TcpStream` 与 Plane 3 `BulkStream`，任一侧关闭或取消时同步撤销共享取消令牌收尾两端。
-async fn bridge_tcp_and_bulk(
-    tcp: TcpStream,
-    bulk: Box<dyn BulkStream>,
-    stream_id: u64,
-    cancel: CancellationToken,
-) {
-    let _ = tcp.set_nodelay(true);
-    let (mut tcp_read, mut tcp_write) = tcp.into_split();
-    let bulk: Arc<dyn BulkStream> = Arc::from(bulk);
-
-    let bridge_cancel = cancel.child_token();
-    let bulk_tx = Arc::clone(&bulk);
-    let cancel_tx = bridge_cancel.clone();
-    let cancel_rx = bridge_cancel.clone();
-    let stop_rx_on_tx_exit = bridge_cancel.clone();
-    let stop_tx_on_rx_exit = bridge_cancel.clone();
-
-    let to_bulk = tokio::spawn(async move {
-        let mut buf = vec![0u8; PORT_FORWARD_CHUNK_BYTES];
-        loop {
-            let n = tokio::select! {
-                _ = cancel_tx.cancelled() => break,
-                res = tcp_read.read(&mut buf) => match res {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => n,
-                }
-            };
-            if bulk_tx
-                .send_frame(&BulkFrame::PortForward(PortForwardFrame::Data {
-                    stream_id,
-                    payload: buf[..n].to_vec(),
-                }))
-                .await
-                .is_err()
-            {
-                break;
-            }
-        }
-        let _ = bulk_tx
-            .send_frame(&BulkFrame::PortForward(PortForwardFrame::Close {
-                stream_id,
-                reason: None,
-            }))
-            .await;
-        stop_rx_on_tx_exit.cancel();
-    });
-
-    let bulk_rx = Arc::clone(&bulk);
-    let from_bulk = tokio::spawn(async move {
-        loop {
-            let frame = tokio::select! {
-                _ = cancel_rx.cancelled() => break,
-                res = bulk_rx.recv_frame() => match res {
-                    Ok(Some(frame)) => frame,
-                    Ok(None) | Err(_) => break,
-                }
-            };
-            match frame {
-                BulkFrame::PortForward(PortForwardFrame::Data {
-                    stream_id: id,
-                    payload,
-                }) if id == stream_id => {
-                    if tcp_write.write_all(&payload).await.is_err() {
-                        break;
-                    }
-                }
-                BulkFrame::PortForward(PortForwardFrame::Close { stream_id: id, .. })
-                    if id == stream_id =>
-                {
-                    break;
-                }
-                _ => {}
-            }
-        }
-        let _ = tcp_write.shutdown().await;
-        stop_tx_on_rx_exit.cancel();
-    });
-
-    let _ = tokio::join!(to_bulk, from_bulk);
-    let _ = bulk.close().await;
 }

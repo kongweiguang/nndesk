@@ -1,8 +1,11 @@
-//! 被控端 Plane 3 批量通道处理器（远端文件浏览器、双向 64 KiB 流式文件传输与真实 TCP 端口映射）：
+//! 被控端 Plane 3 批量通道处理器（远端文件浏览器、双向 64 KiB 流式文件传输、真实 TCP 端口映射与本地持久化 PTY 终端）：
 //! 强制执行 `AccessMode::FullControl` 与协助文件传输开关门控、Windows 安全文件名校验
 //! （阻断盘符相对路径与 ADS 冒号）以及协议级拒绝回执。
 //!
 //! @author kongweiguang
+
+#[path = "host_terminal_stream.rs"]
+pub(crate) mod terminal_stream;
 
 use std::{
     path::{Component, Path, PathBuf},
@@ -13,15 +16,17 @@ use std::{
 };
 
 use nndesk_application::{
-    AppError, BulkChannelKind, FileTransferService,
+    AppError, BulkChannelKind, FileTransferService, PersistentTerminalPort,
     ports::transport::{BulkStream, PeerTransport},
 };
 use nndesk_domain::AccessMode;
-use nndesk_protocol::{BulkFrame, FileTransferFrame, PortForwardFrame, RemoteTerminalFrame};
+use nndesk_protocol::{BulkFrame, FileTransferFrame, PortForwardFrame};
 use nndesk_transport::IrohPeerTransport;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
+
+use terminal_stream::{handle_persistent_terminal_stream, reject_remote_terminal_stream};
 
 use crate::{
     host_file_transfer_io::{dispatch_file_transfer_stream, send_file_reject},
@@ -30,16 +35,15 @@ use crate::{
 };
 
 const MAX_SAFE_FILENAME_LEN: usize = 255;
-/// 流式文件接收写盘与增量 BLAKE3 校验的分块上限（64 KiB），确保接收 GB 级大文件时堆内存恒定有界。
+/// 流式文件接收写盘与增量 BLAKE3 校验的分块上限（64 KiB）。
 pub const STREAMING_FILE_CHUNK_BYTES: usize = 64 * 1024;
 
-/// Windows 系统保留设备名，禁止作为落盘文件主名以免触发设备句柄逃逸或写入失败。
 const WINDOWS_RESERVED_STEMS: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
-/// 动态解析接收文件目录的回调类型，支持设置页热切接收目录立即生效。
+/// 动态解析接收文件目录的回调类型。
 pub type DownloadDirResolver = Arc<dyn Fn() -> PathBuf + Send + Sync>;
 
 /// Plane 3 批量通道接收任务装配参数。
@@ -48,6 +52,7 @@ pub struct BulkRxConfig {
     pub file_transfer: Arc<FileTransferService>,
     pub download_dir_resolver: DownloadDirResolver,
     pub allow_file_transfer: Arc<AtomicBool>,
+    pub terminal_port: Option<Arc<dyn PersistentTerminalPort>>,
     pub granted_mode: AccessMode,
     pub cancel: CancellationToken,
 }
@@ -101,7 +106,7 @@ pub fn sanitize_safe_file_name(file_name: &str) -> Result<String, AppError> {
     Ok(file_name.to_owned())
 }
 
-/// 生成单会话 Plane 3 批量子流接收任务，强制按 `granted_mode` 与 `allow_file_transfer` 门控全部子通道。
+/// 生成单会话 Plane 3 批量子流接收任务。
 pub fn spawn_bulk_rx_task(cfg: BulkRxConfig) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -113,30 +118,37 @@ pub fn spawn_bulk_rx_task(cfg: BulkRxConfig) -> JoinHandle<()> {
                 }
             };
             let (kind, stream) = accepted;
-            let ft = Arc::clone(&cfg.file_transfer);
-            let dir = (cfg.download_dir_resolver)();
-            let allow_ft = cfg.allow_file_transfer.load(Ordering::Relaxed);
-            let stream_cancel = cfg.cancel.child_token();
-            let mode = cfg.granted_mode;
+            let task_ctx = BulkStreamTaskCtx {
+                file_transfer: Arc::clone(&cfg.file_transfer),
+                download_dir: (cfg.download_dir_resolver)(),
+                allow_file_transfer: cfg.allow_file_transfer.load(Ordering::Relaxed),
+                terminal_port: cfg.terminal_port.clone(),
+                granted_mode: cfg.granted_mode,
+                cancel: cfg.cancel.child_token(),
+            };
             tokio::spawn(async move {
-                handle_bulk_stream(kind, stream, ft, dir, allow_ft, mode, stream_cancel).await;
+                handle_bulk_stream(kind, stream, task_ctx).await;
             });
         }
     })
 }
 
-/// 处理单条已接受的 Plane 3 批量流：`ViewOnly` 或禁用文件传输策略时显式回发协议级拒绝帧，
-/// `FullControl` 分流 `FileBrowser`、双向 64 KiB `FileTransfer` 与真实 TCP 端口映射。
+struct BulkStreamTaskCtx {
+    file_transfer: Arc<FileTransferService>,
+    download_dir: PathBuf,
+    allow_file_transfer: bool,
+    terminal_port: Option<Arc<dyn PersistentTerminalPort>>,
+    granted_mode: AccessMode,
+    cancel: CancellationToken,
+}
+
 async fn handle_bulk_stream(
     kind: BulkChannelKind,
     stream: Box<dyn BulkStream>,
-    _file_transfer: Arc<FileTransferService>,
-    download_dir: PathBuf,
-    allow_file_transfer: bool,
-    granted_mode: AccessMode,
-    cancel: CancellationToken,
+    ctx: BulkStreamTaskCtx,
 ) {
-    if granted_mode != AccessMode::FullControl {
+    let _ = &ctx.file_transfer;
+    if ctx.granted_mode != AccessMode::FullControl {
         reject_unauthorized_bulk_stream(kind, &*stream, "观看模式会话禁止执行该批量通道操作").await;
         let _ = stream.close().await;
         return;
@@ -144,7 +156,7 @@ async fn handle_bulk_stream(
 
     match kind {
         BulkChannelKind::FileTransfer => {
-            if !allow_file_transfer {
+            if !ctx.allow_file_transfer {
                 reject_unauthorized_bulk_stream(
                     kind,
                     &*stream,
@@ -154,37 +166,38 @@ async fn handle_bulk_stream(
                 let _ = stream.close().await;
                 return;
             }
-            if let Err(err) = dispatch_file_transfer_stream(&*stream, &download_dir, cancel).await {
+            if let Err(err) =
+                dispatch_file_transfer_stream(&*stream, &ctx.download_dir, ctx.cancel).await
+            {
                 warn!("处理 Plane 3 流式文件传输失败：{err}");
             }
             let _ = stream.close().await;
         }
         BulkChannelKind::FileBrowser => {
-            handle_file_browser_stream(stream, granted_mode, allow_file_transfer, cancel).await;
+            handle_file_browser_stream(
+                stream,
+                ctx.granted_mode,
+                ctx.allow_file_transfer,
+                ctx.cancel,
+            )
+            .await;
         }
         BulkChannelKind::PortForward => {
-            handle_host_port_forward_stream(stream, cancel).await;
+            handle_host_port_forward_stream(stream, ctx.cancel).await;
         }
-        BulkChannelKind::RemoteTerminal => {
-            if let Ok(Some(BulkFrame::RemoteTerminal(RemoteTerminalFrame::Open {
-                terminal_id,
-                ..
-            }))) = stream.recv_frame().await
-            {
-                let _ = stream
-                    .send_frame(&BulkFrame::RemoteTerminal(RemoteTerminalFrame::Exit {
-                        terminal_id,
-                        exit_code: -1,
-                    }))
-                    .await;
+        BulkChannelKind::RemoteTerminal => match ctx.terminal_port {
+            Some(port) => {
+                handle_persistent_terminal_stream(stream, port, ctx.cancel).await;
             }
-            let _ = stream.close().await;
-        }
+            None => {
+                reject_remote_terminal_stream(&*stream, "当前被控端未启用持久化远程终端能力").await;
+                let _ = stream.close().await;
+            }
+        },
     }
 }
 
-/// 64 KiB 分块流式处理 Plane 3 文件传输流（兼容上传 `Offer` 指定目录/断点续传与下载 `DownloadRequest`），
-/// 供测试与调用方直接复用双向流式文件传输与增量 BLAKE3 校验引擎。
+/// 64 KiB 分块流式处理 Plane 3 文件传输流，供测试与调用方直接复用。
 pub async fn receive_file_streaming(
     stream: &dyn BulkStream,
     download_dir: &Path,
@@ -193,7 +206,6 @@ pub async fn receive_file_streaming(
     dispatch_file_transfer_stream(stream, download_dir, cancel).await
 }
 
-/// 在权限不足或策略禁用时读取首帧并回发明确协议级拒绝帧，避免对端超时挂起。
 async fn reject_unauthorized_bulk_stream(
     kind: BulkChannelKind,
     stream: &dyn BulkStream,
@@ -226,18 +238,7 @@ async fn reject_unauthorized_bulk_stream(
             }
         }
         BulkChannelKind::RemoteTerminal => {
-            if let Ok(Some(BulkFrame::RemoteTerminal(RemoteTerminalFrame::Open {
-                terminal_id,
-                ..
-            }))) = stream.recv_frame().await
-            {
-                let _ = stream
-                    .send_frame(&BulkFrame::RemoteTerminal(RemoteTerminalFrame::Exit {
-                        terminal_id,
-                        exit_code: -1,
-                    }))
-                    .await;
-            }
+            reject_remote_terminal_stream(stream, reason).await;
         }
     }
 }

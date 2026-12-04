@@ -1,5 +1,6 @@
 //! 被控端实时宿主运行服务（`HostRuntimeService`）：接受入站 Iroh 连接、驱动 `HostSessionOrchestrator`
-//! 握手鉴权、委派单会话媒体与四平面任务泵，并在单会话断开/顶替或整机退出时按统一 `ShutdownDeadline` 自动回收。
+//! 握手鉴权、委派单会话媒体与四平面任务泵、在存在活跃远控连接期间自动开启 `SleepInhibitPort` 防休眠，
+//! 并在单会话断开/顶替或整机退出时按统一 `ShutdownDeadline` 自动回收。
 //!
 //! @author kongweiguang
 
@@ -12,10 +13,11 @@ use std::{
 
 use chrono::Utc;
 use nndesk_application::{
-    AppError, ControlMessage, FileTransferService, HostSessionOrchestrator, ShutdownDeadline,
+    AppError, AudioEndpointPort, ControlMessage, FileTransferService, HostSessionOrchestrator,
+    PersistentTerminalPort, ShutdownDeadline,
     ports::{
         media::{DisplayInfo, EncoderConfig, H264ProfileHint, InputInjector, ScreenCapturer},
-        system::{ClipboardPort, HostPowerControlPort},
+        system::{ClipboardPort, HostPowerControlPort, SleepInhibitPort},
         transport::PeerTransport,
     },
 };
@@ -23,7 +25,7 @@ use nndesk_domain::{SessionId, VideoCodecKind};
 use nndesk_infrastructure::create_host_power_control;
 use nndesk_media::{
     CaptureFactory, EncoderFactory, FrameBufferPool, HostMediaConfig, HostMediaRunner,
-    InputInjectorFactory, probe_virtual_mic_render_device,
+    InputInjectorFactory, has_audio_playback_endpoint, probe_virtual_mic_render_device,
 };
 use nndesk_transport::{IrohPeerTransport, IrohTransportEndpoint};
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
@@ -53,6 +55,9 @@ pub struct HostRuntimeDeps {
     pub file_transfer: Arc<FileTransferService>,
     pub clipboard: Option<Arc<dyn ClipboardPort>>,
     pub system_control: Arc<dyn HostPowerControlPort>,
+    pub audio_endpoint: Option<Arc<dyn AudioEndpointPort>>,
+    pub terminal_port: Option<Arc<dyn PersistentTerminalPort>>,
+    pub sleep_inhibitor: Option<Arc<dyn SleepInhibitPort>>,
     pub displays: Vec<DisplayInfo>,
     pub download_dir: PathBuf,
     pub download_dir_resolver: DownloadDirResolver,
@@ -82,6 +87,9 @@ impl HostRuntimeDeps {
             file_transfer,
             clipboard,
             system_control: create_host_power_control(),
+            audio_endpoint: None,
+            terminal_port: None,
+            sleep_inhibitor: None,
             displays,
             download_dir,
             download_dir_resolver: Arc::new(move || dir_for_resolver.clone()),
@@ -98,10 +106,7 @@ impl HostRuntimeDeps {
     }
 }
 
-/// 在后台阻塞线程拉起被控端采集与编码运行器（可选同步配对构造 Linux Wayland Portal 联合输入注入器）：
-/// - Windows 生产路径按 `Native NVENC VRAM 零拷贝 → MF Hardware MFT VRAM 零拷贝 → 标准采集/编码工厂` 顺序回退；
-/// - 非 Windows 走跨平台采集/编码工厂，并在 Linux Wayland 生产路径通过 `create_host_capture_and_input` 共享单一 Portal 会话；
-/// - 统一将握手协商出的 `H264ProfileHint` 注入底层编码器，兼容 OpenH264 软解对端。
+/// 在后台阻塞线程拉起被控端采集与编码运行器（可选同步配对构造 Linux Wayland Portal 联合输入注入器）。
 pub(crate) async fn start_host_media_runner_with_optional_injector(
     deps: &HostRuntimeDeps,
     codec: VideoCodecKind,
@@ -119,7 +124,6 @@ pub(crate) async fn start_host_media_runner_with_optional_injector(
     tokio::task::spawn_blocking(move || {
         #[cfg(windows)]
         if prefer_vram && prefer_hw {
-            // 1. 优先尝试原生 NVIDIA NVENC DirectX 11 显存零拷贝（支持真 4:4:4 AYUV 与 10-bit HDR P010）。
             if nndesk_media::is_native_nvenc_dll_available() {
                 match nndesk_media::NvencNativeEncoder::new_with_profile_hint(
                     codec,
@@ -138,9 +142,6 @@ pub(crate) async fn start_host_media_runner_with_optional_injector(
                                     width = enc_cfg.width,
                                     height = enc_cfg.height,
                                     fps = enc_cfg.target_fps,
-                                    chroma = ?enc_cfg.chroma,
-                                    color_depth = ?enc_cfg.color_depth,
-                                    ?h264_profile_hint,
                                     "被控端已启用原生 NVIDIA NVENC 显存零拷贝采集硬编管线"
                                 );
                                 return Ok((runner, None));
@@ -160,7 +161,6 @@ pub(crate) async fn start_host_media_runner_with_optional_injector(
                 }
             }
 
-            // 2. 透明回退 Media Foundation 硬件 MFT 显存零拷贝管线。
             match nndesk_media::MfHardwareEncoder::new_with_profile_hint(
                 codec,
                 enc_cfg.clone(),
@@ -178,7 +178,6 @@ pub(crate) async fn start_host_media_runner_with_optional_injector(
                                 width = enc_cfg.width,
                                 height = enc_cfg.height,
                                 fps = enc_cfg.target_fps,
-                                ?h264_profile_hint,
                                 "被控端已启用 Windows MF 硬件 MFT 显存零拷贝采集硬编管线"
                             );
                             return Ok((runner, None));
@@ -196,7 +195,6 @@ pub(crate) async fn start_host_media_runner_with_optional_injector(
             }
         }
 
-        // 3. 标准采集 + 编码工厂路径：生产环境下优先配对创建（Linux Wayland 下显式共享同一 Portal 会话）。
         let (capturer, paired_injector) = if use_paired {
             let paired = CaptureFactory::create_host_capture_and_input(
                 Some(media_config.initial_display_id),
@@ -216,7 +214,7 @@ pub(crate) async fn start_host_media_runner_with_optional_injector(
     .map_err(|err| AppError::Internal(format!("后台启动被控端媒体管线任务异常终止：{err}")))?
 }
 
-/// 仅启动采集与编码运行器（用于热切编码标准时不重复重建输入注入器）。
+/// 仅启动采集与编码运行器（用于热切编码标准或启动从属副屏编码器时不重复重建输入注入器）。
 pub(crate) async fn start_host_media_runner(
     deps: &HostRuntimeDeps,
     codec: VideoCodecKind,
@@ -247,11 +245,14 @@ pub struct HostRuntimeService {
 }
 
 impl HostRuntimeService {
-    /// 在指定 Tokio 运行时上启动 Iroh 入站监听循环，探测真实虚拟麦克风能力并自动接管与回收每个通过鉴权的远控会话。
+    /// 在指定 Tokio 运行时上启动 Iroh 入站监听循环，探测真实音频/虚拟麦能力并自动接管与回收每个通过鉴权的远控会话。
     pub fn start(runtime: &tokio::runtime::Handle, deps: HostRuntimeDeps) -> Arc<Self> {
-        let mut caps = deps.orchestrator.platform_capabilities();
-        caps.supports_mic_passthrough = probe_virtual_mic_render_device().is_some();
-        deps.orchestrator.set_platform_capabilities(caps);
+        if deps.enable_audio_capture || deps.audio_endpoint.is_some() {
+            let mut caps = deps.orchestrator.platform_capabilities();
+            caps.supports_mic_passthrough =
+                probe_virtual_mic_render_device().is_some() || has_audio_playback_endpoint();
+            deps.orchestrator.set_platform_capabilities(caps);
+        }
 
         let cancel = CancellationToken::new();
         let active_sessions = Arc::new(AsyncMutex::new(HashMap::new()));
@@ -272,9 +273,28 @@ impl HostRuntimeService {
         service
     }
 
-    /// 返回当前仍持有活跃媒体管线与后台泵的入站会话数量，供观测与资源回收测试校验。
+    /// 返回当前仍持有活跃媒体管线与后台泵的入站会话数量。
     pub async fn active_session_count(&self) -> usize {
         self.active_sessions.lock().await.len()
+    }
+
+    /// 依据当前活跃远控连接数自动开启或释放 `SleepInhibitPort`（防系统休眠与屏幕息屏）。
+    fn sync_sleep_inhibition(&self, active_count: usize) {
+        let Some(ref inhibitor) = self.deps.sleep_inhibitor else {
+            return;
+        };
+        let want_inhibit = active_count > 0;
+        if inhibitor.is_inhibited() == want_inhibit {
+            return;
+        }
+        let reason = if want_inhibit {
+            "nnDesk 活跃远控连接期间保持系统唤醒与屏幕点亮"
+        } else {
+            "nnDesk 全部远控会话已结束，恢复系统正常休眠策略"
+        };
+        if let Err(err) = inhibitor.set_inhibited(want_inhibit, reason) {
+            warn!(want_inhibit, "同步被控端防休眠抑制状态失败：{err}");
+        }
     }
 
     /// 持续接受 Iroh 入站 `nndesk/1` 连接，并在独立任务内执行鉴权与会话媒体泵。
@@ -326,11 +346,9 @@ impl HostRuntimeService {
         info!(
             session_id = %record.session_id,
             peer = %record.peer_endpoint.short_label(),
+            video_free = record.peer_capabilities.supported_codecs.is_empty(),
             codec = ?record.negotiated.selected_codec,
-            width = record.negotiated.width,
-            height = record.negotiated.height,
-            fps = record.negotiated.target_fps,
-            "被控端入站会话握手完成，启动媒体与控制管线"
+            "被控端入站会话握手完成，启动受管管线"
         );
 
         match spawn_session_pumps(&self.deps, &self.cancel, record.clone(), Arc::clone(&peer)).await
@@ -338,15 +356,16 @@ impl HostRuntimeService {
             Ok(running) => {
                 let sid = running.session_id();
                 let session_cancel = running.cancel_token();
-                let previous = {
+                let (previous, count) = {
                     let mut guard = self.active_sessions.lock().await;
-                    guard.insert(sid, running)
+                    let prev = guard.insert(sid, running);
+                    (prev, guard.len())
                 };
+                self.sync_sleep_inhibition(count);
                 if let Some(old) = previous {
                     old.shutdown(ShutdownDeadline::from_timeout(SESSION_RECLAIM_TIMEOUT))
                         .await;
                 }
-                // 会话控制通道退出或被取消后立即异步摘除并关闭 HostMediaRunner，避免线程与 GPU 槽位累积泄漏。
                 let svc_reap = Arc::clone(&self);
                 tokio::spawn(async move {
                     session_cancel.cancelled().await;
@@ -356,7 +375,6 @@ impl HostRuntimeService {
             Err(err) => {
                 let readable_reason = format_media_start_failure(&err);
                 warn!(session_id = %record.session_id, "启动被控端会话媒体管线失败：{err}");
-                // 先在 Plane 0 回传可读中文关闭原因，再断开底层传输，避免主控端停留在无提示黑屏。
                 let _ = tokio::time::timeout(
                     Duration::from_secs(1),
                     peer.send_control(&ControlMessage::SessionClosing {
@@ -379,10 +397,12 @@ impl HostRuntimeService {
 
     /// 摘除并有界关闭单个已退出入站会话的 `HostMediaRunner` 与全部后台任务（并发幂等）。
     async fn reclaim_session(&self, session_id: SessionId) {
-        let removed = {
+        let (removed, count) = {
             let mut guard = self.active_sessions.lock().await;
-            guard.remove(&session_id)
+            let r = guard.remove(&session_id);
+            (r, guard.len())
         };
+        self.sync_sleep_inhibition(count);
         if let Some(session) = removed {
             session
                 .shutdown(ShutdownDeadline::from_timeout(SESSION_RECLAIM_TIMEOUT))
@@ -391,7 +411,7 @@ impl HostRuntimeService {
         }
     }
 
-    /// 清理已不在编排器活跃表或已触发取消令牌的历史会话句柄，防止异常路径遗留僵尸编码线程。
+    /// 清理已不在编排器活跃表或已触发取消令牌的历史会话句柄。
     async fn reap_stale_sessions(&self) {
         let orchestrator_ids: HashSet<SessionId> = self
             .deps
@@ -400,18 +420,20 @@ impl HostRuntimeService {
             .into_iter()
             .map(|rec| rec.session_id)
             .collect();
-        let stale: Vec<RunningHostSession> = {
+        let (stale, count): (Vec<RunningHostSession>, usize) = {
             let mut guard = self.active_sessions.lock().await;
             let stale_ids: Vec<SessionId> = guard
                 .iter()
                 .filter(|(sid, sess)| !orchestrator_ids.contains(sid) || sess.is_cancelled())
                 .map(|(sid, _)| *sid)
                 .collect();
-            stale_ids
+            let drained = stale_ids
                 .into_iter()
                 .filter_map(|sid| guard.remove(&sid))
-                .collect()
+                .collect();
+            (drained, guard.len())
         };
+        self.sync_sleep_inhibition(count);
         for session in stale {
             session
                 .shutdown(ShutdownDeadline::from_timeout(SESSION_RECLAIM_TIMEOUT))
@@ -419,7 +441,7 @@ impl HostRuntimeService {
         }
     }
 
-    /// 按统一绝对截止时间关闭入站监听、全部会话媒体线程、Iroh 连接并还原虚拟显示器拓扑。
+    /// 按统一绝对截止时间关闭入站监听、释放防休眠、回收全部会话与虚拟显示器及默认麦克风。
     pub async fn shutdown(&self, deadline: ShutdownDeadline) -> Result<(), AppError> {
         self.cancel.cancel();
         if let Some(handle) = self.accept_task.lock().await.take() {
@@ -433,8 +455,12 @@ impl HostRuntimeService {
             let mut guard = self.active_sessions.lock().await;
             guard.drain().map(|(_, sess)| sess).collect()
         };
+        self.sync_sleep_inhibition(0);
         for session in sessions {
             session.shutdown(deadline).await;
+        }
+        if let Some(ref audio_ep) = self.deps.audio_endpoint {
+            let _ = audio_ep.restore_original_default_mic();
         }
         self.deps.orchestrator.shutdown_all(deadline).await
     }

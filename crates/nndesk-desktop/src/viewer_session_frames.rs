@@ -1,0 +1,388 @@
+//! 主控端实时会话帧槽、单连接多屏独立分窗（`per_display_slots`）、光标形状与系统控制回执管理子模块：
+//! - 主窗口与每个拆出的副屏窗口各自绑定独立的深度=1 `AtomicLatestFrameSlot<DecodedFrame>` 与 `Notify` 唤醒源，
+//!   在同一条 `LiveViewerSession` 内按 `VideoFrameHeader.display_id` 零干扰分流渲染，绝不新建第二条连接。
+//!
+//! @author kongweiguang
+
+use std::sync::{Arc, atomic::Ordering};
+
+use nndesk_application::{
+    CursorShapeUpdate, DisplayModeDescriptor, InstalledAppDescriptor,
+    ports::media::{DecodedFrame, PixelFormat},
+};
+use nndesk_media::AtomicLatestFrameSlot;
+use nndesk_ui::SystemControlAck;
+use tokio::sync::{Notify, oneshot};
+
+use super::{LiveViewerSession, MAX_PENDING_CONTROL_ACKS};
+
+impl LiveViewerSession {
+    /// 绑定主观察显示器的最新解码帧槽，并将新帧落槽回调接入 `ui_wakeup`。
+    pub(crate) fn bind_latest_slot(&self, slot: Arc<AtomicLatestFrameSlot<DecodedFrame>>) {
+        let wakeup = Arc::clone(&self.ui_wakeup);
+        slot.set_wakeup_callback(Some(Arc::new(move || {
+            wakeup.notify_one();
+        })));
+        *self.latest_slot.lock().unwrap_or_else(|p| p.into_inner()) = slot;
+        self.ui_wakeup.notify_one();
+    }
+
+    /// 为单连接拆出的副屏 `display_id` 准备或读取专属 `(帧槽, UI 唤醒句柄)`。
+    pub fn ensure_display_slot(
+        &self,
+        display_id: u16,
+    ) -> (Arc<AtomicLatestFrameSlot<DecodedFrame>>, Arc<Notify>) {
+        let wakeup = {
+            let mut wakeups = self
+                .per_display_wakeups
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            Arc::clone(
+                wakeups
+                    .entry(display_id)
+                    .or_insert_with(|| Arc::new(Notify::new())),
+            )
+        };
+        let slot = {
+            let mut slots = self
+                .per_display_slots
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            Arc::clone(slots.entry(display_id).or_insert_with(|| {
+                let s = Arc::new(AtomicLatestFrameSlot::new());
+                let w = Arc::clone(&wakeup);
+                s.set_wakeup_callback(Some(Arc::new(move || {
+                    w.notify_one();
+                })));
+                s
+            }))
+        };
+        (slot, wakeup)
+    }
+
+    /// 当独立副屏解码运行器启动或重建后，将其输出帧槽绑定到 `per_display_slots[display_id]` 并挂载专属唤醒器。
+    pub(crate) fn bind_display_slot(
+        &self,
+        display_id: u16,
+        slot: Arc<AtomicLatestFrameSlot<DecodedFrame>>,
+    ) {
+        let wakeup = {
+            let mut wakeups = self
+                .per_display_wakeups
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            Arc::clone(
+                wakeups
+                    .entry(display_id)
+                    .or_insert_with(|| Arc::new(Notify::new())),
+            )
+        };
+        let wakeup_cb = Arc::clone(&wakeup);
+        slot.set_wakeup_callback(Some(Arc::new(move || {
+            wakeup_cb.notify_one();
+        })));
+        self.per_display_slots
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(display_id, slot);
+        wakeup.notify_one();
+    }
+
+    /// 返回主会话窗事件驱动 UI 渲染唤醒句柄。
+    pub fn ui_wakeup(&self) -> Arc<Notify> {
+        Arc::clone(&self.ui_wakeup)
+    }
+
+    /// 返回指定副屏窗口专属的事件驱动 UI 渲染唤醒句柄。
+    pub fn display_ui_wakeup(&self, display_id: u16) -> Arc<Notify> {
+        self.ensure_display_slot(display_id).1
+    }
+
+    /// 返回当前已拆分为独立副屏窗口的远端 `display_id` 升序列表。
+    pub fn detached_display_ids(&self) -> Vec<u16> {
+        self.detached_displays
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .copied()
+            .collect()
+    }
+
+    /// 判断指定 `display_id` 当前是否已被拆分为独立副屏窗口。
+    pub fn is_display_detached(&self, display_id: u16) -> bool {
+        self.detached_displays
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(&display_id)
+    }
+
+    /// 零拷贝拉取主窗口最新一帧已解码 BGRA 画面供 GPUI 渲染接管。
+    pub fn take_latest_decoded_frame_for_render(&self) -> Option<DecodedFrame> {
+        let slot = self
+            .latest_slot
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let frame = slot.take_latest()?;
+        if frame.width > 0 && frame.height > 0 {
+            self.actual_width.store(frame.width, Ordering::Relaxed);
+            self.actual_height.store(frame.height, Ordering::Relaxed);
+        }
+        Some(frame)
+    }
+
+    /// 零拷贝拉取指定拆出副屏窗口的最新已解码 BGRA 画面。
+    pub fn take_latest_decoded_frame_for_display(&self, display_id: u16) -> Option<DecodedFrame> {
+        let slot = self
+            .per_display_slots
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&display_id)
+            .cloned()?;
+        slot.take_latest()
+    }
+
+    /// 记录主画布最近一次渲染的 `Arc<RenderImage>` 句柄（按需截屏零拷贝读取）。
+    pub fn record_rendered_image(&self, image: Arc<gpui_pre::RenderImage>) {
+        *self
+            .last_rendered_image
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(image);
+    }
+
+    /// 记录指定副屏画布最近一次渲染的 `Arc<RenderImage>` 句柄。
+    pub fn record_rendered_image_for_display(
+        &self,
+        display_id: u16,
+        image: Arc<gpui_pre::RenderImage>,
+    ) {
+        self.per_display_rendered_images
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(display_id, image);
+    }
+
+    /// 非阻塞拉取主窗口最新一帧已解码画面并缓存末帧副本（供无窗口测试使用）。
+    pub fn take_latest_decoded_frame(&self) -> Option<DecodedFrame> {
+        let frame = self.take_latest_decoded_frame_for_render()?;
+        *self
+            .last_rendered_frame
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(frame.clone());
+        Some(frame)
+    }
+
+    /// 返回主窗口或指定副屏最近一帧画面快照（用于控制中心“截屏”导出真实 PNG）。
+    pub fn last_frame_snapshot_for(
+        &self,
+        secondary_display_id: Option<u16>,
+    ) -> Option<DecodedFrame> {
+        if let Some(display_id) = secondary_display_id {
+            let image_opt = self
+                .per_display_rendered_images
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&display_id)
+                .cloned();
+            if let Some(frame) = image_opt.and_then(|img| decode_render_image_to_frame(&img)) {
+                return Some(frame);
+            }
+        }
+        self.last_frame_snapshot()
+    }
+
+    /// 返回主窗口最近一帧画面快照。
+    pub fn last_frame_snapshot(&self) -> Option<DecodedFrame> {
+        let rendered_image = self
+            .last_rendered_image
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(frame) = rendered_image.and_then(|img| decode_render_image_to_frame(&img)) {
+            return Some(frame);
+        }
+        self.last_rendered_frame
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// 记录远端下发的光标形状增量并唤醒主窗与全部副屏渲染泵。
+    pub fn record_cursor_shape(&self, shape: CursorShapeUpdate) {
+        *self
+            .latest_cursor_shape
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(shape.clone());
+        *self
+            .pending_cursor_shape
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(shape);
+        self.notify_all_session_windows();
+    }
+
+    /// 消费一次尚未推入主窗口渲染层的最新光标形状更新。
+    pub fn take_pending_cursor_shape(&self) -> Option<CursorShapeUpdate> {
+        self.pending_cursor_shape
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+    }
+
+    /// 唤醒主窗口与所有已拆出副屏窗口的 UI 渲染协程。
+    pub fn notify_all_session_windows(&self) {
+        self.ui_wakeup.notify_one();
+        let wakeups: Vec<Arc<Notify>> = self
+            .per_display_wakeups
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        for w in wakeups {
+            w.notify_one();
+        }
+    }
+
+    /// 将被控端返回的真实 `SystemControlAck` 写入有界 FIFO 队列并唤醒 UI。
+    pub fn push_system_control_ack(&self, ack: SystemControlAck) {
+        let mut guard = self
+            .system_control_acks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if guard.len() >= MAX_PENDING_CONTROL_ACKS {
+            guard.pop_front();
+        }
+        guard.push_back(ack);
+        drop(guard);
+        self.notify_all_session_windows();
+    }
+
+    /// 原子排空自上次轮询以来收到的全部 `SystemControlAck` 回执。
+    pub fn drain_system_control_acks(&self) -> Vec<SystemControlAck> {
+        self.system_control_acks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain(..)
+            .collect()
+    }
+
+    /// 检查当前是否存在尚未被 UI 消费的 `SystemControlAck` 回执。
+    pub fn has_pending_system_control_acks(&self) -> bool {
+        !self
+            .system_control_acks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty()
+    }
+
+    /// 写入被控端返回的指定显示器可选分辨率档位缓存。
+    pub fn update_display_modes(&self, display_id: u16, modes: Vec<DisplayModeDescriptor>) {
+        self.display_modes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(display_id, modes);
+    }
+
+    /// 读取已缓存的指定远端显示器可选分辨率与刷新率列表。
+    pub fn available_display_modes(&self, display_id: u16) -> Vec<DisplayModeDescriptor> {
+        self.display_modes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&display_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// 更新被控端返回的已安装桌面应用缓存，并唤醒所有异步等待方。
+    pub fn update_installed_apps(&self, apps: Vec<InstalledAppDescriptor>) {
+        *self
+            .installed_apps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = apps.clone();
+        let waiters: Vec<_> = self
+            .installed_apps_waiters
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain(..)
+            .collect();
+        for tx in waiters {
+            let _ = tx.send(apps.clone());
+        }
+    }
+
+    /// 读取最近一次缓存的远端已安装桌面应用列表。
+    pub fn cached_installed_apps(&self) -> Vec<InstalledAppDescriptor> {
+        self.installed_apps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// 注册一次等待下一条 `ControlMessage::InstalledAppsList` 到达的单次通知接收端。
+    pub fn register_installed_apps_waiter(&self) -> oneshot::Receiver<Vec<InstalledAppDescriptor>> {
+        let (tx, rx) = oneshot::channel();
+        self.installed_apps_waiters
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(tx);
+        rx
+    }
+
+    /// 登记一次远端静音/取消静音在途请求并乐观更新本地展示态。
+    pub(crate) fn begin_host_mute_request(&self, muted: bool) {
+        let mut tracker = self
+            .host_mute_tracker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        tracker.pending.push_back(muted);
+        self.host_muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// 应用远端 `MuteHostAudio` 权威回执，失败时精确回滚至上次确认态。
+    pub fn apply_host_mute_ack(&self, accepted: bool) -> bool {
+        let mut tracker = self
+            .host_mute_tracker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let requested = tracker.pending.pop_front();
+        if accepted {
+            tracker.confirmed =
+                requested.unwrap_or_else(|| self.host_muted.load(Ordering::Relaxed));
+        }
+        let effective = tracker.pending.back().copied().unwrap_or(tracker.confirmed);
+        self.host_muted.store(effective, Ordering::Relaxed);
+        effective
+    }
+
+    /// 重置远端静音状态与在途请求队列。
+    pub(crate) fn reset_host_mute_state(&self) {
+        let mut tracker = self
+            .host_mute_tracker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        tracker.confirmed = false;
+        tracker.pending.clear();
+        self.host_muted.store(false, Ordering::Relaxed);
+    }
+}
+
+/// 从 GPUI `RenderImage` 按需导出 `DecodedFrame` 像素快照。
+fn decode_render_image_to_frame(image: &gpui_pre::RenderImage) -> Option<DecodedFrame> {
+    let bytes = image.as_bytes(0)?;
+    let sz = image.size(0);
+    let width = u32::try_from(sz.width.0).unwrap_or(0);
+    let height = u32::try_from(sz.height.0).unwrap_or(0);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some(DecodedFrame {
+        frame_seq: 0,
+        capture_timestamp_us: 0,
+        decode_time_us: 0,
+        width,
+        height,
+        stride: width.saturating_mul(4),
+        pixel_format: PixelFormat::Bgra8,
+        data: bytes.to_vec(),
+    })
+}

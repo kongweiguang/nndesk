@@ -46,6 +46,7 @@ impl AcceptanceDesktopCapturer {
         DisplayInfo {
             id: 0,
             name: "显示器 1".to_owned(),
+            model_name: Some("NNDesk Acceptance Display".to_owned()),
             width,
             height,
             refresh_hz: 60,
@@ -54,6 +55,7 @@ impl AcceptanceDesktopCapturer {
             is_primary: true,
             is_virtual: false,
             scale_percent: 100,
+            dpi_scale_percent: 100,
         }
     }
 }

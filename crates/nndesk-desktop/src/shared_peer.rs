@@ -31,6 +31,11 @@ impl SharedPeerTransport {
     pub fn new(inner: Arc<IrohPeerTransport>) -> Self {
         Self { inner }
     }
+
+    /// 返回内部具象 `Arc<IrohPeerTransport>` 引用，供组合根挂载断链 IDR 回调与采样 ABR 指标。
+    pub fn inner(&self) -> &Arc<IrohPeerTransport> {
+        &self.inner
+    }
 }
 
 #[async_trait::async_trait]
@@ -120,34 +125,9 @@ pub fn generate_pin_entropy() -> Result<[u8; 8], AppError> {
 /// 将采集侧 `DisplayInfo` 转换为协议层 `DisplayDescriptor` 列表；若无物理显示器则返回 1080p 兜底描述。
 pub fn display_infos_to_descriptors(infos: &[DisplayInfo]) -> Vec<DisplayDescriptor> {
     if infos.is_empty() {
-        return vec![DisplayDescriptor {
-            id: 0,
-            name: "显示器 1".to_owned(),
-            width: 1920,
-            height: 1080,
-            refresh_hz: 60,
-            x: 0,
-            y: 0,
-            is_primary: true,
-            is_virtual: false,
-            scale_percent: 100,
-        }];
+        return vec![DisplayInfo::default().to_descriptor()];
     }
-    infos
-        .iter()
-        .map(|info| DisplayDescriptor {
-            id: info.id,
-            name: info.name.clone(),
-            width: info.width,
-            height: info.height,
-            refresh_hz: info.refresh_hz,
-            x: info.x,
-            y: info.y,
-            is_primary: info.is_primary,
-            is_virtual: info.is_virtual,
-            scale_percent: info.scale_percent,
-        })
-        .collect()
+    infos.iter().map(DisplayInfo::to_descriptor).collect()
 }
 
 /// 返回当前单调估算微秒时间戳（基于 `UNIX_EPOCH`），供 Ping/Pong 与端到端延迟采样使用。

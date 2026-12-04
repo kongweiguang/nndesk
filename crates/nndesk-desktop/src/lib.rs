@@ -19,6 +19,7 @@ pub mod runtime;
 pub mod server_client;
 pub mod session_bridge;
 pub mod shared_peer;
+pub mod terminal_client;
 pub mod transfer_manager;
 pub mod tray;
 pub mod ui_bridge;

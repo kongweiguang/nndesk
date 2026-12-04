@@ -1,10 +1,15 @@
-//! 被控端单会话 Plane 0 非阻塞控制消息接收与精准状态恢复执行器：
-//! - Plane 0 接收循环绝不直接 `await spawn_blocking(...)`，所有慢 OS 系统控制、虚拟屏、分辨率/缩放、
-//!   应用查询/启动、反向麦克风与编码器热重建均通过 `host_control_os` 派发至 6 秒有界后台任务，确保键鼠与 Ping/Pong 零阻塞；
-//! - `HostPowerSessionGuard` 按原子脏标记在退出时精准恢复输入锁、隐私模式、预会话宿主静音与显示设置，
-//!   绝不误取消宿主机原本的静音状态或产生多余 OS 副作用。
+//! 被控端单会话 Plane 0 非阻塞控制消息接收与分发执行器。
 //!
 //! @author kongweiguang
+
+#[path = "host_control_guard.rs"]
+mod guard_ops;
+#[path = "host_control_media.rs"]
+pub(crate) mod media_ops;
+
+pub use guard_ops::HostPowerSessionGuard;
+use guard_ops::try_intercept_blocking_display_msg;
+pub(crate) use guard_ops::{build_clamped_stream_profile, restore_power_guard_bounded};
 
 use std::{
     sync::{
@@ -16,156 +21,39 @@ use std::{
 
 use crossbeam_channel::Receiver;
 use nndesk_application::{
-    AppError, CodecCapabilities, ControlMessage, HostSessionOrchestrator, ShutdownDeadline,
-    StreamNegotiation, SystemControlKind,
+    CodecCapabilities, ControlMessage, HostSessionOrchestrator, ShutdownDeadline,
+    SystemControlKind,
     ports::{
         media::{AudioPlayer, CursorInfo, EncodedFrame, EncoderConfig, InputInjector},
         system::{ClipboardPort, HostPowerControlPort},
         transport::PeerTransport,
     },
 };
-use nndesk_domain::{AccessMode, PrivacyScreenMode, SessionId, StreamProfile, VideoCodecKind};
+use nndesk_domain::{AccessMode, SessionId, VideoCodecKind};
 use nndesk_media::HostMediaRunner;
 use nndesk_transport::{AbrController, IrohPeerTransport};
-use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
+use tokio::{
+    sync::{Mutex as AsyncMutex, Notify},
+    task::JoinHandle,
+};
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, warn};
+use tracing::debug;
+
+use media_ops::{
+    spawn_hardware_codec_toggle_op, spawn_hot_profile_update_op, spawn_mic_passthrough_op,
+    spawn_subscribe_display_op, spawn_unsubscribe_display_op,
+};
 
 use crate::{
     host_control_os::{
-        OS_CONTROL_OP_TIMEOUT, spawn_bounded_system_ack_op, spawn_hardware_codec_toggle_op,
-        spawn_hot_profile_update_op, spawn_list_display_modes_op, spawn_list_installed_apps_op,
-        spawn_mic_passthrough_op, spawn_privacy_mode_op, spawn_restore_displays_op,
-        spawn_set_display_mode_op, spawn_set_display_scale_op, spawn_virtual_display_op,
+        OS_CONTROL_OP_TIMEOUT, spawn_bounded_system_ack_op, spawn_list_display_modes_op,
+        spawn_list_installed_apps_op, spawn_privacy_mode_op, spawn_set_display_mode_op,
+        spawn_set_display_scale_op,
     },
+    host_pumps::subordinate::SubordinateDisplayMap,
     host_service::HostRuntimeDeps,
     shared_peer::now_unix_us,
 };
-
-/// 会话退出时按脏标记兜底恢复宿主机系统状态的有界超时。
-const CONTROL_CLEANUP_TIMEOUT: Duration = Duration::from_millis(500);
-
-/// 单会话系统安全与音频覆盖守卫：按原子脏标记追踪本会话实际改动过的状态，
-/// 断开或退出时仅精准还原被本会话修改过的项目，杜绝误改宿主机原有静音或显示配置。
-#[derive(Clone)]
-pub struct HostPowerSessionGuard {
-    power: Arc<dyn HostPowerControlPort>,
-    privacy_screen_active: Arc<AtomicBool>,
-    host_muted_touched: Arc<AtomicBool>,
-    restore_host_audio_on_disconnect: Arc<AtomicBool>,
-    display_mode_modified: Arc<AtomicBool>,
-    input_locked_active: Arc<AtomicBool>,
-}
-
-impl HostPowerSessionGuard {
-    /// 绑定跨平台 `HostPowerControlPort` 创建空白守卫（默认全部脏标记为 `false`，断线恢复宿主音频为 `true`）。
-    pub fn new(power: Arc<dyn HostPowerControlPort>) -> Self {
-        Self {
-            power,
-            privacy_screen_active: Arc::new(AtomicBool::new(false)),
-            host_muted_touched: Arc::new(AtomicBool::new(false)),
-            restore_host_audio_on_disconnect: Arc::new(AtomicBool::new(true)),
-            display_mode_modified: Arc::new(AtomicBool::new(false)),
-            input_locked_active: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    /// 标记当前会话是否处于远端物理键鼠锁定状态。
-    pub fn mark_input_locked(&self, locked: bool) {
-        self.input_locked_active.store(locked, Ordering::SeqCst);
-    }
-
-    /// 标记当前会话是否开启了非 `Off` 的隐私防窥模式。
-    pub fn mark_privacy_screen(&self, active: bool) {
-        self.privacy_screen_active.store(active, Ordering::SeqCst);
-    }
-
-    /// 标记当前会话是否修改过宿主机外放静音状态。
-    pub fn mark_host_muted(&self, touched: bool) {
-        self.host_muted_touched.store(touched, Ordering::SeqCst);
-    }
-
-    /// 更新会话断开时是否自动还原宿主机预会话音频静音状态的策略开关。
-    pub fn set_restore_host_audio_on_disconnect(&self, restore: bool) {
-        self.restore_host_audio_on_disconnect
-            .store(restore, Ordering::SeqCst);
-    }
-
-    /// 标记当前会话是否调整过宿主机显示器分辨率或 DPI 缩放。
-    pub fn mark_display_mode_modified(&self, modified: bool) {
-        self.display_mode_modified.store(modified, Ordering::SeqCst);
-    }
-
-    /// 立即恢复本会话期间修改过的物理显示器分辨率与系统 DPI 缩放，并在成功后清除脏标记以避免退出时重复还原。
-    pub fn restore_display_settings_now(&self) -> Result<(), AppError> {
-        let res = self.power.restore_display_settings();
-        if res.is_ok() {
-            self.display_mode_modified.store(false, Ordering::SeqCst);
-        }
-        res
-    }
-
-    /// 检查当前守卫是否存在需要执行 OS 清理的脏状态，供异步退出路径跳过无效阻塞线程派发。
-    pub fn has_pending_restore(&self) -> bool {
-        self.input_locked_active.load(Ordering::SeqCst)
-            || self.privacy_screen_active.load(Ordering::SeqCst)
-            || (self.host_muted_touched.load(Ordering::SeqCst)
-                && self.restore_host_audio_on_disconnect.load(Ordering::SeqCst))
-            || self.display_mode_modified.load(Ordering::SeqCst)
-    }
-
-    /// 按原子脏标记幂等恢复由本会话修改过的系统状态；多次调用最多触发一次真实 OS 恢复。
-    pub fn restore_safe_defaults(&self) {
-        if self.input_locked_active.swap(false, Ordering::SeqCst) {
-            let _ = self.power.set_input_locked(false);
-        }
-        if self.privacy_screen_active.swap(false, Ordering::SeqCst) {
-            let _ = self.power.set_privacy_mode(PrivacyScreenMode::Off);
-        }
-        if self.host_muted_touched.swap(false, Ordering::SeqCst)
-            && self.restore_host_audio_on_disconnect.load(Ordering::SeqCst)
-        {
-            let _ = self.power.restore_host_audio_state();
-        }
-        if self.display_mode_modified.swap(false, Ordering::SeqCst) {
-            let _ = self.power.restore_display_settings();
-        }
-    }
-}
-
-/// 在阻塞线程池中有界执行 `HostPowerSessionGuard::restore_safe_defaults`，无脏标记时零开销直接返回。
-pub(crate) async fn restore_power_guard_bounded(guard: HostPowerSessionGuard) {
-    if !guard.has_pending_restore() {
-        return;
-    }
-    let task = tokio::task::spawn_blocking(move || guard.restore_safe_defaults());
-    match tokio::time::timeout(CONTROL_CLEANUP_TIMEOUT, task).await {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => warn!("会话退出恢复系统安全控制任务异常：{err}"),
-        Err(_) => warn!("会话退出恢复系统安全控制超时（500ms）"),
-    }
-}
-
-/// 根据原始请求档位与双方能力求交后的 `StreamNegotiation` 生成钳制后的有效 `StreamProfile`，
-/// 供 `AbrController` 以真实能力上限与帧率/编码约束运行，防止超能力档位误导码控。
-pub(crate) fn build_clamped_stream_profile(
-    requested: &StreamProfile,
-    clamped: &StreamNegotiation,
-) -> StreamProfile {
-    let mut effective = requested.clone();
-    effective.preferred_codec = clamped.selected_codec;
-    effective.chroma = clamped.chroma;
-    effective.color_depth = clamped.color_depth;
-    effective.target_fps = clamped.target_fps.clamp(1, 240);
-    effective.audio_enabled = clamped.audio_enabled;
-    let init_kbps = clamped.initial_bitrate_kbps.max(256);
-    effective.min_bitrate_kbps = requested.min_bitrate_kbps.min(init_kbps).max(256);
-    effective.max_bitrate_kbps = requested
-        .max_bitrate_kbps
-        .max(init_kbps)
-        .max(effective.min_bitrate_kbps);
-    effective
-}
 
 /// Plane 0 控制流接收泵构造参数。
 pub(crate) struct ControlRxArgs {
@@ -176,6 +64,7 @@ pub(crate) struct ControlRxArgs {
     pub system_control: Arc<dyn HostPowerControlPort>,
     pub power_guard: HostPowerSessionGuard,
     pub runner_for_ctrl: Arc<Mutex<Option<HostMediaRunner>>>,
+    pub subordinate_runners: SubordinateDisplayMap,
     pub encoded_rx_slot: Arc<Mutex<Receiver<EncodedFrame>>>,
     pub cursor_rx_slot: Arc<Mutex<Receiver<CursorInfo>>>,
     pub injector_for_ctrl: Arc<Mutex<Box<dyn InputInjector>>>,
@@ -183,12 +72,16 @@ pub(crate) struct ControlRxArgs {
     pub cfg_for_ctrl: Arc<Mutex<EncoderConfig>>,
     pub active_codec: Arc<Mutex<VideoCodecKind>>,
     pub audio_enabled: Arc<AtomicBool>,
+    pub selected_output_device: Arc<Mutex<Option<String>>>,
+    pub selected_input_device: Arc<Mutex<Option<String>>>,
+    pub audio_rebind_notify: Arc<Notify>,
     pub clipboard_sync: Arc<AtomicBool>,
     pub mic_passthrough_enabled: Arc<AtomicBool>,
     pub mic_player: Arc<Mutex<Option<Box<dyn AudioPlayer>>>>,
     pub peer_capabilities: CodecCapabilities,
     pub session_id: SessionId,
     pub granted_mode: AccessMode,
+    pub video_free: bool,
     pub cancel_ctrl: CancellationToken,
 }
 
@@ -201,6 +94,7 @@ pub(crate) struct ControlRxContext {
     pub system_control: Arc<dyn HostPowerControlPort>,
     pub power_guard: HostPowerSessionGuard,
     pub runner_for_ctrl: Arc<Mutex<Option<HostMediaRunner>>>,
+    pub subordinate_runners: SubordinateDisplayMap,
     pub encoded_rx_slot: Arc<Mutex<Receiver<EncodedFrame>>>,
     pub cursor_rx_slot: Arc<Mutex<Receiver<CursorInfo>>>,
     pub injector_for_ctrl: Arc<Mutex<Box<dyn InputInjector>>>,
@@ -209,19 +103,22 @@ pub(crate) struct ControlRxContext {
     pub active_codec: Arc<Mutex<VideoCodecKind>>,
     pub prefer_hardware_codec: Arc<AtomicBool>,
     pub audio_enabled: Arc<AtomicBool>,
+    pub selected_output_device: Arc<Mutex<Option<String>>>,
+    pub selected_input_device: Arc<Mutex<Option<String>>>,
+    pub audio_rebind_notify: Arc<Notify>,
     pub clipboard_sync: Arc<AtomicBool>,
     pub mic_passthrough_enabled: Arc<AtomicBool>,
     pub mic_player: Arc<Mutex<Option<Box<dyn AudioPlayer>>>>,
     pub peer_capabilities: CodecCapabilities,
     pub session_id: SessionId,
     pub granted_mode: AccessMode,
+    pub video_free: bool,
     pub cancel_ctrl: CancellationToken,
     pub display_op_lock: AsyncMutex<()>,
     pub runner_op_lock: AsyncMutex<()>,
 }
 
 impl From<ControlRxArgs> for ControlRxContext {
-    /// 将控制泵参数转为可 `Arc` 共享的运行时上下文，并初始化显示与媒体串行操作锁。
     fn from(args: ControlRxArgs) -> Self {
         let prefer_hw = args.deps.prefer_hardware_encoder;
         Self {
@@ -232,6 +129,7 @@ impl From<ControlRxArgs> for ControlRxContext {
             system_control: args.system_control,
             power_guard: args.power_guard,
             runner_for_ctrl: args.runner_for_ctrl,
+            subordinate_runners: args.subordinate_runners,
             encoded_rx_slot: args.encoded_rx_slot,
             cursor_rx_slot: args.cursor_rx_slot,
             injector_for_ctrl: args.injector_for_ctrl,
@@ -240,12 +138,16 @@ impl From<ControlRxArgs> for ControlRxContext {
             active_codec: args.active_codec,
             prefer_hardware_codec: Arc::new(AtomicBool::new(prefer_hw)),
             audio_enabled: args.audio_enabled,
+            selected_output_device: args.selected_output_device,
+            selected_input_device: args.selected_input_device,
+            audio_rebind_notify: args.audio_rebind_notify,
             clipboard_sync: args.clipboard_sync,
             mic_passthrough_enabled: args.mic_passthrough_enabled,
             mic_player: args.mic_player,
             peer_capabilities: args.peer_capabilities,
             session_id: args.session_id,
             granted_mode: args.granted_mode,
+            video_free: args.video_free,
             cancel_ctrl: args.cancel_ctrl,
             display_op_lock: AsyncMutex::new(()),
             runner_op_lock: AsyncMutex::new(()),
@@ -253,7 +155,7 @@ impl From<ControlRxArgs> for ControlRxContext {
     }
 }
 
-/// 生成单会话 Plane 0 非阻塞控制消息接收任务，退出时清理麦克风播放、释放修饰键并按脏标记精准恢复系统状态。
+/// 生成单会话 Plane 0 非阻塞控制消息接收任务。
 pub(crate) fn spawn_control_rx_task(args: ControlRxArgs) -> JoinHandle<()> {
     let ctx = Arc::new(ControlRxContext::from(args));
     tokio::spawn(async move {
@@ -279,45 +181,7 @@ pub(crate) fn spawn_control_rx_task(args: ControlRxArgs) -> JoinHandle<()> {
                 continue;
             }
 
-            // 虚拟显示器创建/还原会触发底层显示驱动阻塞调用，必须先门禁再下沉独立后台任务以保证 Plane 0 零阻塞。
-            if let ControlMessage::RequestVirtualDisplay {
-                width,
-                height,
-                refresh_hz,
-                make_primary,
-            } = msg
-            {
-                if ctx.granted_mode == AccessMode::ViewOnly {
-                    send_system_control_ack(
-                        &ctx.peer_ctrl,
-                        SystemControlKind::VirtualDisplay,
-                        false,
-                        Some("观看模式会话禁止变更远端显示器拓扑".to_owned()),
-                    )
-                    .await;
-                } else {
-                    spawn_virtual_display_op(
-                        Arc::clone(&ctx),
-                        width,
-                        height,
-                        refresh_hz,
-                        make_primary,
-                    );
-                }
-                continue;
-            }
-            if matches!(msg, ControlMessage::RestoreDisplays) {
-                if ctx.granted_mode == AccessMode::ViewOnly {
-                    send_system_control_ack(
-                        &ctx.peer_ctrl,
-                        SystemControlKind::RestoreDisplays,
-                        false,
-                        Some("观看模式会话禁止还原远端显示器拓扑".to_owned()),
-                    )
-                    .await;
-                } else {
-                    spawn_restore_displays_op(Arc::clone(&ctx));
-                }
+            if try_intercept_blocking_display_msg(&ctx, &msg).await {
                 continue;
             }
 
@@ -351,8 +215,11 @@ pub(crate) fn spawn_control_rx_task(args: ControlRxArgs) -> JoinHandle<()> {
             }
         }
 
-        ctx.mic_passthrough_enabled.store(false, Ordering::SeqCst);
+        let was_mic_active = ctx.mic_passthrough_enabled.swap(false, Ordering::SeqCst);
         *ctx.mic_player.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        if was_mic_active && let Some(ref ep) = ctx.deps.audio_endpoint {
+            let _ = ep.restore_original_default_mic();
+        }
 
         if !handled_closing && ctx.granted_mode == AccessMode::FullControl {
             let mut inj = ctx
@@ -374,7 +241,6 @@ pub(crate) fn spawn_control_rx_task(args: ControlRxArgs) -> JoinHandle<()> {
     })
 }
 
-/// 将涉及系统控制状态变更的协议消息映射到对应的 `SystemControlKind` 以便回发精确回执。
 fn system_control_kind_for(msg: &ControlMessage) -> Option<SystemControlKind> {
     match msg {
         ControlMessage::PrivacyScreen { .. } | ControlMessage::SetPrivacyMode { .. } => {
@@ -382,19 +248,23 @@ fn system_control_kind_for(msg: &ControlMessage) -> Option<SystemControlKind> {
         }
         ControlMessage::LockRemoteInput { .. } => Some(SystemControlKind::LockRemoteInput),
         ControlMessage::MuteHostAudio { .. } => Some(SystemControlKind::MuteHostAudio),
-        ControlMessage::RequestVirtualDisplay { .. } => Some(SystemControlKind::VirtualDisplay),
+        ControlMessage::RequestVirtualDisplay { .. }
+        | ControlMessage::AttachVirtualDisplay { .. }
+        | ControlMessage::DetachVirtualDisplay { .. } => Some(SystemControlKind::VirtualDisplay),
         ControlMessage::RestoreDisplays => Some(SystemControlKind::RestoreDisplays),
         ControlMessage::PowerAction(action) => Some(SystemControlKind::PowerAction(*action)),
         ControlMessage::SetMicPassthrough { .. } => Some(SystemControlKind::MicPassthrough),
         ControlMessage::SetDisplayMode { .. } => Some(SystemControlKind::DisplayMode),
-        ControlMessage::SetDisplayScale { .. } => Some(SystemControlKind::DisplayScale),
+        ControlMessage::SetDisplayScale { .. } | ControlMessage::SetDisplayDpiScale { .. } => {
+            Some(SystemControlKind::DisplayScale)
+        }
         ControlMessage::LaunchRemoteApp { .. } => Some(SystemControlKind::LaunchApp),
         ControlMessage::SetHardwareCodec { .. } => Some(SystemControlKind::HardwareCodec),
         _ => None,
     }
 }
 
-/// 向主控端发送权威 `ControlMessage::SystemControlAck`，杜绝任何静默失败或假成功。
+/// 向主控端发送权威 `ControlMessage::SystemControlAck`。
 pub(crate) async fn send_system_control_ack(
     peer: &IrohPeerTransport,
     action: SystemControlKind,
@@ -410,31 +280,50 @@ pub(crate) async fn send_system_control_ack(
         .await;
 }
 
-/// 在编排器鉴权通过后，轻量内存操作就地执行、全部慢 OS 与媒体重建副作用派发到独立有界任务，保证 Plane 0 零阻塞。
 fn dispatch_authorized_side_effects(ctx: &Arc<ControlRxContext>, msg: ControlMessage) {
     match msg {
-        ControlMessage::RequestIdr { .. } => {
-            if let Some(runner) = ctx
-                .runner_for_ctrl
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
+        ControlMessage::RequestIdr { display_id, .. } => {
+            let hit_sub = ctx.subordinate_runners.request_idr_for(display_id);
+            let active_id = ctx.orchestrator.active_display_id(ctx.session_id);
+            if (!hit_sub || active_id == Some(display_id))
+                && let Some(runner) = ctx
+                    .runner_for_ctrl
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .as_ref()
             {
                 runner.request_idr();
             }
         }
-        ControlMessage::UpdateProfile(profile) if profile.validate().is_ok() => {
+        ControlMessage::UpdateProfile(profile) if !ctx.video_free && profile.validate().is_ok() => {
             spawn_hot_profile_update_op(Arc::clone(ctx), profile);
         }
-        ControlMessage::SwitchDisplay { display_id } => {
-            if let Some(runner) = ctx
-                .runner_for_ctrl
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
-            {
-                let _ = runner.switch_display(display_id);
-            }
+        ControlMessage::SwitchDisplay { display_id } if !ctx.video_free => {
+            let c_switch = Arc::clone(ctx);
+            tokio::spawn(async move {
+                c_switch
+                    .subordinate_runners
+                    .unsubscribe_display(display_id)
+                    .await;
+                if let Some(runner) = c_switch
+                    .runner_for_ctrl
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .as_ref()
+                {
+                    let _ = runner.switch_display(display_id);
+                    runner.request_idr();
+                }
+            });
+        }
+        ControlMessage::SubscribeDisplay {
+            display_id,
+            profile,
+        } if !ctx.video_free => {
+            spawn_subscribe_display_op(Arc::clone(ctx), display_id, profile);
+        }
+        ControlMessage::UnsubscribeDisplay { display_id } => {
+            spawn_unsubscribe_display_op(Arc::clone(ctx), display_id);
         }
         ControlMessage::SetRestoreHostAudio {
             restore_on_disconnect,
@@ -442,7 +331,27 @@ fn dispatch_authorized_side_effects(ctx: &Arc<ControlRxContext>, msg: ControlMes
             ctx.power_guard
                 .set_restore_host_audio_on_disconnect(restore_on_disconnect);
         }
-        ControlMessage::SetHardwareCodec { enabled } => {
+        ControlMessage::SelectAudioOutputDevice { device_id }
+            if ctx.granted_mode == AccessMode::FullControl =>
+        {
+            *ctx.selected_output_device
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = device_id;
+            ctx.audio_rebind_notify.notify_one();
+        }
+        ControlMessage::SelectAudioInputDevice { device_id }
+            if ctx.granted_mode == AccessMode::FullControl =>
+        {
+            *ctx.selected_input_device
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = device_id.clone();
+            if ctx.mic_passthrough_enabled.load(Ordering::Relaxed)
+                && let Some(ref ep) = ctx.deps.audio_endpoint
+            {
+                let _ = ep.activate_virtual_mic_as_default(device_id.as_deref());
+            }
+        }
+        ControlMessage::SetHardwareCodec { enabled } if !ctx.video_free => {
             spawn_hardware_codec_toggle_op(Arc::clone(ctx), enabled);
         }
         ControlMessage::SetMicPassthrough { enabled }
@@ -455,13 +364,8 @@ fn dispatch_authorized_side_effects(ctx: &Arc<ControlRxContext>, msg: ControlMes
                 && ctx.clipboard_sync.load(Ordering::Relaxed) =>
         {
             if let Some(clip) = ctx.clipboard.clone() {
-                let sid = ctx.session_id;
                 tokio::spawn(async move {
-                    if let Ok(Err(err)) =
-                        tokio::time::timeout(OS_CONTROL_OP_TIMEOUT, clip.write(&payload)).await
-                    {
-                        debug!(session_id = %sid, "写入被控端剪贴板失败：{err}");
-                    }
+                    let _ = tokio::time::timeout(OS_CONTROL_OP_TIMEOUT, clip.write(&payload)).await;
                 });
             }
         }
@@ -524,6 +428,10 @@ fn dispatch_authorized_side_effects(ctx: &Arc<ControlRxContext>, msg: ControlMes
             spawn_set_display_mode_op(Arc::clone(ctx), display_id, width, height, refresh_hz);
         }
         ControlMessage::SetDisplayScale {
+            display_id,
+            scale_percent,
+        }
+        | ControlMessage::SetDisplayDpiScale {
             display_id,
             scale_percent,
         } if ctx.granted_mode == AccessMode::FullControl => {
