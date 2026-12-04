@@ -182,12 +182,6 @@ pub(crate) fn has_usable_windows_virtual_display() -> bool {
         .unwrap_or(false)
 }
 
-/// 非 Windows 平台返回 `false`。
-#[cfg(not(windows))]
-pub(crate) fn has_usable_windows_virtual_display() -> bool {
-    false
-}
-
 /// 在已安装的 Windows 虚拟显示器上匹配并应用目标分辨率、刷新率与主屏属性。
 ///
 /// 设计取舍：

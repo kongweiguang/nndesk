@@ -381,19 +381,30 @@ impl VideoDecoder for MacVtDecoder {
             )
         };
         drop(sample_buffer);
+        // 同步回调已结束，先拆出槽位结果释放对 `self.p010_scratch` / `self.p010_u16_scratch` 的可变借用，
+        // 避免后续调用 `self.handle_decode_failure` 触发重复可变借用冲突。
+        let SyncDecodeSlot {
+            status: slot_status,
+            width: slot_width,
+            height: slot_height,
+            bgra_out: slot_bgra_out,
+            convert_error: slot_convert_error,
+            delivered: slot_delivered,
+            ..
+        } = slot;
 
         if decode_status != 0 {
             self.handle_decode_failure(decode_status, Instant::now());
             return Ok(None);
         }
-        if slot.status != 0 {
-            self.handle_decode_failure(slot.status, Instant::now());
+        if slot_status != 0 {
+            self.handle_decode_failure(slot_status, Instant::now());
             return Ok(None);
         }
-        if let Some(err) = slot.convert_error {
+        if let Some(err) = slot_convert_error {
             return Err(err);
         }
-        if !slot.delivered || slot.width == 0 || slot.height == 0 {
+        if !slot_delivered || slot_width == 0 || slot_height == 0 {
             return Ok(None);
         }
 
@@ -402,11 +413,11 @@ impl VideoDecoder for MacVtDecoder {
             frame_seq: packet.header.frame_seq,
             capture_timestamp_us: packet.header.capture_timestamp_us,
             decode_time_us: now.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
-            width: slot.width,
-            height: slot.height,
-            stride: slot.width.saturating_mul(4),
+            width: slot_width,
+            height: slot_height,
+            stride: slot_width.saturating_mul(4),
             pixel_format: PixelFormat::Bgra8,
-            data: slot.bgra_out,
+            data: slot_bgra_out,
         }))
     }
 

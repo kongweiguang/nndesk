@@ -24,6 +24,8 @@ use nndesk_application::{
 };
 use nndesk_domain::PrivacyScreenMode;
 
+#[cfg(windows)]
+use crate::platform::win_privacy_curtain::set_windows_privacy_mode;
 use crate::{
     error::InfraError,
     platform::{
@@ -32,7 +34,6 @@ use crate::{
             list_windows_display_modes, restore_windows_display_settings, set_windows_display_mode,
             set_windows_display_scale,
         },
-        win_privacy_curtain::set_windows_privacy_mode,
         win_session::quote_windows_command_arg,
     },
 };
