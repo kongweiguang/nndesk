@@ -1,6 +1,12 @@
-//! 跨平台音频输出（播放/环回）与输入（麦克风）端点枚举、虚拟声卡识别及按 ID/名称精确选择器。
+//! 跨平台音频输出（播放/环回）与输入（麦克风）端点枚举、保序去重、中英文虚拟声卡识别及按 ID/名称精确选择器。
 //!
-//! 安全红线：输出端点查询与输入端点查询严格隔离，无输出设备时绝不跨流向回退至物理麦克风。
+//! 根因设计说明：
+//! 1. **输出与输入严格隔离**：无输出设备时绝不跨流向回退打开物理麦克风；
+//! 2. **多 Pin / 多宿主重复端点保序去重**：Windows NVIDIA High Definition Audio 等显卡音频驱动在多路 DP/HDMI
+//!    或同型号双显示器场景下会注册多个 `FriendlyName` 完全相同的活跃 `IMMDevice`（如两个 `PHL 279P1 (NVIDIA High Definition Audio)`），
+//!    且部分平台后端可能返回同 ID 重复项。`deduplicate_audio_devices` 在数据源头按稳定端点 `id` 与归一化名称做保序去重，
+//!    同名冲突时优先保留当前系统活跃默认端点（`is_default == true`）的真实 GUID；
+//! 3. **中英文虚拟声卡识别**：同时覆盖英文（`VB-Audio` / `CABLE Input` / `Virtual Audio`）与中文（`虚拟音频` / `UU远程虚拟音频设备` / `虚拟声卡`）。
 //!
 //! @author kongweiguang
 
@@ -11,7 +17,7 @@ use cpal::{
 use nndesk_application::AppError;
 pub use nndesk_domain::AudioDeviceBrief;
 
-/// 常见虚拟音频线/虚拟麦克风渲染端点名称特征表（统一小写子串匹配）。
+/// 常见虚拟音频线/虚拟麦克风渲染端点名称特征表（小写子串与中文关键字匹配）。
 const VIRTUAL_MIC_RENDER_PATTERNS: &[&str] = &[
     "cable input",
     "vb-audio",
@@ -23,9 +29,12 @@ const VIRTUAL_MIC_RENDER_PATTERNS: &[&str] = &[
     "nndesk mic",
     "virtual mic",
     "steam streaming microphone",
+    "虚拟音频",
+    "虚拟声卡",
+    "虚拟麦克风",
 ];
 
-/// 常见虚拟扬声器/无头虚拟音频渲染端点名称特征表（统一小写子串匹配）。
+/// 常见虚拟扬声器/无头虚拟音频渲染端点名称特征表（小写子串与中文关键字匹配）。
 const VIRTUAL_SPEAKER_PATTERNS: &[&str] = &[
     "virtual speaker",
     "nndesk virtual speaker",
@@ -35,26 +44,65 @@ const VIRTUAL_SPEAKER_PATTERNS: &[&str] = &[
     "cable input",
     "blackhole",
     "voicemeeter",
+    "虚拟音频",
+    "虚拟声卡",
+    "虚拟扬声器",
 ];
 
 /// 音频端点描述信息类型别名：直接对齐领域契约 `nndesk_domain::AudioDeviceBrief`，
 /// 供 `CodecCapabilities` 能力上报、控制中心「声音 / 外设」下拉菜单与端口热切换零转换共享。
 pub type AudioDeviceInfo = AudioDeviceBrief;
 
-/// 判断音频输出端点名称是否属于虚拟音频线/虚拟麦克风渲染端点（不区分大小写）。
+/// 默认设备的后端身份快照（优先按唯一后端端点 `id` 精确匹配，仅在无 `id` 时回退按名称匹配）。
+struct DefaultEndpointIdentity {
+    id: Option<String>,
+    name: Option<String>,
+}
+
+impl DefaultEndpointIdentity {
+    /// 从默认 `cpal::Device` 提取唯一端点 ID 与友好名称。
+    fn from_device(dev: &Device) -> Self {
+        let id = dev
+            .id()
+            .ok()
+            .map(|d| d.id().trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let name = dev
+            .description()
+            .ok()
+            .map(|d| d.name().trim().to_owned())
+            .filter(|s| !s.is_empty());
+        Self { id, name }
+    }
+
+    /// 判断给定候选设备是否命中系统默认端点：当双方均具备后端唯一 `id` 时严格比较 `id`，
+    /// 防止同名非默认 HDMI/DP 端口被误标为默认设备。
+    fn matches(&self, candidate_id: &str, candidate_name: &str) -> bool {
+        if let Some(def_id) = &self.id
+            && !candidate_id.is_empty()
+        {
+            return def_id.eq_ignore_ascii_case(candidate_id);
+        }
+        self.name.as_deref().is_some_and(|def_name| {
+            normalize_display_name_key(def_name) == normalize_display_name_key(candidate_name)
+        })
+    }
+}
+
+/// 判断音频输出端点名称是否属于虚拟音频线/虚拟麦克风渲染端点（支持中英文且不区分大小写）。
 ///
-/// 设计原因：供被控端自动探测虚拟麦克风注入通道，严格排除物理扬声器与耳机端点，
-/// 避免主控端麦克风语音在宿主机物理外放产生回声。
+/// 设计原因：供被控端自动探测虚拟麦克风注入通道（含 `CABLE Input`、`UU远程虚拟音频设备` 等），
+/// 严格排除物理扬声器与耳机端点，避免主控端麦克风语音在宿主机物理外放产生回声。
 pub fn is_virtual_mic_render_endpoint_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
+    let lower = name.trim().to_lowercase();
     VIRTUAL_MIC_RENDER_PATTERNS
         .iter()
         .any(|pattern| lower.contains(pattern))
 }
 
-/// 判断音频输出端点名称是否属于虚拟扬声器端点（供无物理音箱的无头被控端绑定环回渲染源）。
+/// 判断音频输出端点名称是否属于虚拟扬声器/虚拟音频端点（供无物理音箱的无头被控端绑定环回渲染源）。
 pub fn is_virtual_speaker_endpoint_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
+    let lower = name.trim().to_lowercase();
     VIRTUAL_SPEAKER_PATTERNS
         .iter()
         .any(|pattern| lower.contains(pattern))
@@ -64,20 +112,13 @@ pub fn is_virtual_speaker_endpoint_name(name: &str) -> bool {
 ///
 /// 约束说明：只读枚举不打开音频流；未安装虚拟声卡驱动时返回 `None`，绝不回退默认物理扬声器。
 pub fn probe_virtual_mic_render_device() -> Option<String> {
-    let host = cpal::default_host();
-    let devices = host.output_devices().ok()?;
-    for dev in devices {
-        if let Ok(desc) = dev.description() {
-            let name = desc.name().to_owned();
-            if is_virtual_mic_render_endpoint_name(&name) {
-                return Some(name);
-            }
-        }
-    }
-    None
+    enumerate_audio_output_devices()
+        .into_iter()
+        .find(|dev| is_virtual_mic_render_endpoint_name(&dev.name))
+        .map(|dev| dev.name)
 }
 
-/// 扫描本机输出设备中可用的虚拟扬声器端点 ID（用于无默认物理播放设备时安全兜底环回）。
+/// 扫描本机输出设备中可用的虚拟扬声器端点信息（用于无默认物理播放设备时安全兜底环回）。
 ///
 /// 安全约束：仅在 `output_devices()` 渲染流向中检索虚拟扬声器，严禁访问任何 `input_devices()`。
 pub fn probe_virtual_speaker_output_device() -> Option<AudioDeviceInfo> {
@@ -96,51 +137,104 @@ pub fn normalize_device_selector(selector: Option<&str>) -> Option<String> {
     }
 }
 
-/// 枚举当前主机全部可用的音频播放（输出）设备列表，默认设备排在首位。
+/// 对原始音频设备列表按稳定端点 `id` 与归一化展示名称执行保序去重，并将默认设备稳定置顶。
+///
+/// 去重与冲突消解规则：
+/// - 过滤空白名称项，规范化首尾及连续多余空白；
+/// - 若存在重复 `id` 或重复归一化名称（例如 NVIDIA HDA 为多路 DP 注册的两个同名显示器音频端点），
+///   仅保留单个条目：当后续重复项为当前活跃默认端点（`is_default == true`）而既有项非默认时，
+///   原地替换为该活跃默认端点的真实 `id` 与标记，确保用户点击时绑定到活跃发声端点；
+/// - 最后按 `is_default` 执行稳定排序（默认设备排第 0 位，其余严格维持原始硬件枚举顺序）。
+pub fn deduplicate_audio_devices<I>(raw_devices: I) -> Vec<AudioDeviceInfo>
+where
+    I: IntoIterator<Item = AudioDeviceInfo>,
+{
+    let mut deduped: Vec<AudioDeviceInfo> = Vec::new();
+    for mut candidate in raw_devices {
+        let collapsed_name = collapse_whitespace(&candidate.name);
+        if collapsed_name.is_empty() {
+            continue;
+        }
+        candidate.name = collapsed_name;
+        let trimmed_id = candidate.id.trim();
+        candidate.id = if trimmed_id.is_empty() {
+            candidate.name.clone()
+        } else {
+            trimmed_id.to_owned()
+        };
+
+        let cand_id_key = candidate.id.to_lowercase();
+        let cand_name_key = normalize_display_name_key(&candidate.name);
+
+        if let Some(existing) = deduped.iter_mut().find(|item| {
+            item.id.to_lowercase() == cand_id_key
+                || normalize_display_name_key(&item.name) == cand_name_key
+        }) {
+            if candidate.is_default && !existing.is_default {
+                *existing = candidate;
+            } else if candidate.is_virtual {
+                existing.is_virtual = true;
+            }
+            continue;
+        }
+        deduped.push(candidate);
+    }
+
+    deduped.sort_by_key(|info| !info.is_default);
+    deduped
+}
+
+/// 枚举当前主机全部可用的音频播放（输出）设备列表（已保序去重，默认设备排在首位）。
 pub fn enumerate_audio_output_devices() -> Vec<AudioDeviceInfo> {
     let host = cpal::default_host();
-    let default_key = host
+    let default_id = host
         .default_output_device()
-        .and_then(|dev| extract_device_identity(&dev));
+        .map(|dev| DefaultEndpointIdentity::from_device(&dev));
     let Ok(devices) = host.output_devices() else {
         return Vec::new();
     };
-    collect_device_infos(devices, default_key.as_deref())
+    collect_device_infos(devices, default_id.as_ref())
 }
 
-/// 枚举当前主机全部可用的麦克风（输入）设备列表，默认设备排在首位。
+/// 枚举当前主机全部可用的麦克风（输入）设备列表（已保序去重，默认设备排在首位）。
 pub fn enumerate_audio_input_devices() -> Vec<AudioDeviceInfo> {
     let host = cpal::default_host();
-    let default_key = host
+    let default_id = host
         .default_input_device()
-        .and_then(|dev| extract_device_identity(&dev));
+        .map(|dev| DefaultEndpointIdentity::from_device(&dev));
     let Ok(devices) = host.input_devices() else {
         return Vec::new();
     };
-    collect_device_infos(devices, default_key.as_deref())
+    collect_device_infos(devices, default_id.as_ref())
 }
 
 /// 按选择器（设备后端 ID、`host:id` 或友好名称）解析目标音频输出设备。
 ///
 /// 设计约束与取舍：
-/// - 当 `selector` 为 `Some(target)` 时严格精确匹配输出端点，找不到立即返回 `AppError::NotFound`，
-///   绝不静默回退到其他扬声器（防止虚拟麦克风误外放）；
-/// - 当 `selector` 为 `None` 时优先使用系统默认输出设备；若系统无默认输出设备，仅尝试绑定已安装的
-///   虚拟扬声器输出端点；若仍不存在则明确返回无播放设备错误，**严禁回退打开物理麦克风输入设备**。
+/// - `selector = Some(target)`：严格在输出流向匹配（优先精确匹配唯一端点 ID；按名称匹配遇到同名多端点时优先选活跃默认端点），
+///   找不到立即返回 `AppError::NotFound`，绝不静默回退到其他扬声器；
+/// - `selector = None`：优先系统默认输出设备；无默认物理播放设备时仅尝试输出列表中的虚拟扬声器，**严禁回退打开物理麦克风**。
 pub fn resolve_output_device(host: &Host, selector: Option<&str>) -> Result<Device, AppError> {
     if let Some(target) = selector {
         let trimmed = target.trim();
         if trimmed.is_empty() {
             return Err(AppError::Media("音频输出设备标识符不能为空".to_owned()));
         }
-        return find_device_in_iter(host.output_devices(), trimmed, "音频输出设备");
+        let default_id = host
+            .default_output_device()
+            .map(|dev| DefaultEndpointIdentity::from_device(&dev));
+        return find_device_in_iter(
+            host.output_devices(),
+            trimmed,
+            default_id.as_ref(),
+            "音频输出设备",
+        );
     }
 
     if let Some(default_out) = host.default_output_device() {
         return Ok(default_out);
     }
 
-    // 无默认物理播放设备时，仅允许在输出设备列表中寻找虚拟扬声器，绝不触碰 input_devices。
     if let Ok(outputs) = host.output_devices() {
         for dev in outputs {
             if let Ok(desc) = dev.description()
@@ -156,67 +250,65 @@ pub fn resolve_output_device(host: &Host, selector: Option<&str>) -> Result<Devi
     ))
 }
 
-/// 按选择器（设备后端 ID、`host:id` 或友好名称）解析目标麦克风输入设备。
-///
-/// 约束说明：仅在输入流向设备中查找，绝不回退至输出环回端点。
+/// 按选择器（设备后端 ID、`host:id` 或友好名称）解析目标麦克风输入设备（绝不回退输出环回端点）。
 pub fn resolve_input_device(host: &Host, selector: Option<&str>) -> Result<Device, AppError> {
     if let Some(target) = selector {
         let trimmed = target.trim();
         if trimmed.is_empty() {
             return Err(AppError::Media("麦克风输入设备标识符不能为空".to_owned()));
         }
-        return find_device_in_iter(host.input_devices(), trimmed, "麦克风输入设备");
+        let default_id = host
+            .default_input_device()
+            .map(|dev| DefaultEndpointIdentity::from_device(&dev));
+        return find_device_in_iter(
+            host.input_devices(),
+            trimmed,
+            default_id.as_ref(),
+            "麦克风输入设备",
+        );
     }
 
     host.default_input_device()
         .ok_or_else(|| AppError::NotFound("本机未检测到可用的默认麦克风输入设备".to_owned()))
 }
 
-/// 提取单个 `cpal::Device` 的后端唯一标识（优先 `DeviceId::id()`，回退设备名称）。
-fn extract_device_identity(dev: &Device) -> Option<String> {
-    if let Ok(id) = dev.id() {
-        return Some(id.id().to_owned());
-    }
-    dev.description().ok().map(|d| d.name().to_owned())
-}
-
-/// 将设备迭代器汇总为有序 `Vec<AudioDeviceInfo>`，保证默认设备置顶以便 UI 直接展示。
-fn collect_device_infos<I>(devices: I, default_key: Option<&str>) -> Vec<AudioDeviceInfo>
+/// 将 `cpal` 设备迭代器采集为原始列表并交由 `deduplicate_audio_devices` 统一保序去重与置顶排序。
+fn collect_device_infos<I>(
+    devices: I,
+    default_identity: Option<&DefaultEndpointIdentity>,
+) -> Vec<AudioDeviceInfo>
 where
     I: Iterator<Item = Device>,
 {
-    let mut list = Vec::new();
-    for dev in devices {
-        let Ok(desc) = dev.description() else {
-            continue;
-        };
-        let name = desc.name().to_owned();
-        if name.trim().is_empty() {
-            continue;
+    let raw = devices.filter_map(|dev| {
+        let desc = dev.description().ok()?;
+        let name = collapse_whitespace(desc.name());
+        if name.is_empty() {
+            return None;
         }
-        let id = dev
-            .id()
-            .map(|d| d.id().to_owned())
-            .unwrap_or_else(|_| name.clone());
-        let is_default = default_key
-            .is_some_and(|def| def.eq_ignore_ascii_case(&id) || def.eq_ignore_ascii_case(&name));
+        let raw_id = dev.id().ok().map(|d| d.id().trim().to_owned());
+        let is_default =
+            default_identity.is_some_and(|def| def.matches(raw_id.as_deref().unwrap_or(""), &name));
+        let id = raw_id
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| name.clone());
         let is_virtual =
             is_virtual_mic_render_endpoint_name(&name) || is_virtual_speaker_endpoint_name(&name);
-        list.push(AudioDeviceInfo {
+        Some(AudioDeviceInfo {
             id,
             name,
             is_default,
             is_virtual,
-        });
-    }
-    list.sort_by_key(|info| !info.is_default);
-    list
+        })
+    });
+    deduplicate_audio_devices(raw)
 }
 
-/// 在给定方向的 `cpal` 设备迭代器中按后端 ID、`host:id` 或友好名称精确匹配目标设备。
+/// 在给定方向的 `cpal` 设备迭代器中按后端 ID、`host:id` 或友好名称查找目标设备；同名多端点优先命中默认活跃端点。
 fn find_device_in_iter<I>(
     iter_res: Result<I, cpal::Error>,
     target: &str,
+    default_identity: Option<&DefaultEndpointIdentity>,
     kind_label: &'static str,
 ) -> Result<Device, AppError>
 where
@@ -224,21 +316,40 @@ where
 {
     let devices =
         iter_res.map_err(|err| AppError::Media(format!("枚举{kind_label}失败：{err}")))?;
+    let target_name_key = normalize_display_name_key(target);
+    let mut name_fallback: Option<Device> = None;
+
     for dev in devices {
-        let id_matched = dev.id().is_ok_and(|dev_id| {
-            dev_id.id().eq_ignore_ascii_case(target)
-                || dev_id.to_string().eq_ignore_ascii_case(target)
-        });
-        if id_matched {
-            return Ok(dev);
-        }
-        if let Ok(desc) = dev.description()
-            && desc.name().eq_ignore_ascii_case(target)
+        let raw_id = dev.id().ok();
+        if let Some(dev_id) = &raw_id
+            && (dev_id.id().eq_ignore_ascii_case(target)
+                || dev_id.to_string().eq_ignore_ascii_case(target))
         {
             return Ok(dev);
         }
+        if let Ok(desc) = dev.description() {
+            let dev_name = desc.name();
+            if normalize_display_name_key(dev_name) == target_name_key {
+                let id_str = raw_id.as_ref().map_or("", |d| d.id());
+                if default_identity.is_some_and(|def| def.matches(id_str, dev_name)) {
+                    return Ok(dev);
+                }
+                if name_fallback.is_none() {
+                    name_fallback = Some(dev);
+                }
+            }
+        }
     }
-    Err(AppError::NotFound(format!(
-        "未找到指定{kind_label}：{target}"
-    )))
+
+    name_fallback.ok_or_else(|| AppError::NotFound(format!("未找到指定{kind_label}：{target}")))
+}
+
+/// 压缩首尾及连续内部空白字符，统一不同驱动返回的名称空格格式。
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 生成用于去重与大小写不敏感名称匹配的规范化键。
+fn normalize_display_name_key(name: &str) -> String {
+    collapse_whitespace(name).to_lowercase()
 }

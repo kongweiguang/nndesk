@@ -3,15 +3,15 @@
 //!
 //! @author kongweiguang
 
-use std::{f32::consts::TAU, sync::Arc};
+use std::{collections::HashSet, f32::consts::TAU, sync::Arc};
 
 use nndesk_media::audio::{
-    AudioRenderReferenceTap, MicrophoneAecProcessor, OPUS_FRAME_SAMPLES_PER_CHANNEL,
-    STREAM_AUDIO_SAMPLE_RATE, StatefulResampler,
+    AudioDeviceBrief, AudioRenderReferenceTap, MicrophoneAecProcessor,
+    OPUS_FRAME_SAMPLES_PER_CHANNEL, STREAM_AUDIO_SAMPLE_RATE, StatefulResampler,
     devices::{
-        enumerate_audio_input_devices, enumerate_audio_output_devices,
-        is_virtual_speaker_endpoint_name, normalize_device_selector, resolve_input_device,
-        resolve_output_device,
+        deduplicate_audio_devices, enumerate_audio_input_devices, enumerate_audio_output_devices,
+        is_virtual_mic_render_endpoint_name, is_virtual_speaker_endpoint_name,
+        normalize_device_selector, resolve_input_device, resolve_output_device,
     },
 };
 
@@ -193,12 +193,41 @@ fn audio_device_selectors_isolate_output_from_microphone_and_enumerate_cleanly()
     assert!(is_virtual_speaker_endpoint_name(
         "CABLE Input (VB-Audio Virtual Cable)"
     ));
+    assert!(is_virtual_speaker_endpoint_name("UU远程虚拟音频设备"));
+    assert!(is_virtual_mic_render_endpoint_name("UU远程虚拟音频设备"));
+    assert!(is_virtual_mic_render_endpoint_name("虚拟声卡麦克风输入"));
     assert!(!is_virtual_speaker_endpoint_name(
         "Microphone Array (Realtek Audio)"
+    ));
+    assert!(!is_virtual_mic_render_endpoint_name(
+        "扬声器 (Realtek High Definition Audio)"
     ));
 
     let outputs = enumerate_audio_output_devices();
     let inputs = enumerate_audio_input_devices();
+    // 验证真机枚举输出与输入列表无任何重复 ID 或重复归一化名称（根治多路 DP 同名显示器音频重复项）。
+    let mut seen_out_names = HashSet::new();
+    let mut seen_out_ids = HashSet::new();
+    for dev in &outputs {
+        assert!(
+            seen_out_ids.insert(dev.id.to_lowercase()),
+            "输出设备列表不得包含重复 ID：`{}`",
+            dev.id
+        );
+        assert!(
+            seen_out_names.insert(dev.name.to_lowercase()),
+            "输出设备列表不得包含重复展示名称：`{}`",
+            dev.name
+        );
+    }
+    let mut seen_in_names = HashSet::new();
+    for dev in &inputs {
+        assert!(
+            seen_in_names.insert(dev.name.to_lowercase()),
+            "输入设备列表不得包含重复展示名称：`{}`",
+            dev.name
+        );
+    }
     if outputs.len() > 1 {
         assert!(
             outputs[0].is_default || outputs.iter().all(|d| !d.is_default),
@@ -224,6 +253,64 @@ fn audio_device_selectors_isolate_output_from_microphone_and_enumerate_cleanly()
             );
         }
     }
+}
+
+/// 验证 `deduplicate_audio_devices` 对 NVIDIA HDA 同名多 Pin 显示器端点（如双 `PHL 279P1`）与重复 ID 执行保序去重，
+/// 且在后出同名项为系统默认设备时自动保留活跃默认端点的真实 GUID 并稳定置顶。
+#[test]
+fn deduplicate_audio_devices_removes_duplicate_nvidia_hda_endpoints_and_keeps_active_default() {
+    let raw = vec![
+        AudioDeviceBrief {
+            id: "{0.0.0.00000000}.{dead-dp-pin-1}".to_owned(),
+            name: "PHL 279P1 (NVIDIA High Definition Audio)".to_owned(),
+            is_default: false,
+            is_virtual: false,
+        },
+        AudioDeviceBrief {
+            id: "{0.0.0.00000000}.{uu-virtual-01}".to_owned(),
+            name: "UU远程虚拟音频设备".to_owned(),
+            is_default: false,
+            is_virtual: is_virtual_speaker_endpoint_name("UU远程虚拟音频设备"),
+        },
+        AudioDeviceBrief {
+            id: "{0.0.0.00000000}.{active-dp-pin-2}".to_owned(),
+            name: "  PHL   279P1 (NVIDIA High Definition Audio) ".to_owned(),
+            is_default: true,
+            is_virtual: false,
+        },
+        AudioDeviceBrief {
+            id: "{0.0.0.00000000}.{realtek-spk}".to_owned(),
+            name: "扬声器 (Realtek(R) Audio)".to_owned(),
+            is_default: false,
+            is_virtual: false,
+        },
+        // 完全相同 ID 的重复上报条目
+        AudioDeviceBrief {
+            id: "{0.0.0.00000000}.{realtek-spk}".to_owned(),
+            name: "扬声器 (Realtek(R) Audio)".to_owned(),
+            is_default: false,
+            is_virtual: false,
+        },
+    ];
+
+    let deduped = deduplicate_audio_devices(raw);
+    assert_eq!(
+        deduped.len(),
+        3,
+        "5 条含同名双 Pin 与同 ID 重复的条目去重后应精确剩余 3 条"
+    );
+
+    // 默认设备置顶且必须继承第 2 个活跃默认 Pin 的真实 GUID，而非第 1 个非默认死 Pin。
+    assert_eq!(deduped[0].name, "PHL 279P1 (NVIDIA High Definition Audio)");
+    assert_eq!(deduped[0].id, "{0.0.0.00000000}.{active-dp-pin-2}");
+    assert!(deduped[0].is_default);
+    assert!(!deduped[0].is_virtual);
+
+    // 其余设备保持原始首次出现顺序，且中文「虚拟音频」被准确标记为 `is_virtual = true`。
+    assert_eq!(deduped[1].name, "UU远程虚拟音频设备");
+    assert!(deduped[1].is_virtual);
+    assert_eq!(deduped[2].name, "扬声器 (Realtek(R) Audio)");
+    assert!(!deduped[2].is_virtual);
 }
 
 /// Windows 真机冒烟：验证原生 WASAPI Loopback 在静音环境下依靠静默保活 + 10ms 超时补零可持续产出真 Opus 帧不断流。

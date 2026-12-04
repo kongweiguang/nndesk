@@ -31,7 +31,7 @@ pub mod win_wasapi_notify;
 
 pub use aec::{AudioRenderReferenceTap, MicrophoneAecProcessor, default_playback_reference_tap};
 pub use devices::{
-    AudioDeviceBrief, AudioDeviceInfo, enumerate_audio_input_devices,
+    AudioDeviceBrief, AudioDeviceInfo, deduplicate_audio_devices, enumerate_audio_input_devices,
     enumerate_audio_output_devices, is_virtual_mic_render_endpoint_name,
     is_virtual_speaker_endpoint_name, normalize_device_selector, probe_virtual_mic_render_device,
     probe_virtual_speaker_output_device,
