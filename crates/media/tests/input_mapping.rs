@@ -203,14 +203,29 @@ fn cursor_bitmap_conversion_validates_against_protocol() {
     assert_eq!(&ibeam.rgba_pixels[0..4], &[255, 255, 255, 255]);
 }
 
-/// 在 Windows 桌面环境下验证 DXGI 多显示器枚举无崩溃且返回有效分辨率。
+/// 验证显示器枚举无崩溃：在有图形会话时返回有效正分辨率，在无图形会话的 Linux 无头环境下返回清晰中文诊断错误。
 #[test]
 fn capture_factory_enumerates_displays_cleanly() {
-    let displays = nndesk_media::CaptureFactory::enumerate_displays()
-        .expect("display enumeration must not error");
-    for d in &displays {
-        assert!(d.width > 0 && d.height > 0, "显示器分辨率必须为正：{d:?}");
-        assert!(d.refresh_hz > 0, "刷新率必须为正：{d:?}");
+    #[cfg(target_os = "linux")]
+    let is_headless_linux =
+        std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none();
+    #[cfg(not(target_os = "linux"))]
+    let is_headless_linux = false;
+
+    match nndesk_media::CaptureFactory::enumerate_displays() {
+        Ok(displays) => {
+            for d in &displays {
+                assert!(d.width > 0 && d.height > 0, "显示器分辨率必须为正：{d:?}");
+                assert!(d.refresh_hz > 0, "刷新率必须为正：{d:?}");
+            }
+            println!("Enumerated displays: {displays:?}");
+        }
+        Err(err) if is_headless_linux => {
+            assert!(
+                !err.to_string().trim().is_empty(),
+                "Linux 无头环境枚举失败时必须返回可读诊断说明"
+            );
+        }
+        Err(err) => panic!("display enumeration must not error: {err:?}"),
     }
-    println!("Enumerated displays: {displays:?}");
 }

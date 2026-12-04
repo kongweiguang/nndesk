@@ -33,10 +33,10 @@ use nndesk_domain::{
     StreamProfile,
 };
 use nndesk_infrastructure::{
-    DataDirLayout, EncryptedSecretVault, NodeIdentityStore, SqliteDeviceRepository,
-    SystemClipboardPort, SystemVirtualDisplayPort, TomlSettingsStore, UdpWakeOnLanPort,
-    UnattendedPasswordStore, create_host_power_control, create_permission_checker,
-    virtual_display_state_path,
+    DataDirLayout, EncryptedSecretVault, LocalSealedKeyFileProvider, NodeIdentityStore,
+    SqliteDeviceRepository, SystemClipboardPort, SystemVirtualDisplayPort, TomlSettingsStore,
+    UdpWakeOnLanPort, UnattendedPasswordStore, create_host_power_control,
+    create_permission_checker, virtual_display_state_path,
 };
 use nndesk_media::{
     CaptureFactory, CodecProbeReport, has_audio_capture_endpoint, probe_local_codecs,
@@ -231,7 +231,18 @@ impl DesktopRuntime {
         let device_repo = Arc::new(SqliteDeviceRepository::open(layout.devices_db_path())?);
         let settings_store = Arc::new(TomlSettingsStore::from_layout(&layout));
         let settings = settings_store.load().await?;
-        let vault = Arc::new(EncryptedSecretVault::with_keyring_and_fallback(&layout));
+        let vault = if loopback_only {
+            // 隔离环回测试运行态使用目录内本地受限密钥文件，避免污染宿主系统密钥环或在 macOS 触发跨二进制 Keychain ACL 弹窗阻塞。
+            let local_provider = Arc::new(LocalSealedKeyFileProvider::new(
+                layout.local_vault_key_path(),
+            ));
+            Arc::new(EncryptedSecretVault::new(
+                layout.vault_path(),
+                local_provider,
+            ))
+        } else {
+            Arc::new(EncryptedSecretVault::with_keyring_and_fallback(&layout))
+        };
         let vault_port: Arc<dyn SecretVault> = vault.clone();
         let identity_store = NodeIdentityStore::new(Arc::clone(&vault_port));
         let password_store = UnattendedPasswordStore::new(Arc::clone(&vault_port));
