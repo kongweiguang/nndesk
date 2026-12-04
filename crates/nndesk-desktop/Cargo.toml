@@ -28,11 +28,13 @@ gpui_kit.workspace = true
 gpui_pre.workspace = true
 async-trait.workspace = true
 blake3.workspace = true
+bytes.workspace = true
 chrono.workspace = true
 crossbeam-channel.workspace = true
 dirs.workspace = true
 getrandom.workspace = true
 image.workspace = true
+raw-window-handle.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
@@ -48,11 +50,22 @@ zeroize.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
+    "Win32_System_StationsAndDesktops",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+libloading.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

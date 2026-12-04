@@ -44,6 +44,7 @@ futures-core = "0.3"
 getrandom = "0.4"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 postcard = { version = "1.2", features = ["alloc"] }
+raw-window-handle = "0.6"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
@@ -55,6 +56,7 @@ toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+vte = "0.15"
 zeroize = { version = "1", features = ["derive"] }
 
 # 异步运行时
@@ -73,6 +75,9 @@ evdev = "0.13"
 libc = "0.2"
 libloading = "0.8"
 openh264 = "0.9"
+opus1 = "0.3"
+sonora = "0.3"
+sonora-aec3 = "0.3"
 x11rb = { version = "0.13", features = ["shm", "randr", "xfixes", "xtest"] }
 yuvutils-rs = "0.8"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
@@ -84,6 +89,7 @@ chacha20poly1305 = "=0.11.0"
 dirs = "7"
 ed25519-dalek = "3.0.0"
 keyring = "=4.2.0"
+portable-pty = "0.9"
 rusqlite = { version = "=0.43.0", features = ["backup", "bundled"] }
 semver = "1.0"
 sha2 = "0.10"
@@ -106,6 +112,30 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.openh264]
+opt-level = 3
+
+[profile.dev.package.opus1]
+opt-level = 3
+
+[profile.dev.package.sonora]
+opt-level = 3
+
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+
+[profile.dev.package.sonora-common-audio]
+opt-level = 3
+
+[profile.dev.package.sonora-fft]
+opt-level = 3
+
+[profile.dev.package.sonora-simd]
+opt-level = 3
+
+[profile.dev.package.sonora-ns]
+opt-level = 3
+
+[profile.dev.package.sonora-agc2]
 opt-level = 3
 
 [profile.dev.package.image]

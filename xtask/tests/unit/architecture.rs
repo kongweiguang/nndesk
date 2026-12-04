@@ -195,6 +195,83 @@ fn catches_cross_layer_and_forbidden_runtime_dependencies() {
 }
 
 #[test]
+fn rejects_pty_and_opus_leaks_into_pure_or_ui_layers() {
+    let mut packages = valid_workspace();
+    packages.insert(
+        "nndesk-domain".to_owned(),
+        make_pkg(
+            "nndesk-domain",
+            &[("serde", "^1"), ("portable-pty", "^0.9")],
+        ),
+    );
+    packages.insert(
+        "nndesk-protocol".to_owned(),
+        make_pkg(
+            "nndesk-protocol",
+            &[("nndesk-domain", "^0.1"), ("opus1", "^0.3")],
+        ),
+    );
+    packages.insert(
+        "nndesk-application".to_owned(),
+        make_pkg(
+            "nndesk-application",
+            &[
+                ("nndesk-domain", "^0.1"),
+                ("nndesk-protocol", "^0.1"),
+                ("portable-pty", "^0.9"),
+            ],
+        ),
+    );
+    packages.insert(
+        "nndesk-ui".to_owned(),
+        make_pkg(
+            "nndesk-ui",
+            &[
+                ("nndesk-domain", "^0.1"),
+                ("nndesk-application", "^0.1"),
+                ("gpui-kit", "=0.11.0"),
+                ("gpui-pre", "=0.3.14"),
+                ("portable-pty", "^0.9"),
+                ("opus1", "^0.3"),
+                ("sonora-aec3", "^0.3"),
+            ],
+        ),
+    );
+
+    let violations = validate_packages(&packages);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-domain has forbidden dependency portable-pty"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-protocol has forbidden dependency opus1"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-application has forbidden dependency portable-pty"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-ui has forbidden dependency portable-pty"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-ui has forbidden dependency opus1"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-ui has forbidden dependency sonora-aec3"))
+    );
+}
+
+#[test]
 fn catches_inline_tests_and_direct_ui_fs_usage() {
     let mut violations = Vec::new();
     validate_source_test_policy(
