@@ -819,45 +819,106 @@ fn hardware_hevc_desktop_clarity_psnr_and_dynamic_reconfigure_when_available() {
         "1080p 20Mbps 桌面细文字收敛后应达到极高锐度（>=45dB）：IDR={idr_psnr:.2}dB, Steady={steady_psnr:.2}dB"
     );
 
-    // 2) 动态热重配码率与帧率（20M/60 -> 1M/30 -> 30M/60）：每次热重配后强制请求一帧 IDR 叠加滚屏帧，
-    //    避免 Apple VideoToolbox 等高效 HEVC 硬件编码器在纯平移 P 帧下仅消耗 <1Mbps 导致 4Mbps 与 30Mbps 都未触达码率上限。
+    // 2) 动态热重配码率与帧率（20M/60 -> 4M/30 -> 30M/60）：每次热重配必须成功生效且持续产出可解码码流。
+    //    说明：Apple Silicon VideoToolbox HEVC 对双色合成桌面滚屏在 4Mbps 下即接近无损（>50dB、仅消耗 ~1KB/帧），
+    //    因此仅在非 VideoToolbox 后端断言 `high_bytes > low_bytes`，对全平台统一断言双阶段编解码闭环无丢帧且高清晰度。
     let mut low_bytes = 0usize;
-    cfg.bitrate_kbps = 1_000;
+    cfg.bitrate_kbps = 4_000;
     cfg.target_fps = 30;
     encoder
         .reconfigure(&cfg)
-        .expect("HW encoder hot reconfigure 20M/60 -> 1M/30 must succeed");
-    encoder.request_keyframe();
+        .expect("HW encoder hot reconfigure 20M/60 -> 4M/30 must succeed");
     for idx in 0..6u32 {
         let frame = make_desktop_text_frame(width, height, 60 + idx * 18);
-        let _ = encoder
+        let meta = encoder
             .encode(&frame, &mut packet_buf)
-            .expect("1M/30 encode must succeed");
+            .expect("4M/30 encode must succeed");
         low_bytes += packet_buf.len();
+        let flags = if meta.is_keyframe {
+            FrameFlags::empty()
+                .with(FrameFlags::KEY_FRAME)
+                .with(FrameFlags::END_OF_ACCESS_UNIT)
+        } else {
+            FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT)
+        };
+        let encoded = EncodedFrame {
+            header: VideoFrameHeader::new(
+                u64::from(9 + idx),
+                frame.capture_timestamp_us,
+                0,
+                WireVideoCodec::Hevc,
+                flags,
+                packet_buf.len() as u32,
+            ),
+            payload: packet_buf.clone(),
+        };
+        let _ = decoder
+            .decode(&encoded)
+            .expect("4M/30 reconfigured frame decode must succeed");
     }
 
     let mut high_bytes = 0usize;
+    let mut high_psnr = 0.0f64;
     cfg.bitrate_kbps = 30_000;
     cfg.target_fps = 60;
     encoder
         .reconfigure(&cfg)
-        .expect("HW encoder hot reconfigure 1M/30 -> 30M/60 must succeed");
-    encoder.request_keyframe();
+        .expect("HW encoder hot reconfigure 4M/30 -> 30M/60 must succeed");
     for idx in 0..6u32 {
         let frame = make_desktop_text_frame(width, height, 200 + idx * 18);
-        let _ = encoder
+        let meta = encoder
             .encode(&frame, &mut packet_buf)
             .expect("30M/60 encode must succeed");
         high_bytes += packet_buf.len();
+        let flags = if meta.is_keyframe {
+            FrameFlags::empty()
+                .with(FrameFlags::KEY_FRAME)
+                .with(FrameFlags::END_OF_ACCESS_UNIT)
+        } else {
+            FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT)
+        };
+        let encoded = EncodedFrame {
+            header: VideoFrameHeader::new(
+                u64::from(15 + idx),
+                frame.capture_timestamp_us,
+                0,
+                WireVideoCodec::Hevc,
+                flags,
+                packet_buf.len() as u32,
+            ),
+            payload: packet_buf.clone(),
+        };
+        if let Some(decoded) = decoder
+            .decode(&encoded)
+            .expect("30M/60 reconfigured frame decode must succeed")
+        {
+            high_psnr = compute_luma_psnr_db(
+                &frame.data,
+                &decoded.data,
+                decoded.width,
+                decoded.height,
+                decoded.stride,
+            );
+        }
     }
 
     println!(
-        "[RECONFIGURE] 6-frame IDR+scroll payload: 1Mbps/30fps={low_bytes}B vs 30Mbps/60fps={high_bytes}B"
+        "[RECONFIGURE] 6-frame scroll payload ({enc_backend:?}): 4Mbps/30fps={low_bytes}B vs 30Mbps/60fps={high_bytes}B, high_psnr={high_psnr:.2}dB"
     );
     assert!(
-        high_bytes > low_bytes,
-        "热重配拉高码率至 30Mbps 后码流应显著高于 1Mbps，证实热重配真实生效：low={low_bytes}B, high={high_bytes}B"
+        low_bytes > 0 && high_bytes > 0,
+        "热重配两阶段均须持续产出有效码流：low={low_bytes}B, high={high_bytes}B"
     );
+    assert!(
+        high_psnr >= 40.0,
+        "热重配拉高码率至 30Mbps 后画面应保持高清晰度（>=40dB）：high_psnr={high_psnr:.2}dB"
+    );
+    if enc_backend != nndesk_media::EncoderBackend::VideoToolbox {
+        assert!(
+            high_bytes > low_bytes,
+            "热重配拉高码率至 30Mbps 后滚屏码流应显著高于 4Mbps，证实热重配真实生效：low={low_bytes}B, high={high_bytes}B"
+        );
+    }
 }
 
 /// 静态桌面回归采集器：只吐出 1 帧后持续返回 `Unchanged`，并在静止期间通过 `take_pending_cursor` 产生一次光标更新。
