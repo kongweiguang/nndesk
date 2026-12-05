@@ -7,7 +7,9 @@
 
 use chrono::Utc;
 use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::{ChromaSubsampling, Device, DeviceOs, EndpointIdentity, VideoCodecKind};
+use nndesk_domain::{
+    ChromaSubsampling, Device, DeviceOs, EndpointIdentity, SessionPhase, VideoCodecKind,
+};
 use nndesk_ui::{
     InMemoryUiBridge, PortForwardRuleView, UiAppBridge,
     console::{
@@ -21,7 +23,7 @@ use nndesk_ui::{
     session::{
         SOFTWARE_CODEC_LIMIT_NOTE,
         control_center::{ControlCenterEntry, ControlCenterFlyout, ControlCenterState},
-        guard_software_codec_profile_change,
+        guard_software_codec_profile_change, resolve_escape_disconnect_reason,
     },
     should_consume_terminal_escape,
 };
@@ -182,4 +184,51 @@ fn escape_peels_control_center_layers_one_by_one_and_terminal_popups_block_pty_e
         key_char: None,
     };
     assert_eq!(encode_terminal_keystroke(&esc_stroke), Some(vec![0x1b]));
+}
+
+/// 验证会话窗口在建链握手、`SessionPhase::Failed` 及携带错误原因的 `SessionPhase::Closed` 覆盖层下按 `Esc` 立即断开关闭，
+/// 而在 `Streaming`、`Reconnecting`、无错 `Closed` 与 `Idle` 阶段绝不误断会话。
+#[test]
+fn escape_disconnect_covers_connecting_failed_and_error_closed_without_touching_streaming() {
+    for phase in [
+        SessionPhase::ResolvingPeer,
+        SessionPhase::ConnectingTransport,
+        SessionPhase::Authenticating,
+        SessionPhase::NegotiatingStream,
+    ] {
+        assert_eq!(
+            resolve_escape_disconnect_reason(phase, false),
+            Some("用户按 Esc 取消连接")
+        );
+    }
+
+    assert_eq!(
+        resolve_escape_disconnect_reason(SessionPhase::Failed, false),
+        Some("用户按 Esc 关闭失败会话")
+    );
+    assert_eq!(
+        resolve_escape_disconnect_reason(SessionPhase::Failed, true),
+        Some("用户按 Esc 关闭失败会话")
+    );
+    assert_eq!(
+        resolve_escape_disconnect_reason(SessionPhase::Closed, true),
+        Some("用户按 Esc 关闭失败会话")
+    );
+
+    assert_eq!(
+        resolve_escape_disconnect_reason(SessionPhase::Closed, false),
+        None
+    );
+    assert_eq!(
+        resolve_escape_disconnect_reason(SessionPhase::Streaming, false),
+        None
+    );
+    assert_eq!(
+        resolve_escape_disconnect_reason(SessionPhase::Reconnecting { attempt: 2 }, true),
+        None
+    );
+    assert_eq!(
+        resolve_escape_disconnect_reason(SessionPhase::Idle, false),
+        None
+    );
 }

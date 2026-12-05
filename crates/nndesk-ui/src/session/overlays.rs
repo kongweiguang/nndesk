@@ -1,6 +1,6 @@
 //! 远程桌面会话生命周期覆盖层：多阶段连接卡片、断线重连顶缘条、失败态、危险电源二次确认与 UAC 安全桌面提示。
 //!
-//! 全部全屏覆盖层均挂载 `.occlude()` 与 `MouseDown`/`Click` 冒泡截断，杜绝任何底层画布穿透误触；
+//! 全部覆盖层均挂载 `.occlude()` 阻断底层画布鼠标穿透，且不在包裹子级 `Button` 的外层遮罩上注册冗余 `on_click`/`on_mouse_down` 抢占点击识别；
 //! 危险电源确认弹窗不因误点背景遮罩关闭，提供明确的右上角关闭按钮与「取消 / 确认」操作区。
 //!
 //! @author kongweiguang
@@ -56,8 +56,6 @@ fn render_waiting_first_frame_card(view: &RemoteSessionView, theme: ThemeTokens)
         .flex()
         .items_center()
         .justify_center()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .px(px(20.0))
@@ -108,8 +106,6 @@ pub fn render_uac_warning_bar(theme: ThemeTokens) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(6.0))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             Icon::new(IconName::Shield)
                 .size(px(14.0))
@@ -175,8 +171,6 @@ pub fn render_power_confirm_overlay(
         .flex()
         .items_center()
         .justify_center()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .id("session-power-confirm-card")
@@ -191,8 +185,6 @@ pub fn render_power_confirm_overlay(
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(|_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .flex()
@@ -307,8 +299,6 @@ fn render_connecting_card(
         .flex()
         .items_center()
         .justify_center()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .w(px(360.0))
@@ -367,8 +357,6 @@ pub fn render_reconnecting_bar(
         .items_center()
         .gap(px(10.0))
         .text_size(theme.text_xs)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(|_, _, cx| cx.stop_propagation())
         .child(format!(
             "连接中断，正在第 {attempt} 次重连（已保留最后一帧）"
         ))
@@ -420,8 +408,6 @@ fn render_failed_card(
         .flex()
         .items_center()
         .justify_center()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .w(px(380.0))
@@ -486,11 +472,7 @@ fn render_failed_card(
                                 .primary()
                                 .small()
                                 .disabled(retrying)
-                                .label(if retrying {
-                                    "正在重试…"
-                                } else {
-                                    "重试连接"
-                                })
+                                .label(if retrying { "正在重试…" } else { "重试连接" })
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.trigger_reconnect_from_overlay(cx);
                                 })),

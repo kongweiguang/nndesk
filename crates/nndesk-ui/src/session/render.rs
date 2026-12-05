@@ -23,6 +23,25 @@ use crate::{
     theme::ThemeTokens,
 };
 
+/// 判定无本地遮挡菜单时按 `Esc` 键是否应立即触发取消连接或关闭失败会话：
+/// - 建链握手中四阶段返回 `Some("用户按 Esc 取消连接")`；
+/// - `SessionPhase::Failed` 或携带异常原因的 `SessionPhase::Closed` 返回 `Some("用户按 Esc 关闭失败会话")`；
+/// - 正常推流、自动重连或无错空闲态返回 `None`，绝不误断正常远控会话。
+pub const fn resolve_escape_disconnect_reason(
+    phase: SessionPhase,
+    has_last_error: bool,
+) -> Option<&'static str> {
+    match phase {
+        SessionPhase::ResolvingPeer
+        | SessionPhase::ConnectingTransport
+        | SessionPhase::Authenticating
+        | SessionPhase::NegotiatingStream => Some("用户按 Esc 取消连接"),
+        SessionPhase::Failed => Some("用户按 Esc 关闭失败会话"),
+        SessionPhase::Closed if has_last_error => Some("用户按 Esc 关闭失败会话"),
+        _ => None,
+    }
+}
+
 impl RemoteSessionView {
     /// 判断画布当前是否处于可激活系统键盘钩子与游戏相对锁鼠的活跃聚焦控制态。
     pub(crate) fn is_canvas_input_active(&self, window: &Window) -> bool {
@@ -133,6 +152,9 @@ impl Render for RemoteSessionView {
         }
         self.drain_and_apply_system_control_acks(cx);
         self.sync_window_fullscreen(window.is_fullscreen(), cx);
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus_handle, cx);
+        }
         self.sync_local_cursor_visibility();
         self.sync_os_input_hooks(window);
 
@@ -169,14 +191,11 @@ impl Render for RemoteSessionView {
                         if view.dismiss_top_overlay_on_escape(window, cx) {
                             cx.stop_propagation();
                             window.prevent_default();
-                        } else if matches!(
+                        } else if let Some(reason) = resolve_escape_disconnect_reason(
                             view.snapshot.phase,
-                            SessionPhase::ResolvingPeer
-                                | SessionPhase::ConnectingTransport
-                                | SessionPhase::Authenticating
-                                | SessionPhase::NegotiatingStream
+                            view.snapshot.last_error.is_some(),
                         ) {
-                            view.disconnect_session("用户按 Esc 取消连接", cx);
+                            view.disconnect_session(reason, cx);
                             cx.stop_propagation();
                             window.prevent_default();
                         }
