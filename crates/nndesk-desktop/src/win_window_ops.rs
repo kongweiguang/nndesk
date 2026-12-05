@@ -54,7 +54,11 @@ impl SessionWindowTarget {
                     win32_hwnd = Some(h.hwnd.get());
                 }
                 RawWindowHandle::Xlib(h) => {
-                    x11_window = Some(u64::from(h.window));
+                    #[cfg(all(target_pointer_width = "64", not(windows)))]
+                    let win_id = h.window;
+                    #[cfg(any(windows, not(target_pointer_width = "64")))]
+                    let win_id = u64::from(h.window);
+                    x11_window = Some(win_id);
                 }
                 RawWindowHandle::Xcb(h) => {
                     x11_window = Some(u64::from(h.window.get()));

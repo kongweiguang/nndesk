@@ -221,19 +221,12 @@ unsafe fn run_x11_raw_loop(
                         if dx != 0 || dy != 0 {
                             emit_split_raw_delta(dx, dy, &*on_delta);
                             if target_win != 0 {
-                                let _ = unsafe {
-                                    warp_pointer(
-                                        dpy,
-                                        0,
-                                        c_ulong::try_from(target_win).unwrap_or(0),
-                                        0,
-                                        0,
-                                        0,
-                                        0,
-                                        260,
-                                        170,
-                                    )
-                                };
+                                #[cfg(target_pointer_width = "64")]
+                                let dst_win: c_ulong = target_win;
+                                #[cfg(not(target_pointer_width = "64"))]
+                                let dst_win: c_ulong = c_ulong::try_from(target_win).unwrap_or(0);
+                                let _ =
+                                    unsafe { warp_pointer(dpy, 0, dst_win, 0, 0, 0, 0, 260, 170) };
                                 let _ = unsafe { flush(dpy) };
                             }
                         }
