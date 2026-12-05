@@ -225,7 +225,7 @@ unsafe fn run_x11_raw_loop(
                                     warp_pointer(
                                         dpy,
                                         0,
-                                        target_win as c_ulong,
+                                        c_ulong::try_from(target_win).unwrap_or(0),
                                         0,
                                         0,
                                         0,
