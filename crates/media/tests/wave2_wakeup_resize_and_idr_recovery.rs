@@ -18,9 +18,11 @@ use nndesk_application::{
     },
 };
 use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+#[cfg(windows)]
+use nndesk_media::probe_local_codecs;
 use nndesk_media::{
     DEFAULT_STILL_KEEPALIVE_INTERVAL, DecoderFactory, EncoderFactory, HostMediaConfig,
-    HostMediaRunner, ViewerMediaRunner, codec::annex_b::ParameterSetCache, probe_local_codecs,
+    HostMediaRunner, ViewerMediaRunner, codec::annex_b::ParameterSetCache,
 };
 use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 

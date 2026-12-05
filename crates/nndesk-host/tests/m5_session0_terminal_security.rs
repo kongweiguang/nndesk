@@ -3,6 +3,7 @@
 //!
 //! @author kongweiguang
 
+#[cfg(windows)]
 #[path = "suites/m5_named_pipe_ipc.rs"]
 mod m5_named_pipe_ipc;
 
