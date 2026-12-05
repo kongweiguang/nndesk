@@ -9,10 +9,13 @@ pub mod bulk_stream;
 pub(crate) mod control_plane;
 pub mod discovery;
 pub mod endpoint;
+pub(crate) mod endpoint_builder;
+pub(crate) mod endpoint_config;
 pub mod multiplexer;
 pub mod proxy;
 pub mod stats;
 pub mod stun;
+pub(crate) mod ticket_addr;
 pub mod video_idr_demand;
 pub mod video_plane;
 pub mod video_queue;
@@ -28,6 +31,7 @@ pub use discovery::{
     LanDiscoveryConfig, MdnsLanDiscovery, NNDESK_MDNS_SERVICE_NAME,
     build_peer_address_from_endpoint, build_share_ticket, decode_mdns_user_data,
     encode_mdns_user_data, parse_share_ticket, peer_address_to_endpoint_addr,
+    resolve_effective_dial_target,
 };
 pub use endpoint::{
     CustomRelayHint, EndpointConfig, IrohTransportEndpoint, RelayConnectionSnapshot,
