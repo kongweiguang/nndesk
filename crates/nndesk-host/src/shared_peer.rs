@@ -5,6 +5,7 @@
 use std::{
     future::Future,
     pin::Pin,
+    process::Command,
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -197,4 +198,49 @@ pub fn now_unix_us() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|dur| dur.as_micros().min(u128::from(u64::MAX)) as u64)
         .unwrap_or(0)
+}
+
+/// 跨平台探测本机真实操作系统计算机名（依次读取环境变量、`/etc/hostname` 与系统 `hostname` 命令，截断至 64 字符上限）。
+pub fn detect_os_hostname() -> Option<String> {
+    for key in ["COMPUTERNAME", "HOSTNAME", "HOST"] {
+        if let Ok(val) = std::env::var(key)
+            && let Some(clean) = sanitize_hostname(&val)
+        {
+            return Some(clean);
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(raw) = std::fs::read_to_string("/etc/hostname")
+        && let Some(clean) = sanitize_hostname(&raw)
+    {
+        return Some(clean);
+    }
+    if let Ok(output) = Command::new("hostname").output()
+        && output.status.success()
+        && let Some(clean) = sanitize_hostname(&String::from_utf8_lossy(&output.stdout))
+    {
+        return Some(clean);
+    }
+    None
+}
+
+/// 当配置中的设备名称为空或仍为未自定义的默认占位值 `"NNDesk-Host"` 时，自动替换为本机真实计算机名。
+pub fn resolve_effective_device_name(configured: &str) -> String {
+    let trimmed = configured.trim();
+    if !trimmed.is_empty() && trimmed != "NNDesk-Host" {
+        return trimmed.chars().take(64).collect();
+    }
+    detect_os_hostname().unwrap_or_else(|| "NNDesk-Host".to_owned())
+}
+
+fn sanitize_hostname(raw: &str) -> Option<String> {
+    let first_line = raw.lines().next().unwrap_or(raw).trim();
+    let stripped = first_line
+        .strip_suffix(".local")
+        .unwrap_or(first_line)
+        .trim();
+    if stripped.is_empty() {
+        return None;
+    }
+    Some(stripped.chars().take(64).collect())
 }

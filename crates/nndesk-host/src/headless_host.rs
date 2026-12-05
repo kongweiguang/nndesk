@@ -51,6 +51,7 @@ use crate::{
     },
     shared_peer::{
         SharedPeerTransport, current_device_os, display_infos_to_descriptors, generate_pin_entropy,
+        resolve_effective_device_name,
     },
     terminal_ipc::RemoteTerminalBackend,
 };
@@ -94,7 +95,8 @@ impl HeadlessHostRuntime {
             config.layout.devices_db_path(),
         )?);
         let settings_store = Arc::new(TomlSettingsStore::from_layout(&config.layout));
-        let settings: AppSettings = settings_store.load().await?;
+        let mut settings: AppSettings = settings_store.load().await?;
+        settings.device_name = resolve_effective_device_name(&settings.device_name);
 
         let vault = match config.master_key_provider {
             Some(provider) => Arc::new(EncryptedSecretVault::new(

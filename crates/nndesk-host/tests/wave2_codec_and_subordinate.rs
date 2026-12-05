@@ -285,3 +285,85 @@ async fn headless_host_software_codec_clamps_profile_and_syncs_subordinate_strea
     host.shutdown(sd).await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn headless_host_resolves_default_device_name_to_real_hostname() -> TestResult {
+    use nndesk_host::shared_peer::{detect_os_hostname, resolve_effective_device_name};
+
+    assert_eq!(
+        resolve_effective_device_name("机房刀片服务器"),
+        "机房刀片服务器"
+    );
+    let expected = resolve_effective_device_name("NNDesk-Host");
+    if let Some(os_host) = detect_os_hostname() {
+        assert_eq!(expected, os_host);
+    }
+
+    let dir = TempDirGuard::new()?;
+    let layout = DataDirLayout::from_root(&dir.0)?;
+    let seq = Arc::new(AtomicU32::new(0));
+    let mut cfg = HeadlessHostConfig::production(layout, true);
+    cfg.master_key_provider = Some(Arc::new(MemoryMasterKeyProvider::new()));
+    cfg.prefer_hardware_encoder = false;
+    cfg.prefer_vram_zero_copy = false;
+    cfg.enable_audio_capture = false;
+    cfg.displays_override = Some(two_displays());
+    cfg.capturer_factory = Some(Arc::new(move |display_id, _| {
+        Ok(Box::new(DualSyntheticCapturer {
+            display_id,
+            seq: Arc::clone(&seq),
+        }))
+    }));
+    cfg.injector_factory = Some(Arc::new(|_| Ok(Box::new(DummyInjector))));
+
+    let handle = tokio::runtime::Handle::current();
+    let host = HeadlessHostRuntime::start(&handle, cfg).await?;
+    let pin = host.initial_pin().to_owned();
+    let host_addr = host.endpoint().local_peer_address()?;
+
+    let viewer_ep = IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?;
+    let sd = ShutdownDeadline::from_timeout(Duration::from_secs(6));
+    let transport: Arc<dyn nndesk_application::ports::transport::PeerTransport> = Arc::from(
+        viewer_ep
+            .connect(host_addr.clone(), sd.as_instant())
+            .await?,
+    );
+    let req = ViewerConnectRequest {
+        target: host_addr,
+        device_id: None,
+        access_mode: AccessMode::ViewOnly,
+        profile: StreamProfile::balanced(),
+        auth_method: AuthMethod::TemporaryPin,
+        credential: pin.into_bytes(),
+        capabilities: CodecCapabilities::default(),
+        client_name: "wave3-viewer".to_owned(),
+        client_os: nndesk_domain::DeviceOs::Windows,
+    };
+    nndesk_application::viewer::handshake::execute_viewer_auth(&transport, &req, sd).await?;
+    transport
+        .send_control(&ControlMessage::UpdateProfile(StreamProfile::balanced()))
+        .await?;
+
+    let mut observed_host_name = None;
+    while Instant::now() < sd.as_instant() {
+        match transport.recv_control().await? {
+            Some(ControlMessage::HostInfo { host_name, .. }) => {
+                observed_host_name = Some(host_name);
+                break;
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    assert_eq!(
+        observed_host_name.as_deref(),
+        Some(expected.as_str()),
+        "无头被控端默认 NNDesk-Host 应在 HostInfo 中回传真实计算机名"
+    );
+
+    let close_sd = ShutdownDeadline::from_timeout(Duration::from_secs(3));
+    let _ = transport.close("done", close_sd.as_instant()).await;
+    let _ = viewer_ep.shutdown(close_sd.as_instant()).await;
+    host.shutdown(close_sd).await?;
+    Ok(())
+}
