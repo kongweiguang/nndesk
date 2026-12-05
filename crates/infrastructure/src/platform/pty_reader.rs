@@ -113,6 +113,7 @@ pub(crate) fn spawn_child_exit_watcher(
                 .unwrap_or(0);
             if let Ok(mut g) = shared_output.inner.lock() {
                 g.natural_exit_code = Some(code);
+                shared_output.notify.notify_all();
             }
             if closing.load(Ordering::SeqCst) {
                 return;
@@ -264,6 +265,25 @@ pub(crate) fn run_pty_reader_loop(
                 is_replay: false,
                 data: tail,
             });
+        }
+        if guard.natural_exit_code.is_none() && !closing.load(Ordering::SeqCst) {
+            let wait_deadline = Instant::now() + Duration::from_millis(300);
+            while guard.natural_exit_code.is_none() && !closing.load(Ordering::SeqCst) {
+                let rem = wait_deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                match shared_output.notify.wait_timeout(guard, rem) {
+                    Ok((g, _)) => guard = g,
+                    Err(poisoned) => {
+                        guard = poisoned.into_inner().0;
+                        break;
+                    }
+                }
+            }
+        }
+        if guard.natural_exit_code.is_some() {
+            exit_reason = None;
         }
         guard.alive = false;
         let exit_code = guard.natural_exit_code.unwrap_or(0);
