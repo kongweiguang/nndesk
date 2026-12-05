@@ -4,6 +4,8 @@
 //! @author kongweiguang
 
 use std::{
+    net::SocketAddr,
+    process::Command,
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -12,12 +14,16 @@ use nndesk_application::{
     AppError, BulkChannelKind, ControlMessage, DisplayDescriptor,
     ports::{
         media::DisplayInfo,
-        transport::{BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerTransport},
+        transport::{
+            BulkStream, IncomingVideoFrame, PeerAddress, PeerConnectionStats, PeerTransport,
+            TransportEndpoint,
+        },
     },
 };
 use nndesk_domain::{DeviceOs, EndpointIdentity};
 use nndesk_protocol::{DatagramPacket, VideoFrameHeader};
-use nndesk_transport::IrohPeerTransport;
+use nndesk_transport::{EndpointConfig, IrohPeerTransport, IrohTransportEndpoint};
+use tracing::warn;
 
 /// 将 `Arc<IrohPeerTransport>` 适配为 `PeerTransport`，使 `HostSessionOrchestrator` 与
 /// 组合根的音视频/控制/数据报/批量流泵并发共用同一条 QUIC 连接，不漂移任何冻结契约。
@@ -157,5 +163,204 @@ pub fn format_media_start_failure(err: &AppError) -> String {
         "被控端屏幕采集被系统拒绝访问（0x80070005）：远端可能正处于 UAC 提权界面、锁屏安全桌面或非交互会话，请切换至交互桌面或启用系统服务模式".to_owned()
     } else {
         format!("被控端媒体管线启动失败：{raw}")
+    }
+}
+
+/// 跨平台探测本机真实操作系统计算机名（依次读取环境变量、`/etc/hostname` 与系统 `hostname` 命令，裁剪 `.local` 后缀并截断至 64 字符上限）。
+pub fn detect_os_hostname() -> Option<String> {
+    for key in ["COMPUTERNAME", "HOSTNAME", "HOST"] {
+        if let Ok(val) = std::env::var(key)
+            && let Some(clean) = sanitize_hostname(&val)
+        {
+            return Some(clean);
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(raw) = std::fs::read_to_string("/etc/hostname")
+        && let Some(clean) = sanitize_hostname(&raw)
+    {
+        return Some(clean);
+    }
+    if let Ok(output) = Command::new("hostname").output()
+        && output.status.success()
+        && let Some(clean) = sanitize_hostname(&String::from_utf8_lossy(&output.stdout))
+    {
+        return Some(clean);
+    }
+    None
+}
+
+/// 当配置中的设备名称为空或仍为未自定义的默认占位值 `"NNDesk-Host"` 时，自动替换为本机真实计算机名。
+pub fn resolve_effective_device_name(configured: &str) -> String {
+    let trimmed = configured.trim();
+    if !trimmed.is_empty() && trimmed != "NNDesk-Host" {
+        return trimmed.chars().take(64).collect();
+    }
+    detect_os_hostname().unwrap_or_else(|| "NNDesk-Host".to_owned())
+}
+
+fn sanitize_hostname(raw: &str) -> Option<String> {
+    let first_line = raw.lines().next().unwrap_or(raw).trim();
+    let stripped = first_line
+        .strip_suffix(".local")
+        .unwrap_or(first_line)
+        .trim();
+    if stripped.is_empty() {
+        return None;
+    }
+    Some(stripped.chars().take(64).collect())
+}
+
+/// 为本机自回环连接重写候选直连地址：提取全部监听端口并将 `127.0.0.1:<port>`（及 `[::1]:<port>`）前置，同时清空公网中继 URL，确保在生产模式（`0.0.0.0:<port>` 仅上报网卡内网 IP）下毫秒级走本机环回连通。
+pub fn build_self_loopback_target(
+    mut target: PeerAddress,
+    local_addr: Option<PeerAddress>,
+) -> PeerAddress {
+    let mut ipv4_loopbacks = Vec::new();
+    let mut ipv6_loopbacks = Vec::new();
+    let mut originals = Vec::new();
+
+    for raw in local_addr
+        .iter()
+        .flat_map(|addr| addr.direct_addrs.iter())
+        .chain(target.direct_addrs.iter())
+    {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(sock) = trimmed.parse::<SocketAddr>() {
+            let port = sock.port();
+            if port > 0 {
+                match sock {
+                    SocketAddr::V4(_) => {
+                        let lo = format!("127.0.0.1:{port}");
+                        if !ipv4_loopbacks.contains(&lo) {
+                            ipv4_loopbacks.push(lo);
+                        }
+                    }
+                    SocketAddr::V6(_) => {
+                        let lo6 = format!("[::1]:{port}");
+                        if !ipv6_loopbacks.contains(&lo6) {
+                            ipv6_loopbacks.push(lo6);
+                        }
+                    }
+                }
+            }
+        }
+        let owned = trimmed.to_owned();
+        if !originals.contains(&owned) {
+            originals.push(owned);
+        }
+    }
+
+    let mut merged = ipv4_loopbacks;
+    for addr in ipv6_loopbacks.into_iter().chain(originals) {
+        if !merged.contains(&addr) {
+            merged.push(addr);
+        }
+    }
+    target.direct_addrs = merged;
+    target.relay_url = None;
+    target
+}
+
+/// 本机自身票据回环连接包装器：持有独立临时客户端 `IrohTransportEndpoint`（绑定 `0.0.0.0:0`、不接收入站、零公网探测），避免同节点自连报错或 `127.0.0.1:0 -> 局域网网卡 IP` 路由失败，并在关闭时一并回收。
+pub struct SelfLoopbackPeerTransport {
+    inner: SharedPeerTransport,
+    client_endpoint: Arc<IrohTransportEndpoint>,
+}
+
+impl SelfLoopbackPeerTransport {
+    /// 建立指向本机监听端点的临时客户端 QUIC 连接，返回客户端传输包装器与底层 `Arc<IrohPeerTransport>`。
+    pub async fn connect_to_local(
+        server_endpoint: &IrohTransportEndpoint,
+        target: PeerAddress,
+        deadline: Instant,
+    ) -> Result<(Self, Arc<IrohPeerTransport>), AppError> {
+        let local_addr = server_endpoint.local_peer_address().ok();
+        let loopback_target = build_self_loopback_target(target, local_addr);
+
+        let mut client_cfg = EndpointConfig::loopback();
+        client_cfg.accept_incoming = false;
+        client_cfg.bind_loopback_only = false;
+        let client_endpoint = Arc::new(IrohTransportEndpoint::bind(client_cfg).await?);
+
+        let peer = match client_endpoint
+            .connect_peer(loopback_target, deadline)
+            .await
+        {
+            Ok(peer) => Arc::new(peer),
+            Err(err) => {
+                warn!(error = %err, "连接本机自回环会话失败");
+                let _ = client_endpoint.shutdown(deadline).await;
+                return Err(AppError::Transport(
+                    "连接本机自回环会话失败，请确认本机远控服务正常监听后重试".to_owned(),
+                ));
+            }
+        };
+        let transport = Self {
+            inner: SharedPeerTransport::new(Arc::clone(&peer)),
+            client_endpoint,
+        };
+        Ok((transport, peer))
+    }
+}
+
+#[async_trait::async_trait]
+impl PeerTransport for SelfLoopbackPeerTransport {
+    fn remote_endpoint_id(&self) -> EndpointIdentity {
+        self.inner.remote_endpoint_id()
+    }
+
+    fn stats(&self) -> PeerConnectionStats {
+        self.inner.stats()
+    }
+
+    async fn send_control(&self, message: &ControlMessage) -> Result<(), AppError> {
+        self.inner.send_control(message).await
+    }
+
+    async fn recv_control(&self) -> Result<Option<ControlMessage>, AppError> {
+        self.inner.recv_control().await
+    }
+
+    async fn send_datagram(&self, packet: &DatagramPacket) -> Result<(), AppError> {
+        self.inner.send_datagram(packet).await
+    }
+
+    async fn recv_datagram(&self) -> Result<Option<DatagramPacket>, AppError> {
+        self.inner.recv_datagram().await
+    }
+
+    async fn send_video_frame(
+        &self,
+        header: &VideoFrameHeader,
+        payload: &[u8],
+    ) -> Result<(), AppError> {
+        self.inner.send_video_frame(header, payload).await
+    }
+
+    async fn recv_video_frame(&self) -> Result<Option<IncomingVideoFrame>, AppError> {
+        self.inner.recv_video_frame().await
+    }
+
+    async fn open_bulk_stream(
+        &self,
+        kind: BulkChannelKind,
+    ) -> Result<Box<dyn BulkStream>, AppError> {
+        self.inner.open_bulk_stream(kind).await
+    }
+
+    async fn accept_bulk_stream(
+        &self,
+    ) -> Result<Option<(BulkChannelKind, Box<dyn BulkStream>)>, AppError> {
+        self.inner.accept_bulk_stream().await
+    }
+
+    async fn close(&self, reason: &str, deadline: Instant) -> Result<(), AppError> {
+        let res = self.inner.close(reason, deadline).await;
+        let _ = self.client_endpoint.shutdown(deadline).await;
+        res
     }
 }

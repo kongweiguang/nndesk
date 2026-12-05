@@ -17,7 +17,7 @@ mod ports;
 use std::{
     future::Future,
     sync::{Arc, mpsc},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use nndesk_application::{
@@ -130,33 +130,11 @@ impl UiAppBridge for DesktopUiBridge {
     }
 
     fn devices(&self) -> Vec<Device> {
-        if is_real_gui_thread() {
-            self.runtime.trigger_background_devices_refresh();
-            return self.runtime.cached_devices();
-        }
-        let rt = Arc::clone(&self.runtime);
-        if let Ok(fresh) = await_off_gui(
-            &self.runtime.runtime_handle,
-            Duration::from_secs(5),
-            async move {
-                rt.directory
-                    .list_merged_devices()
-                    .await
-                    .map_err(|e| e.to_string())
-            },
-        ) {
-            self.runtime.set_cached_devices(fresh.clone());
-            return fresh;
-        }
-        self.runtime.cached_devices()
+        self.devices_impl()
     }
 
     fn discovered_lan_peers(&self) -> Vec<DiscoveredLanPeer> {
-        self.runtime
-            .lan_discovery
-            .as_ref()
-            .map(|mdns| mdns.discovered_peers_at(Instant::now()))
-            .unwrap_or_default()
+        self.discovered_lan_peers_impl()
     }
 
     fn transfers(&self) -> Vec<TransferProgressItem> {

@@ -20,7 +20,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64},
     },
     time::{Duration, Instant},
 };
@@ -34,10 +34,10 @@ use nndesk_application::{
     ports::{
         audio::AudioEndpointPort,
         media::{DisplayInfo, VirtualDisplayPort},
-        storage::{AppSettings, DeviceRepository, SecretVault, SettingsStore, ThemePreference},
+        storage::{AppSettings, DeviceRepository, SecretVault, SettingsStore},
         system::{ClipboardPort, HostPowerControlPort, PlatformPermissionPort, WakeOnLanPort},
         terminal::PersistentTerminalPort,
-        transport::{LanDiscovery, PeerTransport},
+        transport::{LanDiscovery, PeerTransport, TransportEndpoint},
     },
 };
 use nndesk_domain::{Device, DeviceId, EndpointIdentity, PortMappingRule};
@@ -55,7 +55,6 @@ use nndesk_media::{
 use nndesk_transport::{
     EndpointConfig, IrohTransportEndpoint, LanDiscoveryConfig, MdnsLanDiscovery,
 };
-use nndesk_ui::UiAppBridge;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -65,9 +64,11 @@ use crate::{
     desktop_prefs::DesktopPrefsManager,
     host_service::{HostRuntimeDeps, HostRuntimeService},
     port_forward_runtime::PortForwardRuntime,
-    shared_peer::{current_device_os, display_infos_to_descriptors, generate_pin_entropy},
+    shared_peer::{
+        current_device_os, display_infos_to_descriptors, generate_pin_entropy,
+        resolve_effective_device_name,
+    },
     transfer_manager::TransferManager,
-    ui_bridge::DesktopUiBridge,
     update_manager::UpdateManager,
     viewer_session::LiveViewerSession,
 };
@@ -124,7 +125,7 @@ pub struct DesktopRuntime {
     allow_file_transfer: Arc<AtomicBool>,
     pub(crate) current_pin: Arc<Mutex<String>>,
     pub(crate) pin_watchdog_cancel: CancellationToken,
-    cached_settings: Arc<Mutex<AppSettings>>,
+    pub(super) cached_settings: Arc<Mutex<AppSettings>>,
     pub(crate) cached_devices: RwLock<Vec<Device>>,
     pub(crate) devices_refreshed_at: Mutex<Instant>,
     pub(crate) port_forward_owners: Mutex<HashMap<Uuid, DeviceId>>,
@@ -132,7 +133,7 @@ pub struct DesktopRuntime {
     pub(crate) file_transports: Mutex<HashMap<EndpointIdentity, CachedFileTransport>>,
     pub(crate) file_transport_generation: AtomicU64,
     pub(crate) window_cmd_tx: Sender<WindowCommand>,
-    window_cmd_rx: Mutex<Option<Receiver<WindowCommand>>>,
+    pub(super) window_cmd_rx: Mutex<Option<Receiver<WindowCommand>>>,
 }
 
 impl DesktopRuntime {
@@ -145,7 +146,8 @@ impl DesktopRuntime {
         let executor = Arc::new(TokioTaskExecutor::new(runtime_handle.clone()));
         let device_repo = Arc::new(SqliteDeviceRepository::open(layout.devices_db_path())?);
         let settings_store = Arc::new(TomlSettingsStore::from_layout(&layout));
-        let settings = settings_store.load().await?;
+        let mut settings = settings_store.load().await?;
+        settings.device_name = resolve_effective_device_name(&settings.device_name);
         let vault = if loopback_only {
             let local_provider = Arc::new(LocalSealedKeyFileProvider::new(
                 layout.local_vault_key_path(),
@@ -236,7 +238,14 @@ impl DesktopRuntime {
         let repo_port: Arc<dyn DeviceRepository> = device_repo.clone();
         let wol_port: Option<Arc<dyn WakeOnLanPort>> = Some(wol.clone());
         let directory = Arc::new(DeviceDirectoryService::new(repo_port, lan_port, wol_port));
-        let initial_devices = directory.list_merged_devices().await.unwrap_or_default();
+        let local_id = endpoint.local_endpoint_id();
+        let initial_devices: Vec<Device> = directory
+            .list_merged_devices()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|dev| dev.endpoint_id != local_id)
+            .collect();
 
         let (window_cmd_tx, window_cmd_rx) = unbounded();
         let file_transfer = Arc::new(FileTransferService::new());
@@ -432,52 +441,5 @@ impl DesktopRuntime {
             window_cmd_tx,
             window_cmd_rx: Mutex::new(Some(window_cmd_rx)),
         }))
-    }
-
-    /// 取出原生窗口命令接收端。
-    pub fn take_window_command_receiver(&self) -> Option<Receiver<WindowCommand>> {
-        self.window_cmd_rx
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take()
-    }
-
-    /// 克隆原生窗口命令发送端。
-    pub fn window_command_sender(&self) -> Sender<WindowCommand> {
-        self.window_cmd_tx.clone()
-    }
-
-    /// 构造注入 `MainConsoleView` 的真实 `UiAppBridge` 句柄。
-    pub fn ui_bridge(self: &Arc<Self>) -> Arc<dyn UiAppBridge> {
-        DesktopUiBridge::new(Arc::clone(self))
-    }
-
-    /// 返回当前已缓存的最新应用设置快照。
-    pub fn cached_settings(&self) -> AppSettings {
-        self.cached_settings
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
-    }
-
-    /// 原子更新内存缓存的应用设置快照。
-    pub fn update_cached_settings(&self, settings: AppSettings) {
-        *self
-            .cached_settings
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = settings;
-    }
-
-    /// 动态更新被控端远程协助文件传输开关。
-    pub fn set_allow_file_transfer(&self, allow: bool) {
-        self.allow_file_transfer.store(allow, Ordering::Relaxed);
-    }
-
-    /// 通知全部已打开的 GPUI 窗口立即同步最新浅/深/跟随系统主题。
-    pub fn notify_theme_changed(&self, preference: ThemePreference, reduce_motion: bool) {
-        let _ = self.window_cmd_tx.send(WindowCommand::RefreshAllThemes {
-            preference,
-            reduce_motion,
-        });
     }
 }

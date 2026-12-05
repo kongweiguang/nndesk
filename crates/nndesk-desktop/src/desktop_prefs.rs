@@ -8,6 +8,7 @@
 //! @author kongweiguang
 
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -16,8 +17,11 @@ use std::{
     },
 };
 
-use nndesk_application::ports::system::{AutoStartPort, SleepInhibitPort};
-use nndesk_domain::{DeviceId, PortMappingRule};
+use nndesk_application::{
+    ShareTicket,
+    ports::system::{AutoStartPort, SleepInhibitPort},
+};
+use nndesk_domain::{DeviceId, EndpointIdentity, PortMappingRule};
 use nndesk_infrastructure::{CONFIG_ROOT_ENV_VAR, create_auto_start, create_sleep_inhibitor};
 use nndesk_ui::{AssistAuthMode, MacKeyMapping, MacModifierTarget, UiExtraPreferences};
 use serde::{Deserialize, Serialize};
@@ -136,11 +140,9 @@ impl DesktopPrefsManager {
         let prefs = loaded_ui_prefs
             .map(UiExtraPreferences::from)
             .unwrap_or_default();
-        let recent = read_json::<Vec<String>>(&root_dir.join(RECENT_ASSIST_FILE))
-            .unwrap_or_default()
-            .into_iter()
-            .take(MAX_RECENT_ASSIST)
-            .collect();
+        let recent = deduplicate_recent_assist_targets(
+            read_json::<Vec<String>>(&root_dir.join(RECENT_ASSIST_FILE)).unwrap_or_default(),
+        );
         let persisted_rules =
             read_json::<Vec<PersistedPortForwardRule>>(&root_dir.join(PORT_FORWARD_RULES_FILE))
                 .unwrap_or_default();
@@ -206,14 +208,9 @@ impl DesktopPrefsManager {
             .clone()
     }
 
-    /// 原子保存最近协助目标列表（自动去空与限长）。
+    /// 原子保存最近协助目标列表（自动去空、按对端 `EndpointIdentity` 保序去重并限长）。
     pub fn save_recent_assist_targets(&self, targets: Vec<String>) -> Result<(), String> {
-        let cleaned: Vec<String> = targets
-            .into_iter()
-            .map(|item| item.trim().to_owned())
-            .filter(|item| !item.is_empty())
-            .take(MAX_RECENT_ASSIST)
-            .collect();
+        let cleaned = deduplicate_recent_assist_targets(targets);
         write_json_atomic(&self.root_dir.join(RECENT_ASSIST_FILE), &cleaned)?;
         *self
             .recent_targets
@@ -333,6 +330,38 @@ fn str_to_mac_target(raw: &str, fallback: MacModifierTarget) -> MacModifierTarge
         "control" => MacModifierTarget::Control,
         _ => fallback,
     }
+}
+
+/// 按解析后的对端 `EndpointIdentity` 保序去重最近协助目标（保留首条最新记录，最多 `MAX_RECENT_ASSIST` 条），
+/// 防止同一台设备因重启后动态端口变化产生多枚外观完全相同的 `nnd1:` 芯片。
+pub fn deduplicate_recent_assist_targets(targets: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(targets.len().min(MAX_RECENT_ASSIST));
+    for raw in targets {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = canonical_assist_target_key(trimmed);
+        if seen.insert(key) {
+            out.push(trimmed.to_owned());
+            if out.len() >= MAX_RECENT_ASSIST {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn canonical_assist_target_key(trimmed: &str) -> String {
+    let token = trimmed.split_whitespace().next().unwrap_or(trimmed);
+    if let Ok(ticket) = ShareTicket::decode(token) {
+        return ticket.address.endpoint_id.as_str().to_owned();
+    }
+    if let Ok(endpoint_id) = EndpointIdentity::parse(token) {
+        return endpoint_id.as_str().to_owned();
+    }
+    trimmed.to_owned()
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {

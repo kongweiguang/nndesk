@@ -9,20 +9,15 @@ use std::{
 
 use chrono::Utc;
 use nndesk_application::{
-    AppError, ApplicationTaskExecutor, BulkChannelKind, ControlMessage, ShutdownDeadline,
-    ViewerConnectRequest,
+    AppError, ApplicationTaskExecutor, ShutdownDeadline, ViewerConnectRequest,
     ports::{
         media::VirtualDisplayPort,
         system::ClipboardPort,
-        transport::{
-            BulkStream, IncomingVideoFrame, LanDiscovery, PeerAddress, PeerConnectionStats,
-            PeerTransport, RelayPolicy, TransportEndpoint,
-        },
+        transport::{LanDiscovery, PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint},
     },
 };
 use nndesk_domain::{DeviceId, EndpointIdentity, QuickLaunchApp, SessionId};
-use nndesk_protocol::{DatagramPacket, VideoFrameHeader};
-use nndesk_transport::{EndpointConfig, IrohPeerTransport, IrohTransportEndpoint};
+use nndesk_transport::{IrohPeerTransport, IrohTransportEndpoint};
 use nndesk_ui::SessionLaunchRequest;
 use tracing::warn;
 use uuid::Uuid;
@@ -32,63 +27,11 @@ use super::{
     primary_local_display_spec, resolve_launch_auth_strategy,
 };
 use crate::{
-    shared_peer::{SharedPeerTransport, current_device_os, generate_pin_entropy},
+    shared_peer::{
+        SelfLoopbackPeerTransport, SharedPeerTransport, current_device_os, generate_pin_entropy,
+    },
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
-
-/// 本机自身票据回环连接包装器：持有独立临时客户端 `IrohTransportEndpoint`，避免同节点 `Connecting to ourself is not supported` 错误并在关闭时一并回收。
-struct SelfLoopbackPeerTransport {
-    inner: SharedPeerTransport,
-    client_endpoint: Arc<IrohTransportEndpoint>,
-}
-
-#[async_trait::async_trait]
-impl PeerTransport for SelfLoopbackPeerTransport {
-    fn remote_endpoint_id(&self) -> EndpointIdentity {
-        self.inner.remote_endpoint_id()
-    }
-    fn stats(&self) -> PeerConnectionStats {
-        self.inner.stats()
-    }
-    async fn send_control(&self, message: &ControlMessage) -> Result<(), AppError> {
-        self.inner.send_control(message).await
-    }
-    async fn recv_control(&self) -> Result<Option<ControlMessage>, AppError> {
-        self.inner.recv_control().await
-    }
-    async fn send_datagram(&self, packet: &DatagramPacket) -> Result<(), AppError> {
-        self.inner.send_datagram(packet).await
-    }
-    async fn recv_datagram(&self) -> Result<Option<DatagramPacket>, AppError> {
-        self.inner.recv_datagram().await
-    }
-    async fn send_video_frame(
-        &self,
-        header: &VideoFrameHeader,
-        payload: &[u8],
-    ) -> Result<(), AppError> {
-        self.inner.send_video_frame(header, payload).await
-    }
-    async fn recv_video_frame(&self) -> Result<Option<IncomingVideoFrame>, AppError> {
-        self.inner.recv_video_frame().await
-    }
-    async fn open_bulk_stream(
-        &self,
-        kind: BulkChannelKind,
-    ) -> Result<Box<dyn BulkStream>, AppError> {
-        self.inner.open_bulk_stream(kind).await
-    }
-    async fn accept_bulk_stream(
-        &self,
-    ) -> Result<Option<(BulkChannelKind, Box<dyn BulkStream>)>, AppError> {
-        self.inner.accept_bulk_stream().await
-    }
-    async fn close(&self, reason: &str, deadline: Instant) -> Result<(), AppError> {
-        let res = self.inner.close(reason, deadline).await;
-        let _ = self.client_endpoint.shutdown(deadline).await;
-        res
-    }
-}
 
 /// 包装 `IrohTransportEndpoint`，在 `ViewerSessionOrchestrator` 建链时透明捕获具象 `Arc<IrohPeerTransport>`，
 /// 使 `viewer_pumps` 可直接订阅 `StreamReset` 断链事件实现 0ms IDR 自愈（并支持本机协助码自回环连接）。
@@ -109,29 +52,15 @@ impl TransportEndpoint for ViewerEndpointAdapter {
 
     async fn connect(
         &self,
-        mut target: PeerAddress,
+        target: PeerAddress,
         deadline: Instant,
     ) -> Result<Box<dyn PeerTransport>, AppError> {
         if target.endpoint_id == self.endpoint.local_endpoint_id() {
-            if target.direct_addrs.is_empty()
-                && let Ok(local_addr) = self.endpoint.local_peer_address()
-            {
-                target.direct_addrs = local_addr.direct_addrs;
-            }
-            let client_endpoint =
-                Arc::new(IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?);
-            let peer = match client_endpoint.connect_peer(target, deadline).await {
-                Ok(p) => Arc::new(p),
-                Err(err) => {
-                    let _ = client_endpoint.shutdown(deadline).await;
-                    return Err(err);
-                }
-            };
-            *self.captured_peer.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&peer));
-            return Ok(Box::new(SelfLoopbackPeerTransport {
-                inner: SharedPeerTransport::new(peer),
-                client_endpoint,
-            }));
+            let (loopback_transport, peer) =
+                SelfLoopbackPeerTransport::connect_to_local(&self.endpoint, target, deadline)
+                    .await?;
+            *self.captured_peer.lock().unwrap_or_else(|p| p.into_inner()) = Some(peer);
+            return Ok(Box::new(loopback_transport));
         }
         let peer = Arc::new(self.endpoint.connect_peer(target, deadline).await?);
         *self.captured_peer.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&peer));

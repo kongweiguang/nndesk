@@ -19,102 +19,13 @@ use nndesk_application::{
     },
     viewer::handshake::{execute_viewer_auth, execute_viewer_stream_negotiation},
 };
-use nndesk_domain::{AccessMode, Device, DeviceId, EndpointIdentity, StreamProfile};
+use nndesk_domain::{AccessMode, DeviceId, EndpointIdentity, StreamProfile};
 use tokio_util::sync::CancellationToken;
 
-use super::{CachedFileTransport, DesktopRuntime, WindowCommand};
+use super::{CachedFileTransport, DesktopRuntime};
 use crate::shared_peer::{current_device_os, now_unix_us};
 
 impl DesktopRuntime {
-    /// 读取内存缓存的最新合并设备列表（GPUI 主线程 0ms 无阻塞读取）。
-    pub fn cached_devices(&self) -> Vec<Device> {
-        self.cached_devices
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
-    }
-
-    /// 用最新合并设备列表原子刷新内存缓存并通知主控制台视图增量重绘。
-    pub fn set_cached_devices(&self, devices: Vec<Device>) {
-        *self
-            .cached_devices
-            .write()
-            .unwrap_or_else(|p| p.into_inner()) = devices;
-        *self
-            .devices_refreshed_at
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = Instant::now();
-    }
-
-    /// 异步从 SQLite + mDNS 合并刷新设备缓存并在变化时唤醒主控制台。
-    pub fn trigger_background_devices_refresh(self: &Arc<Self>) {
-        let should_refresh = self
-            .devices_refreshed_at
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .elapsed()
-            >= Duration::from_millis(450);
-        if !should_refresh {
-            return;
-        }
-        *self
-            .devices_refreshed_at
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = Instant::now();
-        let rt = Arc::clone(self);
-        self.runtime_handle.spawn(async move {
-            if let Ok(fresh) = rt.directory.list_merged_devices().await {
-                let changed = {
-                    let prev = rt.cached_devices.read().unwrap_or_else(|p| p.into_inner());
-                    *prev != fresh
-                };
-                *rt.cached_devices.write().unwrap_or_else(|p| p.into_inner()) = fresh;
-                if changed {
-                    let _ = rt
-                        .window_cmd_tx
-                        .send(WindowCommand::RefreshConsoleSnapshots);
-                }
-            }
-        });
-    }
-
-    /// 查找指定设备主键对应的设备记录（优先读取内存缓存，无阻塞零 `block_on`）。
-    pub fn resolve_device_record(&self, device_id: DeviceId) -> Option<Device> {
-        if let Some(dev) = self
-            .cached_devices()
-            .into_iter()
-            .find(|dev| dev.id == device_id)
-        {
-            return Some(dev);
-        }
-        // 若为一次性远程协助会话（无持久化 Device），合成临时描述以供文件传输/终端窗口正常展示标题与目标端点。
-        if let Some(session) = self.find_viewer_session_for_effective_device(device_id) {
-            let snap = session.snapshot();
-            if let Ok(temp_dev) = Device::new(
-                session.device_name.clone(),
-                snap.target_endpoint,
-                snap.remote_os.unwrap_or_else(current_device_os),
-                chrono::Utc::now(),
-            ) {
-                return Some(Device {
-                    id: device_id,
-                    ..temp_dev
-                });
-            }
-        }
-        None
-    }
-
-    /// 按设备主键或一次性远程协助会话解析窗口展示名称。
-    pub fn resolve_device_display_name(&self, device_id: DeviceId) -> String {
-        if let Some(session) = self.find_viewer_session_for_effective_device(device_id) {
-            return session.device_name.clone();
-        }
-        self.resolve_device_record(device_id)
-            .map(|dev| dev.name)
-            .unwrap_or_else(|| "远端设备".to_owned())
-    }
-
     /// 驱逐并回收指定节点的缓存轻量 Plane 0+3 连接。
     pub fn evict_file_transport(&self, endpoint_id: &EndpointIdentity) {
         let removed = self

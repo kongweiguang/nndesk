@@ -3,11 +3,14 @@
 //!
 //! @author kongweiguang
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use nndesk_application::{
     ControlMessage, RemotePowerAction, ShutdownDeadline,
-    ports::transport::{RelayPolicy, TransportEndpoint},
+    ports::transport::{DiscoveredLanPeer, RelayPolicy, TransportEndpoint},
 };
 use nndesk_domain::{AccessMode, Device, DeviceId, QuickLaunchPreset};
 use nndesk_ui::LocalNodeStatus;
@@ -17,6 +20,44 @@ use super::{DesktopUiBridge, await_off_gui};
 use crate::{runtime::WindowCommand, session_bridge::is_real_gui_thread};
 
 impl DesktopUiBridge {
+    /// 读取设备列表（自动剔除本机自身节点）：GPUI 主线程 0ms 返回缓存并触发后台刷新，非 GUI 线程走有界查询。
+    pub(super) fn devices_impl(&self) -> Vec<Device> {
+        if is_real_gui_thread() {
+            self.runtime.trigger_background_devices_refresh();
+            return self.runtime.cached_devices();
+        }
+        let rt = Arc::clone(&self.runtime);
+        if let Ok(fresh) = await_off_gui(
+            &self.runtime.runtime_handle,
+            Duration::from_secs(5),
+            async move {
+                rt.directory
+                    .list_merged_devices()
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+        ) {
+            self.runtime.set_cached_devices(fresh);
+            return self.runtime.cached_devices();
+        }
+        self.runtime.cached_devices()
+    }
+
+    /// 读取局域网 mDNS 发现节点列表，过滤掉与本机 `EndpointIdentity` 相同的网卡反射广播。
+    pub(super) fn discovered_lan_peers_impl(&self) -> Vec<DiscoveredLanPeer> {
+        let local_id = self.runtime.endpoint.local_endpoint_id();
+        self.runtime
+            .lan_discovery
+            .as_ref()
+            .map(|mdns| {
+                mdns.discovered_peers_at(Instant::now())
+                    .into_iter()
+                    .filter(|p| p.endpoint_id != local_id)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// 构建本机 P2P 节点与中继连通状态摘要（0ms 纯内存快照）。
     pub(super) fn local_node_status_impl(&self) -> LocalNodeStatus {
         let endpoint_id = self.runtime.endpoint.local_endpoint_id();

@@ -25,15 +25,7 @@ const WINDOWS_RESERVED_DIR_NAMES: &[&str] = &[
 
 /// 读取本机可读主机名（用于双栏文件传输窗口左侧“本机”标题展示）。
 pub fn local_hostname() -> String {
-    for key in ["COMPUTERNAME", "HOSTNAME", "HOST"] {
-        if let Ok(val) = std::env::var(key) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_owned();
-            }
-        }
-    }
-    "本机".to_owned()
+    crate::shared_peer::detect_os_hostname().unwrap_or_else(|| "本机".to_owned())
 }
 
 /// 枚举本机“此电脑”盘符与用户常用快捷目录（桌面、文档、下载、图片、视频、音乐）。
