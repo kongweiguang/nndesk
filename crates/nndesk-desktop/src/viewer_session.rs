@@ -123,6 +123,7 @@ pub struct LiveViewerSession {
     pub(crate) detached_displays: Mutex<BTreeSet<u16>>,
     pub(crate) last_rendered_image: Mutex<Option<Arc<gpui_pre::RenderImage>>>,
     pub(crate) last_rendered_frame: Mutex<Option<DecodedFrame>>,
+    pub(crate) connect_cancel: Mutex<CancellationToken>,
     pub(crate) lifecycle_lock: AsyncMutex<()>,
     pub(crate) active_pipelines: AsyncMutex<Option<ActiveViewerPipelines>>,
 }
@@ -209,6 +210,7 @@ impl LiveViewerSession {
             detached_displays: Mutex::new(BTreeSet::new()),
             last_rendered_image: Mutex::new(None),
             last_rendered_frame: Mutex::new(None),
+            connect_cancel: Mutex::new(CancellationToken::new()),
             lifecycle_lock: AsyncMutex::new(()),
             active_pipelines: AsyncMutex::new(None),
         }))

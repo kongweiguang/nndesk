@@ -337,5 +337,123 @@ async fn bidirectional_clipboard_poll_pumps_sync_both_ways_without_echo_loop() {
     host_ep.shutdown(sd.as_instant()).await.expect("host ep");
 }
 
+struct PendingConnectEndpoint {
+    id: nndesk_domain::EndpointIdentity,
+}
+
+#[async_trait::async_trait]
+impl TransportEndpoint for PendingConnectEndpoint {
+    fn local_endpoint_id(&self) -> nndesk_domain::EndpointIdentity {
+        self.id.clone()
+    }
+
+    async fn apply_relay_policy(
+        &self,
+        _policy: nndesk_application::ports::transport::RelayPolicy,
+    ) -> Result<(), nndesk_application::AppError> {
+        Ok(())
+    }
+
+    async fn connect(
+        &self,
+        _target: nndesk_application::ports::transport::PeerAddress,
+        _deadline: Instant,
+    ) -> Result<
+        Box<dyn nndesk_application::ports::transport::PeerTransport>,
+        nndesk_application::AppError,
+    > {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        Err(nndesk_application::AppError::Timeout("dial timeout".into()))
+    }
+
+    async fn accept(
+        &self,
+    ) -> Result<
+        Box<dyn nndesk_application::ports::transport::PeerTransport>,
+        nndesk_application::AppError,
+    > {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        Err(nndesk_application::AppError::Cancelled("closed".into()))
+    }
+
+    async fn shutdown(&self, _deadline: Instant) -> Result<(), nndesk_application::AppError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn disconnect_cancels_in_flight_connect_immediately_without_waiting_dial_timeout() {
+    let temp = TempDir::new().expect("temp");
+    let unreachable_id = nndesk_domain::EndpointIdentity::parse(
+        "5866666666666666666666666666666666666666666666666666666666666666",
+    )
+    .expect("valid ed25519 endpoint id");
+    let viewer_ep: Arc<dyn TransportEndpoint> = Arc::new(PendingConnectEndpoint {
+        id: unreachable_id.clone(),
+    });
+    let target = nndesk_application::ports::transport::PeerAddress {
+        endpoint_id: unreachable_id,
+        relay_url: None,
+        direct_addrs: vec!["127.0.0.1:65431".parse().expect("socket addr")],
+    };
+
+    let viewer = LiveViewerSession::create(ViewerSessionInit {
+        device_name: "unreachable-host".to_owned(),
+        runtime: tokio::runtime::Handle::current(),
+        endpoint: viewer_ep,
+        request: ViewerConnectRequest {
+            target,
+            device_id: None,
+            access_mode: AccessMode::FullControl,
+            profile: StreamProfile::balanced(),
+            auth_method: AuthMethod::TemporaryPin,
+            credential: b"123456".to_vec(),
+            capabilities: h264_software_caps(),
+            client_name: "cancel-viewer".to_owned(),
+            client_os: current_device_os(),
+        },
+        file_transfer: Arc::new(FileTransferService::new()),
+        clipboard: None,
+        diagnostics_dir: temp.path().to_path_buf(),
+        prefer_hardware_decoder: false,
+        enable_audio_playback: false,
+    })
+    .expect("create viewer");
+
+    let v_connect = Arc::clone(&viewer);
+    let connect_handle = tokio::spawn(async move {
+        v_connect
+            .connect_and_start(ShutdownDeadline::from_timeout(Duration::from_secs(30)))
+            .await
+    });
+
+    // 等待进入挂起的打洞建链态（持有 lifecycle_lock）
+    let wait_connecting = Instant::now() + Duration::from_secs(2);
+    while viewer.snapshot().phase != SessionPhase::ConnectingTransport {
+        assert!(
+            Instant::now() < wait_connecting,
+            "未进入 ConnectingTransport"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    // 模拟用户在「正在连接...」弹窗点击取消或按 Esc：必须在 200ms 内抢占返回，绝不可卡死等待 30 秒超时！
+    let cancel_started = Instant::now();
+    let snap = viewer
+        .disconnect_and_stop(
+            "用户按 Esc 取消连接",
+            ShutdownDeadline::from_timeout(Duration::from_secs(3)),
+        )
+        .await
+        .expect("disconnect_and_stop");
+    let elapsed = cancel_started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "取消建链被 lifecycle_lock 阻塞过久：{elapsed:?}"
+    );
+    assert_eq!(snap.phase, SessionPhase::Closed);
+    assert!(connect_handle.await.expect("join").is_err());
+}
+
 #[path = "suites/wave6b_profile_and_retry.rs"]
 mod wave6b_profile_and_retry;

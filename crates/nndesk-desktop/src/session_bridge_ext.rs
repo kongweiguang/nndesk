@@ -254,12 +254,12 @@ impl DesktopSessionBridge {
         let window_cmd_tx = self.window_cmd_tx.clone();
         let reason = reason.to_owned();
         self.session.runtime.spawn(async move {
+            if let Some(tx) = window_cmd_tx {
+                let _ = tx.send(WindowCommand::CloseSessionWindow { session_id });
+            }
             let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(4));
             if let Err(err) = session.disconnect_and_stop(&reason, deadline).await {
                 warn!("主控端优雅断开失败：{err}");
-            }
-            if let Some(tx) = window_cmd_tx {
-                let _ = tx.send(WindowCommand::CloseSessionWindow { session_id });
             }
         });
         Ok(())
@@ -292,12 +292,12 @@ impl DesktopSessionBridge {
             } else {
                 "用户主动退出远控"
             };
+            if let Some(tx) = window_cmd_tx {
+                let _ = tx.send(WindowCommand::CloseSessionWindow { session_id });
+            }
             let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(4));
             if let Err(err) = session.disconnect_and_stop(reason, deadline).await {
                 warn!("主控端自动锁屏并断开失败：{err}");
-            }
-            if let Some(tx) = window_cmd_tx {
-                let _ = tx.send(WindowCommand::CloseSessionWindow { session_id });
             }
         });
         Ok(())

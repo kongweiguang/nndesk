@@ -88,20 +88,47 @@ impl ActiveViewerPipelines {
 }
 
 impl LiveViewerSession {
+    /// 准备建链取消令牌并在可抢占的前提下获取 `lifecycle_lock`，避免慢速打洞期间取消/关闭窗口被互斥锁卡死。
+    async fn prepare_cancellable_connect(
+        &self,
+        reset_token: bool,
+    ) -> Result<(CancellationToken, tokio::sync::MutexGuard<'_, ()>), AppError> {
+        let token = {
+            let mut slot = self
+                .connect_cancel
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if reset_token {
+                *slot = CancellationToken::new();
+            }
+            slot.clone()
+        };
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => Err(AppError::Transport("用户取消连接".to_owned())),
+            guard = self.lifecycle_lock.lock() => Ok((token, guard)),
+        }
+    }
+
     /// 执行真实 Iroh QUIC 建链、鉴权（含 6 位数字无人值守密码回退）、流协商并启动解码与四平面接收泵；
     /// 建链成功后自动触发 `on_transport_ready` 热替换关联的端口映射隧道句柄。
     pub async fn connect_and_start(
         self: &Arc<Self>,
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
-        let _lifecycle_guard = self.lifecycle_lock.lock().await;
+        let (connect_token, _lifecycle_guard) = self.prepare_cancellable_connect(false).await?;
         self.clear_remote_failure();
         self.reset_host_mute_state();
         self.mic_requested.store(false, Ordering::Release);
         self.stop_mic_capture_stream();
-        let snapshot = self
-            .connect_or_reconnect_with_fallback(false, "", deadline)
-            .await?;
+        let snapshot = tokio::select! {
+            biased;
+            _ = connect_token.cancelled() => {
+                let _ = self.orchestrator.disconnect("用户取消连接", ShutdownDeadline::from_timeout(Duration::from_millis(500))).await;
+                return Err(AppError::Transport("用户取消连接".to_owned()));
+            }
+            res = self.connect_or_reconnect_with_fallback(false, "", deadline) => res?,
+        };
         if let Some(neg) = &snapshot.negotiated {
             self.sync_profile_from_negotiated(neg);
         }
@@ -119,16 +146,21 @@ impl LiveViewerSession {
         reason: &str,
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
-        let _lifecycle_guard = self.lifecycle_lock.lock().await;
+        let (connect_token, _lifecycle_guard) = self.prepare_cancellable_connect(true).await?;
         self.clear_remote_failure();
         self.reset_host_mute_state();
         self.mic_requested.store(false, Ordering::Release);
         self.stop_mic_capture_stream();
         self.stop_active_pipelines(deadline).await;
         self.clear_generation_caches();
-        let snapshot = self
-            .connect_or_reconnect_with_fallback(true, reason, deadline)
-            .await?;
+        let snapshot = tokio::select! {
+            biased;
+            _ = connect_token.cancelled() => {
+                let _ = self.orchestrator.disconnect("用户取消重连", ShutdownDeadline::from_timeout(Duration::from_millis(500))).await;
+                return Err(AppError::Transport("用户取消重连".to_owned()));
+            }
+            res = self.connect_or_reconnect_with_fallback(true, reason, deadline) => res?,
+        };
         if let Some(neg) = &snapshot.negotiated {
             self.sync_profile_from_negotiated(neg);
         }
@@ -222,12 +254,17 @@ impl LiveViewerSession {
             .clear();
     }
 
-    /// 按统一绝对截止时间停止全部主/副屏解码线程、收发循环并优雅关闭底层 Iroh 传输连接。
+    /// 按统一绝对截止时间停止全部主/副屏解码线程、收发循环并优雅关闭底层 Iroh 传输连接；
+    /// 若存在正在打洞/重连中的挂起建链协程，先立即触发 `connect_cancel` 抢占唤醒以免阻塞在 `lifecycle_lock` 上。
     pub async fn disconnect_and_stop(
         &self,
         reason: &str,
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
+        self.connect_cancel
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .cancel();
         let _lifecycle_guard = self.lifecycle_lock.lock().await;
         self.clear_remote_failure();
         self.detached_displays

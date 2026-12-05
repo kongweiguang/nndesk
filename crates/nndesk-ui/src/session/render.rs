@@ -162,13 +162,14 @@ impl Render for RemoteSessionView {
         let fullscreen = self.fullscreen_hud.is_active();
         let elapsed_text = self.formatted_elapsed();
         let viewport = window.viewport_size();
-        let show_hud = should_render_telemetry_hud(
-            self.hud_visible,
-            self.has_blocking_overlay(),
-            f32::from(viewport.width),
-            f32::from(viewport.height),
-        );
         let phase_overlay = render_phase_overlay(self, theme, cx);
+        let show_hud = phase_overlay.is_none()
+            && should_render_telemetry_hud(
+                self.hud_visible,
+                self.has_blocking_overlay(),
+                f32::from(viewport.width),
+                f32::from(viewport.height),
+            );
         let reconnecting_attempt = match self.snapshot.phase {
             SessionPhase::Reconnecting { attempt } => Some(attempt),
             _ => None,
