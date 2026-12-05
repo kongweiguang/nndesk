@@ -8,12 +8,9 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    collections::VecDeque,
-    env,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+#[cfg(windows)]
+use std::path::PathBuf;
+use std::{collections::VecDeque, env, path::Path, time::Duration};
 
 /// 单个持久化 PTY 会话环形历史回放缓冲容量上限（`1 MiB` = 1,048,576 字节）。
 pub const PTY_REPLAY_RING_CAPACITY_BYTES: usize = 1024 * 1024;

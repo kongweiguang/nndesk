@@ -4,10 +4,11 @@
 
 use std::path::PathBuf;
 
+#[cfg(windows)]
+use crate::platform::win_idd_driver::{AMYUNI_USBMMIDD_GUID_U128, PARSEC_VDD_ADAPTER_GUID_U128};
 use crate::platform::{
     win_idd_driver::{
-        AMYUNI_IOCTL_PLUG, AMYUNI_USBMMIDD_GUID_U128, IddDriverTransport,
-        PARSEC_VDD_ADAPTER_GUID_U128, PARSEC_VDD_IOCTL_ADD, PARSEC_VDD_IOCTL_REMOVE,
+        AMYUNI_IOCTL_PLUG, IddDriverTransport, PARSEC_VDD_IOCTL_ADD, PARSEC_VDD_IOCTL_REMOVE,
         PARSEC_VDD_IOCTL_UPDATE, VirtualDisplayDiagKind, VirtualDisplayDiagnostic,
     },
     win_idd_mtt::{

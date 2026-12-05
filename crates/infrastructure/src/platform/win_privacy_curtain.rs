@@ -110,6 +110,7 @@ pub fn register_privacy_emergency_exit_callback(cb: Option<EmergencyPrivacyExitC
 }
 
 /// 取出当前登记的紧急退出回调克隆引用。
+#[cfg(windows)]
 pub(crate) fn current_emergency_callback() -> Option<EmergencyPrivacyExitCallback> {
     EMERGENCY_CALLBACK
         .get()

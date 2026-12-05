@@ -16,10 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use cpal::{
-    Stream,
-    traits::{DeviceTrait, HostTrait},
-};
+#[cfg(windows)]
+use cpal::traits::HostTrait;
+use cpal::{Stream, traits::DeviceTrait};
 use crossbeam_channel::Receiver;
 use nndesk_application::{
     AppError,
@@ -31,13 +30,15 @@ pub(crate) use crate::audio::cpal_stream::{
     HOTSWAP_FADE_IN_FRAMES_48K, RawPcmCaptureChunk, apply_hotswap_fade_in,
     build_raw_pcm_input_stream_from_device,
 };
+#[cfg(windows)]
+use crate::audio::devices::probe_virtual_speaker_output_device;
 pub use crate::audio::mic::CpalMicrophoneCapturer;
 use crate::audio::{
     AudioDeviceBrief, AudioHotRebindTracker, AudioRenderReferenceTap, DEFAULT_AUDIO_REBIND_BACKOFF,
     OPUS_AUDIO_FRAME_MS, OpusAudioEncoder, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE,
     devices::{
-        enumerate_audio_output_devices, normalize_device_selector,
-        probe_virtual_speaker_output_device, resolve_output_device, try_open_with_default_fallback,
+        enumerate_audio_output_devices, normalize_device_selector, resolve_output_device,
+        try_open_with_default_fallback,
     },
     samples_per_frame,
 };

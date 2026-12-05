@@ -8,15 +8,22 @@ mod exec;
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 use nndesk_application::{AppError, PersistentTerminalPort, ports::transport::BulkStream};
-use nndesk_protocol::{BulkFrame, ProtocolError, RemoteTerminalFrame};
+#[cfg(windows)]
+use nndesk_protocol::ProtocolError;
+use nndesk_protocol::{BulkFrame, RemoteTerminalFrame};
+#[cfg(windows)]
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
+#[cfg(windows)]
 use tracing::warn;
 
 use exec::{collect_port_outputs, execute_port_command};
 
-use crate::terminal_security::{TerminalPipeManifest, build_terminal_pipe_sddl};
+use crate::terminal_security::TerminalPipeManifest;
+#[cfg(windows)]
+use crate::terminal_security::build_terminal_pipe_sddl;
 
+#[cfg(windows)]
 const MAX_IPC_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
 /// 无头被控端（含前台控制台与 Session 0 Worker）的远程终端后端策略。
@@ -374,6 +381,7 @@ async fn serve_bulk_with_local_port(
     let _ = stream.close().await;
 }
 
+#[cfg(windows)]
 async fn write_ipc_frame<W: AsyncWrite + Unpin>(
     writer: &mut W,
     frame: &RemoteTerminalFrame,
@@ -400,6 +408,7 @@ async fn write_ipc_frame<W: AsyncWrite + Unpin>(
         .map_err(|e| AppError::Transport(format!("刷新终端 IPC 管道失败：{e}")))
 }
 
+#[cfg(windows)]
 async fn read_ipc_frame<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<RemoteTerminalFrame>, AppError> {

@@ -7,9 +7,9 @@
 //!
 //! @author kongweiguang
 
+use std::time::Duration;
 #[cfg(windows)]
-use std::mem::size_of;
-use std::time::{Duration, Instant};
+use std::{mem::size_of, time::Instant};
 
 #[cfg(windows)]
 use windows::{
@@ -25,14 +25,12 @@ use windows::{
 
 #[cfg(windows)]
 use crate::platform::virtual_display::{
-    DisplayTopologyEntry, classify_virtual_driver, format_disp_change_error,
+    DisplayModeCandidate, DisplayTopologyEntry, classify_virtual_driver, format_disp_change_error,
     rank_usable_virtual_adapters, select_best_display_mode,
 };
 use crate::{
     error::InfraError,
-    platform::virtual_display::{
-        DisplayAdapterInfo, DisplayModeCandidate, DisplayTopologySnapshot,
-    },
+    platform::virtual_display::{DisplayAdapterInfo, DisplayTopologySnapshot},
 };
 
 /// 枚举当前宿主操作系统的全部显示适配器；非 Windows 平台返回空切片。
