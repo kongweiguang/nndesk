@@ -39,6 +39,7 @@ pub(super) async fn poll_dxgi_virtual_display(
             return (found.id, latest);
         }
     }
+    // 轮询超时时仅允许命中预期设备名或本次新出现的虚拟屏，绝不回退到 `prev_names` 中已有的其他虚拟屏导致串槽。
     let resolved_id = latest
         .iter()
         .find(|d| expected_device_name.is_some_and(|dev| d.name.eq_ignore_ascii_case(dev)))
@@ -47,8 +48,11 @@ pub(super) async fn poll_dxgi_virtual_display(
                 .iter()
                 .find(|d| d.is_virtual && !prev_names.contains(&d.name))
         })
-        .or_else(|| latest.iter().find(|d| d.is_virtual))
-        .or_else(|| latest.iter().find(|d| d.id == fallback_id))
+        .or_else(|| {
+            latest
+                .iter()
+                .find(|d| d.id == fallback_id && !prev_names.contains(&d.name))
+        })
         .map(|d| d.id)
         .unwrap_or(fallback_id);
     (resolved_id, latest)
@@ -77,7 +81,7 @@ fn find_activated_virtual_display<'a>(
     {
         return Some(vdisp);
     }
-    if let Some(by_name) = displays.iter().find(|d| {
+    displays.iter().find(|d| {
         if prev_names.contains(&d.name) {
             return false;
         }
@@ -87,12 +91,7 @@ fn find_activated_virtual_display<'a>(
             || lower.contains("nndesk")
             || lower.contains("parsec")
             || lower.contains("indirect")
-    }) {
-        return Some(by_name);
-    }
-    displays
-        .iter()
-        .find(|d| d.is_virtual && d.width == target_w && d.height == target_h)
+    })
 }
 
 /// 在阻塞线程池中枚举当前全部物理与虚拟显示器。
