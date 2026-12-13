@@ -33,7 +33,10 @@ use crate::{
             DisplayResolutionMode, commit_resolution_transition, rollback_resolution_transition,
             rollback_resolution_transition_if_expired, sync_baseline_display_resolutions,
         },
-        topbar::reconcile_virtual_display_slots,
+        topbar::{
+            expire_pending_attach_virtual_slot, on_virtual_display_ack_for_pending_slot,
+            reconcile_virtual_display_slots,
+        },
         uipi_elevation_model::is_passive_uipi_block_probe,
     },
 };
@@ -125,6 +128,13 @@ impl RemoteSessionView {
             if let Some(preset) = self.pending_virtual_display_preset.take() {
                 self.resolution_preset = preset;
             }
+            if on_virtual_display_ack_for_pending_slot(
+                &mut self.pending_attach_virtual_slot,
+                true,
+                Instant::now(),
+            ) {
+                self.schedule_pending_attach_slot_timeout_check(cx);
+            }
         } else if matches!(
             ack.action,
             nndesk_application::SystemControlKind::VirtualDisplay
@@ -132,7 +142,11 @@ impl RemoteSessionView {
                 | nndesk_application::SystemControlKind::DetachVirtualDisplay
         ) {
             self.pending_virtual_display_preset = None;
-            self.pending_attach_virtual_slot = None;
+            on_virtual_display_ack_for_pending_slot(
+                &mut self.pending_attach_virtual_slot,
+                false,
+                Instant::now(),
+            );
         }
         if outcome.displays_restored {
             self.resolution_preset = ResolutionPreset::Auto;
@@ -372,6 +386,13 @@ impl RemoteSessionView {
             &mut self.virtual_display_slots,
             &mut self.pending_attach_virtual_slot,
         );
+        if expire_pending_attach_virtual_slot(
+            &mut self.pending_attach_virtual_slot,
+            Instant::now(),
+            SYSTEM_CONTROL_ACK_TIMEOUT,
+        ) {
+            ui_changed = true;
+        }
         let has_blocking_overlay = self.has_blocking_overlay();
         sync_input_bridge_from_snapshot_with_overlay(
             &mut self.input_bridge,

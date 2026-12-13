@@ -42,9 +42,11 @@ pub use crate::session::{
         render_display_picker_popover, render_mic_toggle_button, resolve_topbar_mic_button_state,
     },
     topbar_tabs::{
-        ResolvedDisplayLabel, display_tab_label, effective_display_tabs,
+        PendingAttachVirtualSlot, ResolvedDisplayLabel, VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE,
+        display_tab_label, effective_display_tabs, expire_pending_attach_virtual_slot,
         find_next_available_virtual_slot, format_display_tab_title, is_exclusive_virtual_display,
-        reconcile_virtual_display_slots, resolve_display_labels,
+        on_virtual_display_ack_for_pending_slot, reconcile_virtual_display_slots,
+        resolve_display_labels,
     },
 };
 

@@ -24,9 +24,11 @@ mod labels;
 #[path = "topbar_tab_menu.rs"]
 mod tab_menu;
 pub use labels::{
-    ResolvedDisplayLabel, display_tab_label, effective_display_tabs,
+    PendingAttachVirtualSlot, ResolvedDisplayLabel, VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE,
+    display_tab_label, effective_display_tabs, expire_pending_attach_virtual_slot,
     find_next_available_virtual_slot, format_display_tab_title, is_exclusive_virtual_display,
-    reconcile_virtual_display_slots, resolve_display_labels,
+    on_virtual_display_ack_for_pending_slot, reconcile_virtual_display_slots,
+    resolve_display_labels,
 };
 use tab_menu::render_tab_context_menu;
 

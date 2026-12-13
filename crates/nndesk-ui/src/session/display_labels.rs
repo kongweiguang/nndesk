@@ -3,7 +3,10 @@
 //!
 //! @author kongweiguang
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use nndesk_application::DisplayDescriptor;
 
@@ -270,6 +273,83 @@ pub fn find_next_available_virtual_slot(
         .and_then(|idx| u8::try_from(idx).ok())
 }
 
+/// 挂起虚拟屏挂载槽位在收到 `accepted: true` 回执后等待远端拓扑出现新虚拟屏 ID 的最长宽限时长（3 秒）。
+///
+/// 设计原因：Windows IddCx 驱动创建虚拟屏并经由 DXGI 枚举广播新拓扑可能略晚于 `SystemControlAck` 到达；
+/// 保留短窗口以便 `reconcile_virtual_display_slots` 精确绑定 `display_id -> slot`，
+/// 若驱动复用既有虚拟屏或未上报新 ID，则到期自动释放，彻底杜绝 UI 永久卡死在「等待上一块虚拟显示器操作确认」。
+pub const VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE: Duration = Duration::from_secs(3);
+
+/// 挂起中的扩展虚拟屏挂载槽位状态：携带发起时间戳与回执确认时间戳，防止无新拓扑 ID 到达时永久死锁。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PendingAttachVirtualSlot {
+    pub slot: u8,
+    pub started_at: Instant,
+    pub acked_at: Option<Instant>,
+}
+
+impl PendingAttachVirtualSlot {
+    /// 构造一次新发起的扩展虚拟屏槽位挂载挂起状态。
+    pub const fn new(slot: u8, started_at: Instant) -> Self {
+        Self {
+            slot,
+            started_at,
+            acked_at: None,
+        }
+    }
+
+    /// 首次收到 `accepted: true` 回执时记录确认时间，进入有界拓扑对账宽限期（重复回执不顺延截止时间）。
+    pub fn mark_acked(&mut self, now: Instant) {
+        if self.acked_at.is_none() {
+            self.acked_at = Some(now);
+        }
+    }
+
+    /// 判定挂起槽位是否已超时：已收到回执按 3 秒拓扑对账宽限期计算，未收到回执按 `ack_timeout` 计算。
+    pub fn is_expired(&self, now: Instant, ack_timeout: Duration) -> bool {
+        if let Some(acked_at) = self.acked_at {
+            now.saturating_duration_since(acked_at) >= VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE
+        } else {
+            now.saturating_duration_since(self.started_at) >= ack_timeout
+        }
+    }
+}
+
+/// 在收到虚拟显示器相关 `SystemControlAck` 后推进挂起槽位状态：
+/// - `virtual_display_accepted == true`：若槽位尚未被前置拓扑绑定，标记 `acked_at = Some(now)` 并返回 `true`（提示调用方启动宽限期定时巡检）；
+/// - 其他虚拟屏控制回执（拒绝或 `DetachVirtualDisplay`）：立即清空挂起槽位并返回 `false`。
+pub fn on_virtual_display_ack_for_pending_slot(
+    pending_attach_virtual_slot: &mut Option<PendingAttachVirtualSlot>,
+    virtual_display_accepted: bool,
+    now: Instant,
+) -> bool {
+    if virtual_display_accepted {
+        if let Some(pending) = pending_attach_virtual_slot.as_mut() {
+            pending.mark_acked(now);
+            return true;
+        }
+        false
+    } else {
+        *pending_attach_virtual_slot = None;
+        false
+    }
+}
+
+/// 若挂起中的虚拟屏挂载槽位已超过回执等待超时（8 秒）或回执确认后的拓扑对账宽限期（3 秒），
+/// 自动清理并返回 `true`，彻底消除 `accepted: true` 但未出现新虚拟屏 ID 时的永久 UI 死锁。
+pub fn expire_pending_attach_virtual_slot(
+    pending_attach_virtual_slot: &mut Option<PendingAttachVirtualSlot>,
+    now: Instant,
+    ack_timeout: Duration,
+) -> bool {
+    if pending_attach_virtual_slot.is_some_and(|pending| pending.is_expired(now, ack_timeout)) {
+        *pending_attach_virtual_slot = None;
+        true
+    } else {
+        false
+    }
+}
+
 /// 依据最新远端显示器拓扑快照回收已移除的虚拟屏槽位，并将新出现的虚拟屏 `display_id` 绑定到在途槽位。
 ///
 /// 设计原因：销毁虚拟屏时不再乐观提前删除 `virtual_display_slots`，统一在远端拓扑确认移除后由本函数回收，
@@ -277,7 +357,7 @@ pub fn find_next_available_virtual_slot(
 pub fn reconcile_virtual_display_slots(
     displays: &[DisplayDescriptor],
     virtual_display_slots: &mut HashMap<u16, u8>,
-    pending_attach_virtual_slot: &mut Option<u8>,
+    pending_attach_virtual_slot: &mut Option<PendingAttachVirtualSlot>,
 ) {
     let active_virtual_ids: Vec<u16> = displays
         .iter()
@@ -285,12 +365,12 @@ pub fn reconcile_virtual_display_slots(
         .map(|d| d.id)
         .collect();
     virtual_display_slots.retain(|id, _| active_virtual_ids.contains(id));
-    if let Some(pending_slot) = *pending_attach_virtual_slot
+    if let Some(pending) = *pending_attach_virtual_slot
         && let Some(&new_id) = active_virtual_ids
             .iter()
             .find(|id| !virtual_display_slots.contains_key(id))
     {
-        virtual_display_slots.insert(new_id, pending_slot);
+        virtual_display_slots.insert(new_id, pending.slot);
         *pending_attach_virtual_slot = None;
     }
 }

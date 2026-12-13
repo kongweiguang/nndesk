@@ -604,11 +604,14 @@ fn virtual_slot_anti_collision_unified_physical_ordinals_and_restore_fallback_wo
 /// 回归测试：虚拟屏槽位对账防止连点撞槽、拒绝/超时泄漏与拔除失败时乐观删除丢失。
 #[test]
 fn virtual_display_slot_reconciliation_prevents_optimistic_loss_and_handles_inflight_pending() {
-    use nndesk_ui::session::{find_next_available_virtual_slot, reconcile_virtual_display_slots};
+    use nndesk_ui::session::{
+        PendingAttachVirtualSlot, find_next_available_virtual_slot, reconcile_virtual_display_slots,
+    };
 
+    let t0 = Instant::now();
     let phys = make_display(0, r"\\.\DISPLAY1", 2560, 1440, true, false);
     let mut slots: HashMap<u16, u8> = HashMap::new();
-    let mut pending_slot: Option<u8> = Some(0);
+    let mut pending_slot = Some(PendingAttachVirtualSlot::new(0, t0));
 
     // 1. 首块扩展虚拟屏挂载确认：拓扑出现虚拟屏 id=100 后自动绑定至槽位 0 并清空 pending
     let v0 = make_display(100, r"\\.\DISPLAY4", 1920, 1080, false, true);
@@ -617,8 +620,12 @@ fn virtual_display_slot_reconciliation_prevents_optimistic_loss_and_handles_infl
     assert_eq!(pending_slot, None);
 
     // 2. 第二块虚拟屏在途（pending=Some(1)）：将 pending 纳入占用集合后，不会重复分配槽位 1
-    pending_slot = Some(1);
-    let occupied_with_pending: Vec<u8> = slots.values().copied().chain(pending_slot).collect();
+    pending_slot = Some(PendingAttachVirtualSlot::new(1, t0));
+    let occupied_with_pending: Vec<u8> = slots
+        .values()
+        .copied()
+        .chain(pending_slot.map(|p| p.slot))
+        .collect();
     assert_eq!(
         find_next_available_virtual_slot(&[phys.clone(), v0.clone()], &occupied_with_pending, 3),
         Some(2),
@@ -627,7 +634,11 @@ fn virtual_display_slot_reconciliation_prevents_optimistic_loss_and_handles_infl
 
     // 3. 第二块挂载被拒绝或 8 秒超时：清空 pending 后槽位 1 立刻恢复可分配，绝不永久泄漏
     pending_slot = None;
-    let occupied_after_reject: Vec<u8> = slots.values().copied().chain(pending_slot).collect();
+    let occupied_after_reject: Vec<u8> = slots
+        .values()
+        .copied()
+        .chain(pending_slot.map(|p| p.slot))
+        .collect();
     assert_eq!(
         find_next_available_virtual_slot(&[phys.clone(), v0.clone()], &occupied_after_reject, 3),
         Some(1)
@@ -641,4 +652,161 @@ fn virtual_display_slot_reconciliation_prevents_optimistic_loss_and_handles_infl
     reconcile_virtual_display_slots(std::slice::from_ref(&phys), &mut slots, &mut pending_slot);
     assert!(slots.is_empty());
     assert_eq!(find_next_available_virtual_slot(&[phys], &[], 3), Some(0));
+}
+
+/// 回归测试（Bug #2）：收到 `accepted: true` 回执但远端拓扑未出现新的未映射虚拟屏 ID 时，
+/// 即使 `SystemControlAckTracker::has_any_pending()` 已归零，挂起槽位也必须在 3 秒宽限期后自动释放，
+/// 彻底杜绝 UI 永久死锁在「正在等待上一块虚拟显示器操作确认，请稍候…」。
+#[test]
+fn accepted_virtual_display_ack_without_new_topology_id_expires_without_deadlock() {
+    use nndesk_ui::session::{
+        PendingAttachVirtualSlot, VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE,
+        capabilities::SYSTEM_CONTROL_ACK_TIMEOUT, expire_pending_attach_virtual_slot,
+        find_next_available_virtual_slot, on_virtual_display_ack_for_pending_slot,
+        reconcile_virtual_display_slots,
+    };
+
+    let t0 = Instant::now();
+    let phys = make_display(0, r"\\.\DISPLAY1", 2560, 1440, true, false);
+    let v0 = make_display(100, r"\\.\DISPLAY4", 1920, 1080, false, true);
+
+    // 已有槽位 0 -> display_id=100，发起第 2 块扩展虚拟屏（槽位 1）
+    let mut slots: HashMap<u16, u8> = HashMap::from([(100, 0)]);
+    let mut pending = Some(PendingAttachVirtualSlot::new(1, t0));
+    let mut tracker = SystemControlAckTracker::default();
+    tracker.begin_virtual_display_at(t0);
+
+    // 1. 远端返回 accepted: true（AttachVirtualDisplay / VirtualDisplay），tracker 清空 pending_virtual_display
+    let t_ack = t0 + Duration::from_millis(200);
+    let outcome = tracker.apply_ack(&SystemControlAck {
+        action: SystemControlKind::AttachVirtualDisplay,
+        accepted: true,
+        detail: None,
+    });
+    assert!(outcome.virtual_display_accepted);
+    assert!(
+        !tracker.has_any_pending(),
+        "Ack 确认后 control_ack 应无挂起项"
+    );
+    assert!(
+        on_virtual_display_ack_for_pending_slot(
+            &mut pending,
+            outcome.virtual_display_accepted,
+            t_ack
+        ),
+        "尚未收到新虚拟屏拓扑时应进入有界宽限期并提示调度超时巡检"
+    );
+
+    // 2. 驱动复用既有虚拟屏 id=100，后续拓扑快照未出现任何新的未映射虚拟屏 ID
+    reconcile_virtual_display_slots(&[phys.clone(), v0.clone()], &mut slots, &mut pending);
+    assert!(pending.is_some(), "宽限期内仍保留挂起槽位以等待迟到拓扑");
+
+    // 重复收到 accepted: true 回执绝不顺延宽限截止时间
+    let t_dup = t_ack + Duration::from_secs(2);
+    assert!(on_virtual_display_ack_for_pending_slot(
+        &mut pending,
+        true,
+        t_dup
+    ));
+    assert_eq!(pending.unwrap().acked_at, Some(t_ack));
+
+    // 未满 3 秒宽限期时不提前释放
+    assert!(!expire_pending_attach_virtual_slot(
+        &mut pending,
+        t_ack + VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE - Duration::from_millis(1),
+        SYSTEM_CONTROL_ACK_TIMEOUT,
+    ));
+    assert!(pending.is_some());
+
+    // 3. 到达 3 秒宽限期：即使 control_ack.has_any_pending() == false，挂起槽位仍被自动清理
+    assert!(expire_pending_attach_virtual_slot(
+        &mut pending,
+        t_ack + VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE,
+        SYSTEM_CONTROL_ACK_TIMEOUT,
+    ));
+    assert_eq!(
+        pending, None,
+        "超宽限期后必须释放 pending_attach_virtual_slot 解除 UI 死锁"
+    );
+
+    // 4. 释放后槽位 1 立即重新可分配，用户可继续点击新建扩展虚拟屏
+    let tracked: Vec<u8> = slots.values().copied().collect();
+    assert_eq!(
+        find_next_available_virtual_slot(&[phys, v0], &tracked, 3),
+        Some(1)
+    );
+}
+
+/// 回归测试：正常挂载在「Ack 先于拓扑」与「拓扑先于 Ack」两种时序下均准确完成 `display_id -> slot` 绑定，
+/// 且拒绝回执与丢包 8 秒超时路径均正确释放挂起槽位。
+#[test]
+fn pending_attach_virtual_slot_preserves_binding_across_ack_and_topology_orders() {
+    use nndesk_ui::session::{
+        PendingAttachVirtualSlot, VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE,
+        capabilities::SYSTEM_CONTROL_ACK_TIMEOUT, expire_pending_attach_virtual_slot,
+        on_virtual_display_ack_for_pending_slot, reconcile_virtual_display_slots,
+    };
+
+    let t0 = Instant::now();
+    let phys = make_display(0, r"\\.\DISPLAY1", 2560, 1440, true, false);
+    let v0 = make_display(100, r"\\.\DISPLAY4", 1920, 1080, false, true);
+    let v1 = make_display(101, r"\\.\DISPLAY5", 1920, 1080, false, true);
+
+    // 场景 A：Ack 先到达，500ms 后新拓扑到达 -> 宽限期内准确绑定 id=101 -> slot 1
+    let mut slots: HashMap<u16, u8> = HashMap::from([(100, 0)]);
+    let mut pending = Some(PendingAttachVirtualSlot::new(1, t0));
+    let t_ack = t0 + Duration::from_millis(150);
+    assert!(on_virtual_display_ack_for_pending_slot(
+        &mut pending,
+        true,
+        t_ack
+    ));
+    assert!(!expire_pending_attach_virtual_slot(
+        &mut pending,
+        t_ack + Duration::from_millis(500),
+        SYSTEM_CONTROL_ACK_TIMEOUT,
+    ));
+    reconcile_virtual_display_slots(
+        &[phys.clone(), v0.clone(), v1.clone()],
+        &mut slots,
+        &mut pending,
+    );
+    assert_eq!(slots.get(&101), Some(&1));
+    assert_eq!(pending, None);
+
+    // 场景 B：拓扑先到达完成绑定，随后 Ack 到达 -> 不需要再调度宽限期定时巡检
+    let mut slots_b: HashMap<u16, u8> = HashMap::from([(100, 0)]);
+    let mut pending_b = Some(PendingAttachVirtualSlot::new(1, t0));
+    reconcile_virtual_display_slots(&[phys, v0, v1], &mut slots_b, &mut pending_b);
+    assert_eq!(slots_b.get(&101), Some(&1));
+    assert_eq!(pending_b, None);
+    assert!(!on_virtual_display_ack_for_pending_slot(
+        &mut pending_b,
+        true,
+        t0 + Duration::from_millis(300),
+    ));
+
+    // 场景 C：回执拒绝或 DetachVirtualDisplay -> 立即释放挂起槽位
+    let mut pending_c = Some(PendingAttachVirtualSlot::new(2, t0));
+    assert!(!on_virtual_display_ack_for_pending_slot(
+        &mut pending_c,
+        false,
+        t0 + Duration::from_millis(100),
+    ));
+    assert_eq!(pending_c, None);
+
+    // 场景 D：回执永久丢失（从未收到 Ack）-> 按 8 秒 Ack 超时兜底释放，而非提前在 3 秒释放
+    let mut pending_d = Some(PendingAttachVirtualSlot::new(2, t0));
+    assert!(!expire_pending_attach_virtual_slot(
+        &mut pending_d,
+        t0 + VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE,
+        SYSTEM_CONTROL_ACK_TIMEOUT,
+    ));
+    assert!(pending_d.is_some());
+    assert!(expire_pending_attach_virtual_slot(
+        &mut pending_d,
+        t0 + SYSTEM_CONTROL_ACK_TIMEOUT,
+        SYSTEM_CONTROL_ACK_TIMEOUT,
+    ));
+    assert_eq!(pending_d, None);
 }

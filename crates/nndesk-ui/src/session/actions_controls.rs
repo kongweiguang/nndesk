@@ -10,11 +10,12 @@ use gpui_kit::{Context, Window};
 use nndesk_domain::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
 
 use crate::session::{
-    RemoteSessionView, TopbarPopover,
+    RemoteSessionView, TopbarPopover, VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE,
     capabilities::{BannerTone, SYSTEM_CONTROL_ACK_TIMEOUT, SessionFeature},
     capture_policy::should_auto_unmute_on_volume_change,
     control_center::ControlCenterState,
     control_center_quality::BitrateChoice,
+    expire_pending_attach_virtual_slot,
 };
 
 /// 切换紧凑小窗模式成功后统一关闭会遮挡 `520×340` 画布的弹层状态（控制中心与全部顶栏互斥弹层）。
@@ -43,16 +44,43 @@ impl RemoteSessionView {
         .detach();
     }
 
-    /// 扫描并清理所有超过 8 秒未收到被控端 Ack 的挂起请求，弹出清晰中文超时告警；
+    /// 启动一次 3 秒后触发的虚拟屏挂载槽位对账宽限超时巡检，
+    /// 确保收到 `accepted: true` 回执但远端未上报新虚拟屏 ID 时自动释放挂起槽位、绝不永久卡死。
+    pub(crate) fn schedule_pending_attach_slot_timeout_check(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE + Duration::from_millis(50))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.expire_stale_pending_acks(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 扫描并清理所有超过 8 秒未收到被控端 Ack 的挂起请求及超期未对账的虚拟屏挂载槽位，弹出清晰中文超时告警；
     /// 若虚拟麦克风或语音对讲超时，同步通知底层重置 `mic_requested` / `voice_intercom_requested`。
     pub(crate) fn expire_stale_pending_acks(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let slot_expired = expire_pending_attach_virtual_slot(
+            &mut self.pending_attach_virtual_slot,
+            now,
+            SYSTEM_CONTROL_ACK_TIMEOUT,
+        );
         if !self.control_ack.has_any_pending() {
+            if slot_expired {
+                cx.notify();
+            }
             return;
         }
         let had_pending_mic = self.control_ack.pending_mic_passthrough.is_some();
         let had_pending_intercom = self.control_ack.pending_voice_intercom.is_some();
-        let expired = self.control_ack.expire_stale_pending(Instant::now());
+        let had_pending_virtual = self.control_ack.pending_virtual_display.is_some();
+        let expired = self.control_ack.expire_stale_pending(now);
         if expired.is_empty() {
+            if slot_expired {
+                cx.notify();
+            }
             return;
         }
         let voice_timed_out = (had_pending_mic
@@ -61,7 +89,7 @@ impl RemoteSessionView {
         if voice_timed_out {
             self.bridge.clear_pending_voice_requests();
         }
-        if self.control_ack.pending_virtual_display.is_none() {
+        if had_pending_virtual && self.control_ack.pending_virtual_display.is_none() {
             self.pending_virtual_display_preset = None;
             self.pending_attach_virtual_slot = None;
         }

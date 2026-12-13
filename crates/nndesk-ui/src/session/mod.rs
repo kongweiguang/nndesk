@@ -101,8 +101,11 @@ pub use overlays::{
 pub use render::resolve_escape_disconnect_reason;
 pub use security_popover::{SecurityStatusLevel, SecurityStatusSummary, resolve_security_status};
 pub use topbar::{
-    ResolvedDisplayLabel, TopbarLayoutPolicy, compute_topbar_layout_policy,
-    estimate_topbar_left_tabs_budget_px, reconcile_virtual_display_slots, resolve_display_labels,
+    PendingAttachVirtualSlot, ResolvedDisplayLabel, TopbarLayoutPolicy,
+    VIRTUAL_DISPLAY_SLOT_RECONCILE_GRACE, compute_topbar_layout_policy,
+    estimate_topbar_left_tabs_budget_px, expire_pending_attach_virtual_slot,
+    on_virtual_display_ack_for_pending_slot, reconcile_virtual_display_slots,
+    resolve_display_labels,
 };
 pub use uipi_elevation_model::{
     INPUT_ELEVATION_REQUEST_TIMEOUT, InputElevationRequestTracker,
@@ -193,7 +196,7 @@ pub struct RemoteSessionView {
     pub(crate) canvas_bounds: Option<Bounds<Pixels>>,
     pub(crate) control_center: ControlCenterState,
     pub(crate) virtual_display_slots: HashMap<u16, u8>,
-    pub(crate) pending_attach_virtual_slot: Option<u8>,
+    pub(crate) pending_attach_virtual_slot: Option<PendingAttachVirtualSlot>,
     pub(crate) active_topbar_popover: Option<TopbarPopover>,
     pub(crate) fullscreen_hud: FullscreenHudState,
     pub(crate) hud_visible: bool,

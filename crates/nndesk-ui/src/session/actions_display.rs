@@ -5,7 +5,7 @@
 //!
 //! @author kongweiguang
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Window};
 use nndesk_application::ports::media::VirtualDisplaySpec;
@@ -14,10 +14,13 @@ use nndesk_domain::{MAX_EXTEND_VIRTUAL_DISPLAYS, MAX_TOTAL_DISPLAYS};
 pub use crate::session::topbar::find_next_available_virtual_slot;
 
 use crate::session::{
-    RemoteSessionView, ResolutionPreset,
-    capabilities::{BannerTone, SessionFeature, compute_adaptive_resolution_target},
+    PendingAttachVirtualSlot, RemoteSessionView, ResolutionPreset,
+    capabilities::{
+        BannerTone, SYSTEM_CONTROL_ACK_TIMEOUT, SessionFeature, compute_adaptive_resolution_target,
+    },
     capture_policy::can_restore_physical_displays,
     display_resolution_model::DisplayResolutionMode,
+    expire_pending_attach_virtual_slot,
     video_canvas::ScaleMode,
 };
 
@@ -120,6 +123,12 @@ impl RemoteSessionView {
         ) {
             return;
         }
+        let now = Instant::now();
+        expire_pending_attach_virtual_slot(
+            &mut self.pending_attach_virtual_slot,
+            now,
+            SYSTEM_CONTROL_ACK_TIMEOUT,
+        );
         if self.pending_attach_virtual_slot.is_some()
             || self.control_ack.pending_virtual_display.is_some()
         {
@@ -142,7 +151,7 @@ impl RemoteSessionView {
             .virtual_display_slots
             .values()
             .copied()
-            .chain(self.pending_attach_virtual_slot)
+            .chain(self.pending_attach_virtual_slot.map(|pending| pending.slot))
             .collect();
         let Some(slot) = find_next_available_virtual_slot(
             &self.snapshot.displays,
@@ -163,7 +172,7 @@ impl RemoteSessionView {
             u32::from(spec.refresh_hz),
         ) {
             Ok(()) => {
-                self.pending_attach_virtual_slot = Some(slot);
+                self.pending_attach_virtual_slot = Some(PendingAttachVirtualSlot::new(slot, now));
                 self.control_ack.begin_virtual_display();
                 self.schedule_pending_ack_timeout_check(cx);
                 self.show_banner_with_tone(
