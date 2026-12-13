@@ -430,7 +430,11 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
             let found = g
                 .active_handles
                 .iter()
-                .find(|x| *x == handle || x.display_id == handle.display_id)
+                .find(|x| {
+                    *x == handle
+                        || (!handle.token.is_empty() && x.token == handle.token)
+                        || x.display_id == handle.display_id
+                })
                 .cloned();
             let last = g.active_handles.len() == 1 && found.is_some();
             (

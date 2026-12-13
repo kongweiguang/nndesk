@@ -789,3 +789,24 @@ fn virtual_display_capability_never_false_positives_on_stale_xml_without_online_
     ));
     Ok(())
 }
+
+/// 回归锁死 `SystemVirtualDisplayPort` 对重绑定 `display_id` 句柄的稳定 `token` 匹配卸载。
+#[test]
+fn system_virtual_display_port_matches_rebound_handle_by_token() -> TestResult {
+    let backend = Arc::new(MockTopologyDriverBackend::default());
+    let port = SystemVirtualDisplayPort::with_backend(backend.clone());
+
+    let handle = port.create_or_activate(VirtualDisplaySpec::extend(0, 1920, 1080, 60))?;
+    let mut rebound = handle.clone();
+    rebound.display_id = handle.display_id.saturating_add(7);
+
+    port.restore_physical_topology(&rebound)?;
+    assert!(port.active_handles()?.is_empty());
+    let destroyed = backend
+        .destroyed
+        .lock()
+        .map_err(|_| "mock lock poisoned")?
+        .clone();
+    assert_eq!(destroyed, vec![handle.display_id]);
+    Ok(())
+}

@@ -18,6 +18,7 @@ const VIRTUAL_DISPLAY_POLL_MAX_STEPS: usize = 15;
 
 pub(super) async fn poll_dxgi_virtual_display(
     prev_names: &HashSet<String>,
+    expected_device_name: Option<&str>,
     fallback_id: u16,
     target_w: u32,
     target_h: u32,
@@ -32,14 +33,25 @@ pub(super) async fn poll_dxgi_virtual_display(
         })
         .await
         .unwrap_or_default();
-        if let Some(found) = find_activated_virtual_display(&latest, prev_names, target_w, target_h)
-        {
+        if let Some(found) = find_activated_virtual_display(
+            &latest,
+            prev_names,
+            expected_device_name,
+            target_w,
+            target_h,
+        ) {
             return (found.id, latest);
         }
     }
     let resolved_id = latest
         .iter()
-        .find(|d| d.is_virtual)
+        .find(|d| expected_device_name.is_some_and(|dev| d.name.eq_ignore_ascii_case(dev)))
+        .or_else(|| {
+            latest
+                .iter()
+                .find(|d| d.is_virtual && !prev_names.contains(&d.name))
+        })
+        .or_else(|| latest.iter().find(|d| d.is_virtual))
         .or_else(|| latest.iter().find(|d| d.id == fallback_id))
         .map(|d| d.id)
         .unwrap_or(fallback_id);
@@ -49,14 +61,19 @@ pub(super) async fn poll_dxgi_virtual_display(
 fn find_activated_virtual_display<'a>(
     displays: &'a [DisplayInfo],
     prev_names: &HashSet<String>,
+    expected_device_name: Option<&str>,
     target_w: u32,
     target_h: u32,
 ) -> Option<&'a DisplayInfo> {
-    if let Some(exact) = displays
-        .iter()
-        .find(|d| d.is_virtual && d.width == target_w && d.height == target_h)
+    if let Some(dev) = expected_device_name
+        && let Some(by_dev) = displays.iter().find(|d| d.name.eq_ignore_ascii_case(dev))
     {
-        return Some(exact);
+        return Some(by_dev);
+    }
+    if let Some(exact_new) = displays.iter().find(|d| {
+        d.is_virtual && !prev_names.contains(&d.name) && d.width == target_w && d.height == target_h
+    }) {
+        return Some(exact_new);
     }
     if let Some(vdisp) = displays
         .iter()
@@ -64,7 +81,7 @@ fn find_activated_virtual_display<'a>(
     {
         return Some(vdisp);
     }
-    displays.iter().find(|d| {
+    if let Some(by_name) = displays.iter().find(|d| {
         !prev_names.contains(&d.name) && {
             let lower = d.name.to_ascii_lowercase();
             lower.contains("virtual")
@@ -73,7 +90,12 @@ fn find_activated_virtual_display<'a>(
                 || lower.contains("parsec")
                 || lower.contains("indirect")
         }
-    })
+    }) {
+        return Some(by_name);
+    }
+    displays
+        .iter()
+        .find(|d| d.is_virtual && d.width == target_w && d.height == target_h)
 }
 
 pub(super) fn synthesize_virtual_display_list(
