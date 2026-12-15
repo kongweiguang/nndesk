@@ -473,7 +473,7 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
         })
     }
 
-    /// 分离 Windows 虚拟显示路径，成功后释放预挂屏占用，再通知 IddCx 控制器拔除对应槽位。
+    /// 分离路径后释放预挂屏占用，并修复握手中断遗留的屏数；常规插屏仍由控制器拔除。
     fn destroy_virtual_display(&self, handle: &VirtualDisplayHandle) -> Result<(), InfraError> {
         let detach_res = device_name_from_token(&handle.token)
             .map(detach_windows_virtual_adapter)
@@ -481,7 +481,10 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
         if let Some(slot) = slot_from_token(&handle.token) {
             #[cfg(windows)]
             if detach_res.is_ok() {
-                self.preattached_mtt.release(slot)?;
+                self.preattached_mtt.release(
+                    slot,
+                    std::path::Path::new(crate::platform::win_idd_mtt::MTT_VDD_DEFAULT_XML_PATH),
+                )?;
             }
             self.idd_controller.unplug_slot(slot)?;
         }

@@ -15,7 +15,7 @@ use crate::platform::{
 use crate::{
     error::InfraError,
     platform::{
-        virtual_display::DisplayAdapterInfo,
+        virtual_display::{DisplayAdapterInfo, DisplayModeCandidate},
         win_driver_setup::{
             MANAGED_VDD_MARKER_SCHEMA_VERSION, MTT_VDD_DEFAULT_HARDWARE_ID, ManagedVddMarker,
             NNDESK_MANAGED_VDD_MARKER_FILENAME,
@@ -113,9 +113,14 @@ impl PreAttachedMttUsage {
         Ok(())
     }
 
-    /// 确认桌面路径已分离后才允许其他宿主清理该屏，移除未持有的槽位也可安全重入。
-    pub(super) fn release(&self, slot: u8) -> Result<(), InfraError> {
-        self.lock_slots()?.remove(&slot);
+    /// 管道可能在写入正数之后失败。末个复用屏分离后也要归零，其他进程仍持锁时不写配置。
+    pub(super) fn release(&self, slot: u8, xml_path: &Path) -> Result<(), InfraError> {
+        if self.lock_slots()?.remove(&slot).is_some() {
+            // 此时对应的桌面路径已经分离，只需修正磁盘屏数，不重复操作其他输出。
+            ManagedMttUsage::default()
+                .reset_if_managed(xml_path, || Ok(()))
+                .map_err(MttVddOpError::into_infra_error)?;
+        }
         Ok(())
     }
 
@@ -125,6 +130,28 @@ impl PreAttachedMttUsage {
             reason: "MttVDD 预挂槽位锁已中毒".to_owned(),
         })
     }
+}
+
+/// 首屏已由驱动注册且目标模式存在时，后续 CCD 激活足够。重载会异步更换 GDI 名称，使会话拿到旧句柄。
+pub(super) fn can_reuse_idle_mtt(
+    adapters: &[DisplayAdapterInfo],
+    mode: (u32, u32, u16),
+    modes: impl FnOnce(&str) -> Result<Vec<DisplayModeCandidate>, InfraError>,
+) -> Result<bool, InfraError> {
+    let mut matching = adapters.iter().filter(|adapter| {
+        adapter
+            .device_id
+            .eq_ignore_ascii_case(MTT_VDD_DEFAULT_HARDWARE_ID)
+    });
+    let Some(output) = matching.next() else {
+        return Ok(false);
+    };
+    if output.active || output.mirroring_driver || matching.next().is_some() {
+        return Ok(false);
+    }
+    Ok(modes(&output.device_name)?
+        .iter()
+        .any(|m| (m.width, m.height, m.refresh_hz) == mode))
 }
 
 /// 所有进程只打开已有的托管标记，不能通过创建空文件获得设备所有权。

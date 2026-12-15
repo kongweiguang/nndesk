@@ -199,7 +199,7 @@ fn service_takeover_waits_for_last_owner_without_blocking() -> TestResult {
     Ok(())
 }
 
-/// 管道握手失败后，两个复用槽位都释放才可清理。激活失败和其他厂商的屏均不得留下占用。
+/// 管道写过正数再失败时，末个复用槽位必须自行归零；其他进程仍占用时保留配置。
 #[test]
 fn preattached_mtt_is_protected_until_last_fallback_slot_is_released() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -248,12 +248,44 @@ fn preattached_mtt_is_protected_until_last_fallback_slot_is_released() -> TestRe
         Ok(())
     })?;
     desktop.activate(dir, 1, mtt, || Ok(()))?;
-    desktop.release(0)?;
+    desktop.release(0, &path)?;
     assert!(!try_reset()?);
     assert_eq!(fs::read_to_string(&path)?, xml);
-    desktop.release(1)?;
+    desktop.release(1, &path)?;
+    assert_eq!(fs::read_to_string(&path)?, xml.replace('1', "0"));
     assert!(try_reset()?);
     assert_eq!(fs::read_to_string(&path)?, xml.replace('1', "0"));
+    fs::write(&path, xml)?;
+    desktop.release(2, &path)?;
+    assert_eq!(fs::read_to_string(&path)?, xml);
+    Ok(())
+}
+
+/// 只有唯一、闲置且模式完全匹配的托管输出可省去重载，不能让相似型号或其他驱动抢占。
+#[test]
+fn idle_mtt_reuse_requires_exact_mode_and_unambiguous_output() -> TestResult {
+    let device = adapter("mtt", "Virtual Display Driver", r"Root\MttVDD", false);
+    let other = adapter("other", "Virtual Display Driver", r"Root\MttVDD2", false);
+    let supports = |name: &str| {
+        assert_eq!(name, "mtt");
+        Ok(vec![DisplayModeCandidate {
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+            bits_per_pel: 32,
+        }])
+    };
+    let mode = (1920, 1080, 60);
+    let mut devices = vec![other, device.clone()];
+    assert!(can_reuse_idle_mtt(&devices, mode, supports)?);
+    assert!(!can_reuse_idle_mtt(&devices, (1920, 1080, 120), supports)?);
+    assert!(!can_reuse_idle_mtt(&devices, (1920, 1200, 60), supports)?);
+    devices[1].active = true;
+    assert!(!can_reuse_idle_mtt(&devices, mode, supports)?);
+    devices[1].active = false;
+    devices.push(device);
+    assert!(!can_reuse_idle_mtt(&devices, mode, supports)?);
+    assert!(!can_reuse_idle_mtt(&devices[..1], mode, supports)?);
     Ok(())
 }
 

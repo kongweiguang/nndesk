@@ -75,7 +75,7 @@ impl IddDriverTransport for WindowsIddDriverTransport {
         probe_primary_hardware_encode_gpu()
     }
 
-    /// 26.12.3 读到零会创建一屏，托管零屏只更新配置、断开 CCD 路径，绝不触发驱动重载。
+    /// 驱动会保留一屏，优先直接复用其已注册模式。托管配置确需改变时只触发一次重载。
     fn mtt_set_display_count(
         &self,
         count: u8,
@@ -91,8 +91,11 @@ impl IddDriverTransport for WindowsIddDriverTransport {
         };
         #[cfg(windows)]
         {
-            use crate::platform::win_mtt_idle::{
-                disconnect_idle_mtt, is_managed_mtt, mtt_idle_error,
+            use crate::platform::{
+                virtual_display_win::{enumerate_host_display_adapters, enumerate_supported_modes},
+                win_mtt_idle::{
+                    can_reuse_idle_mtt, disconnect_idle_mtt, is_managed_mtt, mtt_idle_error,
+                },
             };
 
             if count == 0 {
@@ -105,7 +108,22 @@ impl IddDriverTransport for WindowsIddDriverTransport {
             } else if let Some(dir) = self.mtt_xml_path.parent()
                 && is_managed_mtt(dir).map_err(mtt_idle_error)?
             {
-                return self.mtt_usage.change_count(dir, count, send_count);
+                return self.mtt_usage.change_count(dir, count, || {
+                    if count == 1
+                        && let Some(mode) = requested_mode
+                        && can_reuse_idle_mtt(
+                            &enumerate_host_display_adapters().map_err(mtt_idle_error)?,
+                            mode,
+                            enumerate_supported_modes,
+                        )
+                        .map_err(mtt_idle_error)?
+                    {
+                        return Ok(());
+                    }
+                    // SETGPU 和 SETDISPLAYCOUNT 分别会重载，XML 已含两项，重复发送会打断后续命令。
+                    write_mtt_vdd_settings_xml(&self.mtt_xml_path, count, gpu, requested_mode)?;
+                    send_mtt_pipe_commands(&self.mtt_pipe_path, &["RELOAD_DRIVER".to_owned()])
+                });
             }
         }
         send_count()
