@@ -37,6 +37,8 @@ pub fn encode_parsec_remove_buffer(driver_index: u16) -> [u8; 32] {
 pub struct WindowsIddDriverTransport {
     mtt_pipe_path: String,
     mtt_xml_path: PathBuf,
+    #[cfg(windows)]
+    mtt_usage: crate::platform::win_mtt_idle::ManagedMttUsage,
 }
 
 impl Default for WindowsIddDriverTransport {
@@ -51,26 +53,62 @@ impl WindowsIddDriverTransport {
         Self {
             mtt_pipe_path: MTT_VDD_PIPE_PATH.to_owned(),
             mtt_xml_path: PathBuf::from(MTT_VDD_DEFAULT_XML_PATH),
+            #[cfg(windows)]
+            mtt_usage: Default::default(),
         }
     }
 }
 
 impl IddDriverTransport for WindowsIddDriverTransport {
+    /// 冷启动只走带标记校验的回收入口，标记缺失或变化时不能回退到第三方驱动的管道。
+    #[cfg(windows)]
+    fn reset_idle_managed_mtt(&self) -> Result<(), crate::error::InfraError> {
+        use crate::platform::win_mtt_idle::disconnect_idle_mtt;
+
+        self.mtt_usage
+            .reset_if_managed(&self.mtt_xml_path, disconnect_idle_mtt)
+            .map(|_| ())
+            .map_err(MttVddOpError::into_infra_error)
+    }
+
     fn probe_encode_gpu(&self) -> Option<HardwareEncodeGpuBinding> {
         probe_primary_hardware_encode_gpu()
     }
 
+    /// 26.12.3 读到零会创建一屏，托管零屏只更新配置、断开 CCD 路径，绝不触发驱动重载。
     fn mtt_set_display_count(
         &self,
         count: u8,
         gpu: Option<&HardwareEncodeGpuBinding>,
         requested_mode: Option<(u32, u32, u16)>,
     ) -> Result<(), MttVddOpError> {
-        if self.mtt_xml_path.parent().is_some_and(|dir| dir.exists()) {
-            let _ = write_mtt_vdd_settings_xml(&self.mtt_xml_path, count, gpu, requested_mode);
+        let send_count = || {
+            if self.mtt_xml_path.parent().is_some_and(|dir| dir.exists()) {
+                write_mtt_vdd_settings_xml(&self.mtt_xml_path, count, gpu, requested_mode)?;
+            }
+            let cmds = build_mtt_pipe_commands(count, gpu);
+            send_mtt_pipe_commands(&self.mtt_pipe_path, &cmds)
+        };
+        #[cfg(windows)]
+        {
+            use crate::platform::win_mtt_idle::{
+                disconnect_idle_mtt, is_managed_mtt, mtt_idle_error,
+            };
+
+            if count == 0 {
+                if self
+                    .mtt_usage
+                    .reset_if_managed(&self.mtt_xml_path, disconnect_idle_mtt)?
+                {
+                    return Ok(());
+                }
+            } else if let Some(dir) = self.mtt_xml_path.parent()
+                && is_managed_mtt(dir).map_err(mtt_idle_error)?
+            {
+                return self.mtt_usage.change_count(dir, count, send_count);
+            }
         }
-        let cmds = build_mtt_pipe_commands(count, gpu);
-        send_mtt_pipe_commands(&self.mtt_pipe_path, &cmds)
+        send_count()
     }
 
     fn parsec_add_display(&self) -> Result<u16, VirtualDisplayDiagnostic> {

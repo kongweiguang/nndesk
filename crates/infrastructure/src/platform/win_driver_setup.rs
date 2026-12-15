@@ -916,7 +916,7 @@ mod win_ops {
                 ensure_root_vdd_device_installed, remove_root_vdd_devices,
                 trust_catalog_signer_certificate,
             },
-            win_idd_mtt::{probe_primary_hardware_encode_gpu, write_mtt_vdd_settings_xml},
+            win_mtt_idle::{disconnect_idle_mtt, initialize_mtt_settings, is_managed_mtt},
             win_policy_config_com::{
                 capture_default_audio_endpoints_snapshot, restore_default_audio_endpoints_snapshot,
             },
@@ -966,6 +966,7 @@ mod win_ops {
         }
     }
 
+    /// 在创建 PnP 节点前初始化空闲配置，避免驱动首次加载时沿用随包的预挂屏数。
     pub(super) fn setup_bundled_vdd_driver_win(inf_path: &Path) -> Result<String, InfraError> {
         ensure_elevated(
             "setup_bundled_vdd_driver",
@@ -982,18 +983,7 @@ mod win_ops {
         fs::create_dir_all(config_dir)
             .map_err(|err| InfraError::storage_io("创建 MttVDD 配置目录", err))?;
 
-        let xml_path = config_dir.join("vdd_settings.xml");
-        if !xml_path.is_file() {
-            let bundled_xml = inf_path.parent().map(|dir| dir.join("vdd_settings.xml"));
-            if let Some(src_xml) = bundled_xml.filter(|p| p.is_file()) {
-                fs::copy(&src_xml, &xml_path)
-                    .map_err(|err| InfraError::storage_io("初始化 MttVDD 默认配置文件", err))?;
-            } else {
-                let encode_gpu = probe_primary_hardware_encode_gpu();
-                write_mtt_vdd_settings_xml(&xml_path, 1, encode_gpu.as_ref(), None)
-                    .map_err(|err| err.into_infra_error())?;
-            }
-        }
+        initialize_mtt_settings(config_dir, inf_path)?;
 
         let grant_spec = format!("{BUILTIN_USERS_SID}:(OI)(CI)M");
         let acl_output = Command::new("icacls.exe")
@@ -1078,6 +1068,11 @@ mod win_ops {
             })?;
         let marker_path = config_dir.join(NNDESK_MANAGED_VDD_MARKER_FILENAME);
         atomic_write_file(&marker_path, &marker_bytes)?;
+
+        // 驱动首次加载可能强制挂一屏。仅处理刚创建的官方节点，修复安装不得打断已有会话。
+        if created_devnode && is_managed_mtt(config_dir)? {
+            disconnect_idle_mtt()?;
+        }
 
         let reboot_hint = if exit_code == EXIT_REBOOT_REQUIRED || pnp_reboot_required {
             "（系统提示可能需要重启后生效）"

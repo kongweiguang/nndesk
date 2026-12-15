@@ -171,13 +171,12 @@ impl VirtualDisplayRuntimeState {
 }
 
 /// 编排 `SystemVirtualDisplayPort::restore_all` 的全量物理基线恢复与虚拟屏槽位排空流程。
+/// 合并磁盘记录失败时仍释放本进程的句柄，但禁止空表回写，避免后续 Worker 把未知状态当作空闲。
 pub(crate) fn drain_all_virtual_displays_on_port(
     port: &SystemVirtualDisplayPort,
 ) -> Result<(), AppError> {
     let mut failures = Vec::new();
-    if let Err(err) = port.merge_persisted() {
-        failures.push(format!("load_persisted_state: {err}"));
-    }
+    let loaded = port.merge_persisted();
     let (handles, idd_slots, in_proc_slots, baseline, ccd_base) = {
         let g = port.lock_state()?;
         (
@@ -235,7 +234,9 @@ pub(crate) fn drain_all_virtual_displays_on_port(
         }
         g.clear_all_if_drained();
     }
-    if let Err(err) = port.sync_persisted() {
+    if let Err(err) = loaded {
+        failures.push(format!("load_persisted_state: {err}"));
+    } else if let Err(err) = port.sync_persisted() {
         failures.push(format!("sync_persisted_state: {err}"));
     }
     failures.is_empty().then_some(()).ok_or_else(|| {

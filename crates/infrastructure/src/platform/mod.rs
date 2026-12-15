@@ -105,6 +105,8 @@ pub mod win_idd_driver;
 pub(crate) mod win_idd_ioctl;
 #[cfg(feature = "desktop")]
 pub mod win_idd_mtt;
+#[cfg(all(feature = "desktop", any(windows, test)))]
+pub(crate) mod win_mtt_idle;
 #[cfg(all(feature = "desktop", windows))]
 pub(crate) mod win_policy_config_com;
 #[cfg(feature = "desktop")]

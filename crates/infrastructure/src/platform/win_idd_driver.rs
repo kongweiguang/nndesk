@@ -170,6 +170,11 @@ pub fn validate_virtual_slot_quota(
 
 /// 底层 IddCx 驱动 I/O 传输抽象。
 pub trait IddDriverTransport: Send + Sync {
+    /// 只有能核验 NNDesk 安装标记的传输器才允许在无槽位记录时操作 MttVDD。
+    fn reset_idle_managed_mtt(&self) -> Result<(), InfraError> {
+        Ok(())
+    }
+
     /// 探测被控端主硬件编码独显及其 LUID。
     fn probe_encode_gpu(&self) -> Option<HardwareEncodeGpuBinding>;
 
@@ -480,6 +485,17 @@ impl IddDriverController {
         }
         drop(guard);
         self.unplug_driver_entry(&removed, remaining_mtt)
+    }
+
+    /// 与插屏共用同一把锁，避免检查空闲后新会话抢先插屏。零屏无需重选编码 GPU。
+    pub(crate) fn reset_idle_managed_mtt(&self) -> Result<(), InfraError> {
+        let guard = self.state.lock().map_err(|_| InfraError::VirtualDisplay {
+            reason: "IddCx 驱动控制器状态锁已中毒".to_owned(),
+        })?;
+        if guard.active_slots.is_empty() {
+            self.transport.reset_idle_managed_mtt()?;
+        }
+        Ok(())
     }
 
     /// 拔除指定的持久化槽位记录（供冷启动自愈回收）。

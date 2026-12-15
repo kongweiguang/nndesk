@@ -140,6 +140,33 @@ impl SystemVirtualDisplayPort {
         Ok(self.lock_state()?.privacy_takeover_refs)
     }
 
+    /// 仅在服务 Worker 接受会话前回收未记账的托管屏。桌面端和 Session 0 均不能据本地空表判定系统空闲。
+    pub fn service_worker_startup_self_heal(&self) -> Result<(), AppError> {
+        {
+            let state = self.lock_state()?;
+            if !state.active_handles.is_empty() || !state.active_idd_slots.is_empty() {
+                return Ok(());
+            }
+        }
+        // 有记录的 MttVDD 已由常规恢复路径归零，避免同一次冷启动重复下发。
+        let persisted = self
+            .state_path
+            .as_deref()
+            .map(load_persisted_state)
+            .transpose();
+        // 即使槽位文件损坏也必须尝试其他恢复任务，不能绕过看门狗、物理屏 DPI 和窗口账本。
+        self.startup_self_heal()?;
+        let tracked_mtt = persisted?.flatten().is_some_and(|disk| {
+            disk.active_idd_slots
+                .iter()
+                .any(|slot| slot.protocol == IddDriverProtocol::MttVdd)
+        });
+        if !tracked_mtt {
+            self.backend.reset_idle_managed_mtt()?;
+        }
+        Ok(())
+    }
+
     /// 进程冷启动自检入口：防重入幂等还原强杀遗留看门狗状态、虚拟屏槽位、物理屏 DPI 缩放及活动窗口账本。
     pub fn startup_self_heal(&self) -> Result<(), AppError> {
         let Some(root) = self.state_path.as_deref().and_then(std::path::Path::parent) else {

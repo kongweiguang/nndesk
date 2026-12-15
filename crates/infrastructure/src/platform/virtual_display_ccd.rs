@@ -96,6 +96,15 @@ pub(crate) fn blank_physical_displays_keep_virtual_ccd(
 /// 分离并停用指定 Windows 虚拟显示器（内存态 CCD 清除 `DISPLAYCONFIG_PATH_ACTIVE`，零注册表写入）。
 #[cfg(windows)]
 pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), InfraError> {
+    detach_matching_virtual_adapter(device_name, None)
+}
+
+/// 冷启动清理没有槽位令牌，必须在最新拓扑复核硬件身份，防止显示器热插拔后 GDI 名称被复用。
+#[cfg(windows)]
+pub(crate) fn detach_matching_virtual_adapter(
+    device_name: &str,
+    expected_hardware_id: Option<&str>,
+) -> Result<(), InfraError> {
     let live_snapshot = capture_host_topology_snapshot()?;
     let Some(target_entry) = live_snapshot
         .entries
@@ -104,7 +113,12 @@ pub(crate) fn detach_windows_virtual_adapter(device_name: &str) -> Result<(), In
     else {
         return Ok(());
     };
-    if !target_entry.active {
+    if !target_entry.active
+        || expected_hardware_id.is_some_and(|id| {
+            !target_entry.device_id.eq_ignore_ascii_case(id)
+                || live_snapshot.active_physical_count() == 0
+        })
+    {
         return Ok(());
     }
     if !is_virtual_topology_entry(target_entry) {

@@ -221,6 +221,11 @@ pub trait VirtualDisplayDriverBackend: Send + Sync {
         Ok(())
     }
 
+    /// 仅供交互式服务 Worker 冷启动时回收无记录的托管屏，其他平台不操作设备。
+    fn reset_idle_managed_mtt(&self) -> Result<(), InfraError> {
+        Ok(())
+    }
+
     /// 设置用户首选虚拟显示器驱动标识（`None` 或 `"auto"` 表示自动选择，默认无操作）。
     fn set_preferred_driver(&self, _preferred: Option<String>) {}
 }
@@ -239,6 +244,8 @@ fn make_slot_handle(
 #[derive(Clone)]
 pub struct WindowsDisplayBackend {
     idd_controller: Arc<IddDriverController>,
+    #[cfg(windows)]
+    preattached_mtt: Arc<crate::platform::win_mtt_idle::PreAttachedMttUsage>,
 }
 
 impl std::fmt::Debug for WindowsDisplayBackend {
@@ -261,9 +268,13 @@ impl WindowsDisplayBackend {
         Self::with_idd_controller(Arc::new(IddDriverController::system()))
     }
 
-    /// 注入自定义 `IddDriverController`。
+    /// 注入自定义控制器，克隆后端时同步共享未经过驱动握手的预挂屏占用记录。
     pub fn with_idd_controller(idd_controller: Arc<IddDriverController>) -> Self {
-        Self { idd_controller }
+        Self {
+            idd_controller,
+            #[cfg(windows)]
+            preattached_mtt: Arc::default(),
+        }
     }
 }
 
@@ -341,6 +352,17 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
         let try_activate = |a: &DisplayAdapterInfo, snap: &DisplayTopologySnapshot| {
             activate_windows_virtual_adapter(a, snap, w, h, hz, mode)
         };
+        let try_reuse = |a: &DisplayAdapterInfo, snap: &DisplayTopologySnapshot| {
+            #[cfg(windows)]
+            return self.preattached_mtt.activate(
+                std::path::Path::new(crate::platform::win_driver_setup::MTT_VDD_CONFIG_DIR),
+                slot,
+                &a.device_id,
+                || try_activate(a, snap),
+            );
+            #[cfg(not(windows))]
+            try_activate(a, snap)
+        };
         let preferred_driver = self.idd_controller.preferred_driver();
         if should_try_preattached_preferred_first(preferred_driver.as_deref())
             && let Some(pref) = preferred_driver.as_deref()
@@ -362,7 +384,7 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
                 && let Ok(snapshot) = self.capture_topology_snapshot()
             {
                 for (idx, adapter) in matching {
-                    if try_activate(&adapter, &snapshot).is_ok() {
+                    if try_reuse(&adapter, &snapshot).is_ok() {
                         let id = u16::try_from(idx.saturating_add(1)).unwrap_or(1);
                         return Ok((
                             make_slot_handle(id, slot, domain_mode, &adapter.device_name),
@@ -435,7 +457,7 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
         let snapshot = self.capture_topology_snapshot()?;
         let mut errors = Vec::new();
         for (idx, adapter) in usable {
-            match try_activate(&adapter, &snapshot) {
+            match try_reuse(&adapter, &snapshot) {
                 Ok(()) => {
                     let id = u16::try_from(idx.saturating_add(1)).unwrap_or(1);
                     return Ok((
@@ -451,12 +473,16 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
         })
     }
 
-    /// 分离 Windows 虚拟显示路径并通知 IddCx 控制器拔除对应槽位。
+    /// 分离 Windows 虚拟显示路径，成功后释放预挂屏占用，再通知 IddCx 控制器拔除对应槽位。
     fn destroy_virtual_display(&self, handle: &VirtualDisplayHandle) -> Result<(), InfraError> {
         let detach_res = device_name_from_token(&handle.token)
             .map(detach_windows_virtual_adapter)
             .transpose();
         if let Some(slot) = slot_from_token(&handle.token) {
+            #[cfg(windows)]
+            if detach_res.is_ok() {
+                self.preattached_mtt.release(slot)?;
+            }
             self.idd_controller.unplug_slot(slot)?;
         }
         detach_res.map(|_| ())
@@ -464,6 +490,10 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
     /// 批量拔除跨进程持久化的遗留 IddCx 虚拟屏槽位。
     fn unplug_persisted_idd_slots(&self, slots: &[PluggedIddSlot]) -> Result<(), InfraError> {
         self.idd_controller.unplug_persisted_slots(slots)
+    }
+    /// 将空闲检查和归零交由持有插屏锁的控制器完成。
+    fn reset_idle_managed_mtt(&self) -> Result<(), InfraError> {
+        self.idd_controller.reset_idle_managed_mtt()
     }
     /// 更新 IddCx 控制器首选虚拟屏驱动选择器。
     fn set_preferred_driver(&self, preferred: Option<String>) {
