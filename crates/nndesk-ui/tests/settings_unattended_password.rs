@@ -108,11 +108,11 @@ fn timeout_notice_does_not_duplicate_retry_prompt_and_busy_button_label_tracks_i
 fn describe_security_auth_section_covers_full_policy_and_password_matrix() {
     assert_eq!(
         unattended_password_placeholder(false),
-        "请输入至少 6 位无人值守密码"
+        "请输入至少 6 位无人值守密码（不能是 6 位纯数字）"
     );
     assert_eq!(
         unattended_password_placeholder(true),
-        "输入新密码以更新（至少 6 位）"
+        "输入新密码以更新（至少 6 位，不能是 6 位纯数字）"
     );
 
     // 1. 关闭允许外部设备接入：禁用策略切换并隐藏密码配置区，已设历史密码时展示紧凑清理行
@@ -249,6 +249,15 @@ fn in_memory_bridge_validates_unattended_password_with_trim_and_char_count() {
         assert!(!bridge.unattended_password_configured());
     }
 
+    // 6 位纯数字与 6 位临时验证码同形，必须明确拒绝并提示（旧版手机端会据此误判为临时 PIN 而鉴权失败）
+    for six_digit in ["131466", " 131466 "] {
+        let err = bridge
+            .set_unattended_password(six_digit)
+            .expect_err("6 位纯数字无人值守密码应被拒绝");
+        assert!(err.contains("不能是 6 位纯数字"), "unexpected error: {err}");
+    }
+    assert!(!bridge.unattended_password_configured());
+
     // 6 个多字节中文字符按字符数应合法通过
     bridge
         .set_unattended_password("密码一二三四")
@@ -273,6 +282,17 @@ fn in_memory_bridge_validates_unattended_password_with_trim_and_char_count() {
         .expect("裁剪后满足 6 位应保存成功");
     assert!(bridge.unattended_password_configured());
     bridge.set_unattended_password("").expect("空串应清空配置");
+    assert!(!bridge.unattended_password_configured());
+
+    // 7 位纯数字与 6 位含字母不属于 6 位纯数字冲突形态，必须仍然允许保存
+    bridge
+        .set_unattended_password("1314661")
+        .expect("7 位纯数字应合法");
+    assert!(bridge.unattended_password_configured());
+    bridge
+        .set_unattended_password("13146a")
+        .expect("6 位含字母应合法");
+    bridge.set_unattended_password("").expect("恢复清空状态");
     assert!(!bridge.unattended_password_configured());
 }
 

@@ -10,7 +10,10 @@ use crate::{
     bridge::AssistAuthMode,
     console::{
         MainConsoleView, NoticeKind, PendingUnattendedPasswordOp,
-        settings_view::security_tab::sync_unattended_password_placeholder,
+        settings_view::security_tab::{
+            UNATTENDED_PASSWORD_SIX_DIGIT_NOTICE, is_six_digit_only_password,
+            sync_unattended_password_placeholder,
+        },
     },
 };
 
@@ -117,6 +120,10 @@ impl MainConsoleView {
         }
         if trimmed.chars().count() < 6 {
             self.show_notice(NoticeKind::Error, "无人值守密码长度至少需要 6 位", cx);
+            return;
+        }
+        if is_six_digit_only_password(trimmed) {
+            self.show_notice(NoticeKind::Error, UNATTENDED_PASSWORD_SIX_DIGIT_NOTICE, cx);
             return;
         }
         self.submit_unattended_password_operation(pwd, false, window, cx);

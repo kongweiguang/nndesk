@@ -304,6 +304,12 @@ impl UiAppBridge for InMemoryUiBridge {
         if trimmed.chars().count() < 6 {
             return Err("无人值守密码长度至少需要 6 位".to_owned());
         }
+        if crate::console::settings_view::security_tab::is_six_digit_only_password(trimmed) {
+            return Err(
+                crate::console::settings_view::security_tab::UNATTENDED_PASSWORD_SIX_DIGIT_NOTICE
+                    .to_owned(),
+            );
+        }
         self.with_mut(|guard| {
             guard.unattended_password_configured = true;
             Ok(())

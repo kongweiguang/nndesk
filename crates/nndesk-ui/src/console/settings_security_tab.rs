@@ -118,10 +118,22 @@ pub const fn unattended_password_button_label(
 /// 根据本机是否已配置无人值守密码返回输入框占位提示文案。
 pub const fn unattended_password_placeholder(configured: bool) -> &'static str {
     if configured {
-        "输入新密码以更新（至少 6 位）"
+        "输入新密码以更新（至少 6 位，不能是 6 位纯数字）"
     } else {
-        "请输入至少 6 位无人值守密码"
+        "请输入至少 6 位无人值守密码（不能是 6 位纯数字）"
     }
+}
+
+/// 无人值守密码为 6 位纯数字时的拒绝提示。
+///
+/// 设计原因：手机端按凭据外形区分鉴权方式（6 位纯数字视为临时验证码），6 位纯数字的
+/// 无人值守密码会被当作临时 PIN 提交而鉴权失败（旧版手机端无回退能力），设置时显式拒绝并提示。
+pub const UNATTENDED_PASSWORD_SIX_DIGIT_NOTICE: &str =
+    "无人值守密码不能是 6 位纯数字（会与 6 位临时验证码冲突），请改用 7 位以上或包含字母";
+
+/// 判断已裁剪首尾空白的无人值守密码是否为与 6 位临时验证码同形的 6 位纯 ASCII 数字。
+pub fn is_six_digit_only_password(trimmed: &str) -> bool {
+    trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// 当密码配置状态发生变化时同步输入框占位文案，避免每次渲染无谓触发实体重绘。

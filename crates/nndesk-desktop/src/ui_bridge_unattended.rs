@@ -290,6 +290,14 @@ impl DesktopUiBridge {
         if !trimmed.is_empty() && trimmed.chars().count() < 6 {
             return Err("无人值守密码长度至少需要 6 位".to_owned());
         }
+        if !trimmed.is_empty()
+            && nndesk_ui::console::settings_view::security_tab::is_six_digit_only_password(&trimmed)
+        {
+            return Err(
+                nndesk_ui::console::settings_view::security_tab::UNATTENDED_PASSWORD_SIX_DIGIT_NOTICE
+                    .to_owned(),
+            );
+        }
         let cleared = trimmed.is_empty();
         let fallback_to_pin = cleared && fallback_to_pin_only;
         let rt = Arc::clone(&self.runtime);
