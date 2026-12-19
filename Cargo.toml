@@ -163,3 +163,8 @@ opt-level = 3
 
 [profile.dev.package.iroh]
 opt-level = 3
+
+# 本地多网卡 mDNS 补丁：vendor 的 iroh-mdns-address-lookup 增加了
+# `multicast_interfaces_v4`，由 nndesk-transport 传入本机所有可路由 IPv4 网卡。
+[patch.crates-io]
+iroh-mdns-address-lookup = { path = "vendor/iroh-mdns-address-lookup" }

@@ -295,6 +295,10 @@ impl MdnsLanDiscovery {
             .advertise(advertise)
             .service_name(self.config.service_name.clone())
             .discovery_cadence(cadence)
+            // 多网卡补丁：把本机所有可路由 IPv4 网卡（物理在前、虚拟在后）显式交给 swarm-discovery 逐接口
+            // 加入/发送组播；否则 Windows 只按系统默认组播网卡（实测会落到 WSL/OpenP2P 虚拟网卡）发，
+            // 同网段的手机收不到广播。无网卡（如 Android 无 getifaddrs）时为空列表，保持原默认行为。
+            .multicast_interfaces_v4(crate::net_env_probe::local_routable_ipv4s())
             .build(raw_id)
             .map_err(|err| AppError::Transport(format!("启动局域网 mDNS 发现失败：{err}")))?;
 
