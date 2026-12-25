@@ -614,6 +614,47 @@ impl SystemVirtualDisplayPort {
         self.restore_physical_topology(&target)
     }
 
+    /// 当系统中仅存在唯一一个托管句柄且原设备名因 Windows PnP 重排失效（如 `DISPLAY84 -> DISPLAY86`）时，
+    /// 若当前系统同样仅存唯一一个在线虚拟适配器，自动将其重绑定为新设备名，避免无法卸载或卡死物理屏。
+    pub(super) fn rebind_single_renamed_virtual_device_if_unique(&self) -> Result<(), InfraError> {
+        let adapters = self.backend.enumerate_adapters()?;
+        let active_virtuals: Vec<&_> = adapters
+            .iter()
+            .filter(|a| a.active && a.detected_virtual_driver.is_some())
+            .collect();
+        if active_virtuals.len() != 1 {
+            return Ok(());
+        }
+        let live_dev = active_virtuals[0].device_name.as_str();
+        let mut rebound = false;
+        {
+            let mut g = self.lock_state()?;
+            if g.active_handles.len() == 1 {
+                let handle = &mut g.active_handles[0];
+                let old_dev = handle.device_name().map(str::to_owned);
+                if let Some(old) = old_dev
+                    && !same_device_name(&old, live_dev)
+                    && !adapters
+                        .iter()
+                        .any(|a| a.active && same_device_name(&a.device_name, &old))
+                {
+                    let slot = VirtualDisplayRuntimeState::effective_slot(handle);
+                    handle.token = format!("slot={slot};device={live_dev}");
+                    for rec in &mut g.active_idd_slots {
+                        if rec.slot == slot || same_device_name(&rec.device_name, &old) {
+                            rec.device_name = live_dev.to_owned();
+                        }
+                    }
+                    rebound = true;
+                }
+            }
+        }
+        if rebound {
+            let _ = self.sync_persisted();
+        }
+        Ok(())
+    }
+
     /// 两条卸载路径共用离线判据，只有唯一在线虚拟设备可继续操作，歧义和查询失败都须保留状态。
     fn require_online_virtual_device(&self, device: &str) -> Result<(), AppError> {
         let adapters = self
@@ -729,6 +770,38 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
         )
     }
 
+    /// 对已挂载的虚拟显示器原地切换分辨率与刷新率（不卸载驱动、不动物理屏拓扑）。
+    fn resize_virtual_display(
+        &self,
+        handle: &VirtualDisplayHandle,
+        width: u32,
+        height: u32,
+        refresh_hz: u16,
+    ) -> Result<Option<VirtualDisplayHandle>, AppError> {
+        if width == 0 || height == 0 || refresh_hz == 0 {
+            return Ok(None);
+        }
+        let _mount = self.lock_mount()?;
+        self.merge_persisted()?;
+        let _ = self.rebind_single_renamed_virtual_device_if_unique();
+        let resolved = {
+            let g = self.lock_state()?;
+            g.active_handles
+                .iter()
+                .find(|item| {
+                    (!handle.token.trim().is_empty() && item.token == handle.token)
+                        || VirtualDisplayRuntimeState::effective_slot(item)
+                            == VirtualDisplayRuntimeState::effective_slot(handle)
+                })
+                .cloned()
+                .unwrap_or_else(|| handle.clone())
+        };
+        let resized = self
+            .backend
+            .resize_virtual_display_in_place(&resolved, width, height, refresh_hz)?;
+        Ok(resized)
+    }
+
     /// 单屏恢复对外保持统一 `AppError` 语义；无头回收内部走类型化实现以识别 WouldBlackout。
     fn restore_physical_topology(&self, handle: &VirtualDisplayHandle) -> Result<(), AppError> {
         restore_physical_topology_impl(self, handle).map_err(RestorePhysicalError::into_app_error)
@@ -806,12 +879,17 @@ fn restore_physical_topology_impl(
 ) -> Result<(), RestorePhysicalError> {
     let _mount = port.lock_mount()?;
     port.merge_persisted()?;
+    let _ = port.rebind_single_renamed_virtual_device_if_unique();
     let (matched, restore, records, conflict, recovered) = {
         let g = port.lock_state()?;
         let found = g
             .active_handles
             .iter()
-            .find(|item| !handle.token.trim().is_empty() && item.token == handle.token)
+            .find(|item| {
+                (!handle.token.trim().is_empty() && item.token == handle.token)
+                    || VirtualDisplayRuntimeState::effective_slot(item)
+                        == VirtualDisplayRuntimeState::effective_slot(handle)
+            })
             .cloned();
         if let Some(target) = &found {
             let slot = VirtualDisplayRuntimeState::effective_slot(target);

@@ -225,6 +225,18 @@ pub trait VirtualDisplayDriverBackend: Send + Sync {
     /// 通过驱动卸载或分离指定虚拟显示器。
     fn destroy_virtual_display(&self, handle: &VirtualDisplayHandle) -> Result<(), InfraError>;
 
+    /// 对已挂载的虚拟显示器原地切换分辨率与刷新率（不卸载驱动、不动物理屏拓扑）。
+    /// 返回 `Ok(None)` 表示当前驱动或目标模式不支持原地切换，调用方回退到卸载后重挂。
+    fn resize_virtual_display_in_place(
+        &self,
+        _handle: &VirtualDisplayHandle,
+        _width: u32,
+        _height: u32,
+        _refresh_hz: u16,
+    ) -> Result<Option<VirtualDisplayHandle>, InfraError> {
+        Ok(None)
+    }
+
     /// 冷启动或全量清理时按持久化槽位表通知 IddCx 驱动彻底拔屏。
     fn unplug_persisted_idd_slots(&self, _slots: &[PluggedIddSlot]) -> Result<(), InfraError> {
         Ok(())
@@ -544,6 +556,44 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
             &self.idd_controller,
             detach_windows_virtual_adapter,
         )
+    }
+
+    /// Windows 原地改分辨率：仅当目标分辨率已在当前虚拟显示器模式表中暴露时，
+    /// 直接通过 `ChangeDisplaySettingsExW(CDS_TYPE(0))` 内存态原地切换（零 PnP 重排、物理屏零闪烁）；
+    /// 若为首次出现的自定义分辨率则返回 `Ok(None)` 交由上层追加写入 `vdd_settings.xml` 并刷新一次。
+    fn resize_virtual_display_in_place(
+        &self,
+        handle: &VirtualDisplayHandle,
+        width: u32,
+        height: u32,
+        refresh_hz: u16,
+    ) -> Result<Option<VirtualDisplayHandle>, InfraError> {
+        #[cfg(windows)]
+        {
+            let Some(device_name) = device_name_from_token(&handle.token) else {
+                return Ok(None);
+            };
+            let supported =
+                crate::platform::virtual_display_win::enumerate_supported_modes(device_name)?;
+            let has_matching_resolution = supported
+                .iter()
+                .any(|m| m.width.abs_diff(width) <= 8 && m.height.abs_diff(height) <= 8);
+            if !has_matching_resolution {
+                return Ok(None);
+            }
+            let _ = crate::platform::virtual_display_win::apply_in_memory_display_mode(
+                device_name,
+                width,
+                height,
+                refresh_hz,
+            )?;
+            Ok(Some(handle.clone()))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (handle, width, height, refresh_hz);
+            Ok(None)
+        }
     }
     /// 批量拔除跨进程持久化的遗留 IddCx 虚拟屏槽位。
     fn unplug_persisted_idd_slots(&self, slots: &[PluggedIddSlot]) -> Result<(), InfraError> {

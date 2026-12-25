@@ -47,9 +47,18 @@ unsafe extern "C" {
         vendor_id: u32,
         serial_num: u32,
         make_primary_if_headless: bool,
+        exclusive_mirror: bool,
         out_display_id: *mut u32,
         out_actual_hz: *mut u32,
     ) -> *mut c_void;
+    fn nndesk_mac_vd_resize(
+        raw_handle: *mut c_void,
+        pixel_w: u32,
+        pixel_h: u32,
+        hidpi: bool,
+        requested_hz: u32,
+        out_actual_hz: *mut u32,
+    ) -> bool;
     fn nndesk_mac_vd_destroy(raw_handle: *mut c_void);
 }
 
@@ -334,6 +343,7 @@ impl VirtualDisplayDriverBackend for MacVirtualDisplayBackend {
             let mut cg_display_id = 0u32;
             let mut actual_hz = 0u32;
             let make_primary = mode != VirtualDisplayMountMode::Extended;
+            let exclusive_mirror = mode == VirtualDisplayMountMode::SuperScreenExclusive;
             // SAFETY: 参数经边界校验且 `c_name` 以 NUL 结尾，返回指针由 `OwnedCgVirtualDisplayPtr` 托管释放。
             let raw_ptr = unsafe {
                 nndesk_mac_vd_create(
@@ -345,6 +355,7 @@ impl VirtualDisplayDriverBackend for MacVirtualDisplayBackend {
                     MAC_VIRTUAL_DISPLAY_VENDOR_ID,
                     resolved.deterministic_serial(),
                     make_primary,
+                    exclusive_mirror,
                     &mut cg_display_id,
                     &mut actual_hz,
                 )
@@ -400,6 +411,61 @@ impl VirtualDisplayDriverBackend for MacVirtualDisplayBackend {
         {
             let _ = handle;
             Ok(())
+        }
+    }
+
+    /// macOS `CGVirtualDisplay` 原地切换分辨率与刷新率（调用 `applySettings:`，不销毁虚拟屏、不中断镜像）。
+    fn resize_virtual_display_in_place(
+        &self,
+        handle: &VirtualDisplayHandle,
+        width: u32,
+        height: u32,
+        refresh_hz: u16,
+    ) -> Result<Option<VirtualDisplayHandle>, InfraError> {
+        #[cfg(target_os = "macos")]
+        {
+            let scale_pct = self
+                .viewer_scale_hint_pct
+                .lock()
+                .map(|g| (*g).max(100))
+                .unwrap_or(100);
+            let resolved = MacVirtualDisplaySpec::resolve(
+                Some((width, height, scale_pct)),
+                (width, height),
+                refresh_hz,
+            );
+            let mut guard =
+                self.active_displays
+                    .lock()
+                    .map_err(|_| InfraError::VirtualDisplay {
+                        reason: "macOS 虚拟屏状态锁已中毒".to_owned(),
+                    })?;
+            let Some((_, current_spec, owned_ptr)) = guard.get_mut(&handle.display_id) else {
+                return Ok(None);
+            };
+            let mut actual_hz = 0u32;
+            // SAFETY: `owned_ptr.0` 为本表持有的有效 `CGVirtualDisplay` 实例指针，仍在互斥锁保护下。
+            let ok = unsafe {
+                nndesk_mac_vd_resize(
+                    owned_ptr.0,
+                    resolved.pixel_width,
+                    resolved.pixel_height,
+                    resolved.hidpi,
+                    u32::from(resolved.refresh_hz),
+                    &mut actual_hz,
+                )
+            };
+            if ok {
+                *current_spec = resolved;
+                Ok(Some(handle.clone()))
+            } else {
+                Ok(None)
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (handle, width, height, refresh_hz);
+            Ok(None)
         }
     }
 }
