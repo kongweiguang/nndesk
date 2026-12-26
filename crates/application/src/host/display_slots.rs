@@ -384,6 +384,7 @@ impl SessionVirtualDisplaySlots {
                     if let Ok(Some(mut resized)) =
                         port.resize_virtual_display(&prev_super, width, height, refresh_hz)
                     {
+                        resized.display_id = prev_super.display_id;
                         resized.mode = VirtualDisplayMode::SuperScreenExclusive;
                         self.super_screen = Some(resized.clone());
                         return Ok(resized);
@@ -421,6 +422,7 @@ impl SessionVirtualDisplaySlots {
                     if let Ok(Some(mut resized)) =
                         port.resize_virtual_display(&existing, width, height, refresh_hz)
                     {
+                        resized.display_id = existing.display_id;
                         resized.mode = VirtualDisplayMode::Extend;
                         self.extend_slots.insert(target_slot, resized.clone());
                         return Ok(resized);
@@ -490,13 +492,19 @@ impl SessionVirtualDisplaySlots {
         let Some(mut updated) = stored else {
             return handle.clone();
         };
+        let own_device = updated.device_name().map(str::to_owned);
         let taken = |id: u16| {
-            live.iter().any(|display| display.id == id)
-                || self
-                    .super_screen
-                    .iter()
-                    .chain(self.extend_slots.values())
-                    .any(|item| item.display_id == id)
+            live.iter().any(|display| {
+                display.id == id
+                    && !(display.is_virtual
+                        && own_device
+                            .as_deref()
+                            .is_some_and(|dev| dev.eq_ignore_ascii_case(&display.name)))
+            }) || self
+                .super_screen
+                .iter()
+                .chain(self.extend_slots.values())
+                .any(|item| item.display_id == id)
         };
         if taken(updated.display_id)
             && let Some(reserved) = reserved_display_id(updated.slot, taken)

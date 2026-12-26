@@ -204,7 +204,7 @@ static bool apply_vd_mode_with_fallback(
 static void mirror_physical_displays_to_virtual(CGDirectDisplayID virtual_did, uint32_t our_vendor_id) {
     CGDirectDisplayID ids[32];
     uint32_t n = 0;
-    if (CGGetActiveDisplayList(32, ids, &n) != kCGErrorSuccess || n == 0) {
+    if (CGGetOnlineDisplayList(32, ids, &n) != kCGErrorSuccess || n == 0) {
         return;
     }
     CGDisplayConfigRef cfg = NULL;
@@ -231,7 +231,7 @@ static void mirror_physical_displays_to_virtual(CGDirectDisplayID virtual_did, u
 static void unmirror_displays_from_virtual(CGDirectDisplayID virtual_did) {
     CGDirectDisplayID ids[32];
     uint32_t n = 0;
-    if (CGGetActiveDisplayList(32, ids, &n) != kCGErrorSuccess || n == 0) {
+    if (CGGetOnlineDisplayList(32, ids, &n) != kCGErrorSuccess || n == 0) {
         return;
     }
     CGDisplayConfigRef cfg = NULL;

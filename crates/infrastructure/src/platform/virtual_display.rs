@@ -575,17 +575,27 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
             };
             let supported =
                 crate::platform::virtual_display_win::enumerate_supported_modes(device_name)?;
-            let has_matching_resolution = supported
+            let matched = supported
                 .iter()
-                .any(|m| m.width.abs_diff(width) <= 8 && m.height.abs_diff(height) <= 8);
-            if !has_matching_resolution {
+                .filter(|m| {
+                    m.width.abs_diff(width) <= 8
+                        && m.height.abs_diff(height) <= 8
+                        && (refresh_hz <= 60 || m.refresh_hz.abs_diff(refresh_hz) <= 5)
+                })
+                .min_by_key(|m| {
+                    (
+                        m.width.abs_diff(width) + m.height.abs_diff(height),
+                        m.refresh_hz.abs_diff(refresh_hz),
+                    )
+                });
+            let Some(matched) = matched else {
                 return Ok(None);
-            }
+            };
             let _ = crate::platform::virtual_display_win::apply_in_memory_display_mode(
                 device_name,
-                width,
-                height,
-                refresh_hz,
+                matched.width,
+                matched.height,
+                matched.refresh_hz,
             )?;
             Ok(Some(handle.clone()))
         }
