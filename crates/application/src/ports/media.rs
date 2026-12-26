@@ -566,6 +566,19 @@ pub trait VirtualDisplayPort: Send + Sync {
         self.restore_physical_topology(handle)
     }
 
+    /// 对已挂载的虚拟显示器原地切换分辨率与刷新率（不卸载驱动、不动物理屏 CCD 拓扑）。
+    ///
+    /// 默认返回 `Ok(None)`，表示驱动不支持本次原地切换，调用方回退到“先卸载再挂载”。
+    fn resize_virtual_display(
+        &self,
+        _handle: &VirtualDisplayHandle,
+        _width: u32,
+        _height: u32,
+        _refresh_hz: u16,
+    ) -> Result<Option<VirtualDisplayHandle>, AppError> {
+        Ok(None)
+    }
+
     /// 兜底拔除尚未登记在当前会话槽位表中的孤儿/预存在虚拟显示器（如驱动默认屏或外部工具遗留屏）。
     ///
     /// 约束：仅在确认目标 `display_id` 不归属其他活跃会话且当前拓扑确实存在对应虚拟屏时调用；

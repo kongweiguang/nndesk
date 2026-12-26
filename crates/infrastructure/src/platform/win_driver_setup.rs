@@ -762,7 +762,32 @@ pub fn probe_driver_health() -> DriverHealthReport {
             managed_vdd_installed,
         })
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let virtual_display =
+            if crate::platform::mac_virtual_display::is_mac_virtual_display_supported() {
+                VirtualDisplayDriverHealth::Ready {
+                    driver_name: "macOS CGVirtualDisplay".to_owned(),
+                }
+            } else {
+                VirtualDisplayDriverHealth::UnsupportedPlatform {
+                    detail: "当前 macOS 运行时不支持 CGVirtualDisplay 虚拟屏接口".to_owned(),
+                }
+            };
+        DriverHealthReport {
+            virtual_display,
+            virtual_audio: VirtualAudioDriverHealth::UnsupportedPlatform {
+                detail: "当前操作系统不支持 Windows 虚拟音频驱动自动启用".to_owned(),
+            },
+            bundled_vdd_available: false,
+            bundled_vdd_dir: None,
+            managed_vdd_installed: false,
+            available_display_drivers: Vec::new(),
+            available_audio_drivers: Vec::new(),
+            steam_audio_available: false,
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         DriverHealthReport {
             virtual_display: VirtualDisplayDriverHealth::UnsupportedPlatform {

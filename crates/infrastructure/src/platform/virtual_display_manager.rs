@@ -614,6 +614,94 @@ impl SystemVirtualDisplayPort {
         self.restore_physical_topology(&target)
     }
 
+    /// 当系统中仅存在唯一一个托管句柄且原设备名因 Windows PnP 重排失效（如 `DISPLAY84 -> DISPLAY86`）时，
+    /// 若当前系统同样仅存唯一一个非基线、同驱动族的在线虚拟适配器，自动将其重绑定为新设备名并入队通知，
+    /// 避免误劫持第三方或既有用户虚拟屏，同时杜绝原屏改名后无法卸载卡死物理屏。
+    pub(super) fn rebind_single_renamed_virtual_device_if_unique(
+        &self,
+    ) -> Result<Option<(String, String)>, InfraError> {
+        let adapters = self.backend.enumerate_adapters()?;
+        let active_virtuals: Vec<&_> = adapters
+            .iter()
+            .filter(|a| a.active && a.detected_virtual_driver.is_some())
+            .collect();
+        if active_virtuals.len() != 1 {
+            return Ok(None);
+        }
+        let live_adapter = active_virtuals[0];
+        let live_dev = live_adapter.device_name.as_str();
+        let mut rebound: Option<(String, String)> = None;
+        {
+            let mut g = self.lock_state()?;
+            if g.active_handles.len() == 1 && g.active_idd_slots.len() <= 1 {
+                let in_baseline = g.baseline_snapshot.as_ref().is_some_and(|base| {
+                    base.entries.iter().any(|entry| {
+                        entry.active
+                            && entry.detected_virtual_driver.is_some()
+                            && same_device_name(&entry.device_name, live_dev)
+                    })
+                });
+                let driver_family_ok = g.active_idd_slots.first().is_none_or(|rec| {
+                    live_adapter
+                        .detected_virtual_driver
+                        .is_some_and(|kind| match rec.protocol {
+                            IddDriverProtocol::MttVdd => matches!(
+                                kind,
+                                nndesk_domain::VirtualDisplayDriverKind::IddSampleOrMttVdd
+                                    | nndesk_domain::VirtualDisplayDriverKind::NndeskIdd
+                            ),
+                            IddDriverProtocol::ParsecVdd => {
+                                kind == nndesk_domain::VirtualDisplayDriverKind::ParsecVdd
+                            }
+                            IddDriverProtocol::AmyuniUsbmmiddV2 => {
+                                kind == nndesk_domain::VirtualDisplayDriverKind::ThirdPartyVirtualDisplay
+                            }
+                            IddDriverProtocol::PreAttachedIdd => true,
+                        })
+                });
+                let old_dev = g.active_handles[0].device_name().map(str::to_owned);
+                if !in_baseline
+                    && driver_family_ok
+                    && let Some(old) = old_dev
+                    && !same_device_name(&old, live_dev)
+                    && !adapters
+                        .iter()
+                        .any(|a| a.active && same_device_name(&a.device_name, &old))
+                {
+                    let slot = VirtualDisplayRuntimeState::effective_slot(&g.active_handles[0]);
+                    g.active_handles[0].token = format!("slot={slot};device={live_dev}");
+                    for rec in &mut g.active_idd_slots {
+                        if rec.slot == slot || same_device_name(&rec.device_name, &old) {
+                            rec.device_name = live_dev.to_owned();
+                        }
+                    }
+                    for dev in &mut g.privacy_reused_devices {
+                        if same_device_name(dev, &old) {
+                            *dev = live_dev.to_owned();
+                        }
+                    }
+                    rebound = Some((old, live_dev.to_owned()));
+                }
+            }
+        }
+        if let Some((ref old, ref new_dev)) = rebound {
+            queue_device_rebindings(
+                &self.pending_device_rebindings,
+                &[(old.clone(), new_dev.clone())],
+            );
+            let _ = self.sync_persisted();
+        }
+        Ok(rebound)
+    }
+
+    /// 拷贝当前尚未被会话层消费的设备重绑映射，必须在持有 `state` 锁之前调用以避免锁序反转。
+    fn snapshot_device_rebindings(&self) -> Vec<(String, String)> {
+        self.pending_device_rebindings
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
     /// 两条卸载路径共用离线判据，只有唯一在线虚拟设备可继续操作，歧义和查询失败都须保留状态。
     fn require_online_virtual_device(&self, device: &str) -> Result<(), AppError> {
         let adapters = self
@@ -729,6 +817,41 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
         )
     }
 
+    /// 对已挂载的虚拟显示器原地切换分辨率与刷新率（不卸载驱动、不动物理屏拓扑）。
+    fn resize_virtual_display(
+        &self,
+        handle: &VirtualDisplayHandle,
+        width: u32,
+        height: u32,
+        refresh_hz: u16,
+    ) -> Result<Option<VirtualDisplayHandle>, AppError> {
+        if width == 0 || height == 0 || refresh_hz == 0 {
+            return Ok(None);
+        }
+        let _mount = self.lock_mount()?;
+        self.merge_persisted()?;
+        let rebound = self
+            .rebind_single_renamed_virtual_device_if_unique()
+            .ok()
+            .flatten();
+        let pending_rebindings = self.snapshot_device_rebindings();
+        let Some(resolved) = ({
+            let g = self.lock_state()?;
+            match_active_handle_with_rebindings(
+                &g.active_handles,
+                handle,
+                rebound.as_ref(),
+                &pending_rebindings,
+            )
+        }) else {
+            return Ok(None);
+        };
+        let resized = self
+            .backend
+            .resize_virtual_display_in_place(&resolved, width, height, refresh_hz)?;
+        Ok(resized)
+    }
+
     /// 单屏恢复对外保持统一 `AppError` 语义；无头回收内部走类型化实现以识别 WouldBlackout。
     fn restore_physical_topology(&self, handle: &VirtualDisplayHandle) -> Result<(), AppError> {
         restore_physical_topology_impl(self, handle).map_err(RestorePhysicalError::into_app_error)
@@ -799,6 +922,37 @@ impl VirtualDisplayPort for SystemVirtualDisplayPort {
     }
 }
 
+/// 按精确 token、本次刚发生的单虚拟屏改名映射或尚未消费的 `pending_device_rebindings` 匹配活跃句柄。
+///
+/// 设计原因：当 `resize_virtual_display` 完成 PnP 改名重绑但目标分辨率不在驱动支持列表中返回 `Ok(None)` 时，
+/// 上层 `display_slots` 持有的旧句柄仍带旧设备名并立即回退调用 `restore_physical_topology`；
+/// 通过查 `pending_rebindings` 可确保该回退卸载仍能精准命中改名后的新句柄而不泄漏旧屏。
+fn match_active_handle_with_rebindings(
+    active_handles: &[VirtualDisplayHandle],
+    handle: &VirtualDisplayHandle,
+    rebound: Option<&(String, String)>,
+    pending_rebindings: &[(String, String)],
+) -> Option<VirtualDisplayHandle> {
+    let matches_rebind = |old_dev: &str, new_dev: &str, item: &VirtualDisplayHandle| {
+        handle
+            .device_name()
+            .is_some_and(|d| same_device_name(d, old_dev))
+            && item
+                .device_name()
+                .is_some_and(|d| same_device_name(d, new_dev))
+    };
+    active_handles
+        .iter()
+        .find(|item| {
+            (!handle.token.trim().is_empty() && item.token == handle.token)
+                || rebound.is_some_and(|(old_dev, new_dev)| matches_rebind(old_dev, new_dev, item))
+                || pending_rebindings
+                    .iter()
+                    .any(|(old_dev, new_dev)| matches_rebind(old_dev, new_dev, item))
+        })
+        .cloned()
+}
+
 /// 等防窥选定借用屏并完成接管后再核验占用，恢复物理拓扑时仍保留其他 IDD 记录的屏幕。
 fn restore_physical_topology_impl(
     port: &SystemVirtualDisplayPort,
@@ -806,13 +960,19 @@ fn restore_physical_topology_impl(
 ) -> Result<(), RestorePhysicalError> {
     let _mount = port.lock_mount()?;
     port.merge_persisted()?;
+    let rebound = port
+        .rebind_single_renamed_virtual_device_if_unique()
+        .ok()
+        .flatten();
+    let pending_rebindings = port.snapshot_device_rebindings();
     let (matched, restore, records, conflict, recovered) = {
         let g = port.lock_state()?;
-        let found = g
-            .active_handles
-            .iter()
-            .find(|item| !handle.token.trim().is_empty() && item.token == handle.token)
-            .cloned();
+        let found = match_active_handle_with_rebindings(
+            &g.active_handles,
+            handle,
+            rebound.as_ref(),
+            &pending_rebindings,
+        );
         if let Some(target) = &found {
             let slot = VirtualDisplayRuntimeState::effective_slot(target);
             let owner = g.slot_owners.get(&slot);
@@ -900,4 +1060,40 @@ fn restore_physical_topology_impl(
     }
     port.sync_persisted()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn match_active_handle_rejects_empty_and_unrelated_tokens_and_resolves_pending_rebind() {
+        let live = VirtualDisplayHandle::new(0, r"slot=0;device=\\.\DISPLAY86");
+        let active = vec![live.clone()];
+
+        // 空 token 与无关句柄均不得误匹配。
+        let empty = VirtualDisplayHandle::new(0, "   ");
+        assert_eq!(
+            match_active_handle_with_rebindings(&active, &empty, None, &[]),
+            None
+        );
+        let stale_unrelated = VirtualDisplayHandle::new(0, r"slot=0;device=\\.\DISPLAY99");
+        assert_eq!(
+            match_active_handle_with_rebindings(&active, &stale_unrelated, None, &[]),
+            None
+        );
+
+        // PnP 改名后 resize 返回 None，上层持旧句柄回退 detach：rebound 已为 None，但 pending_rebindings 仍能精准命中。
+        let stale_renamed = VirtualDisplayHandle::new(0, r"slot=0;device=\\.\DISPLAY84");
+        let pending = vec![(r"\\.\DISPLAY84".to_owned(), r"\\.\DISPLAY86".to_owned())];
+        assert_eq!(
+            match_active_handle_with_rebindings(&active, &stale_renamed, None, &pending),
+            Some(live.clone())
+        );
+        // 精确 token 直接命中。
+        assert_eq!(
+            match_active_handle_with_rebindings(&active, &live, None, &[]),
+            Some(live)
+        );
+    }
 }

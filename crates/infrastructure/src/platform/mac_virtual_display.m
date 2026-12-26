@@ -149,6 +149,110 @@ static bool wait_display_online_and_promote_if_headless(
     return true;
 }
 
+static bool apply_vd_mode_with_fallback(
+    NNDeskCGVirtualDisplayProto *display,
+    uint32_t pixel_w,
+    uint32_t pixel_h,
+    bool hidpi,
+    uint32_t requested_hz,
+    uint32_t *out_actual_hz
+) {
+    Class modeCls = NSClassFromString(@"CGVirtualDisplayMode");
+    Class setCls = NSClassFromString(@"CGVirtualDisplaySettings");
+    if (!modeCls || !setCls) {
+        return false;
+    }
+    uint32_t logical_w = hidpi ? (pixel_w / 2) : pixel_w;
+    uint32_t logical_h = hidpi ? (pixel_h / 2) : pixel_h;
+    uint32_t rates[3] = {requested_hz, 120, 60};
+    BOOL applied = NO;
+    uint32_t chosen_hz = 60;
+
+    for (int i = 0; i < 3 && !applied; i++) {
+        uint32_t hz = rates[i];
+        if (hz > requested_hz || hz == 0) {
+            continue;
+        }
+        bool dup = false;
+        for (int j = 0; j < i; j++) {
+            if (rates[j] == hz) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        id modeObj = [[modeCls alloc] initWithWidth:logical_w height:logical_h refreshRate:(double)hz];
+        if (!modeObj) {
+            continue;
+        }
+        NNDeskCGVirtualDisplaySettingsProto *settings = [[setCls alloc] init];
+        settings.modes = @[ modeObj ];
+        settings.hiDPI = hidpi ? 1 : 0;
+        applied = [display applySettings:settings];
+        if (applied) {
+            chosen_hz = hz;
+        }
+    }
+    if (applied && out_actual_hz) {
+        *out_actual_hz = chosen_hz;
+    }
+    return applied == YES;
+}
+
+static void mirror_physical_displays_to_virtual(CGDirectDisplayID virtual_did, uint32_t our_vendor_id) {
+    CGDirectDisplayID ids[32];
+    uint32_t n = 0;
+    if (CGGetOnlineDisplayList(32, ids, &n) != kCGErrorSuccess || n == 0) {
+        return;
+    }
+    CGDisplayConfigRef cfg = NULL;
+    if (CGBeginDisplayConfiguration(&cfg) != kCGErrorSuccess || cfg == NULL) {
+        return;
+    }
+    bool changed = false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (ids[i] != virtual_did &&
+            !is_placeholder_display(ids[i]) &&
+            CGDisplayVendorNumber(ids[i]) != our_vendor_id) {
+            if (CGConfigureDisplayMirrorOfDisplay(cfg, ids[i], virtual_did) == kCGErrorSuccess) {
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
+    } else {
+        CGCancelDisplayConfiguration(cfg);
+    }
+}
+
+static void unmirror_displays_from_virtual(CGDirectDisplayID virtual_did) {
+    CGDirectDisplayID ids[32];
+    uint32_t n = 0;
+    if (CGGetOnlineDisplayList(32, ids, &n) != kCGErrorSuccess || n == 0) {
+        return;
+    }
+    CGDisplayConfigRef cfg = NULL;
+    if (CGBeginDisplayConfiguration(&cfg) != kCGErrorSuccess || cfg == NULL) {
+        return;
+    }
+    bool changed = false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (ids[i] != virtual_did && CGDisplayMirrorsDisplay(ids[i]) == virtual_did) {
+            if (CGConfigureDisplayMirrorOfDisplay(cfg, ids[i], kCGNullDirectDisplay) == kCGErrorSuccess) {
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
+    } else {
+        CGCancelDisplayConfiguration(cfg);
+    }
+}
+
 // 动态反射创建并激活单模式锁定的 macOS 虚拟屏幕，返回持有引用的不透明对象指针。
 void *nndesk_mac_vd_create(
     const char *utf8_name,
@@ -159,6 +263,7 @@ void *nndesk_mac_vd_create(
     uint32_t vendor_id,
     uint32_t serial_num,
     bool make_primary_if_headless,
+    bool exclusive_mirror,
     uint32_t *out_display_id,
     uint32_t *out_actual_hz
 ) {
@@ -167,8 +272,6 @@ void *nndesk_mac_vd_create(
             return NULL;
         }
         Class descCls = NSClassFromString(@"CGVirtualDisplayDescriptor");
-        Class modeCls = NSClassFromString(@"CGVirtualDisplayMode");
-        Class setCls = NSClassFromString(@"CGVirtualDisplaySettings");
         Class dispCls = NSClassFromString(@"CGVirtualDisplay");
 
         static dispatch_queue_t s_vd_queue;
@@ -181,8 +284,13 @@ void *nndesk_mac_vd_create(
         [desc setDispatchQueue:s_vd_queue];
         NSString *label = utf8_name ? [NSString stringWithUTF8String:utf8_name] : nil;
         desc.name = (label.length > 0) ? label : @"nnDesk Virtual Display";
-        desc.maxPixelsWide = pixel_w;
-        desc.maxPixelsHigh = pixel_h;
+        // 放宽最大像素包络（至少 4096×4096），使后续横竖屏/折叠屏可直接原地 `applySettings:` 秒切任意比例。
+        uint32_t max_w = pixel_w > 4096 ? pixel_w : 4096;
+        uint32_t max_h = pixel_h > 4096 ? pixel_h : 4096;
+        if (max_w > 7680) max_w = 7680;
+        if (max_h > 4320) max_h = 4320;
+        desc.maxPixelsWide = max_w;
+        desc.maxPixelsHigh = max_h;
         double mm_per_px = 25.4 / (hidpi ? 220.0 : 110.0);
         desc.sizeInMillimeters = CGSizeMake((CGFloat)pixel_w * mm_per_px, (CGFloat)pixel_h * mm_per_px);
         desc.vendorID = vendor_id;
@@ -207,62 +315,52 @@ void *nndesk_mac_vd_create(
             return NULL;
         }
 
-        uint32_t logical_w = hidpi ? (pixel_w / 2) : pixel_w;
-        uint32_t logical_h = hidpi ? (pixel_h / 2) : pixel_h;
-        uint32_t rates[3] = {requested_hz, 120, 60};
-        BOOL applied = NO;
-        uint32_t chosen_hz = 60;
-
-        for (int i = 0; i < 3 && !applied; i++) {
-            uint32_t hz = rates[i];
-            if (hz > requested_hz || hz == 0) {
-                continue;
-            }
-            bool dup = false;
-            for (int j = 0; j < i; j++) {
-                if (rates[j] == hz) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) {
-                continue;
-            }
-            id modeObj = [[modeCls alloc] initWithWidth:logical_w height:logical_h refreshRate:(double)hz];
-            if (!modeObj) {
-                continue;
-            }
-            NNDeskCGVirtualDisplaySettingsProto *settings = [[setCls alloc] init];
-            settings.modes = @[ modeObj ];
-            settings.hiDPI = hidpi ? 1 : 0;
-            applied = [display applySettings:settings];
-            if (applied) {
-                chosen_hz = hz;
-            }
-        }
-        if (!applied) {
+        if (!apply_vd_mode_with_fallback(display, pixel_w, pixel_h, hidpi, requested_hz, out_actual_hz)) {
             return NULL;
         }
 
+        uint32_t logical_w = hidpi ? (pixel_w / 2) : pixel_w;
         CGDirectDisplayID did = display.displayID;
         if (!wait_display_online_and_promote_if_headless(did, logical_w, make_primary_if_headless, vendor_id)) {
             return NULL;
         }
-        *out_display_id = (uint32_t)did;
-        if (out_actual_hz) {
-            *out_actual_hz = chosen_hz;
+        if (exclusive_mirror) {
+            mirror_physical_displays_to_virtual(did, vendor_id);
         }
+        *out_display_id = (uint32_t)did;
         return (__bridge_retained void *)display;
     }
 }
 
-// 释放 `CGVirtualDisplay` 实例引用，使虚拟显示器立即从 WindowServer 卸载。
+// 对已激活的 `CGVirtualDisplay` 原地切换分辨率与刷新率，不销毁虚拟屏实例、不打断镜像。
+bool nndesk_mac_vd_resize(
+    void *raw_handle,
+    uint32_t pixel_w,
+    uint32_t pixel_h,
+    bool hidpi,
+    uint32_t requested_hz,
+    uint32_t *out_actual_hz
+) {
+    if (!raw_handle || pixel_w < 640 || pixel_h < 480) {
+        return false;
+    }
+    @autoreleasepool {
+        NNDeskCGVirtualDisplayProto *display = (__bridge NNDeskCGVirtualDisplayProto *)raw_handle;
+        return apply_vd_mode_with_fallback(display, pixel_w, pixel_h, hidpi, requested_hz, out_actual_hz);
+    }
+}
+
+// 解除独占镜像并释放 `CGVirtualDisplay` 实例引用，使虚拟显示器立即从 WindowServer 卸载并恢复物理屏。
 void nndesk_mac_vd_destroy(void *raw_handle) {
     if (!raw_handle) {
         return;
     }
     @autoreleasepool {
-        id obj = (__bridge_transfer id)raw_handle;
-        (void)obj;
+        NNDeskCGVirtualDisplayProto *display = (__bridge_transfer NNDeskCGVirtualDisplayProto *)raw_handle;
+        CGDirectDisplayID did = display.displayID;
+        if (did != 0) {
+            unmirror_displays_from_virtual(did);
+        }
+        (void)display;
     }
 }

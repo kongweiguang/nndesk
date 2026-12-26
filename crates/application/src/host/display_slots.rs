@@ -380,7 +380,15 @@ impl SessionVirtualDisplaySlots {
             VirtualDisplayMode::SuperScreenExclusive => {
                 // 切入独占超级屏前，先按槽位逆序安全卸下所有已挂载的扩展虚拟屏。
                 self.detach_all_extend_slots(port)?;
-                if let Some(prev_super) = self.super_screen.as_ref() {
+                if let Some(prev_super) = self.super_screen.clone() {
+                    if let Ok(Some(mut resized)) =
+                        port.resize_virtual_display(&prev_super, width, height, refresh_hz)
+                    {
+                        resized.display_id = prev_super.display_id;
+                        resized.mode = VirtualDisplayMode::SuperScreenExclusive;
+                        self.super_screen = Some(resized.clone());
+                        return Ok(resized);
+                    }
                     self.detach_by_display_id(port, prev_super.display_id)?;
                 }
                 let mut handle = port.attach_virtual_display(VirtualDisplaySpec::super_screen(
@@ -410,9 +418,17 @@ impl SessionVirtualDisplaySlots {
                     if let Some(prev_super) = self.super_screen.as_ref() {
                         self.detach_by_display_id(port, prev_super.display_id)?;
                     }
-                } else if let Some(existing) = self.extend_slots.get(&target_slot) {
+                } else if let Some(existing) = self.extend_slots.get(&target_slot).cloned() {
+                    if let Ok(Some(mut resized)) =
+                        port.resize_virtual_display(&existing, width, height, refresh_hz)
+                    {
+                        resized.display_id = existing.display_id;
+                        resized.mode = VirtualDisplayMode::Extend;
+                        self.extend_slots.insert(target_slot, resized.clone());
+                        return Ok(resized);
+                    }
                     // 仅更新同一槽位自身的旧句柄，绝不触碰其他槽位的扩展虚拟屏！
-                    match port.detach_virtual_display(existing) {
+                    match port.detach_virtual_display(&existing) {
                         Ok(()) | Err(AppError::NotFound(_)) => {
                             let old_id = existing.display_id;
                             self.subscribed_displays.remove(&old_id);
@@ -476,13 +492,19 @@ impl SessionVirtualDisplaySlots {
         let Some(mut updated) = stored else {
             return handle.clone();
         };
+        let own_device = updated.device_name().map(str::to_owned);
         let taken = |id: u16| {
-            live.iter().any(|display| display.id == id)
-                || self
-                    .super_screen
-                    .iter()
-                    .chain(self.extend_slots.values())
-                    .any(|item| item.display_id == id)
+            live.iter().any(|display| {
+                display.id == id
+                    && !(display.is_virtual
+                        && own_device
+                            .as_deref()
+                            .is_some_and(|dev| dev.eq_ignore_ascii_case(&display.name)))
+            }) || self
+                .super_screen
+                .iter()
+                .chain(self.extend_slots.values())
+                .any(|item| item.display_id == id)
         };
         if taken(updated.display_id)
             && let Some(reserved) = reserved_display_id(updated.slot, taken)
