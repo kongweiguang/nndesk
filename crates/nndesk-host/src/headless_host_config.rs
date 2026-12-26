@@ -68,12 +68,12 @@ pub fn detect_host_platform_capabilities(
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = supports_virtual_display;
         HostPlatformCapabilities {
             supports_privacy_screen: false,
             supports_lock_input: false,
             supports_host_mute: true,
-            supports_virtual_display: false,
+            supports_virtual_display: supports_virtual_display
+                && nndesk_infrastructure::is_mac_virtual_display_supported(),
             supports_ctrl_alt_del: false,
             supports_system_audio,
             supports_clipboard,
