@@ -768,7 +768,6 @@ pub fn probe_driver_health() -> DriverHealthReport {
             if crate::platform::mac_virtual_display::is_mac_virtual_display_supported() {
                 VirtualDisplayDriverHealth::Ready {
                     driver_name: "macOS CGVirtualDisplay".to_owned(),
-                    detail: "已检测到 macOS 内置免驱 CGVirtualDisplay 虚拟屏能力".to_owned(),
                 }
             } else {
                 VirtualDisplayDriverHealth::UnsupportedPlatform {
