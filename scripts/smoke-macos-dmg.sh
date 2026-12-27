@@ -37,6 +37,13 @@ else
     esac
 fi
 
+EXPECTED_CERT_SHA1="${MACOS_SIGNING_CERT_SHA1:-}"
+[[ "$EXPECTED_CERT_SHA1" =~ ^[0-9A-Fa-f]{40}$ ]] || {
+    echo "MACOS_SIGNING_CERT_SHA1 must be the 40-hex SHA-1 fingerprint of the stable signing certificate" >&2
+    exit 1
+}
+EXPECTED_CERT_SHA1_LOWER="$(printf '%s' "$EXPECTED_CERT_SHA1" | tr '[:upper:]' '[:lower:]')"
+
 [[ -f "$DMG" && -f "$ARCHIVE" ]] || {
     echo "macOS artifacts are missing: $DMG / $ARCHIVE" >&2
     exit 1
@@ -75,6 +82,33 @@ attach_dmg() {
         fi
     done
     return "$status"
+}
+
+# 校验指定目标必须精确使用默认稳定证书指定要求，禁止退化为绑定单次构建 cdhash 的 ad-hoc 身份；
+# 同一证书与标识在 DMG、更新归档、不同架构及多次构建间会生成完全一致的 requirement。
+verify_stable_signature() {
+    local target="$1"
+    local expected_identifier="$2"
+    local label="$3"
+    local requirement requirement_lower expected_requirement
+    if ! requirement="$(codesign -d -r- "$target" 2>&1)"; then
+        echo "$label designated requirement read failed: $requirement" >&2
+        exit 1
+    fi
+    requirement_lower="$(printf '%s\n' "$requirement" | tr '[:upper:]' '[:lower:]' | awk '/^designated => / { print; exit }')"
+    if [[ -z "$requirement_lower" ]]; then
+        echo "$label designated requirement line missing: $requirement" >&2
+        exit 1
+    fi
+    if [[ "$requirement_lower" == *"cdhash h\""* ]]; then
+        echo "$label is still tied to a build cdhash instead of a stable certificate: $requirement" >&2
+        exit 1
+    fi
+    expected_requirement="designated => identifier \"$expected_identifier\" and certificate leaf = h\"$EXPECTED_CERT_SHA1_LOWER\""
+    if [[ "$requirement_lower" != "$expected_requirement" ]]; then
+        echo "$label designated requirement mismatch: expected '$expected_requirement', got '$requirement_lower'" >&2
+        exit 1
+    fi
 }
 
 # 统一校验 DMG 挂载包与自更新归档解压包的结构、Info.plist 关键字段、单架构切片、签名与版本输出。
@@ -123,6 +157,8 @@ verify_app_bundle() {
 
     codesign --verify --strict "$app/Contents/MacOS/nndesk-host"
     codesign --verify --deep --strict "$app"
+    verify_stable_signature "$app/Contents/MacOS/nndesk-host" "com.kongweiguang.nndesk.host" "$label nndesk-host"
+    verify_stable_signature "$app" "com.kongweiguang.nndesk" "$label app bundle"
 
     version="$("$app/Contents/MacOS/nnDesk" --version)"
     [[ "$version" == "nnDesk $EXPECTED" ]] || {

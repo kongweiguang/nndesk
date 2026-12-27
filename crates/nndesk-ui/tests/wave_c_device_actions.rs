@@ -37,7 +37,8 @@ fn make_bridge_with_device(device: Device, settings: AppSettings) -> Arc<InMemor
     ))
 }
 
-/// 用真实键盘行为替换输入框内容：点击聚焦、全选、删除再键入新值。
+/// 按当前测试平台的真实全选快捷键替换输入框内容：先点击聚焦、全选、删除再键入新值。
+/// macOS 的输入框全选绑定为 `cmd-a`，其它平台为 `ctrl-a`，按平台分派避免残留旧文本。
 fn replace_input(
     window: &mut gpui_kit::Window,
     id: &'static str,
@@ -45,7 +46,12 @@ fn replace_input(
     cx: &mut gpui_kit::App,
 ) {
     window.click(id, cx);
-    window.press("ctrl-a", cx);
+    let select_all = if cx.platform_info().is_mac() {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
+    window.press(select_all, cx);
     window.press("backspace", cx);
     window.input(value, cx);
 }

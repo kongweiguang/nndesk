@@ -58,6 +58,21 @@ HOST_BIN="$RELEASE_DIR/nndesk-host"
 INFO_PLIST="$ROOT/resources/macos/Info.plist"
 ICON_PNG="$ROOT/resources/icons/nndesk-256.png"
 
+# 必须使用长期稳定的签名证书：ad-hoc 签名会让 TCC/钥匙串身份退化为单次构建的 cdhash，
+# 导致每次升级后屏幕录制、辅助功能等授权失效。
+SIGNING_IDENTITY="${MACOS_SIGNING_IDENTITY:-}"
+SIGNING_KEYCHAIN="${MACOS_SIGNING_KEYCHAIN:-}"
+SIGNING_CERT_SHA1="${MACOS_SIGNING_CERT_SHA1:-}"
+[[ -n "$SIGNING_IDENTITY" ]] || {
+    echo "MACOS_SIGNING_IDENTITY is required: run prepare-macos-signing-keychain.sh before packaging (ad-hoc signing breaks TCC grants across updates)" >&2
+    exit 1
+}
+[[ "$SIGNING_CERT_SHA1" =~ ^[0-9A-Fa-f]{40}$ ]] || {
+    echo "MACOS_SIGNING_CERT_SHA1 must be the 40-hex SHA-1 fingerprint of the stable signing certificate" >&2
+    exit 1
+}
+SIGNING_CERT_SHA1_LOWER="$(printf '%s' "$SIGNING_CERT_SHA1" | tr '[:upper:]' '[:lower:]')"
+
 for required in "$DESKTOP_BIN" "$HOST_BIN" "$INFO_PLIST" "$ICON_PNG" "$ROOT/LICENSE" "$ROOT/README.md"; do
     [[ -f "$required" ]] || {
         echo "required packaging input is missing: $required" >&2
@@ -131,11 +146,50 @@ cp "$INFO_PLIST" "$APP_DIR/Contents/Info.plist"
 cp "$ROOT/LICENSE" "$APP_DIR/Contents/Resources/LICENSE"
 cp "$ROOT/README.md" "$APP_DIR/Contents/Resources/README.md"
 
-# 按 inside-out 顺序执行 ad-hoc 签名：先签嵌套 helper，再签外层 .app bundle；
-# 签名命令禁止使用递归选项或放宽 designated requirement，保持与 TCC 身份校验严格一致。
-codesign --force --sign - "$APP_DIR/Contents/MacOS/nndesk-host"
-codesign --force --sign - "$APP_DIR"
-codesign --verify --strict "$APP_DIR/Contents/MacOS/nndesk-host"
+# 按 inside-out 顺序使用同一张稳定证书签名：先签嵌套 helper，再签外层 .app bundle；
+# 签名命令禁止使用递归选项或自定义 -r 放宽 designated requirement，确保 TCC 身份绑定证书叶子。
+sign_code() {
+    local identifier="$1"
+    local target="$2"
+    if [[ -n "$SIGNING_KEYCHAIN" ]]; then
+        codesign --force --sign "$SIGNING_IDENTITY" --keychain "$SIGNING_KEYCHAIN" --timestamp=none --identifier "$identifier" "$target"
+    else
+        codesign --force --sign "$SIGNING_IDENTITY" --timestamp=none --identifier "$identifier" "$target"
+    fi
+}
+
+# 校验 designated requirement 精确等于 Bundle/helper 标识与证书叶子的默认稳定组合，
+# 拒绝任何退化为单次构建 cdhash 或附加额外条件的签名，确保跨架构/多次构建完全一致。
+verify_stable_signature() {
+    local target="$1"
+    local expected_identifier="$2"
+    local label="$3"
+    local requirement requirement_lower expected_requirement
+    codesign --verify --strict "$target"
+    if ! requirement="$(codesign -d -r- "$target" 2>&1)"; then
+        echo "$label designated requirement read failed: $requirement" >&2
+        exit 1
+    fi
+    requirement_lower="$(printf '%s\n' "$requirement" | tr '[:upper:]' '[:lower:]' | awk '/^designated => / { print; exit }')"
+    if [[ -z "$requirement_lower" ]]; then
+        echo "$label designated requirement line missing: $requirement" >&2
+        exit 1
+    fi
+    if [[ "$requirement_lower" == *"cdhash h\""* ]]; then
+        echo "$label is still tied to a build cdhash instead of a stable certificate: $requirement" >&2
+        exit 1
+    fi
+    expected_requirement="designated => identifier \"$expected_identifier\" and certificate leaf = h\"$SIGNING_CERT_SHA1_LOWER\""
+    if [[ "$requirement_lower" != "$expected_requirement" ]]; then
+        echo "$label designated requirement mismatch: expected '$expected_requirement', got '$requirement_lower'" >&2
+        exit 1
+    fi
+}
+
+sign_code com.kongweiguang.nndesk.host "$APP_DIR/Contents/MacOS/nndesk-host"
+sign_code com.kongweiguang.nndesk "$APP_DIR"
+verify_stable_signature "$APP_DIR/Contents/MacOS/nndesk-host" "com.kongweiguang.nndesk.host" "nndesk-host"
+verify_stable_signature "$APP_DIR" "com.kongweiguang.nndesk" "nnDesk.app"
 codesign --verify --deep --strict "$APP_DIR"
 
 # 严禁 .app 内部残留任何符号链接，确保与客户端更新器的零符号链接安全边界一致。

@@ -13,6 +13,8 @@ pub mod capture;
 #[cfg(feature = "desktop")]
 pub(crate) mod cpal_input;
 #[cfg(feature = "desktop")]
+pub(crate) mod cpal_owner;
+#[cfg(feature = "desktop")]
 pub(crate) mod cpal_stream;
 #[cfg(feature = "desktop")]
 pub mod devices;
@@ -98,7 +100,7 @@ pub fn monotonic_now_us() -> u64 {
 pub fn has_audio_capture_endpoint() -> bool {
     #[cfg(windows)]
     {
-        let host = cpal::default_host();
+        let host = crate::audio::cpal_owner::default_cpal_host();
         host.default_output_device().is_some() || probe_virtual_speaker_output_device().is_some()
     }
     #[cfg(target_os = "macos")]
@@ -118,7 +120,7 @@ pub fn has_audio_capture_endpoint() -> bool {
 /// 探测本机是否存在可用于远程声音播放的输出音频端点。
 #[cfg(feature = "desktop")]
 pub fn has_audio_playback_endpoint() -> bool {
-    let host = cpal::default_host();
+    let host = crate::audio::cpal_owner::default_cpal_host();
     host.default_output_device().is_some() || !enumerate_audio_output_devices().is_empty()
 }
 

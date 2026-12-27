@@ -325,6 +325,7 @@ async fn receive_snapshot(
 /// 由于硬编探测已解耦为后台任务（最长 15s），测试不能再假设 UpdateConfig 返回后状态立即可用。
 /// 本函数在快照之间仅 `yield_now`，直到 `predicate` 满足或有界超时，
 /// 不用固定 sleep 猜测后台探测时序，同时允许探测任务在同运行时取得执行权。
+#[cfg(any(windows, target_os = "macos"))]
 async fn wait_for_codec_state(
     host: &Arc<HeadlessHostRuntime>,
     predicate: impl Fn(&nndesk_infrastructure::HostHardwareCodecDto) -> bool,
@@ -694,6 +695,8 @@ async fn concurrent_unrelated_and_codec_prefs_patches_do_not_race_on_temp_file()
 }
 
 /// M4 回归：服务已处于 ProbeUnavailable 且用户偏好本为 true 时，显式 UpdateConfig(true) 仍必须触发一次非强制恢复探测。
+/// 仅在真实执行硬件探针的 Windows/macOS 成立；不支持平台由下方对偶回归覆盖。
+#[cfg(any(windows, target_os = "macos"))]
 #[tokio::test]
 async fn explicit_enable_on_already_enabled_probe_unavailable_service_triggers_recovery_probe() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
@@ -749,6 +752,81 @@ async fn explicit_enable_on_already_enabled_probe_unavailable_service_triggers_r
         host.effective_session_prefer_hardware_encoder(),
         recovered_hw.hw_encoder
     );
+
+    host.shutdown(ShutdownDeadline::from_timeout(Duration::from_secs(4)))
+        .await
+        .expect("shutdown host");
+    nndesk_media::set_hardware_codec_driver_fault(None);
+    nndesk_media::clear_hardware_codec_probe_unavailable();
+    nndesk_media::clear_admitted_native_nvenc_codecs();
+}
+
+/// 回归：平台暂不支持硬件编解码（如 Linux）时，`ProbeUnavailable` 不得越过平台终态；
+/// 启动快照必须直接收敛为 `SoftwareOnlyNoHardware` + `platform_unsupported = Some(true)`，
+/// 且不得把平台能力缺失伪装成临时探测故障（fault_stage/fault_reason 为空）。
+#[cfg(not(any(windows, target_os = "macos")))]
+#[tokio::test]
+async fn probe_unavailable_is_masked_by_unsupported_platform_on_startup() {
+    let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
+    nndesk_media::set_hardware_codec_driver_fault(None);
+    nndesk_media::set_hardware_codec_disabled_by_cli(false);
+    nndesk_media::set_hardware_codec_user_enabled(true);
+    nndesk_media::clear_hardware_codec_probe_unavailable();
+    nndesk_media::clear_admitted_native_nvenc_codecs();
+
+    let dir = tempdir().expect("tempdir");
+    let layout = DataDirLayout::from_root(dir.path().to_path_buf()).expect("layout");
+    let mut cfg = HeadlessHostConfig::production(layout.clone(), true);
+    cfg.master_key_provider = Some(Arc::new(LocalSealedKeyFileProvider::new(
+        layout.local_vault_key_path(),
+    )));
+    cfg.displays_override = Some(Vec::new());
+    // 模拟仅支持平台才可能产生的临时探测不可用信号；不支持平台启动短路必须屏蔽它。
+    nndesk_media::set_hardware_codec_probe_unavailable(
+        "hardware_encoder_admission".to_owned(),
+        "模拟临时探测超时".to_owned(),
+    );
+    let host = HeadlessHostRuntime::start(&tokio::runtime::Handle::current(), cfg)
+        .await
+        .expect("start host");
+
+    let startup_hw = receive_snapshot(&host)
+        .await
+        .hardware_codec
+        .expect("启动快照应含硬件状态");
+    assert!(startup_hw.user_enabled);
+    assert_eq!(
+        startup_hw.mode,
+        HostHardwareCodecModeDto::SoftwareOnlyNoHardware
+    );
+    assert_eq!(startup_hw.platform_unsupported, Some(true));
+    assert!(!startup_hw.hw_encoder);
+    assert_eq!(startup_hw.fault_stage, None);
+    assert_eq!(startup_hw.fault_reason, None);
+    assert!(!host.effective_session_prefer_hardware_encoder());
+
+    // 清除模拟故障后显式重新开启，仍必须停留在平台终态，不得回弹为 ProbeUnavailable。
+    nndesk_media::clear_hardware_codec_probe_unavailable();
+    let (resp, _) = execute_control_request(
+        &host,
+        HostServiceRequest::UpdateConfig(HostServiceConfigPatch {
+            hardware_codec_enabled: Some(true),
+            ..HostServiceConfigPatch::default()
+        }),
+    )
+    .await;
+    assert_eq!(resp, HostServiceResponse::Ok);
+    host.wait_for_codec_mutation_idle().await;
+    let after_hw = receive_snapshot(&host)
+        .await
+        .hardware_codec
+        .expect("快照应含硬件状态");
+    assert_eq!(
+        after_hw.mode,
+        HostHardwareCodecModeDto::SoftwareOnlyNoHardware
+    );
+    assert_eq!(after_hw.platform_unsupported, Some(true));
+    assert!(!after_hw.hw_encoder);
 
     host.shutdown(ShutdownDeadline::from_timeout(Duration::from_secs(4)))
         .await

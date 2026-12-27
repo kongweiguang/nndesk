@@ -4,21 +4,26 @@
 
 use std::{sync::Arc, time::Duration};
 
+#[cfg(any(windows, target_os = "macos"))]
 use nndesk_domain::VideoCodecKind;
 use nndesk_host::HeadlessHostRuntime;
 use nndesk_infrastructure::{
     DataDirLayout, HostHardwareCodecModeDto, HostServiceConfigPatch, HostServiceRequest,
     HostServiceResponse,
 };
+#[cfg(not(any(windows, target_os = "macos")))]
+use nndesk_media::software_only_codec_probe_report;
+#[cfg(any(windows, target_os = "macos"))]
 use nndesk_media::{
-    CodecBackendKind, CodecDescriptor, CodecProbeReport, HardwareCodecGuardState,
-    IsolatedCodecProbeOutcome, build_capabilities_from_descriptors,
+    CodecBackendKind, CodecDescriptor, CodecProbeReport, build_capabilities_from_descriptors,
 };
+use nndesk_media::{HardwareCodecGuardState, IsolatedCodecProbeOutcome};
 use tempfile::tempdir;
 
 use super::{CONTROL_IPC_TEST_LOCK, execute_wire, shutdown, test_config};
 
 /// 构造确定性硬件 Active 报告，避免并发回归依赖本机真实 GPU。
+#[cfg(any(windows, target_os = "macos"))]
 fn hardware_probe_report() -> CodecProbeReport {
     let encoders = vec![
         CodecDescriptor {
@@ -77,6 +82,7 @@ impl Drop for CodecGuardReset {
     }
 }
 
+#[cfg(any(windows, target_os = "macos"))]
 #[tokio::test]
 async fn stale_active_probe_cannot_override_disable_and_ordinary_update_stays_unblocked() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
@@ -213,6 +219,8 @@ async fn stale_active_probe_cannot_override_disable_and_ordinary_update_stays_un
 
 /// 回归：开启硬编非阻塞返回 transitional `SoftwareOnlyNoHardware` 后，
 /// `AwaitHardwareCodecProbe` 必须等待在途后台探测落定并使紧随其后的 `GetSnapshot` 返回权威 `Active`。
+/// 仅在真实支持硬件探针的 Windows/macOS 执行；不支持平台由下方专门回归覆盖。
+#[cfg(any(windows, target_os = "macos"))]
 #[tokio::test]
 async fn await_hardware_codec_probe_waits_for_inflight_probe_and_exposes_settled_snapshot() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
@@ -307,4 +315,82 @@ async fn hardware_codec_allowed_guard_blocks_when_user_disabled() {
     assert!(nndesk_media::is_hardware_codec_allowed());
     nndesk_media::set_hardware_codec_user_enabled(false);
     assert!(!nndesk_media::is_hardware_codec_allowed());
+}
+
+/// 回归：平台暂不支持硬件编解码（如 Linux）时，开启开关必须立即收敛为
+/// `SoftwareOnlyNoHardware` + `platform_unsupported = Some(true)`，且绝不派发后台探针任务阻塞控制面。
+#[cfg(not(any(windows, target_os = "macos")))]
+#[tokio::test]
+async fn unsupported_platform_enable_converges_without_dispatching_probe() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
+    let _guard_reset = CodecGuardReset::new();
+    let dir = tempdir().expect("tempdir");
+    let layout = DataDirLayout::from_root(dir.path().to_path_buf()).expect("layout");
+    let mut config = test_config(&layout);
+    let dispatched = Arc::new(AtomicUsize::new(0));
+    let dispatched_probe = Arc::clone(&dispatched);
+    config.codec_probe_override = Some(Arc::new(move |_| {
+        dispatched_probe.fetch_add(1, Ordering::SeqCst);
+        IsolatedCodecProbeOutcome {
+            report: software_only_codec_probe_report(),
+            guard_state: HardwareCodecGuardState::PlatformUnsupported,
+            freshly_tripped_fault: false,
+        }
+    }));
+    let host = HeadlessHostRuntime::start(&tokio::runtime::Handle::current(), config)
+        .await
+        .expect("start host");
+
+    let (disabled, _) = execute_wire(
+        &host,
+        HostServiceRequest::UpdateConfig(HostServiceConfigPatch {
+            hardware_codec_enabled: Some(false),
+            ..HostServiceConfigPatch::default()
+        }),
+    )
+    .await;
+    assert_eq!(disabled, HostServiceResponse::Ok);
+    let (enabled, _) = execute_wire(
+        &host,
+        HostServiceRequest::UpdateConfig(HostServiceConfigPatch {
+            hardware_codec_enabled: Some(true),
+            ..HostServiceConfigPatch::default()
+        }),
+    )
+    .await;
+    assert_eq!(enabled, HostServiceResponse::Ok);
+
+    let (awaited, _) = tokio::time::timeout(
+        Duration::from_secs(1),
+        execute_wire(&host, HostServiceRequest::AwaitHardwareCodecProbe),
+    )
+    .await
+    .expect("不支持平台开启硬编不得派生需等待的后台探测");
+    assert_eq!(awaited, HostServiceResponse::Ok);
+    host.wait_for_codec_mutation_idle().await;
+    assert_eq!(
+        dispatched.load(Ordering::SeqCst),
+        0,
+        "不支持平台不得派发任何硬件探测任务"
+    );
+
+    let (snapshot, _) = execute_wire(&host, HostServiceRequest::GetSnapshot).await;
+    let HostServiceResponse::Snapshot(snapshot) = snapshot else {
+        panic!("expected snapshot");
+    };
+    let hw = snapshot.hardware_codec.expect("codec DTO");
+    assert!(hw.user_enabled);
+    assert!(!hw.hw_encoder);
+    assert_eq!(hw.mode, HostHardwareCodecModeDto::SoftwareOnlyNoHardware);
+    assert_eq!(hw.platform_unsupported, Some(true));
+    assert_eq!(hw.fault_stage, None);
+    assert_eq!(hw.fault_reason, None);
+    assert!(!host.prefer_hardware_encoder());
+    assert_eq!(
+        host.orchestrator().host_capabilities(),
+        software_only_codec_probe_report().host_capabilities()
+    );
+    shutdown(&host).await;
 }

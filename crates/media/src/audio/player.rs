@@ -1022,7 +1022,7 @@ impl CpalAudioPlayer {
         }
         let normalized = normalize_device_selector(device_selector);
         {
-            let host = cpal::default_host();
+            let host = crate::audio::cpal_owner::default_cpal_host();
             let _ = resolve_output_device(&host, normalized.as_deref())?;
         }
 
@@ -1180,7 +1180,7 @@ fn build_playback_session(
     reference_tap: Option<Arc<AudioRenderReferenceTap>>,
     invalidated: Arc<AtomicBool>,
 ) -> Result<PlaybackSession, AppError> {
-    let host = cpal::default_host();
+    let host = crate::audio::cpal_owner::default_cpal_host();
     let device = resolve_output_device(&host, target_device)?;
     let supported = device
         .default_output_config()

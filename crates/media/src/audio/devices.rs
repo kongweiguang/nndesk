@@ -609,7 +609,7 @@ where
 
 /// 枚举当前主机全部可用的音频播放（输出）设备列表（已保序去重，默认设备排在首位）。
 pub fn enumerate_audio_output_devices() -> Vec<AudioDeviceInfo> {
-    let host = cpal::default_host();
+    let host = crate::audio::cpal_owner::default_cpal_host();
     let default_id = host
         .default_output_device()
         .map(|dev| DefaultEndpointIdentity::from_device(&dev));
@@ -621,7 +621,7 @@ pub fn enumerate_audio_output_devices() -> Vec<AudioDeviceInfo> {
 
 /// 枚举当前主机全部可用的麦克风（输入）设备列表（已保序去重，默认设备排在首位）。
 pub fn enumerate_audio_input_devices() -> Vec<AudioDeviceInfo> {
-    let host = cpal::default_host();
+    let host = crate::audio::cpal_owner::default_cpal_host();
     let default_id = host
         .default_input_device()
         .map(|dev| DefaultEndpointIdentity::from_device(&dev));
@@ -638,6 +638,7 @@ pub fn enumerate_audio_input_devices() -> Vec<AudioDeviceInfo> {
 ///   找不到立即返回 `AppError::NotFound`，绝不静默回退到其他扬声器；
 /// - `selector = None`：优先系统默认输出设备；无默认物理播放设备时仅尝试输出列表中的虚拟扬声器，**严禁回退打开物理麦克风**。
 pub fn resolve_output_device(host: &Host, selector: Option<&str>) -> Result<Device, AppError> {
+    crate::audio::cpal_owner::ensure_windows_wasapi_com_owner();
     if let Some(target) = selector {
         let trimmed = target.trim();
         if trimmed.is_empty() {
@@ -675,6 +676,7 @@ pub fn resolve_output_device(host: &Host, selector: Option<&str>) -> Result<Devi
 
 /// 按选择器（设备后端 ID、`host:id` 或友好名称）解析目标麦克风输入设备（绝不回退输出环回端点）。
 pub fn resolve_input_device(host: &Host, selector: Option<&str>) -> Result<Device, AppError> {
+    crate::audio::cpal_owner::ensure_windows_wasapi_com_owner();
     if let Some(target) = selector {
         let trimmed = target.trim();
         if trimmed.is_empty() {

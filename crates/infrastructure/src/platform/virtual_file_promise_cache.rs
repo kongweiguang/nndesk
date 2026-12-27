@@ -4,7 +4,7 @@
 //! - 首次触发访达粘贴（`Cmd+V`）时，将当前 `offer_id` 的目录树（含空文件夹与多级子文件）按 64 KiB 流式写入
 //!   会话隔离暂存目录 `<stage_root>/offer-<offer_id>/`（先写 `.part` 再原子重命名）；
 //! - 同一 `offer_id` 再次粘贴时，核验暂存顶层路径仍存活后 **0ms 直接命中缓存返回**，不重复消耗网络流量；
-//! - 携带 `org.nspasteboard.TransientType` 与 `NNDeskVirtualClipboardOrigin` 双标记并登记自有 `changeCount`，
+//! - 携带 `org.nspasteboard.TransientType` 与 macOS 合法 UTI 自有来源标记双标记并登记自有 `changeCount`，
 //!   既阻止第三方剪贴板历史工具提前触发下载，也彻底阻断本机轮询自回环；
 //! - 会话断开或对端撤回供给时，幂等取消在途拉流并递归清理全部暂存目录。
 //!
@@ -24,16 +24,17 @@ use uuid::Uuid;
 
 use crate::platform::virtual_file_source::{
     DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, SequentialVirtualFileStream, VirtualFileChunkSource,
-    VirtualFileDescriptor, VirtualFileError, WIN_VIRTUAL_CLIPBOARD_ORIGIN_FORMAT,
-    record_virtual_clipboard_sequence, sanitize_virtual_relative_descriptor_path,
+    VirtualFileDescriptor, VirtualFileError, record_virtual_clipboard_sequence,
+    sanitize_virtual_relative_descriptor_path,
 };
 
 /// macOS `NSPasteboardTypeFileURL` 标准 UTI（`public.file-url`）。
 pub const MAC_PASTEBOARD_FILE_URL_UTI: &str = "public.file-url";
 /// nspasteboard.org 瞬态类型标记：禁止第三方剪贴板管理器后台预读导致提前拉流。
 pub const MAC_PASTEBOARD_TRANSIENT_UTI: &str = "org.nspasteboard.TransientType";
-/// NNDesk 自有虚拟剪贴板来源标记类型。
-pub const MAC_PASTEBOARD_ORIGIN_UTI: &str = WIN_VIRTUAL_CLIPBOARD_ORIGIN_FORMAT;
+/// macOS `NSPasteboard` 自有虚拟剪贴板来源标记：必须使用合法 reverse-DNS UTI，
+/// 否则 AppKit 会拒绝写入并在并发挂载时触发非线程安全告警崩溃。
+pub const MAC_PASTEBOARD_ORIGIN_UTI: &str = "com.kongweiguang.nndesk.virtual-clipboard-origin";
 
 /// 单个待挂载至 macOS `NSPasteboard` 延迟承诺的目录树节点描述。
 #[derive(Clone, Debug, PartialEq, Eq)]

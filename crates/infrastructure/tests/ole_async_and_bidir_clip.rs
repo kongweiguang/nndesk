@@ -120,6 +120,37 @@ async fn virtual_clipboard_origin_and_sequence_suppress_bidir_ping_pong_while_ke
     );
 }
 
+/// 校验 macOS 粘贴板类型名是否符合 AppKit 的 UTI 语法约束：
+/// 非空、仅含 ASCII 字母数字与 `.-`、至少包含一个 `.` 且不出现空段；
+/// 非合法 UTI 会被新版 AppKit 拒绝写入并在并发日志路径触发崩溃。
+fn is_valid_mac_pasteboard_uti_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.starts_with(|ch: char| ch.is_ascii_alphanumeric())
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-')
+        && value.contains('.')
+        && !value.contains("..")
+}
+
+/// 回归：Objective-C 写入端 `kNNDeskOriginType` 与 Rust 抑制/读取端 `MAC_PASTEBOARD_ORIGIN_UTI`
+/// 分别硬编码了字符串字面量，必须始终相等，防止一端改名导致自回环抑制失效。
+#[test]
+fn mac_pasteboard_objc_and_rust_origin_utis_stay_in_sync() {
+    let objc = include_str!("../src/platform/mac_pasteboard_promise.m").replace("\r\n", "\n");
+    let decl = objc
+        .split_once("static NSPasteboardType const kNNDeskOriginType")
+        .expect("kNNDeskOriginType declaration")
+        .1;
+    let literal = decl
+        .split_once("@\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(value, _)| value)
+        .expect("kNNDeskOriginType literal string");
+    assert_eq!(literal, MAC_PASTEBOARD_ORIGIN_UTI);
+    assert!(is_valid_mac_pasteboard_uti_name(literal));
+}
+
 #[test]
 fn mac_pasteboard_promise_cache_declares_transient_caches_repeat_paste_and_cleans_stage_on_exit() {
     let dir = tempdir().expect("tempdir");
@@ -130,6 +161,12 @@ fn mac_pasteboard_promise_cache_declares_transient_caches_repeat_paste_and_clean
     assert!(declared.contains(&MAC_PASTEBOARD_FILE_URL_UTI));
     assert!(declared.contains(&MAC_PASTEBOARD_TRANSIENT_UTI));
     assert!(declared.contains(&MAC_PASTEBOARD_ORIGIN_UTI));
+    assert!(
+        declared
+            .iter()
+            .all(|pasteboard_type| is_valid_mac_pasteboard_uti_name(pasteboard_type)),
+        "macOS NSPasteboard 声明的类型必须均为合法 UTI，避免 AppKit 拒绝写入及并发告警路径崩溃：{declared:?}"
+    );
 
     cache.record_own_change_count(77);
     assert!(cache.should_suppress_change_count(77));

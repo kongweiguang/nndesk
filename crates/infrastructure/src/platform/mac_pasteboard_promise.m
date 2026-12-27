@@ -4,8 +4,9 @@
  *
  * 根因设计：
  * - 针对每个顶层复制项挂载 `NSPasteboardItem`，仅按需承诺 `NSPasteboardTypeFileURL` (`public.file-url`)；
- * - 同时写入 `org.nspasteboard.TransientType` 与 `NNDeskVirtualClipboardOrigin` 空标记数据：
+ * - 同时写入 `org.nspasteboard.TransientType` 与 `com.kongweiguang.nndesk.virtual-clipboard-origin` 空标记数据：
  *   前者阻止 Paste / Maccy / Raycast 等第三方剪贴板管理器后台预读触发全量下载，后者供本机轮询零开销识别自回环；
+ *   来源标记必须是合法 reverse-DNS UTI，否则新版 AppKit 会拒绝写入并在日志路径触发并发崩溃；
  * - 主线程触发粘贴拉流时在后台队列调用 Rust 兑现回调，并短片泵送 RunLoop 保持 AppKit 响应不转彩球；
  * - 撤回或会话结束时仅当 `NSPasteboard.changeCount == expected_change_count` 才执行 `clearContents`，绝不误清用户新复制内容。
  *
@@ -30,7 +31,8 @@ typedef bool (*NNDeskPromiseResolveFn)(
 typedef void (*NNDeskPromiseReleaseCtxFn)(void *rust_ctx);
 
 static NSPasteboardType const kNNDeskTransientType = @"org.nspasteboard.TransientType";
-static NSPasteboardType const kNNDeskOriginType = @"NNDeskVirtualClipboardOrigin";
+static NSPasteboardType const kNNDeskOriginType =
+    @"com.kongweiguang.nndesk.virtual-clipboard-origin";
 
 @interface NNDeskPasteboardPromiseProvider : NSObject <NSPasteboardItemDataProvider> {
   uint64_t _offerId;
@@ -278,7 +280,7 @@ int64_t nndesk_mac_pb_promise_withdraw(
 }
 
 /// 读取宿主机 `NSPasteboard.generalPasteboard` 中的本地文件列表（以 `\n` 分隔的 UTF-8 路径）；
-/// 若命中 `skip_own_change_count`、`NNDeskVirtualClipboardOrigin` 或 `TransientType` 则返回 `0`（绝不提前触发数据提供者）。
+/// 若命中 `skip_own_change_count`、自有来源标记或 `TransientType` 则返回 `0`（绝不提前触发数据提供者）。
 size_t nndesk_mac_pb_read_local_file_paths(
     int64_t skip_own_change_count,
     char *out_buf,

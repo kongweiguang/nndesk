@@ -20,7 +20,7 @@ use nndesk_application::{
         transport::PeerTransport,
     },
 };
-use nndesk_domain::{AccessMode, StreamProfile, VideoCodecKind};
+use nndesk_domain::{AccessMode, SessionId, StreamProfile, VideoCodecKind};
 use nndesk_host::{
     HeadlessHostConfig, HeadlessHostRuntime,
     control_ipc::apply_hardware_codec_reprobe_report_for_platform,
@@ -278,13 +278,7 @@ async fn headless_host_rejects_enable_hw_codec_without_gpu_encoder() {
 
     // 等待启动期媒体泵完成 `commit_effective_stream`，既消除启动并发竞态，
     // 又让拒绝前的 `effective_fallback` 为非空约束，确保断言能真实捕获误清空问题（B1）。
-    let sid = host
-        .orchestrator()
-        .active_sessions()
-        .into_iter()
-        .next()
-        .expect("active headless session")
-        .session_id;
+    let sid = wait_for_active_headless_session(&host).await;
     let settle_deadline = Instant::now() + Duration::from_secs(5);
     while !matches!(
         host.orchestrator().session_effective_fallback(sid),
@@ -366,6 +360,18 @@ async fn headless_host_rejects_enable_hw_codec_without_gpu_encoder() {
     let _ = viewer_orch.disconnect("done", sd).await;
     let _ = host.shutdown(sd).await;
     let _ = viewer_ep.shutdown(sd.as_instant()).await;
+}
+
+/// 等待无头宿主异步登记活跃会话，消除 `connect` 返回与宿主媒体泵落表之间的调度竞态。
+async fn wait_for_active_headless_session(host: &HeadlessHostRuntime) -> SessionId {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(record) = host.orchestrator().active_sessions().into_iter().next() {
+            return record.session_id;
+        }
+        assert!(Instant::now() < deadline, "等待无头宿主登记活跃会话超时");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 /// 在超时窗口内等待无头主控端收到 `SystemControlAck::HardwareCodec` 回执。
@@ -495,13 +501,7 @@ async fn headless_host_hardware_codec_toggle_failure_preserves_orchestrator_stat
         .await
         .expect("connect");
 
-    let sid = host
-        .orchestrator()
-        .active_sessions()
-        .into_iter()
-        .next()
-        .expect("active headless session")
-        .session_id;
+    let sid = wait_for_active_headless_session(&host).await;
     let settle_deadline = Instant::now() + Duration::from_secs(5);
     while !matches!(
         host.orchestrator().session_effective_fallback(sid),
@@ -875,13 +875,7 @@ async fn headless_host_hardware_codec_overlap_with_update_profile_recomputes_hev
         .await
         .expect("connect");
 
-    let sid = host
-        .orchestrator()
-        .active_sessions()
-        .into_iter()
-        .next()
-        .expect("active session")
-        .session_id;
+    let sid = wait_for_active_headless_session(&host).await;
     let transport = viewer_orch.active_transport().expect("transport");
     transport
         .send_control(&ControlMessage::SetHardwareCodec { enabled: false })

@@ -660,7 +660,7 @@ pub fn detect_linux_monitor_source() -> Option<String> {
     }
 
     // 兜底检查 cpal 是否直接暴露了带 monitor 标识的输入设备。
-    let host = cpal::default_host();
+    let host = crate::audio::cpal_owner::default_cpal_host();
     if let Ok(devices) = host.input_devices() {
         for dev in devices {
             if let Ok(desc) = dev.description() {

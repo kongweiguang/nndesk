@@ -1416,9 +1416,9 @@ fn four_platform_manifest_keeps_macos_arches_distinct_and_rejects_invalid_entrie
     );
 }
 
-/// 静态锁死 macOS 打包脚本的双目标映射、架构校验、显式 target 不回退及 inside-out ad-hoc 签名边界。
+/// 静态锁死 macOS 打包脚本的双目标映射、架构校验、显式 target 不回退及 inside-out 稳定证书签名边界。
 #[test]
-fn macos_dmg_packaging_validates_targets_archs_and_signs_inside_out() {
+fn macos_dmg_packaging_validates_targets_archs_and_signs_stable_cert_inside_out() {
     let script = include_str!("../../../scripts/package-macos-dmg.sh").replace("\r\n", "\n");
     let code_lines: Vec<&str> = script
         .lines()
@@ -1441,39 +1441,81 @@ fn macos_dmg_packaging_validates_targets_archs_and_signs_inside_out() {
     assert!(code.contains("lipo -archs \"$bin_path\""));
     assert!(code.contains("verify_binary_arch \"$DESKTOP_BIN\""));
     assert!(code.contains("verify_binary_arch \"$HOST_BIN\""));
+    assert!(!code.contains("--sign -"));
 
-    let sign_lines: Vec<&str> = code_lines
-        .iter()
-        .copied()
-        .filter(|line| line.starts_with("codesign ") && line.contains("--sign -"))
-        .collect();
-    assert_eq!(
-        sign_lines,
-        vec![
-            "codesign --force --sign - \"$APP_DIR/Contents/MacOS/nndesk-host\"",
-            "codesign --force --sign - \"$APP_DIR\"",
-        ],
-        "必须按 inside-out 顺序仅签 host 再签 bundle，且签名命令禁止带 --deep 或 -r"
-    );
-    for sign_cmd in &sign_lines {
-        assert!(!sign_cmd.contains("--deep"));
-        assert!(!sign_cmd.contains(" -r ") && !sign_cmd.contains(" -r="));
+    for required in [
+        "MACOS_SIGNING_IDENTITY",
+        "MACOS_SIGNING_KEYCHAIN",
+        "MACOS_SIGNING_CERT_SHA1",
+        r#"certificate leaf = h\"$SIGNING_CERT_SHA1_LOWER\""#,
+        r#"expected_requirement="designated => identifier \"$expected_identifier\" and certificate leaf = h\"$SIGNING_CERT_SHA1_LOWER\""#,
+        r#"awk '/^designated => / { print; exit }'"#,
+        r#"cdhash h\""#,
+        "verify_stable_signature \"$APP_DIR/Contents/MacOS/nndesk-host\"",
+        "verify_stable_signature \"$APP_DIR\"",
+        "codesign --verify --deep --strict \"$APP_DIR\"",
+    ] {
+        assert!(
+            code.contains(required),
+            "package-macos-dmg.sh missing stable-signing check: {required}"
+        );
     }
 
-    let verify_host = code
-        .find("codesign --verify --strict \"$APP_DIR/Contents/MacOS/nndesk-host\"")
-        .expect("host strict verify");
-    let verify_bundle = code
+    let sign_fn = code
+        .split_once("sign_code() {\n")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map(|(body, _)| body)
+        .expect("sign_code helper");
+    assert!(sign_fn.contains("codesign --force --sign \"$SIGNING_IDENTITY\""));
+    assert!(sign_fn.contains("--keychain \"$SIGNING_KEYCHAIN\""));
+    assert!(sign_fn.contains("--timestamp=none"));
+    assert!(sign_fn.contains("--identifier \"$identifier\""));
+    assert!(!sign_fn.contains("--sign -"));
+    assert!(!sign_fn.contains("--deep"));
+    assert!(!sign_fn.contains(" -r ") && !sign_fn.contains(" -r="));
+
+    let verify_fn = code
+        .split_once("verify_stable_signature() {\n")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map(|(body, _)| body)
+        .expect("verify_stable_signature helper");
+    assert!(verify_fn.contains("codesign --verify --strict \"$target\""));
+    assert!(verify_fn.contains("codesign -d -r- \"$target\""));
+    assert!(verify_fn.contains(r#"awk '/^designated => / { print; exit }'"#));
+    assert!(verify_fn.contains(r#"expected_requirement="designated => identifier \"$expected_identifier\" and certificate leaf = h\"$SIGNING_CERT_SHA1_LOWER\""#));
+    assert!(
+        verify_fn.contains(r#"if [[ "$requirement_lower" != "$expected_requirement" ]]; then"#)
+    );
+    assert!(verify_fn.contains(r#"cdhash h\""#));
+    assert!(!verify_fn.contains("--deep"));
+    assert!(!verify_fn.contains("--sign"));
+
+    let host_sign = code
+        .find("sign_code com.kongweiguang.nndesk.host \"$APP_DIR/Contents/MacOS/nndesk-host\"")
+        .expect("host sign");
+    let app_sign = code
+        .find("sign_code com.kongweiguang.nndesk \"$APP_DIR\"")
+        .expect("bundle sign");
+    let host_verify = code
+        .find("verify_stable_signature \"$APP_DIR/Contents/MacOS/nndesk-host\"")
+        .expect("host requirement verify");
+    let app_verify = code
+        .find("verify_stable_signature \"$APP_DIR\"")
+        .expect("bundle requirement verify");
+    let deep_verify = code
         .find("codesign --verify --deep --strict \"$APP_DIR\"")
         .expect("bundle deep strict verify");
-    let sign_bundle = code
-        .find("codesign --force --sign - \"$APP_DIR\"")
-        .expect("bundle sign");
-    assert!(sign_bundle < verify_host && verify_host < verify_bundle);
+    assert!(
+        host_sign < app_sign
+            && app_sign < host_verify
+            && host_verify < app_verify
+            && app_verify < deep_verify,
+        "必须按 inside-out 顺序先签 host 再签 bundle，并逐一校验稳定证书指定要求"
+    );
 }
 
 /// 静态锁死 macOS smoke 脚本共用 `verify_app_bundle()` 校验 DMG 与归档双路径，
-/// 并强制比对 Bundle ID、最低系统版本与目标单架构。
+/// 并强制比对 Bundle ID、最低系统版本、目标单架构与稳定证书指定要求。
 #[test]
 fn macos_dmg_smoke_reuses_verify_app_bundle_for_dmg_and_archive() {
     let script = include_str!("../../../scripts/smoke-macos-dmg.sh").replace("\r\n", "\n");
@@ -1494,6 +1536,9 @@ fn macos_dmg_smoke_reuses_verify_app_bundle_for_dmg_and_archive() {
         "nndesk-host",
         "codesign --verify --strict \"$app/Contents/MacOS/nndesk-host\"",
         "codesign --verify --deep --strict \"$app\"",
+        "verify_stable_signature \"$app/Contents/MacOS/nndesk-host\"",
+        "verify_stable_signature \"$app\"",
+        "com.kongweiguang.nndesk.host",
         "--version",
     ] {
         assert!(
@@ -1507,4 +1552,208 @@ fn macos_dmg_smoke_reuses_verify_app_bundle_for_dmg_and_archive() {
     assert!(script.contains("arm64|x86_64)"));
     assert!(script.contains("*macos-aarch64*)"));
     assert!(script.contains("*macos-x86_64*)"));
+
+    assert!(script.contains("MACOS_SIGNING_CERT_SHA1"));
+    assert!(script.contains(r#"certificate leaf = h\"$EXPECTED_CERT_SHA1_LOWER\""#));
+    assert!(script.contains(
+        r#"expected_requirement="designated => identifier \"$expected_identifier\" and certificate leaf = h\"$EXPECTED_CERT_SHA1_LOWER\""#
+    ));
+    assert!(script.contains(r#"awk '/^designated => / { print; exit }'"#));
+    assert!(script.contains(r#"cdhash h\""#));
+    let verify_helper = script
+        .split_once("verify_stable_signature() {\n")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map(|(body, _)| body)
+        .expect("verify_stable_signature helper");
+    assert!(verify_helper.contains("codesign -d -r- \"$target\""));
+    assert!(verify_helper.contains(
+        r#"expected_requirement="designated => identifier \"$expected_identifier\" and certificate leaf = h\"$EXPECTED_CERT_SHA1_LOWER\""#
+    ));
+    assert!(
+        verify_helper.contains(r#"if [[ "$requirement_lower" != "$expected_requirement" ]]; then"#)
+    );
+    assert!(!verify_helper.contains("--deep"));
+}
+
+/// 静态锁死 macOS 签名证书导入脚本只操作独立临时 keychain，禁止修改默认钥匙串或信任设置。
+#[test]
+fn macos_signing_keychain_setup_is_isolated_and_stable() {
+    let script =
+        include_str!("../../../scripts/prepare-macos-signing-keychain.sh").replace("\r\n", "\n");
+    for required in [
+        "MACOS_SIGNING_P12_BASE64",
+        "MACOS_SIGNING_P12_PASSWORD",
+        "mktemp -d \"$TEMP_ROOT/nndesk-macos-signing.XXXXXX\"",
+        "security create-keychain -p \"$KEYCHAIN_PASSWORD\" \"$KEYCHAIN\"",
+        "security import \"$P12_FILE\" -k \"$KEYCHAIN\" -P \"$P12_PASSWORD\" -T /usr/bin/codesign",
+        "security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k \"$KEYCHAIN_PASSWORD\" \"$KEYCHAIN\"",
+        "security find-certificate -c \"$CERT_CN\" -Z \"$KEYCHAIN\"",
+        "MACOS_SIGNING_KEYCHAIN=%s",
+        "MACOS_SIGNING_KEYCHAIN_DIR=%s",
+        "MACOS_SIGNING_IDENTITY=%s",
+        "MACOS_SIGNING_CERT_SHA1=%s",
+        "security delete-keychain \"$KEYCHAIN\"",
+    ] {
+        assert!(
+            script.contains(required),
+            "prepare-macos-signing-keychain.sh missing isolation check: {required}"
+        );
+    }
+    assert!(!script.contains("list-keychains"));
+    assert!(!script.contains("add-trusted-cert"));
+    assert!(!script.contains(" -A "));
+    assert!(!script.contains("echo \"$P12_PASSWORD\""));
+    assert!(!script.contains("echo \"$P12_BASE64\""));
+    // 本地非 CI 模式必须提供可 source 的环境文件与显式清理命令，不能静默退出让调用方丢失环境变量。
+    assert!(script.contains(r#"ENV_FILE="$SIGN_ROOT/env.sh""#));
+    assert!(script.contains(r#"printf 'export MACOS_SIGNING_IDENTITY=%q\n'"#));
+    assert!(script.contains(r#"source \"$ENV_FILE\""#));
+    assert!(script.contains(r#"security delete-keychain \"$KEYCHAIN\" && rm -rf \"$SIGN_ROOT\""#));
+}
+
+/// 静态锁死正式发布 workflow 在新 tag 的 macOS 打包前从 Secrets 导入签名证书、运行打包/smoke 并在结束时清理临时 keychain；
+/// 同时锁定 `workflow_dispatch` 重建旧 tag 时按 checkout 脚本能力自动回退其原始 ad-hoc 打包。
+#[test]
+fn macos_release_workflow_uses_signing_secrets_and_cleanup() {
+    let workflow = include_str!("../../../.github/workflows/release.yml").replace("\r\n", "\n");
+    for required in [
+        "secrets.MACOS_SIGNING_P12_BASE64",
+        "secrets.MACOS_SIGNING_P12_PASSWORD",
+        "bash scripts/prepare-macos-signing-keychain.sh",
+        "bash scripts/package-macos-dmg.sh",
+        "bash scripts/smoke-macos-dmg.sh",
+        "Remove temporary macOS signing keychain",
+        "if: always() && runner.os == 'macOS'",
+        "security delete-keychain",
+        "id: macos_sign",
+        "if: runner.os == 'macOS' && steps.macos_sign.outputs.stable == 'true'",
+    ] {
+        assert!(
+            workflow.contains(required),
+            "release.yml missing macOS signing check: {required}"
+        );
+    }
+
+    let detect_step = workflow
+        .split_once("- name: Detect macOS stable signing support in checked-out tag\n")
+        .expect("stable signing detection step")
+        .1
+        .split_once("\n      - name: ")
+        .map(|(body, _)| body)
+        .expect("detection step boundary");
+    for required in [
+        "if: runner.os == 'macOS'",
+        "id: macos_sign",
+        "[[ -f scripts/prepare-macos-signing-keychain.sh ]]",
+        "grep -q 'MACOS_SIGNING_CERT_SHA1' scripts/package-macos-dmg.sh",
+        "stable=true",
+        "stable=false",
+    ] {
+        assert!(
+            detect_step.contains(required),
+            "macOS signing detection step missing: {required}"
+        );
+    }
+
+    let import_step = workflow
+        .split_once("- name: Import macOS signing certificate into temporary keychain\n")
+        .expect("import step")
+        .1
+        .split_once("\n      - name: ")
+        .map(|(body, _)| body)
+        .expect("import step boundary");
+    assert!(
+        import_step
+            .contains("if: runner.os == 'macOS' && steps.macos_sign.outputs.stable == 'true'")
+    );
+    assert!(
+        workflow.find("id: macos_sign").unwrap() < workflow.find("name: Import macOS").unwrap()
+    );
+
+    let cleanup_step = workflow
+        .split_once("- name: Remove temporary macOS signing keychain\n")
+        .expect("cleanup step")
+        .1;
+    assert!(cleanup_step.contains("if: always() && runner.os == 'macOS'"));
+    assert!(!cleanup_step.contains("steps.macos_sign.outputs.stable"));
+}
+
+/// 静态锁死 macOS 签名证书生成脚本具备稳定签名所需 EKU/KeyUsage，并兼容 macOS `security import` 的 P12 算法。
+#[test]
+fn macos_signing_certificate_generator_produces_apple_compatible_identity() {
+    let script =
+        include_str!("../../../scripts/generate-macos-signing-cert.sh").replace("\r\n", "\n");
+    for required in [
+        "basicConstraints = critical,CA:FALSE",
+        "keyUsage = critical,digitalSignature",
+        "extendedKeyUsage = critical,codeSigning",
+        "openssl req -x509",
+        "openssl pkcs12 -export",
+        "-certpbe PBE-SHA1-3DES",
+        "-keypbe PBE-SHA1-3DES",
+        "-macalg sha1",
+        "MACOS_SIGNING_P12_BASE64",
+        "MACOS_SIGNING_P12_PASSWORD",
+        "p12-base64.txt",
+        "p12-password.txt",
+        "nnDesk Release Signing",
+        "36500",
+    ] {
+        assert!(
+            script.contains(required),
+            "generate-macos-signing-cert.sh missing check: {required}"
+        );
+    }
+    assert!(!script.contains("--sign -"));
+    // usage 函数需带中文函数级注释，且生成过程先在暂存目录完成再原子重命名，避免 --force 半覆盖。
+    assert!(script.contains("usage() {"));
+    assert!(
+        script.contains("# 输出命令行参数帮助文本，供 --help 与非法参数报错路径复用。\nusage() {")
+    );
+    assert!(script.contains(r#"STAGE_DIR="$(mktemp -d "$OUT_DIR/.staging.XXXXXX")""#));
+    assert!(script.contains(r#"mv -f "$STAGE_P12" "$P12""#));
+    assert!(script.contains(r#"trap 'rm -rf "$STAGE_DIR"' EXIT"#));
+    // RSA 密钥生成进度字符写入暂存日志，成功丢弃、失败回显，不能硬编码 LibreSSL 不支持的 -quiet。
+    assert!(script.contains(r#"2>"$STAGE_DIR/keygen.stderr""#));
+    assert!(script.contains(r#"cat "$STAGE_DIR/keygen.stderr" >&2"#));
+    let code_lines: Vec<&str> = script
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    assert!(!code_lines.iter().any(|line| line.contains("-quiet")));
+
+    let powershell_script =
+        include_str!("../../../scripts/generate-macos-signing-cert.ps1").replace("\r\n", "\n");
+    for required in [
+        "1.3.6.1.5.5.7.3.3",
+        "CreateSelfSigned",
+        "Pkcs12",
+        "MACOS_SIGNING_P12_BASE64",
+        "MACOS_SIGNING_P12_PASSWORD",
+        "p12-base64.txt",
+        "p12-password.txt",
+        "nnDesk Release Signing",
+    ] {
+        assert!(
+            powershell_script.contains(required),
+            "generate-macos-signing-cert.ps1 missing check: {required}"
+        );
+    }
+    // PEM 统一 LF 换行，NOT_AFTER 使用与 OpenSSL enddate 一致的 GMT 格式。
+    assert!(powershell_script.contains(r#"-replace "`r`n", "`n""#));
+    assert!(powershell_script.contains("CultureInfo]::InvariantCulture"));
+    // CertificateExtensions.Add 返回 int 下标，必须全部用 [void] 丢弃，避免 stdout 混入 0/1/2/3。
+    assert_eq!(
+        powershell_script
+            .matches("$request.CertificateExtensions.Add(")
+            .count(),
+        4
+    );
+    assert_eq!(
+        powershell_script
+            .matches("[void]$request.CertificateExtensions.Add(")
+            .count(),
+        4
+    );
 }

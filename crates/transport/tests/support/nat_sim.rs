@@ -1,5 +1,7 @@
 //! 确定性环回 NAT 模拟器：只替换出站路由，全部收包仍走真实 UDP 套接字。
 //! 支持 EIM/Cone 过滤、ADM/APDM 随机与可预测步长分配，以及公网别名跨 IP 场景。
+//! macOS 默认只分配 127.0.0.1，出口套接字统一绑定该环回地址并用保留端口带隔离各网关；
+//! 过滤表另用每个网关唯一的逻辑公网 IP（filter_ip）区分来源身份，避免共用环回地址导致按源 IP 过滤退化。
 //!
 //! @author kongweiguang
 
@@ -16,9 +18,10 @@ use std::{
 use tokio::net::UdpSocket;
 
 const PORT_MIN: u32 = 1024;
-const PORT_RANGE: u32 = 64_512;
-
-static NEXT_SUBNET: AtomicU64 = AtomicU64::new(40);
+/// 与系统临时端口带（Linux 32768+、Windows/macOS 49152+）隔离的上限。
+const PORT_MAX: u32 = 32_767;
+const PORT_RANGE: u32 = PORT_MAX - PORT_MIN + 1;
+static NEXT_FILTER_IP: AtomicU64 = AtomicU64::new(1);
 
 /// 模拟器 NAT 类型；端口序列与过滤规则分离建模。
 #[derive(Clone, Copy, Debug)]
@@ -78,25 +81,17 @@ struct State {
     seed: u64,
 }
 
-/// 单侧 NAT 网关：客户端套接字绑定 127.0.0.1，出口套接字绑定专属 127/8 公网 IP。
+/// 单侧 NAT 网关：客户端与出口套接字均绑定 127.0.0.1，以非临时端口区分映射。
+/// 跨 IP 场景仅通过 Alias 的通告地址表达，不依赖 macOS 默认不存在的 127/8 子地址。
 pub struct Gateway {
     kind: NatKind,
     public_ip: Ipv4Addr,
     advertised_ip: Ipv4Addr,
+    /// 仅用于模拟 NAT 入站过滤表的逻辑公网身份（100.64.0.0/10 段内唯一，从不用于套接字绑定）。
+    filter_ip: Ipv4Addr,
     state: Mutex<State>,
     sent: AtomicU64,
     delivered: AtomicU64,
-}
-
-/// 生成当前测试独占的 127/8 子网，避免并行测试的固定端口互相干扰。
-fn next_public_pair() -> (Ipv4Addr, Ipv4Addr) {
-    let pair = NEXT_SUBNET.fetch_add(1, Ordering::Relaxed);
-    let subnet = 40 + (pair % 180) as u8;
-    let third = 20 + (pair / 180) as u8;
-    (
-        Ipv4Addr::new(127, third, subnet, 1),
-        Ipv4Addr::new(127, third, subnet, 2),
-    )
 }
 
 /// 有界抖动模式，保持在步长单调区间内，避免相邻映射端口相等。
@@ -130,6 +125,13 @@ fn random_port(seed: u64, index: usize, attempt: u32) -> u16 {
     (PORT_MIN + (number % u64::from(PORT_RANGE)) as u32) as u16
 }
 
+/// 导出与模拟器真实网关 `random_port` 完全同源的随机映射端口序列（共用同一哈希与 PORT_RANGE 端口域）。
+pub fn sample_random_ports(seed: u64, count: usize) -> Vec<u16> {
+    (0..count)
+        .map(|index| random_port(seed, index, 0))
+        .collect()
+}
+
 /// 计算指定分配序号的候选端口；步长与抖动递增模式保持单调区间以支持预测回归。
 fn candidate_port(kind: NatKind, seed: u64, index: usize, attempt: u32) -> u16 {
     match kind {
@@ -140,7 +142,7 @@ fn candidate_port(kind: NatKind, seed: u64, index: usize, attempt: u32) -> u16 {
         } => {
             let nominal =
                 i32::from(base) + stride * index as i32 + stride_jitter(index, stride, jitter);
-            nominal.clamp(PORT_MIN as i32, 65_535) as u16
+            nominal.clamp(PORT_MIN as i32, PORT_MAX as i32) as u16
         }
         _ => random_port(seed, index, attempt),
     }
@@ -148,19 +150,17 @@ fn candidate_port(kind: NatKind, seed: u64, index: usize, attempt: u32) -> u16 {
 
 impl Gateway {
     /// 构造一侧网关并绑定对外通告的 slot 0 端口；客户端后续自行绑定 127.0.0.1。
+    /// 出口端口严格落在保留的非临时端口带，避免与系统临时端口或测试客户端端口冲突。
     pub async fn new(kind: NatKind, seed: u64) -> Self {
-        let (left, right) = next_public_pair();
-        let public_ip = if seed & 1 == 0 { left } else { right };
+        let public_ip = Ipv4Addr::LOCALHOST;
+        // Alias 使用文档保留公网地址作为通告地址，与 127.0.0.1 出口形成真实跨 IP 差异。
         let advertised_ip = if matches!(kind, NatKind::Alias) {
-            Ipv4Addr::new(
-                public_ip.octets()[0],
-                public_ip.octets()[1],
-                public_ip.octets()[2],
-                public_ip.octets()[3].wrapping_add(80),
-            )
+            Ipv4Addr::new(203, 0, 113, (seed % 253 + 1) as u8)
         } else {
             public_ip
         };
+        let filter_seq = NEXT_FILTER_IP.fetch_add(1, Ordering::Relaxed) as u32;
+        let filter_ip = Ipv4Addr::from(0x6440_0000u32.wrapping_add(filter_seq));
         let mut socket = None;
         for attempt in 0..64 {
             let port = candidate_port(kind, seed, 0, attempt);
@@ -186,6 +186,7 @@ impl Gateway {
             kind,
             public_ip,
             advertised_ip,
+            filter_ip,
             state: Mutex::new(state),
             sent: AtomicU64::new(0),
             delivered: AtomicU64::new(0),
@@ -201,6 +202,16 @@ impl Gateway {
     /// 返回实际出口公网 IPv4，用于构造观测档案。
     pub fn public_ip(&self) -> Ipv4Addr {
         self.public_ip
+    }
+
+    /// 返回模拟过滤表使用的本侧逻辑公网 IP，供测试构造未放行或伪造的外部来源。
+    pub fn filter_ip(&self) -> Ipv4Addr {
+        self.filter_ip
+    }
+
+    /// 仅按 NAT 映射与入站过滤规则判定 `from`（模拟外部来源）能否投递到 `dest` 对应内部端点。
+    pub fn accepts_inbound(&self, dest: SocketAddr, from: SocketAddr) -> bool {
+        self.recipient_slot(dest, from).is_some()
     }
 
     /// 返回指定分配序号的预测端口（不提前占用映射），供构造可预测 NAT 观测档案。
@@ -303,8 +314,13 @@ impl Gateway {
         ))
     }
 
-    /// 为内部客户端与目标建立或复用 NAT 映射，并记录出站过滤开口。
-    fn open_mapping(&self, source: SocketAddr, dest: SocketAddr) -> io::Result<Arc<UdpSocket>> {
+    /// 为内部客户端与目标建立或复用 NAT 映射，并按对端逻辑公网 IP 记录出站过滤开口。
+    fn open_mapping(
+        &self,
+        source: SocketAddr,
+        dest: SocketAddr,
+        peer_filter_ip: Ipv4Addr,
+    ) -> io::Result<Arc<UdpSocket>> {
         let mut state = self.state.lock().unwrap();
         let key = (source, self.kind.mapping_key(dest));
         let index = if let Some(index) = state.mapping.get(&key) {
@@ -327,10 +343,11 @@ impl Gateway {
         };
         let slot = &mut state.slots[index];
         if self.kind.address_filter() || self.kind.strict_filter() {
-            slot.opened_ips.insert(dest.ip());
+            slot.opened_ips.insert(IpAddr::V4(peer_filter_ip));
         }
         if self.kind.strict_filter() {
-            slot.opened.insert(dest);
+            slot.opened
+                .insert(SocketAddr::new(IpAddr::V4(peer_filter_ip), dest.port()));
         }
         slot.socket
             .clone()
@@ -373,9 +390,12 @@ impl Gateway {
         dest: SocketAddr,
     ) -> io::Result<usize> {
         self.sent.fetch_add(1, Ordering::Relaxed);
-        let exit = self.open_mapping(source, dest)?;
-        let exit_addr = exit.local_addr()?;
-        if let Some((target, _)) = peer.recipient_slot(dest, exit_addr) {
+        let exit = self.open_mapping(source, dest, peer.filter_ip)?;
+        let exit_port = exit.local_addr()?.port();
+        // 来源地址使用本侧逻辑公网 IP + 真实出口端口：端口仍与真实套接字一致，
+        // IP 则区分不同网关，避免所有来源都折叠成 127.0.0.1 后绕过 AddressRestricted 过滤。
+        let from = SocketAddr::new(IpAddr::V4(self.filter_ip), exit_port);
+        if let Some((target, _)) = peer.recipient_slot(dest, from) {
             peer.delivered.fetch_add(1, Ordering::Relaxed);
             let mut attempts = 0;
             loop {
@@ -399,10 +419,11 @@ impl Gateway {
         local: SocketAddr,
         remote: SocketAddr,
     ) -> io::Result<()> {
-        let egress = self.open_mapping(local, remote)?;
+        let egress = self.open_mapping(local, remote, peer.filter_ip)?;
         let egress_addr = egress.local_addr()?;
+        let from = SocketAddr::new(IpAddr::V4(self.filter_ip), egress_addr.port());
         let (destination, ingress) = peer
-            .recipient_slot(remote, egress_addr)
+            .recipient_slot(remote, from)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "对侧打洞映射不存在"))?;
         let mut buffer = vec![0_u8; 65_536];
         loop {

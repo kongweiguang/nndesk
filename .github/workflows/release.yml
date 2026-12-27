@@ -156,6 +156,20 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.tag }}
 
+      - name: Detect macOS stable signing support in checked-out tag
+        if: runner.os == 'macOS'
+        id: macos_sign
+        shell: bash
+        run: |
+          set -euo pipefail
+          # workflow_dispatch 用新 workflow 重建旧 tag 时，按 checkout 出的 tag 能力决定签名方式：
+          # 含稳定签名脚本的 tag 用证书，旧 tag 保持其原始 ad-hoc 打包脚本路径。
+          if [[ -f scripts/prepare-macos-signing-keychain.sh ]] && grep -q 'MACOS_SIGNING_CERT_SHA1' scripts/package-macos-dmg.sh; then
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "stable=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Linux system and packaging dependencies
         if: runner.os == 'Linux'
         run: |
@@ -292,6 +306,15 @@ jobs:
             -ExpectedVersion $env:RELEASE_VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Import macOS signing certificate into temporary keychain
+        if: runner.os == 'macOS' && steps.macos_sign.outputs.stable == 'true'
+        shell: bash
+        env:
+          MACOS_SIGNING_P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+          MACOS_SIGNING_CERT_CN: ${{ vars.MACOS_SIGNING_CERT_CN }}
+        run: bash scripts/prepare-macos-signing-keychain.sh
+
       - name: Package and smoke-test macOS DMG and updater archive
         if: runner.os == 'macOS'
         shell: bash
@@ -300,8 +323,13 @@ jobs:
           TARGET_TRIPLE: ${{ matrix.target }}
           TARGET_PLATFORM: ${{ matrix.platform }}
           EXPECTED_ARCH: ${{ matrix.arch }}
+          STABLE_SIGN: ${{ steps.macos_sign.outputs.stable }}
         run: |
           set -euo pipefail
+          if [[ "$STABLE_SIGN" == "true" ]]; then
+            # macOS 15 runner 要求临时钥匙串位于用户搜索列表中，否则 codesign 检索不到签名身份（仅作用于一次性 CI runner）
+            security list-keychains -d user -s "$MACOS_SIGNING_KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          fi
           DMG_PATH="dist/nnDesk-v${RELEASE_VERSION}-${TARGET_PLATFORM}.dmg"
           ARCHIVE_PATH="dist/nnDesk-v${RELEASE_VERSION}-${TARGET_PLATFORM}.app.tar.gz"
           bash scripts/package-macos-dmg.sh "$RELEASE_VERSION" dist "$TARGET_TRIPLE"
@@ -345,6 +373,18 @@ jobs:
           name: release-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
+
+      - name: Remove temporary macOS signing keychain
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$MACOS_SIGNING_KEYCHAIN" >/dev/null 2>&1 || true
+          fi
+          if [[ -n "${MACOS_SIGNING_KEYCHAIN_DIR:-}" ]]; then
+            rm -rf "$MACOS_SIGNING_KEYCHAIN_DIR"
+          fi
 
   publish:
     name: Publish GitHub Release
