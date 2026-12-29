@@ -55,6 +55,9 @@ pub const FEAT_HOST_HDR10_ENCODE: u64 = 1 << 19;
 pub const FEAT_TRAVERSAL_V3: u64 = 1 << 20;
 /// 特性位：支持 29 字节 `DatagramPacket::VideoDeliveryFeedback` 接收端交付速率反馈（独立协商，暂不并入 `KNOWN_FEATURE_BITS`）。
 pub const FEAT_VIDEO_DELIVERY_FEEDBACK: u64 = 1 << 21;
+/// 特性位：支持同账号受信任设备显式接管（`SessionTakeoverRequest` / `SessionTakeoverConflict` / `SessionTakenOver`）；
+/// 暂不并入 `KNOWN_FEATURE_BITS`，由已适配的组合根显式宣告，确保旧版或未适配跨仓端保持原有行为。
+pub const FEAT_SAME_ACCOUNT_TAKEOVER: u64 = 1 << 22;
 /// 当前版本已定义的全部特性位（未来新增位只许追加更高位）。
 pub const KNOWN_FEATURE_BITS: u64 = FEAT_DIAG_PROBE
     | FEAT_REMOTE_FILE_OFFER
@@ -74,6 +77,18 @@ pub const KNOWN_FEATURE_BITS: u64 = FEAT_DIAG_PROBE
 pub const MAX_APP_ICONS: usize = 32;
 pub const MAX_APP_ICON_BYTES: usize = 64 * 1024;
 pub const MAX_APP_PATH_BYTES: usize = 4096;
+
+/// 同账号会话接管冲突详情：被控端在非接管连接发生交互槽位冲突时返回，
+/// 供主控端向用户展示当前占用设备名并决定是否发起二次确认接管。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SessionTakeoverConflict {
+    /// 当前占用交互槽位的远端设备展示名（已清洗）。
+    pub holder_name: String,
+    /// 当前冲突是否允许发起同账号显式接管（`false` 时主控端严禁展示接管按钮）。
+    pub takeover_allowed: bool,
+    /// 面向用户的冲突说明文案。
+    pub reason: String,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AppIconPayload {

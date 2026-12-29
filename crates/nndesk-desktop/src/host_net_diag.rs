@@ -32,12 +32,13 @@ use nndesk_ui::LocalNetProbeSnapshot;
 
 use crate::host_ext_handlers::WebRtcSessionSlot;
 
-/// 桌面内嵌被控端对外声明支持的扩展特性位全集（含穿透 V3 与视频交付速率反馈，仅活跃远控会话）。
+/// 桌面内嵌被控端对外声明支持的扩展特性位全集（含穿透 V3、视频交付速率反馈与同账号显式接管，仅活跃远控会话）。
 pub const HOST_EXT_FEATURE_BITS: u64 = nndesk_protocol::KNOWN_FEATURE_BITS
     | nndesk_protocol::FEAT_CURSOR_PRESENTATION
     | nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH
     | nndesk_protocol::FEAT_TRAVERSAL_V3
-    | nndesk_protocol::FEAT_VIDEO_DELIVERY_FEEDBACK;
+    | nndesk_protocol::FEAT_VIDEO_DELIVERY_FEEDBACK
+    | nndesk_protocol::FEAT_SAME_ACCOUNT_TAKEOVER;
 
 /// 能力与 ALPN 监听保持一致，锁屏只影响实时授权而不改变协议支持。
 pub fn interactive_app_desktop() -> bool {

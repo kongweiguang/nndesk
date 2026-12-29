@@ -158,8 +158,11 @@ impl HostSessionOrchestrator {
             now: verify_now,
         });
 
-        let granted_mode = match bootstrap {
-            AuthBootstrapOutcome::Verified { granted_mode } => granted_mode,
+        let (granted_mode, is_same_account_trusted) = match bootstrap {
+            AuthBootstrapOutcome::Verified {
+                granted_mode,
+                is_same_account_trusted,
+            } => (granted_mode, is_same_account_trusted),
             AuthBootstrapOutcome::Denied { reason } => {
                 reject_and_close(&transport, reason.clone(), "access denied", deadline).await;
                 return Err(AppError::PermissionDenied(reason));
@@ -193,6 +196,7 @@ impl HostSessionOrchestrator {
 
         let mut claim = None;
         let mut initial_peer_capabilities_ext = None;
+        let mut takeover_request = None;
         let requested_profile = loop {
             match recv_control_with_deadline(&transport, deadline).await? {
                 ControlMessage::SessionReconnectClaim {
@@ -218,6 +222,11 @@ impl HostSessionOrchestrator {
                         hw_encode,
                         capture_backend,
                     });
+                }
+                ControlMessage::SessionTakeoverRequest {
+                    force_replace_desktop,
+                } if interactive && takeover_request.is_none() => {
+                    takeover_request = Some(force_replace_desktop);
                 }
                 ControlMessage::UpdateProfile(profile) => {
                     profile.validate()?;
@@ -247,33 +256,78 @@ impl HostSessionOrchestrator {
             return Err(AppError::PermissionDenied(reason));
         }
         let replaced = if interactive {
-            match self.check_slot_owner(&peer_id, purpose, claim) {
-                Ok(owner) => owner,
-                Err(err) => {
-                    reject_and_close(&transport, err.to_string(), "session conflict", deadline)
-                        .await;
-                    return Err(err);
+            match self.check_slot_owner_with_takeover(
+                &peer_id,
+                purpose,
+                claim,
+                is_same_account_trusted,
+                takeover_request,
+                self.resolve_now(now),
+            ) {
+                Ok(owners) => owners,
+                Err(conflict) => {
+                    // 先发结构化 SessionTakeoverConflict（旧端容错解码自动跳过未知变体 77），
+                    // 再紧跟传统 AuthResult { accepted: false } 兜底，确保新旧主控端 100% 互通。
+                    let _ = send_control_with_deadline(
+                        &transport,
+                        &ControlMessage::SessionTakeoverConflict(
+                            nndesk_protocol::SessionTakeoverConflict {
+                                holder_name: conflict.holder_name.clone(),
+                                takeover_allowed: conflict.takeover_allowed,
+                                reason: conflict.reason.clone(),
+                            },
+                        ),
+                        deadline,
+                    )
+                    .await;
+                    reject_and_close(
+                        &transport,
+                        conflict.reason.clone(),
+                        "session conflict",
+                        deadline,
+                    )
+                    .await;
+                    return Err(conflict.into_app_error());
                 }
             }
         } else {
-            None
+            Vec::new()
         };
         if desktop_video {
             self.cleanup_retained_virtual_displays_if_disabled();
         }
-        let (displays, host_caps, host_os, host_name, platform_capabilities) = {
+        let (
+            displays,
+            host_caps,
+            host_os,
+            host_name,
+            platform_capabilities,
+            max_replaced_gen_for_claim,
+        ) = {
             let guard = self.state.lock().expect("host state mutex poisoned");
             let displays = if standalone {
                 Vec::new()
             } else {
-                guard.displays_for_admission(replaced)
+                guard.displays_for_admission(&replaced, &peer_id)
             };
+            let max_replaced_gen_for_claim = claim.and_then(|(claimed_id, _)| {
+                replaced
+                    .iter()
+                    .filter_map(|id| guard.sessions.get(id))
+                    .filter(|entry| {
+                        entry.record.peer_endpoint == peer_id
+                            && entry.record.logical_session_id == claimed_id
+                    })
+                    .map(|entry| entry.record.session_generation)
+                    .max()
+            });
             (
                 displays,
                 guard.config.capabilities.clone(),
                 guard.config.host_os,
                 guard.config.host_name.clone(),
                 guard.platform_capabilities.clone(),
+                max_replaced_gen_for_claim,
             )
         };
 
@@ -318,7 +372,14 @@ impl HostSessionOrchestrator {
             SessionVirtualDisplaySlots::default()
         };
         let session_id = SessionId::new();
-        let (logical_session_id, session_generation) = claim.unwrap_or((session_id.0, 1));
+        let (logical_session_id, session_generation) = match claim {
+            Some((claimed_id, claimed_gen)) => {
+                let next_gen = max_replaced_gen_for_claim
+                    .map_or(claimed_gen, |prev| claimed_gen.max(prev.saturating_add(1)));
+                (claimed_id, next_gen)
+            }
+            None => (session_id.0, 1),
+        };
         let client_name = clean_peer_display_name_for_os(&hello.client_name, hello.os);
         let record = HostSessionRecord {
             session_id,
@@ -329,6 +390,7 @@ impl HostSessionOrchestrator {
             client_name,
             client_os: hello.os,
             auth_method: proof.method,
+            is_same_account_trusted,
             granted_mode,
             active_display_id: negotiated.display_id,
             negotiated,
@@ -356,7 +418,7 @@ impl HostSessionOrchestrator {
             explicit_display_selection_revision: 0,
             pending_explicit_display_selection_revision: None,
         };
-        let (record, stale) = match self.commit_admission(replaced, incoming) {
+        let (record, evicted) = match self.commit_admission(&replaced, incoming) {
             Ok(committed) => committed,
             Err(err) => {
                 let _ = transport
@@ -366,8 +428,14 @@ impl HostSessionOrchestrator {
             }
         };
         drop(admission);
-        if let Some(stale) = stale {
-            Self::retire_superseded(stale, deadline).await;
+        if !evicted.is_empty() {
+            Self::retire_evicted_sessions(
+                evicted,
+                &record.peer_endpoint,
+                &record.client_name,
+                deadline,
+            )
+            .await;
         }
         Ok(record)
     }
@@ -441,8 +509,13 @@ impl HostSessionOrchestrator {
             let granted = guard
                 .policy
                 .resolve_granted_mode(input.requested_mode, max_mode);
+            let is_same_account_trusted = input.proof.method == AuthMethod::TrustedPeerKey
+                && guard
+                    .policy
+                    .is_same_account_trusted_peer(input.peer_id, input.now);
             AuthBootstrapOutcome::Verified {
                 granted_mode: granted,
+                is_same_account_trusted,
             }
         }
     }
@@ -458,9 +531,16 @@ struct VerifyBootstrapInput<'a> {
 }
 
 enum AuthBootstrapOutcome {
-    Verified { granted_mode: AccessMode },
-    Denied { reason: String },
-    Rejected { reason: String },
+    Verified {
+        granted_mode: AccessMode,
+        is_same_account_trusted: bool,
+    },
+    Denied {
+        reason: String,
+    },
+    Rejected {
+        reason: String,
+    },
 }
 
 /// 在截止时间内尽力向客户端下发可读中文拒绝原因并优雅关闭传输。

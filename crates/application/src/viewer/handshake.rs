@@ -8,7 +8,8 @@ use nndesk_domain::{AccessMode, DeviceOs};
 pub use nndesk_protocol::compute_auth_proof_digest;
 use nndesk_protocol::{
     AuthMethod, AuthProof, ControlMessage, DisplayDescriptor, HandshakeHello,
-    HostPlatformCapabilities, PROTOCOL_VERSION, PeerCapabilitiesExtInfo, StreamNegotiation,
+    HostPlatformCapabilities, PROTOCOL_VERSION, PeerCapabilitiesExtInfo, SessionTakeoverConflict,
+    StreamNegotiation,
 };
 use uuid::Uuid;
 
@@ -139,10 +140,23 @@ pub struct NegotiatedSessionBootstrap {
     pub remote_capabilities_ext: Option<PeerCapabilitiesExtInfo>,
 }
 
-/// 凭据通过不代表已占有交互桌面，协商期必须向调用方透传冲突原因。
+/// 凭据通过不代表已占有交互桌面，协商期必须向调用方透传冲突原因（含结构化接管冲突详情）。
 pub async fn execute_viewer_stream_negotiation(
     transport: &Arc<dyn PeerTransport>,
     request: &ViewerConnectRequest,
+    deadline: ShutdownDeadline,
+) -> Result<NegotiatedSessionBootstrap, AppError> {
+    let mut ignored = None;
+    execute_viewer_stream_negotiation_with_conflict(transport, request, &mut ignored, deadline)
+        .await
+}
+
+/// 带结构化接管冲突回传的流协商子流程：收到 `SessionTakeoverConflict` 时写入 `takeover_conflict`
+/// 供编排器与桌面端 UI 展示“是否接管”二次确认，同时返回可读 `AppError::Conflict` / `PermissionDenied`。
+pub(crate) async fn execute_viewer_stream_negotiation_with_conflict(
+    transport: &Arc<dyn PeerTransport>,
+    request: &ViewerConnectRequest,
+    takeover_conflict: &mut Option<SessionTakeoverConflict>,
     deadline: ShutdownDeadline,
 ) -> Result<NegotiatedSessionBootstrap, AppError> {
     send_control_with_deadline(
@@ -184,6 +198,16 @@ pub async fn execute_viewer_stream_negotiation(
                 });
             }
             ControlMessage::DisplayTopology(list) => displays = list,
+            ControlMessage::SessionTakeoverConflict(conflict) => {
+                let reason = conflict.reason.clone();
+                let allowed = conflict.takeover_allowed;
+                *takeover_conflict = Some(conflict);
+                return Err(if allowed || reason.contains("SessionConflict") {
+                    AppError::Conflict(reason)
+                } else {
+                    AppError::PermissionDenied(reason)
+                });
+            }
             ControlMessage::AuthResult {
                 accepted: false,
                 reason,

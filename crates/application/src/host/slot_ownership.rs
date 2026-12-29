@@ -19,6 +19,25 @@ use nndesk_domain::{
 };
 use nndesk_protocol::DisplayDescriptor;
 
+/// 槽位准入冲突详情：用于在拒绝非接管请求时向下游透传占用设备名、是否允许同账号显式接管以及错误类别。
+#[derive(Clone, Debug)]
+pub(crate) struct SlotAdmissionConflict {
+    pub holder_name: String,
+    pub takeover_allowed: bool,
+    pub reason: String,
+    pub permission_denied: bool,
+}
+
+impl SlotAdmissionConflict {
+    pub(crate) fn into_app_error(self) -> AppError {
+        if self.permission_denied {
+            AppError::PermissionDenied(self.reason)
+        } else {
+            AppError::Conflict(self.reason)
+        }
+    }
+}
+
 use crate::{
     error::AppError,
     executor::ShutdownDeadline,
@@ -34,6 +53,25 @@ use crate::{
 
 /// 顶替旧会话时关闭可能已黑洞化的旧 QUIC 连接的最大等待预算，防止拖慢新连接握手。
 const SUPERSEDED_TRANSPORT_CLOSE_BUDGET: Duration = Duration::from_millis(200);
+
+/// `commit_admission` 卸载被顶替会话虚拟屏期间的受控拓扑围栏守卫，防止后台漂移探测抢跑。
+///
+/// 约束：仅在释放 `self.state` 锁后构造，并在重新获取 `self.state` 锁之前析构，避免同锁重入死锁。
+struct CommitTopologyTransitionGuard<'a> {
+    orchestrator: &'a HostSessionOrchestrator,
+}
+
+impl Drop for CommitTopologyTransitionGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = self
+            .orchestrator
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        guard.controlled_topology_transitions =
+            guard.controlled_topology_transitions.saturating_sub(1);
+    }
+}
 
 enum RestorePolicy {
     RetainOnFailure,
@@ -343,7 +381,9 @@ impl HostSessionOrchestrator {
         } else {
             RestorePolicy::RetainOnFailure
         };
-        let result = self.restore_claimed_displays(&vdd_guard, handles, policy, snapshot);
+        let result = self
+            .restore_claimed_displays(&vdd_guard, handles, policy, snapshot)
+            .map(|_| ());
         Some((session, result))
     }
 
@@ -387,9 +427,9 @@ impl HostSessionOrchestrator {
         handles: Vec<VirtualDisplayHandle>,
         policy: RestorePolicy,
         exclusive_snapshot: Option<DisplayDescriptor>,
-    ) -> Result<(), AppError> {
+    ) -> Result<Vec<u16>, AppError> {
         if handles.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut detached_handles = Vec::with_capacity(handles.len());
         let mut retry_handles = Vec::new();
@@ -420,7 +460,7 @@ impl HostSessionOrchestrator {
             }
         }
 
-        {
+        let resolved_detached_ids = {
             let mut guard = self.state.lock().expect("host state mutex poisoned");
             let mut detached_ids =
                 resolve_detached_display_ids_in_topology(&guard.config.displays, &detached_handles);
@@ -468,26 +508,38 @@ impl HostSessionOrchestrator {
                     retain_unique(&mut state.slot_registry.pending_revocations, retry_handles);
                 }
             }
-        }
+            detached_ids
+        };
 
         if let Some(err) = first_error {
             Err(err)
         } else {
-            Ok(())
+            Ok(resolved_detached_ids)
         }
     }
 
-    /// 同一已验证对端可同时持有桌面远控与单应用连接（任一先后顺序），其他对端仍按既有桌面并存/交互独占规则拦截。
-    /// 同用途重连只能凭同一逻辑编号的更高代次原子顶替，不能借跨用途共存绕过撤权或代次校验。
-    pub(crate) fn check_slot_owner(
+    /// 校验交互槽位归属，并按同账号动态信任边界与显式接管请求裁定待顶替的旧会话集合。
+    ///
+    /// 安全约束：
+    /// 1. 仅当被控端开启 `allow_same_account_takeover` 且入站端与被顶替端均为同账号动态信任设备
+    ///    （或同一对端僵死会话）时，才允许显式接管；
+    /// 2. 临时 PIN、无人值守密码与本地手动信任的外部设备严禁抢占任何活跃交互会话；
+    /// 3. 单应用撤权记录即使携带接管请求也绝不允许绕过。
+    pub(crate) fn check_slot_owner_with_takeover(
         &self,
         peer_id: &EndpointIdentity,
         purpose: crate::ports::transport::ConnectionPurpose,
         claim: Option<(uuid::Uuid, u64)>,
-    ) -> Result<Option<SessionId>, AppError> {
+        is_same_account_trusted: bool,
+        takeover_request: Option<bool>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<SessionId>, SlotAdmissionConflict> {
         use crate::ports::transport::ConnectionPurpose;
 
         let guard = self.state.lock().expect("host state mutex poisoned");
+        // 持锁复核动态同账号信任，消除认证通过到槽位准入之间的策略热撤销 TOCTOU。
+        let is_same_account_trusted =
+            is_same_account_trusted && guard.policy.is_same_account_trusted_peer(peer_id, now);
         if purpose == ConnectionPurpose::StandaloneApp
             && let Some((id, _)) = claim
             && guard
@@ -495,99 +547,253 @@ impl HostSessionOrchestrator {
                 .iter()
                 .any(|(peer, revoked)| peer == peer_id && *revoked == id)
         {
-            return Err(AppError::PermissionDenied(
-                "单应用会话已由被控端撤权".into(),
-            ));
+            return Err(SlotAdmissionConflict {
+                holder_name: String::new(),
+                takeover_allowed: false,
+                reason: "单应用会话已由被控端撤权".into(),
+                permission_denied: true,
+            });
         }
-        let mut replaced = None;
-        for owner in guard
+
+        let takeover_policy_enabled = guard.policy.allow_same_account_takeover;
+        if takeover_request.is_some() && (!takeover_policy_enabled || !is_same_account_trusted) {
+            return Err(SlotAdmissionConflict {
+                holder_name: String::new(),
+                takeover_allowed: false,
+                reason: "被控端未开启同账号接管或当前设备非同账号受信任设备，禁止接管".into(),
+                permission_denied: true,
+            });
+        }
+
+        let mut replaced = Vec::new();
+        for entry in guard
             .sessions
             .values()
-            .map(|entry| &entry.record)
-            .filter(|record| record.owns_interactive_slot())
+            .filter(|entry| entry.record.owns_interactive_slot())
         {
-            if owner.peer_endpoint == *peer_id {
+            let owner = &entry.record;
+            let same_peer = owner.peer_endpoint == *peer_id;
+            let both_desktop_video = owner.is_desktop_video_session()
+                && owner.connection_purpose == ConnectionPurpose::Desktop
+                && purpose == ConnectionPurpose::Desktop;
+
+            if same_peer {
                 if owner.connection_purpose != purpose {
-                    // 桌面远控与单应用属于可并存用途；身份由传输层已验证的对端标识确定。
+                    if takeover_request == Some(true) && owner.is_desktop_video_session() {
+                        replaced.push(owner.session_id);
+                    }
                     continue;
                 }
                 if claim.is_some_and(|(id, generation)| {
                     id == owner.logical_session_id && generation > owner.session_generation
                 }) {
-                    replaced = Some(owner.session_id);
+                    replaced.push(owner.session_id);
                     continue;
                 }
-                return Err(AppError::Conflict(format!(
-                    "SessionConflict {{ active_kind: {:?} }}",
-                    owner.connection_purpose
-                )));
+                if takeover_request.is_some() {
+                    replaced.push(owner.session_id);
+                    continue;
+                }
+                return Err(SlotAdmissionConflict {
+                    holder_name: owner.client_name.clone(),
+                    takeover_allowed: takeover_policy_enabled && is_same_account_trusted,
+                    reason: format!(
+                        "SessionConflict {{ active_kind: {:?} }}",
+                        owner.connection_purpose
+                    ),
+                    permission_denied: false,
+                });
             }
-            if owner.is_desktop_video_session()
-                && owner.connection_purpose == ConnectionPurpose::Desktop
-                && purpose == ConnectionPurpose::Desktop
-                && claim.is_none_or(|(id, _)| id != owner.logical_session_id)
-            {
+
+            let owner_holds_exclusive_vdd = entry.display_slots.is_super_screen_active();
+            let can_coexist_without_takeover = both_desktop_video
+                && !owner_holds_exclusive_vdd
+                && claim.is_none_or(|(id, _)| id != owner.logical_session_id);
+
+            if let Some(force_replace_desktop) = takeover_request {
+                if !can_coexist_without_takeover
+                    || (force_replace_desktop && owner.is_same_account_trusted)
+                {
+                    if owner.is_same_account_trusted {
+                        replaced.push(owner.session_id);
+                        continue;
+                    }
+                    return Err(SlotAdmissionConflict {
+                        holder_name: owner.client_name.clone(),
+                        takeover_allowed: false,
+                        reason: "当前占用交互桌面的会话不属于同账号受信任设备，禁止抢占".into(),
+                        permission_denied: true,
+                    });
+                }
                 continue;
             }
-            return Err(AppError::Conflict(format!(
-                "SessionConflict {{ active_kind: {:?} }}",
-                owner.connection_purpose
-            )));
+
+            if can_coexist_without_takeover {
+                continue;
+            }
+
+            let allow_cross_peer_takeover =
+                takeover_policy_enabled && is_same_account_trusted && owner.is_same_account_trusted;
+            return Err(SlotAdmissionConflict {
+                holder_name: owner.client_name.clone(),
+                takeover_allowed: allow_cross_peer_takeover,
+                reason: format!(
+                    "SessionConflict {{ active_kind: {:?} }}",
+                    owner.connection_purpose
+                ),
+                permission_denied: false,
+            });
         }
         Ok(replaced)
     }
 
-    /// 桌面协商成功后才交接常驻屏或还原旧屏。驱动失败保留旧连接，单应用与轻量工具不参与屏幕交接。
+    /// 桌面协商成功后才交接常驻屏或还原旧屏。跨设备接管与 `StandaloneApp` 接管持有虚拟屏的桌面会话均先彻底释放/还原旧屏，
+    /// 避免 DXGI 句柄冲突或 `slot_registry` 永久残留。
     pub(crate) fn commit_admission(
         &self,
-        replaced: Option<SessionId>,
+        replaced: &[SessionId],
         mut incoming: ActiveHostSession,
-    ) -> Result<(HostSessionRecord, Option<ActiveHostSession>), AppError> {
-        let hardware = incoming.record.is_desktop_video_session().then(|| {
-            self.virtual_display_op_lock
-                .lock()
-                .expect("virtual display op mutex poisoned")
-        });
+    ) -> Result<(HostSessionRecord, Vec<ActiveHostSession>), AppError> {
+        let hardware =
+            (incoming.record.is_desktop_video_session() || !replaced.is_empty()).then(|| {
+                self.virtual_display_op_lock
+                    .lock()
+                    .expect("virtual display op mutex poisoned")
+            });
         let mut guard = self.state.lock().expect("host state mutex poisoned");
         if let Some(hardware) = &hardware {
-            let state = &mut *guard;
-            if state.keep_virtual_displays_on_disconnect {
-                state.handover_retained_displays(replaced, &mut incoming)?;
-            } else if let Some(id) = replaced
-                && let Some(owner) = state.sessions.get_mut(&id)
+            let single_same_peer = replaced.len() == 1
+                && guard.sessions.get(&replaced[0]).is_some_and(|owner| {
+                    owner.record.peer_endpoint == incoming.record.peer_endpoint
+                });
+            if guard.keep_virtual_displays_on_disconnect
+                && incoming.record.is_desktop_video_session()
+                && (replaced.is_empty() || single_same_peer)
             {
-                let handles = state
-                    .slot_registry
-                    .claim_owned_handles_for_teardown(id, &mut owner.display_slots);
-                let snapshot = exclusive_snapshot(&handles, &state.config.displays);
-                drop(guard);
-                self.restore_claimed_displays(
-                    hardware,
-                    handles,
-                    RestorePolicy::Reconnect(id),
-                    snapshot,
-                )?;
-                guard = self.state.lock().expect("host state mutex poisoned");
+                let state = &mut *guard;
+                state.handover_retained_displays(replaced.first().copied(), &mut incoming)?;
+            } else {
+                let mut torn_down_sessions: Vec<(SessionId, Vec<VirtualDisplayHandle>, Vec<u16>)> =
+                    Vec::new();
+                for &id in replaced {
+                    let teardown = {
+                        let state = &mut *guard;
+                        state.sessions.get_mut(&id).map(|owner| {
+                            let handles = state
+                                .slot_registry
+                                .claim_owned_handles_for_teardown(id, &mut owner.display_slots);
+                            let snapshot = exclusive_snapshot(&handles, &state.config.displays);
+                            (handles, snapshot)
+                        })
+                    };
+                    if let Some((handles, snapshot)) = teardown
+                        && !handles.is_empty()
+                    {
+                        let detached_snapshot = handles.clone();
+                        guard.controlled_topology_transitions =
+                            guard.controlled_topology_transitions.saturating_add(1);
+                        drop(guard);
+                        let _topology_fence = CommitTopologyTransitionGuard { orchestrator: self };
+                        let restore_res = self.restore_claimed_displays(
+                            hardware,
+                            handles,
+                            RestorePolicy::Reconnect(id),
+                            snapshot,
+                        );
+                        drop(_topology_fence);
+                        guard = self.state.lock().expect("host state mutex poisoned");
+                        match restore_res {
+                            Ok(resolved_detached_ids) => {
+                                torn_down_sessions.push((
+                                    id,
+                                    detached_snapshot,
+                                    resolved_detached_ids,
+                                ));
+                            }
+                            Err(err) => {
+                                let state = &mut *guard;
+                                for (prev_id, prev_handles, prev_detached_ids) in torn_down_sessions
+                                {
+                                    if let Some(owner) = state.sessions.get_mut(&prev_id) {
+                                        for handle in &prev_handles {
+                                            owner.unsubscribe_if_absent(
+                                                handle.display_id,
+                                                &state.config.displays,
+                                            );
+                                        }
+                                        let _ = reconcile_restored_displays(
+                                            owner,
+                                            &prev_detached_ids,
+                                            &state.config.capabilities,
+                                            &state.config.displays,
+                                        );
+                                    }
+                                }
+                                return Err(err);
+                            }
+                        }
+                    }
+                }
             }
         }
-        let stale = replaced.and_then(|id| guard.remove_session(id));
+        let mut evicted = Vec::new();
+        for &id in replaced {
+            if let Some(stale) = guard.remove_session(id) {
+                evicted.push(stale);
+            }
+        }
         let record = incoming.record.clone();
         guard.sessions.insert(record.session_id, incoming);
-        Ok((record, stale))
+        Ok((record, evicted))
     }
 
-    /// 仅关闭已经原子摘出的精确旧连接，黑洞网络不得无限拖住新连接。
-    pub(crate) async fn retire_superseded(stale: ActiveHostSession, deadline: ShutdownDeadline) {
-        let close_until = deadline
-            .as_instant()
-            .min(Instant::now() + SUPERSEDED_TRANSPORT_CLOSE_BUDGET);
-        let _ = tokio::time::timeout(
-            SUPERSEDED_TRANSPORT_CLOSE_BUDGET,
-            stale
-                .transport
-                .close("superseded by authenticated reconnect", close_until),
-        )
-        .await;
+    /// 优雅通知并关闭所有已被原子摘出的旧连接；跨设备接管时下发 `SessionTakenOver`（或兼容 `SessionClosing`）以抑制旧端自动重连。
+    pub(crate) async fn retire_evicted_sessions(
+        evicted: Vec<ActiveHostSession>,
+        incoming_peer: &EndpointIdentity,
+        by_client_name: &str,
+        deadline: ShutdownDeadline,
+    ) {
+        use nndesk_protocol::{ControlMessage, FEAT_SAME_ACCOUNT_TAKEOVER};
+
+        for stale in evicted {
+            let is_cross_peer = stale.record.peer_endpoint != *incoming_peer;
+            let close_until = deadline
+                .as_instant()
+                .min(Instant::now() + SUPERSEDED_TRANSPORT_CLOSE_BUDGET);
+            if is_cross_peer {
+                let reason = format!("会话已被您的另一台设备（{by_client_name}）接管");
+                let supports_takeover = stale
+                    .peer_capabilities_ext
+                    .as_ref()
+                    .is_some_and(|ext| (ext.feature_bits & FEAT_SAME_ACCOUNT_TAKEOVER) != 0);
+                let notice = if supports_takeover {
+                    ControlMessage::SessionTakenOver {
+                        by_client_name: by_client_name.to_owned(),
+                        reason: reason.clone(),
+                    }
+                } else {
+                    ControlMessage::SessionClosing {
+                        reason: reason.clone(),
+                    }
+                };
+                let _ = tokio::time::timeout(
+                    SUPERSEDED_TRANSPORT_CLOSE_BUDGET,
+                    stale.transport.send_control(&notice),
+                )
+                .await;
+            }
+            let close_label = if is_cross_peer {
+                "taken over by same-account trusted device"
+            } else {
+                "superseded by authenticated reconnect"
+            };
+            let _ = tokio::time::timeout(
+                SUPERSEDED_TRANSPORT_CLOSE_BUDGET,
+                stale.transport.close(close_label, close_until),
+            )
+            .await;
+        }
     }
 }
 
@@ -595,12 +801,19 @@ impl HostInternalState {
     /// 协商写完前不能拆旧屏，只从拓扑副本中排除即将卸载的设备，保留其他桌面会话的在线屏幕。
     pub(crate) fn displays_for_admission(
         &self,
-        replaced: Option<SessionId>,
+        replaced: &[SessionId],
+        incoming_peer: &EndpointIdentity,
     ) -> Vec<DisplayDescriptor> {
         let mut displays = self.config.displays.clone();
-        if !self.keep_virtual_displays_on_disconnect
-            && let Some(owner) = replaced.and_then(|id| self.sessions.get(&id))
-        {
+        for &id in replaced {
+            let Some(owner) = self.sessions.get(&id) else {
+                continue;
+            };
+            let keep_for_same_peer = self.keep_virtual_displays_on_disconnect
+                && owner.record.peer_endpoint == *incoming_peer;
+            if keep_for_same_peer {
+                continue;
+            }
             let handles = owner.display_slots.active_handles();
             let mut detached = resolve_detached_display_ids_in_topology(&displays, &handles);
             if let Some(snapshot) = exclusive_snapshot(&handles, &displays) {

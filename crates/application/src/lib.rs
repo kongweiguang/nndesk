@@ -57,18 +57,18 @@ pub use nndesk_protocol::{
     CursorStateUpdate, CursorStreamScope, DisplayDescriptor, DisplayModeDescriptor,
     FEAT_APPS_CATALOG_V2, FEAT_CURSOR_PRESENTATION, FEAT_DIAG_PROBE, FEAT_HOST_HDR10_ENCODE,
     FEAT_HOST_HEVC_ENCODE, FEAT_HOST_VIDEO_CAPS, FEAT_HOST_YUV444_ENCODE, FEAT_MOBILE_VIEWPORT_FIT,
-    FEAT_REMOTE_FILE_OFFER, FEAT_WEBRTC_SIGNAL, FileBrowserFrame, HostPlatformCapabilities,
-    HostVideoCapabilities, IdrReason, InstalledAppDescriptor, KNOWN_FEATURE_BITS, KeyState,
-    MAX_DIAG_PROBE_PAYLOAD_BYTES, MacKeyMapping, MacKeyboardLayout, MacModifierTarget,
-    MobileViewportFitParams, ModifierFlags, ModifierMappingPolicy, MouseButton, NormalizedCoord,
-    OfferedRemoteFile, PROTOCOL_VERSION, PeerCapabilitiesExtInfo, ReliableInputEvent,
-    RemoteFsEntry, RemoteFsEntryKind, RemotePowerAction, RemoteTerminalFrame, StreamNegotiation,
-    SystemControlKind, WEBRTC_BULK_MUX_PREFIX_SIZE, WEBRTC_CHUNK_HEADER_SIZE, WEBRTC_DC_BULK,
-    WEBRTC_DC_CTRL, WEBRTC_DC_MEDIA, WEBRTC_MAX_CHUNK_BYTES, WEBRTC_MAX_CHUNK_PAYLOAD,
-    WEBRTC_MAX_MESSAGE_BYTES, WebRtcChannelKind, WebRtcChunkHeader, WebRtcReassembler,
-    WebRtcSignalKind, WinScancode, compute_auth_proof_digest, compute_frame_delay_ms,
-    decode_webrtc_bulk_mux, encode_host_video_capability_bits, encode_webrtc_bulk_mux,
-    fill_xorshift64_payload, hid, split_webrtc_message, xorshift64_payload,
+    FEAT_REMOTE_FILE_OFFER, FEAT_SAME_ACCOUNT_TAKEOVER, FEAT_WEBRTC_SIGNAL, FileBrowserFrame,
+    HostPlatformCapabilities, HostVideoCapabilities, IdrReason, InstalledAppDescriptor,
+    KNOWN_FEATURE_BITS, KeyState, MAX_DIAG_PROBE_PAYLOAD_BYTES, MacKeyMapping, MacKeyboardLayout,
+    MacModifierTarget, MobileViewportFitParams, ModifierFlags, ModifierMappingPolicy, MouseButton,
+    NormalizedCoord, OfferedRemoteFile, PROTOCOL_VERSION, PeerCapabilitiesExtInfo,
+    ReliableInputEvent, RemoteFsEntry, RemoteFsEntryKind, RemotePowerAction, RemoteTerminalFrame,
+    SessionTakeoverConflict, StreamNegotiation, SystemControlKind, WEBRTC_BULK_MUX_PREFIX_SIZE,
+    WEBRTC_CHUNK_HEADER_SIZE, WEBRTC_DC_BULK, WEBRTC_DC_CTRL, WEBRTC_DC_MEDIA,
+    WEBRTC_MAX_CHUNK_BYTES, WEBRTC_MAX_CHUNK_PAYLOAD, WEBRTC_MAX_MESSAGE_BYTES, WebRtcChannelKind,
+    WebRtcChunkHeader, WebRtcReassembler, WebRtcSignalKind, WinScancode, compute_auth_proof_digest,
+    compute_frame_delay_ms, decode_webrtc_bulk_mux, encode_host_video_capability_bits,
+    encode_webrtc_bulk_mux, fill_xorshift64_payload, hid, split_webrtc_message, xorshift64_payload,
 };
 pub use ports::{
     audio::AudioEndpointPort,
@@ -99,8 +99,8 @@ pub use tools::{
     TerminalScreenGrid, clipboard_payload_len, deliver_clipboard_control,
 };
 pub use viewer::{
-    OLD_TRANSPORT_MICRO_TIMEOUT, ViewerConnectRequest, ViewerSessionOrchestrator,
-    ViewerSessionSnapshot,
+    OLD_TRANSPORT_MICRO_TIMEOUT, ViewerConnectOptions, ViewerConnectRequest,
+    ViewerSessionOrchestrator, ViewerSessionSnapshot,
 };
 pub use window_foreground::{
     ForegroundFacts, WindowRelationFacts, WindowRelationRole, classify_window_relation,

@@ -314,11 +314,13 @@ impl HeadlessHostRuntime {
 
     /// 旧泵可能与新代次短暂并存，因此不能按泵总数开启防休眠。
     async fn reap_stale_sessions(&self) {
-        let live_ids: HashSet<SessionId> = self
-            .orchestrator
-            .active_sessions()
+        let active_sessions = self.orchestrator.active_sessions();
+        let live_ids: HashSet<SessionId> =
+            active_sessions.iter().map(|rec| rec.session_id).collect();
+        let active_desktop_peers: HashSet<_> = active_sessions
             .into_iter()
-            .map(|rec| rec.session_id)
+            .filter(|rec| rec.is_desktop_video_session())
+            .map(|rec| rec.peer_endpoint)
             .collect();
         let stale: Vec<RunningHostSession> = {
             let mut guard = self.active_sessions.lock().await;
@@ -334,9 +336,15 @@ impl HeadlessHostRuntime {
         };
         for session in stale {
             let sid = session.session_id();
-            session
-                .shutdown_for_reconnect(ShutdownDeadline::from_timeout(SESSION_RECLAIM_TIMEOUT))
-                .await;
+            let same_peer_still_active =
+                active_desktop_peers.contains(&session.peer().remote_endpoint_id());
+            let deadline = ShutdownDeadline::from_timeout(SESSION_RECLAIM_TIMEOUT);
+            if same_peer_still_active {
+                session.shutdown_for_reconnect(deadline).await;
+            } else {
+                // 跨设备接管或彻底断线必须走完整停机以还原移动端视口自适应账本。
+                session.shutdown(deadline).await;
+            }
             self.release_headless_display_for_session(sid);
         }
     }

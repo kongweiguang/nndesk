@@ -648,6 +648,18 @@ pub(super) fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<(
                     remote_disconnect_reason = Some(reason);
                     break;
                 }
+                ControlMessage::SessionTakenOver {
+                    by_client_name,
+                    reason,
+                } => {
+                    info!(
+                        by_client_name = %by_client_name,
+                        "当前远控会话已被同账号另一台设备接管，抑制自动重连：{reason}"
+                    );
+                    args.termination.suppress_auto_reconnect_for_takeover();
+                    remote_disconnect_reason = Some(reason);
+                    break;
+                }
                 _ => {}
             }
         }

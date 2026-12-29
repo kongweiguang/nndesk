@@ -237,6 +237,9 @@ pub enum AccessDecision {
 pub struct AccessPolicy {
     pub allow_incoming: bool,
     pub allow_unattended: bool,
+    /// 是否允许同账号动态信任设备在发生会话冲突或显式请求时接管活跃交互会话（默认开启；陌生/本地手动信任设备始终禁止抢占）。
+    #[serde(default = "default_allow_same_account_takeover")]
+    pub allow_same_account_takeover: bool,
     pub require_confirmation_for_untrusted: bool,
     pub default_access_mode: AccessMode,
     pub pin_rotation: PinRotationPolicy,
@@ -244,6 +247,10 @@ pub struct AccessPolicy {
     pub base_lockout_secs: u64,
     pub max_lockout_secs: u64,
     pub trusted_peers: Vec<TrustRecord>,
+}
+
+const fn default_allow_same_account_takeover() -> bool {
+    true
 }
 
 impl AccessPolicy {
@@ -295,6 +302,22 @@ impl AccessPolicy {
         }
     }
 
+    /// 判断指定对端在当前时刻是否属于**动态同账号受信任设备**。
+    ///
+    /// 安全边界：严格区分同账号动态信任（`is_dynamic_same_account_trust_label`）与本地手动信任的外部设备；
+    /// 仅前者有资格在 `allow_same_account_takeover` 开启时发起跨设备会话接管。
+    pub fn is_same_account_trusted_peer(
+        &self,
+        peer: &EndpointIdentity,
+        now: DateTime<Utc>,
+    ) -> bool {
+        self.trusted_peers.iter().any(|record| {
+            &record.peer_endpoint == peer
+                && record.is_valid(now)
+                && is_dynamic_same_account_trust_label(&record.display_name)
+        })
+    }
+
     /// 按请求模式与策略上限求交集：任何一方为 `ViewOnly` 时结果强制降级为 `ViewOnly`。
     pub fn resolve_granted_mode(
         &self,
@@ -337,6 +360,7 @@ impl Default for AccessPolicy {
         Self {
             allow_incoming: true,
             allow_unattended: false,
+            allow_same_account_takeover: true,
             require_confirmation_for_untrusted: true,
             default_access_mode: AccessMode::FullControl,
             pin_rotation: PinRotationPolicy::EveryMinutes(30),

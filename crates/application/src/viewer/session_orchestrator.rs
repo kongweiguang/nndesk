@@ -22,11 +22,19 @@ use crate::{
     error::AppError,
     executor::ShutdownDeadline,
     ports::transport::{PeerAddress, PeerTransport, TransportEndpoint},
-    viewer::handshake::{execute_viewer_auth, execute_viewer_stream_negotiation},
+    viewer::handshake::{execute_viewer_auth, execute_viewer_stream_negotiation_with_conflict},
 };
 
 /// 旧连接释放修饰键与有界回收的独立微超时（200ms），严禁耗尽外层 10s 重连握手或关闭总预算。
 pub const OLD_TRANSPORT_MICRO_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// 建链握手期可选的扩展控制参数（保持 `ViewerConnectRequest` 现有调用方零破坏）。
+#[derive(Clone, Debug, Default)]
+pub struct ViewerConnectOptions {
+    /// 用户在收到新版被控端 `SessionTakeoverConflict { takeover_allowed: true }` 后显式确认接管时置 `true`，
+    /// 仅在该显式接管重试路径上发送 `SessionTakeoverRequest`（常规建链绝不发额外扩展帧，100% 兼容 `<= v0.1.51` 被控端）。
+    pub force_takeover: bool,
+}
 
 /// 发起主控端远程桌面连接所需的完整请求参数。
 #[derive(Clone, Debug)]
@@ -89,6 +97,7 @@ pub(crate) struct ViewerRuntimeState {
     pub remote_host_name: Option<String>,
     pub remote_capabilities: Option<HostPlatformCapabilities>,
     pub remote_capabilities_ext: Option<PeerCapabilitiesExtInfo>,
+    pub last_takeover_conflict: Option<nndesk_protocol::SessionTakeoverConflict>,
 }
 
 /// 主控端远程会话用例编排器，串行推进状态机并与 `PeerTransport` 协作执行四平面协议。
@@ -127,9 +136,19 @@ impl ViewerSessionOrchestrator {
                 remote_host_name: None,
                 remote_capabilities: None,
                 remote_capabilities_ext: None,
+                last_takeover_conflict: None,
             }),
             mouse_seq: AtomicU32::new(1),
         })
+    }
+
+    /// 读取最近一次建链协商因交互槽位冲突收到的结构化接管详情（供 UI 展示确认弹窗）。
+    pub fn last_takeover_conflict(&self) -> Option<nndesk_protocol::SessionTakeoverConflict> {
+        self.state
+            .lock()
+            .expect("viewer state mutex poisoned")
+            .last_takeover_conflict
+            .clone()
     }
 
     /// 返回当前会话只读快照，供 GPUI 会话窗顶栏、控制中心与 HUD 消费。
@@ -158,6 +177,17 @@ impl ViewerSessionOrchestrator {
         request: ViewerConnectRequest,
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
+        self.connect_with_options(request, ViewerConnectOptions::default(), deadline)
+            .await
+    }
+
+    /// 带扩展能力声明与显式同账号接管选项的建链入口。
+    pub async fn connect_with_options(
+        &self,
+        request: ViewerConnectRequest,
+        options: ViewerConnectOptions,
+        deadline: ShutdownDeadline,
+    ) -> Result<ViewerSessionSnapshot, AppError> {
         request.profile.validate()?;
         let expected_gen = {
             let mut guard = self.state.lock().expect("viewer state mutex poisoned");
@@ -170,13 +200,14 @@ impl ViewerSessionOrchestrator {
                 .contains(&VideoCodecKind::Hevc);
             guard.local_supports_yuv444 = request.capabilities.supports_yuv444;
             guard.local_supports_hdr10 = request.capabilities.supports_hdr10;
+            guard.last_takeover_conflict = None;
             guard
                 .session
                 .transition_to(SessionPhase::ConnectingTransport, now)?;
             transition.generation
         };
 
-        self.run_handshake_pipeline(request, expected_gen, deadline)
+        self.run_handshake_pipeline(request, options, expected_gen, deadline)
             .await
     }
 
@@ -185,6 +216,18 @@ impl ViewerSessionOrchestrator {
         &self,
         reason: impl Into<String>,
         request: ViewerConnectRequest,
+        deadline: ShutdownDeadline,
+    ) -> Result<ViewerSessionSnapshot, AppError> {
+        self.reconnect_with_options(reason, request, ViewerConnectOptions::default(), deadline)
+            .await
+    }
+
+    /// 带扩展接管选项的重连入口，保持与 `connect_with_options` 行为一致。
+    pub async fn reconnect_with_options(
+        &self,
+        reason: impl Into<String>,
+        request: ViewerConnectRequest,
+        options: ViewerConnectOptions,
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
         request.profile.validate()?;
@@ -206,6 +249,7 @@ impl ViewerSessionOrchestrator {
             guard.remote_host_name = None;
             guard.remote_capabilities = None;
             guard.remote_capabilities_ext = None;
+            guard.last_takeover_conflict = None;
             (guard.transport.take(), can_input, transition.generation)
         };
 
@@ -239,7 +283,7 @@ impl ViewerSessionOrchestrator {
                 .transition_to(SessionPhase::ConnectingTransport, Utc::now())?;
         }
 
-        self.run_handshake_pipeline(request, next_gen, deadline)
+        self.run_handshake_pipeline(request, options, next_gen, deadline)
             .await
     }
 
@@ -354,10 +398,11 @@ impl ViewerSessionOrchestrator {
         Ok(self.snapshot_locked(&guard))
     }
 
-    /// 首次登记逻辑身份，重连只递增代次，禁止以设备身份隐式抢占。
+    /// 首次登记逻辑身份，重连只递增代次，禁止以设备身份隐式抢占；显式接管需由调用方在 `options` 中声明。
     async fn run_handshake_pipeline(
         &self,
         request: ViewerConnectRequest,
+        options: ViewerConnectOptions,
         expected_gen: SessionGeneration,
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
@@ -380,6 +425,7 @@ impl ViewerSessionOrchestrator {
             return Err(err);
         }
 
+        let mut takeover_conflict = None;
         let handshake_result = async {
             let granted_mode = execute_viewer_auth(&transport, &request, deadline).await?;
             self.transition_if_current(expected_gen, SessionPhase::NegotiatingStream)?;
@@ -395,11 +441,33 @@ impl ViewerSessionOrchestrator {
                 )
                 .await?;
             }
-            let bootstrap =
-                execute_viewer_stream_negotiation(&transport, &request, deadline).await?;
+            if options.force_takeover && !request.capabilities.supported_codecs.is_empty() {
+                super::handshake::send_control_with_deadline(
+                    &transport,
+                    &ControlMessage::SessionTakeoverRequest {
+                        force_replace_desktop: true,
+                    },
+                    deadline,
+                )
+                .await?;
+            }
+            let bootstrap = execute_viewer_stream_negotiation_with_conflict(
+                &transport,
+                &request,
+                &mut takeover_conflict,
+                deadline,
+            )
+            .await?;
             Ok::<_, AppError>((granted_mode, bootstrap))
         }
         .await;
+
+        if let Some(conflict) = takeover_conflict {
+            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            if guard.session.is_generation_current(expected_gen) {
+                guard.last_takeover_conflict = Some(conflict);
+            }
+        }
 
         match handshake_result {
             Ok((granted_mode, bootstrap)) => {

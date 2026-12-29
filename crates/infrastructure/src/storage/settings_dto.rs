@@ -129,6 +129,8 @@ pub(crate) struct AccessPolicyDto {
     #[serde(default)]
     pub allow_unattended: bool,
     #[serde(default = "default_true")]
+    pub allow_same_account_takeover: bool,
+    #[serde(default = "default_true")]
     pub require_confirmation_for_untrusted: bool,
     pub default_access_mode: String,
     pub pin_rotation: PinRotationDto,
@@ -453,6 +455,7 @@ impl From<&AccessPolicy> for AccessPolicyDto {
         Self {
             allow_incoming: policy.allow_incoming,
             allow_unattended: policy.allow_unattended,
+            allow_same_account_takeover: policy.allow_same_account_takeover,
             require_confirmation_for_untrusted: policy.require_confirmation_for_untrusted,
             default_access_mode: encode_access_mode(policy.default_access_mode).to_owned(),
             pin_rotation: match policy.pin_rotation {
@@ -490,6 +493,7 @@ impl AccessPolicyDto {
         Ok(AccessPolicy {
             allow_incoming: self.allow_incoming,
             allow_unattended: self.allow_unattended,
+            allow_same_account_takeover: self.allow_same_account_takeover,
             require_confirmation_for_untrusted: self.require_confirmation_for_untrusted,
             default_access_mode,
             pin_rotation,

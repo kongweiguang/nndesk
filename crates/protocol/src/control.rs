@@ -18,18 +18,18 @@ pub use crate::control_ext::{
     FEAT_APP_ICONS, FEAT_APPS_CATALOG_V2, FEAT_BIDIR_VIRTUAL_FILE_TREE, FEAT_CURSOR_PRESENTATION,
     FEAT_DIAG_PROBE, FEAT_HOST_HDR10_ENCODE, FEAT_HOST_HEVC_ENCODE, FEAT_HOST_VIDEO_CAPS,
     FEAT_HOST_YUV444_ENCODE, FEAT_MOBILE_VIEWPORT_FIT, FEAT_OOB_P2P_UPGRADE,
-    FEAT_REMOTE_FILE_OFFER, FEAT_STANDALONE_APP, FEAT_STANDALONE_APP_CATALOG,
-    FEAT_STANDALONE_INPUT_EPOCH, FEAT_STANDALONE_LIVE_PREVIEW, FEAT_SYSTEM_CONTROL_TRACKED_ACK,
-    FEAT_TRANSFER_RESOLVED_PATH, FEAT_TRAVERSAL_V2, FEAT_TRAVERSAL_V3,
-    FEAT_VIDEO_DELIVERY_FEEDBACK, FEAT_WEBRTC_SIGNAL, HostVideoCapabilities, KNOWN_FEATURE_BITS,
-    MAX_APP_ICON_BYTES, MAX_APP_ICONS, MAX_APP_PATH_BYTES, MAX_DIAG_PROBE_PAYLOAD_BYTES,
-    MAX_P2P_UPGRADE_CANDIDATES, MAX_P2P_UPGRADE_REASON_BYTES, MAX_VIRTUAL_FILE_TREE_ENTRIES,
-    MobileViewportFitParams, OfferedRemoteFile, P2pUpgradeMessage, PeerCapabilitiesExtInfo,
-    PunchMode, RemoteAppWindowCommand, RemoteAppWindowDescriptor, RemoteAppWindowKind,
-    RemoteAppWindowState, VirtualClipboardTopItem, VirtualClipboardTreeEntry, WebRtcSignalKind,
-    encode_host_video_capability_bits, fill_xorshift64_payload,
-    negotiate_virtual_files_offer_for_peer, validate_wire_virtual_relative_path,
-    xorshift64_payload,
+    FEAT_REMOTE_FILE_OFFER, FEAT_SAME_ACCOUNT_TAKEOVER, FEAT_STANDALONE_APP,
+    FEAT_STANDALONE_APP_CATALOG, FEAT_STANDALONE_INPUT_EPOCH, FEAT_STANDALONE_LIVE_PREVIEW,
+    FEAT_SYSTEM_CONTROL_TRACKED_ACK, FEAT_TRANSFER_RESOLVED_PATH, FEAT_TRAVERSAL_V2,
+    FEAT_TRAVERSAL_V3, FEAT_VIDEO_DELIVERY_FEEDBACK, FEAT_WEBRTC_SIGNAL, HostVideoCapabilities,
+    KNOWN_FEATURE_BITS, MAX_APP_ICON_BYTES, MAX_APP_ICONS, MAX_APP_PATH_BYTES,
+    MAX_DIAG_PROBE_PAYLOAD_BYTES, MAX_P2P_UPGRADE_CANDIDATES, MAX_P2P_UPGRADE_REASON_BYTES,
+    MAX_VIRTUAL_FILE_TREE_ENTRIES, MobileViewportFitParams, OfferedRemoteFile, P2pUpgradeMessage,
+    PeerCapabilitiesExtInfo, PunchMode, RemoteAppWindowCommand, RemoteAppWindowDescriptor,
+    RemoteAppWindowKind, RemoteAppWindowState, SessionTakeoverConflict, VirtualClipboardTopItem,
+    VirtualClipboardTreeEntry, WebRtcSignalKind, encode_host_video_capability_bits,
+    fill_xorshift64_payload, negotiate_virtual_files_offer_for_peer,
+    validate_wire_virtual_relative_path, xorshift64_payload,
 };
 pub use crate::control_types::{
     AuthMethod, AuthProof, ClipboardPayload, CodecCapabilities, CursorShapeUpdate,
@@ -46,7 +46,7 @@ use crate::{error::ProtocolError, input::ReliableInputEvent};
 pub const MAX_CONTROL_FRAME_BYTES: usize = 4 * 1024 * 1024;
 /// 当前 `ControlMessage` 最后一个已知变体的 0-based `postcard` 判别子序号。
 /// 以后每次在末尾追加新变体时同步递增，供 `try_decode_control_frame_tolerant` 精确区分「新版未知变体」与「已知变体内部载荷损坏」。
-pub const MAX_CONTROL_MESSAGE_DISCRIMINANT: u32 = 75;
+pub const MAX_CONTROL_MESSAGE_DISCRIMINANT: u32 = 78;
 const LENGTH_PREFIX_BYTES: usize = 4;
 
 /// Plane 0 可靠控制消息枚举，使用 4 字节大端长度前缀 + `postcard` 编码。
@@ -368,6 +368,20 @@ pub enum ControlMessage {
     CursorPresentationChanged(CursorPresentationUpdate),
     /// 按流隔离的光标位置、可见性与形状状态（判别子 75）。
     CursorState(CursorStateUpdate),
+    /// 同账号受信任设备显式接管请求（判别子 76）：仅在收到被控端 `SessionTakeoverConflict { takeover_allowed: true }`
+    /// 并经用户确认（或调用方显式启用 `force_takeover`）后，于 `UpdateProfile` 前发送。
+    SessionTakeoverRequest {
+        /// `true` 时同时优雅顶替当前活跃的同账号桌面视频会话；`false` 时仅顶替冲突槽位。
+        force_replace_desktop: bool,
+    },
+    /// 被控端返回的会话冲突与接管许可详情（判别子 77）：冲突拒绝时先于 `AuthResult { accepted: false }` 发送，
+    /// 新版主控端可读取结构化占用信息，旧版主控端通过容错解码跳过未知判别子并继续读取后续 `AuthResult`。
+    SessionTakeoverConflict(SessionTakeoverConflict),
+    /// 被控端向被顶替的旧会话发送的终止通知（判别子 78）：旧端收到后必须展示原因并彻底抑制自动重连。
+    SessionTakenOver {
+        by_client_name: String,
+        reason: String,
+    },
 }
 
 impl ControlMessage {
@@ -415,6 +429,9 @@ impl ControlMessage {
             | Self::SystemControlAckTracked { .. } => FEAT_SYSTEM_CONTROL_TRACKED_ACK,
             Self::AppWindowInputEpoch { .. } => FEAT_STANDALONE_INPUT_EPOCH,
             Self::CursorPresentationChanged(_) | Self::CursorState(_) => FEAT_CURSOR_PRESENTATION,
+            Self::SessionTakeoverRequest { .. }
+            | Self::SessionTakeoverConflict(_)
+            | Self::SessionTakenOver { .. } => FEAT_SAME_ACCOUNT_TAKEOVER,
             _ => 0,
         }
     }
@@ -526,6 +543,17 @@ impl ControlMessage {
             Self::CursorState(cursor) => cursor
                 .validate()
                 .map_err(|reason| ProtocolError::InvalidPayload { reason }),
+            Self::SessionTakeoverConflict(conflict) => {
+                check(conflict.holder_name.len(), 256)?;
+                check(conflict.reason.len(), 1024)
+            }
+            Self::SessionTakenOver {
+                by_client_name,
+                reason,
+            } => {
+                check(by_client_name.len(), 256)?;
+                check(reason.len(), 1024)
+            }
             Self::P2pUpgradeSignal(
                 P2pUpgradeMessage::Offer {
                     direct_candidates, ..

@@ -71,6 +71,8 @@ pub struct HostSessionRecord {
     pub client_name: String,
     pub client_os: DeviceOs,
     pub auth_method: AuthMethod,
+    /// 本会话是否通过同账号动态信任（`is_dynamic_same_account_trust_label` + `TrustedPeerKey`）接入。
+    pub is_same_account_trusted: bool,
     pub granted_mode: AccessMode,
     pub negotiated: StreamNegotiation,
     pub peer_capabilities: CodecCapabilities,
@@ -1654,6 +1656,21 @@ impl HostSessionOrchestrator {
             .values()
             .map(|entry| entry.record.clone())
             .collect()
+    }
+
+    /// 设置是否允许同账号动态信任设备显式接管活跃交互会话（临时 PIN 与本地手动信任外部设备始终禁止抢占）。
+    pub fn set_allow_same_account_takeover(&self, enabled: bool) {
+        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        guard.policy.allow_same_account_takeover = enabled;
+    }
+
+    /// 查询当前是否允许同账号动态信任设备显式接管活跃交互会话。
+    pub fn allow_same_account_takeover(&self) -> bool {
+        self.state
+            .lock()
+            .expect("host state mutex poisoned")
+            .policy
+            .allow_same_account_takeover
     }
 
     /// 显式同步指定会话的硬/软编解码偏好（含软编重建失败回滚场景），并重算返回权威 `StreamNegotiation`。

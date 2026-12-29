@@ -20,14 +20,16 @@ use crate::{
 };
 
 /// 构造桌面主控端建链/重连握手完成后向被控端声明的扩展能力集合。
-/// 显式宣告 `FEAT_CURSOR_PRESENTATION`、`FEAT_TRANSFER_RESOLVED_PATH`、`FEAT_TRAVERSAL_V3` 与 `FEAT_VIDEO_DELIVERY_FEEDBACK`。
+/// 显式宣告 `FEAT_CURSOR_PRESENTATION`、`FEAT_TRANSFER_RESOLVED_PATH`、`FEAT_TRAVERSAL_V3`、
+/// `FEAT_VIDEO_DELIVERY_FEEDBACK` 与 `FEAT_SAME_ACCOUNT_TAKEOVER`。
 fn viewer_capabilities_ext() -> PeerCapabilitiesExtInfo {
     PeerCapabilitiesExtInfo {
         feature_bits: nndesk_protocol::KNOWN_FEATURE_BITS
             | nndesk_protocol::FEAT_CURSOR_PRESENTATION
             | nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH
             | nndesk_protocol::FEAT_TRAVERSAL_V3
-            | nndesk_protocol::FEAT_VIDEO_DELIVERY_FEEDBACK,
+            | nndesk_protocol::FEAT_VIDEO_DELIVERY_FEEDBACK
+            | nndesk_protocol::FEAT_SAME_ACCOUNT_TAKEOVER,
         hw_encode: false,
         capture_backend: String::new(),
     }

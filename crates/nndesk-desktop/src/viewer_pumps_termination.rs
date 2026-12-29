@@ -74,6 +74,12 @@ impl ViewerTerminationCoordinator {
             .store(true, Ordering::Release);
     }
 
+    /// 当前会话已被同账号另一台设备接管时调用：彻底清除自动重连标记，防止双端互踢死循环。
+    pub(super) fn suppress_auto_reconnect_for_takeover(&self) {
+        self.auto_reconnect_on_service_takeover
+            .store(false, Ordering::Release);
+    }
+
     /// 记录控制流收到的权威关闭原因并唤醒等待收敛的视频流任务；先到原因优先保留。
     fn note_control_closing(&self, reason: String) {
         let mut slot = self
