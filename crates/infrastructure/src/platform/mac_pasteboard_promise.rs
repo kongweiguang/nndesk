@@ -23,15 +23,39 @@ use crate::{error::InfraError, platform::virtual_file_source::VirtualFileChunkSo
 /// macOS `NSPasteboard` 延迟虚拟文件承诺会话管理器（线程安全 `Send + Sync`，主控端与被控端对称复用）。
 pub struct MacPasteboardPromiseManager {
     cache: Arc<PasteboardPromiseStageCache>,
-    provider_raw: Mutex<usize>,
+    provider: Mutex<ProviderSlot>,
+}
+
+/// 并发安装与撤回只在 Rust 侧串行切换状态，绝不持锁等待 AppKit 主队列。
+#[derive(Default)]
+struct ProviderSlot {
+    handle: usize,
+    owner: Option<u64>,
+    #[cfg(target_os = "macos")]
+    offer: Option<Arc<Offer>>,
+}
+
+/// 交给 Objective-C 的独立供给上下文。即便相邻请求复用了 offer_id，也不能使用旧身份兑现。
+#[cfg(target_os = "macos")]
+struct Offer {
+    cache: Arc<PasteboardPromiseStageCache>,
+    active: std::sync::atomic::AtomicBool,
 }
 
 impl MacPasteboardPromiseManager {
+    /// 在集成测试的独立进程内、创建会话之前调用，防止回环测试覆盖用户剪贴板。
+    #[cfg(target_os = "macos")]
+    #[doc(hidden)]
+    pub fn use_private_pasteboard_for_tests() -> bool {
+        // SAFETY: 无外部指针，临时粘贴板仅由桥接层串行创建和使用。
+        unsafe { ffi::nndesk_mac_pb_use_private_for_tests() }
+    }
+
     /// 以指定会话暂存根目录构造延迟粘贴板承诺管理器。
     pub fn new(stage_root: PathBuf) -> Self {
         Self {
             cache: Arc::new(PasteboardPromiseStageCache::new(stage_root)),
-            provider_raw: Mutex::new(0),
+            provider: Mutex::default(),
         }
     }
 
@@ -53,37 +77,75 @@ impl MacPasteboardPromiseManager {
         entries: Vec<MacPasteboardTreeEntry>,
         source: Arc<dyn VirtualFileChunkSource>,
     ) -> Result<Option<u64>, InfraError> {
-        self.withdraw();
-        let top_count = self
+        self.offer_for_owner(offer_id, offer_id, top_names, entries, source)
+    }
+
+    /// 多会话主控共用管理器，所有者与供给一起提交。排队中被取代的请求返回空序号。
+    pub fn offer_for_owner(
+        &self,
+        owner: u64,
+        offer_id: u64,
+        top_names: Vec<String>,
+        entries: Vec<MacPasteboardTreeEntry>,
+        source: Arc<dyn VirtualFileChunkSource>,
+    ) -> Result<Option<u64>, InfraError> {
+        let mut slot = self.provider.lock().unwrap_or_else(|p| p.into_inner());
+        let (previous, previous_cc) = self.take_provider(&mut slot);
+        let installed = self
             .cache
-            .install_offer(offer_id, top_names, entries, source)?;
+            .install_offer(offer_id, top_names, entries, source);
+        #[cfg(target_os = "macos")]
+        let offer = Arc::new(Offer {
+            cache: Arc::clone(&self.cache),
+            active: std::sync::atomic::AtomicBool::new(true),
+        });
+        if matches!(installed, Ok(n) if n > 0) {
+            slot.owner = Some(owner);
+            #[cfg(target_os = "macos")]
+            {
+                slot.offer = Some(Arc::clone(&offer));
+            }
+        }
+        drop(slot);
+        Self::release_provider(previous, previous_cc);
+        let top_count = installed?;
         if top_count == 0 {
             return Ok(None);
         }
 
         #[cfg(target_os = "macos")]
         {
-            let ctx_ptr = Arc::into_raw(Arc::clone(&self.cache)) as *mut std::ffi::c_void;
+            let ctx_ptr = Arc::into_raw(Arc::clone(&offer)) as *mut std::ffi::c_void;
             let mut new_cc: i64 = -1;
-            // SAFETY: `ctx_ptr` 由 `Arc::into_raw` 生成，所有权交由 Objective-C provider 并在其 `dealloc` 中通过 `release_cache_ctx` 唯一回收。
+            // SAFETY: 桥接接收一份独立 Arc 引用，失败、取消或 provider 析构时只释放这份引用。
             let handle = unsafe {
                 ffi::nndesk_mac_pb_promise_mount(
                     offer_id,
                     top_count,
                     ctx_ptr,
+                    ffi::is_active_cb,
                     ffi::resolve_item_path_cb,
                     ffi::release_cache_ctx,
                     &mut new_cc,
                 )
             };
+            let mut slot = self.provider.lock().unwrap_or_else(|p| p.into_inner());
+            if !offer.active.load(std::sync::atomic::Ordering::Acquire) {
+                // 主队列返回前已被新一轮挂载或撤回取代。仅释放本次句柄，不能清理新缓存。
+                drop(slot);
+                Self::release_provider(handle as usize, new_cc);
+                return Ok(None);
+            }
             if handle.is_null() {
+                slot.offer = None;
+                slot.owner = None;
                 self.cache.withdraw_current();
                 return Err(InfraError::Clipboard {
                     reason: "挂载 macOS NSPasteboard 延迟文件承诺失败".to_owned(),
                 });
             }
             self.cache.record_own_change_count(new_cc);
-            *self.provider_raw.lock().unwrap_or_else(|p| p.into_inner()) = handle as usize;
+            slot.handle = handle as usize;
             Ok((new_cc > 0).then_some(new_cc as u64))
         }
 
@@ -98,15 +160,28 @@ impl MacPasteboardPromiseManager {
 
     /// 撤回当前挂载的延迟文件承诺（若粘贴板尚未被用户新复制覆盖则清空）并清理该批次暂存文件。
     pub fn withdraw(&self) {
-        let prev_handle = {
-            let mut guard = self.provider_raw.lock().unwrap_or_else(|p| p.into_inner());
-            let raw = *guard;
-            *guard = 0;
-            raw
-        };
-        let expected_cc = self.cache.own_change_count();
-        self.cache.withdraw_current();
+        let mut slot = self.provider.lock().unwrap_or_else(|p| p.into_inner());
+        let (handle, change_count) = self.take_provider(&mut slot);
+        drop(slot);
+        Self::release_provider(handle, change_count);
+    }
 
+    /// 在同一临界区取走原生句柄及其对应序号，并作废排队中尚未写入 AppKit 的供给。
+    fn take_provider(&self, slot: &mut ProviderSlot) -> (usize, i64) {
+        slot.owner = None;
+        #[cfg(target_os = "macos")]
+        if let Some(offer) = slot.offer.take() {
+            offer
+                .active
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+        let change_count = self.cache.own_change_count();
+        self.cache.withdraw_current();
+        (std::mem::take(&mut slot.handle), change_count)
+    }
+
+    /// 只在释放 Rust 锁后消费原生引用。变更序号可防止旧请求撤回新剪贴板内容。
+    fn release_provider(prev_handle: usize, expected_cc: i64) {
         #[cfg(target_os = "macos")]
         if prev_handle != 0 {
             // SAFETY: `prev_handle` 由 `nndesk_mac_pb_promise_mount` 返回且通过互斥锁保证唯一消费一次。
@@ -130,8 +205,24 @@ impl MacPasteboardPromiseManager {
 
     /// 会话关闭时撤回系统粘贴板承诺并递归清理全部暂存目录。
     pub fn shutdown_and_cleanup(&self) {
-        self.withdraw();
+        self.cleanup(None);
+    }
+
+    /// 只有当前所有者才能清理暂存目录；延迟的旧会话断开不能撤回后来挂载的文件。
+    pub fn shutdown_for_owner(&self, owner: u64) {
+        self.cleanup(Some(owner));
+    }
+
+    /// 所有权判定和取走句柄在同一个临界区完成，避免检查与清理之间插入新供给。
+    fn cleanup(&self, expected_owner: Option<u64>) {
+        let mut slot = self.provider.lock().unwrap_or_else(|p| p.into_inner());
+        if expected_owner.is_some() && slot.owner != expected_owner {
+            return;
+        }
+        let (handle, change_count) = self.take_provider(&mut slot);
         self.cache.cleanup_session_all();
+        drop(slot);
+        Self::release_provider(handle, change_count);
     }
 }
 
@@ -182,18 +273,22 @@ mod ffi {
         sync::Arc,
     };
 
-    use super::PasteboardPromiseStageCache;
+    use super::Offer;
 
     pub(super) type ResolveCb =
         unsafe extern "C" fn(*const c_void, u64, usize, *mut c_char, usize) -> bool;
     pub(super) type ReleaseCtxCb = unsafe extern "C" fn(*mut c_void);
 
     unsafe extern "C" {
+        /// 为测试进程选择临时粘贴板。
+        pub(super) fn nndesk_mac_pb_use_private_for_tests() -> bool;
+
         /// 向 macOS `NSPasteboard.generalPasteboard` 挂载延迟虚拟文件承诺并返回保留句柄与新 `changeCount`。
         pub(super) fn nndesk_mac_pb_promise_mount(
             offer_id: u64,
             top_item_count: usize,
             rust_ctx: *mut c_void,
+            is_active_fn: unsafe extern "C" fn(*const c_void) -> bool,
             resolve_fn: ResolveCb,
             release_ctx_fn: ReleaseCtxCb,
             out_change_count: *mut i64,
@@ -213,6 +308,13 @@ mod ffi {
         ) -> usize;
     }
 
+    /// 在真正修改 AppKit 之前再次核对供给身份，不等待 Rust 管理器锁。
+    pub(super) unsafe extern "C" fn is_active_cb(rust_ctx: *const c_void) -> bool {
+        // SAFETY: 系统写入和延迟回调期间，原生层均持有此上下文的 Arc 强引用。
+        let offer = unsafe { &*rust_ctx.cast::<Offer>() };
+        offer.active.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// 供 Objective-C `provideDataForType:` 在后台线程回调兑现第 `item_index` 个顶层承诺路径。
     pub(super) unsafe extern "C" fn resolve_item_path_cb(
         rust_ctx: *const c_void,
@@ -225,9 +327,14 @@ mod ffi {
             return false;
         }
         let result = std::panic::catch_unwind(|| {
-            // SAFETY: `rust_ctx` 在 provider 存活期内始终指向有效 `PasteboardPromiseStageCache`。
-            let cache = unsafe { &*(rust_ctx.cast::<PasteboardPromiseStageCache>()) };
-            let paths = cache.fulfill_offer(offer_id).ok()?;
+            // SAFETY: 原生 provider 在整个回调期间强持有供给上下文。
+            let offer = unsafe { &*rust_ctx.cast::<Offer>() };
+            let paths = offer
+                .cache
+                .fulfill_if_current(offer_id, || {
+                    offer.active.load(std::sync::atomic::Ordering::Acquire)
+                })
+                .ok()?;
             let target = paths.get(item_index)?;
             let utf8 = target.to_str()?.as_bytes();
             if utf8.len() + 1 > out_cap {
@@ -243,14 +350,12 @@ mod ffi {
         matches!(result, Ok(Some(())))
     }
 
-    /// 供 Objective-C `dealloc` 唯一回收 `Arc<PasteboardPromiseStageCache>` 引用。
+    /// 供 Objective-C 在挂载失败或提供者析构时唯一回收供给上下文。
     pub(super) unsafe extern "C" fn release_cache_ctx(rust_ctx: *mut c_void) {
         if !rust_ctx.is_null() {
             // SAFETY: 与 `Arc::into_raw` 严格 1:1 配对。
             unsafe {
-                drop(Arc::from_raw(
-                    rust_ctx.cast::<PasteboardPromiseStageCache>(),
-                ));
+                drop(Arc::from_raw(rust_ctx.cast::<Offer>()));
             }
         }
     }

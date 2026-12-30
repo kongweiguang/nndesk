@@ -36,6 +36,25 @@ pub const VT_DATA_RATE_BURST_PERCENT: i64 = 135;
 /// macOS 休眠/唤醒或 GPU 重置时 VideoToolbox 返回的会话失效错误码（`kVTInvalidSessionErr`）。
 pub const VT_INVALID_SESSION_ERR: i32 = -12903;
 
+/// VideoToolbox 的 kVTPropertyNotSupportedErr。不支持读取属性与属性明确返回 false 含义不同。
+pub const VT_PROPERTY_NOT_SUPPORTED_ERR: i32 = -12900;
+
+/// 只有强制硬编创建成功且准备完成的会话，才能在系统不支持查询时依赖创建契约。
+/// EnableHardware 只是偏好，显式 false、空值、其他错误和准备失败均不得宣称硬编。
+pub fn vt_session_uses_hardware(
+    required: bool,
+    prepared: bool,
+    property_status: i32,
+    reported: Option<bool>,
+) -> bool {
+    prepared
+        && match (property_status, reported) {
+            (0, Some(active)) => active,
+            (VT_PROPERTY_NOT_SUPPORTED_ERR, None) => required,
+            _ => false,
+        }
+}
+
 /// 解码异常时向上游请求 IDR 的最小节流间隔，避免丢包抖动期引发 IDR 风暴。
 pub const VT_IDR_THROTTLE_WINDOW: Duration = Duration::from_millis(250);
 
@@ -124,6 +143,88 @@ pub const fn compute_data_rate_limit(bitrate_kbps: u32) -> VtDataRateLimit {
 pub const fn data_rate_limit_bytes_per_sec(bitrate_kbps: u32) -> i64 {
     let bps = ((bitrate_kbps as i64) * 1000 * VT_DATA_RATE_BURST_PERCENT) / 800;
     if bps <= 0 { 1 } else { bps }
+}
+
+/// 同一硬编会话内大幅降码率后，仅在驱动报告跳帧时缩短限速窗口，保留现有参考帧。
+/// 观察期按送编帧数推进。重建会话后时间戳可以连续，旧限速历史不能继承。
+#[derive(Debug, Default)]
+pub struct VtRateWindow {
+    last_submitted_fps: Option<u16>,
+    remaining_us: u32,
+    shortened: bool,
+}
+
+impl VtRateWindow {
+    const WINDOW_US: u32 = (VT_DATA_RATE_WINDOW_SECONDS * 1_000_000.0) as u32;
+    // 4K60 密集滚屏实测，约 7 帧的窗口兼顾参考帧大小与连续跳帧时长。
+    const TRANSITION_US: u32 = 115_000;
+
+    /// 仅当第一帧就必须整屏刷新时才考虑预建会话，后续刷新沿用现有参考链。
+    pub fn is_first_frame_after_cut(&self) -> bool {
+        self.remaining_us == Self::WINDOW_US
+    }
+
+    /// 仅对启用 DataRateLimits 的会话调用。有效码率至少减半才开始观察，普通探测不重置计时。
+    /// 观察期用帧数估算，切换帧率时不能沿用旧节奏。此时保留常规预算，避免恢复窗口时再次跳帧。
+    /// 初始化或软件回退传入 None。大幅升档也立即解除保护。
+    pub fn reconfigure(
+        &mut self,
+        codec: VideoCodecKind,
+        previous: Option<u32>,
+        target: u32,
+        fps: u16,
+    ) -> VtDataRateLimit {
+        use super::clamp_encoder_bitrate_kbps;
+
+        let target = clamp_encoder_bitrate_kbps(target);
+        let previous = previous.map(clamp_encoder_bitrate_kbps);
+        if self.last_submitted_fps != Some(fps.max(1))
+            || codec != VideoCodecKind::Hevc
+            || previous.is_none_or(|p| target >= p.saturating_mul(2))
+        {
+            self.remaining_us = 0;
+            self.shortened = false;
+        } else if previous.is_some_and(|p| target <= p / 2) {
+            self.remaining_us = Self::WINDOW_US;
+            self.shortened = false;
+        }
+        if self.shortened {
+            Self::short_limit(target)
+        } else {
+            compute_data_rate_limit(target)
+        }
+    }
+
+    /// 只对本次降档后提交的帧响应一次。没有跳帧就不改变窗口或额外写入任何 VT 属性。
+    pub fn after_drop(&mut self, kbps: u32) -> Option<VtDataRateLimit> {
+        if self.remaining_us == 0 || self.is_first_frame_after_cut() || self.shortened {
+            return None;
+        }
+        self.shortened = true;
+        Some(Self::short_limit(super::clamp_encoder_bitrate_kbps(kbps)))
+    }
+
+    /// 同比例缩小时间和字节数，保留原来每秒 1.35 倍的突发预算。
+    fn short_limit(kbps: u32) -> VtDataRateLimit {
+        let normal = compute_data_rate_limit(kbps);
+        VtDataRateLimit {
+            window_bytes: (normal.window_bytes * i64::from(Self::TRANSITION_US)
+                / i64::from(Self::WINDOW_US))
+            .max(1),
+            window_seconds: f64::from(Self::TRANSITION_US) / 1_000_000.0,
+        }
+    }
+
+    /// 每个已获准提交的帧只调用一次。仅在确实缩短过窗口时通知调用方按最新码率恢复。
+    pub fn restore_before_frame(&mut self, fps: u16) -> bool {
+        self.last_submitted_fps = Some(fps.max(1));
+        if self.remaining_us == 0 {
+            return std::mem::take(&mut self.shortened);
+        }
+        let frame_us = 1_000_000u32.div_ceil(u32::from(fps.max(1)));
+        self.remaining_us = self.remaining_us.saturating_sub(frame_us);
+        false
+    }
 }
 
 /// VideoToolbox VUI 色域基色枚举（对应 `kCVImageBufferColorPrimaries_*`）。

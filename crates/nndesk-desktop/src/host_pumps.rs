@@ -242,6 +242,9 @@ pub async fn spawn_session_pumps(
         .target_fps
         .clamp(path_min_fps, path_max_fps);
     abr_cfg.initial_bitrate_kbps = initial_bitrate_kbps;
+    // 第一个发送槽位创建前就要使用自建上限。初始目标与完整策略分别交付。
+    let initial_abr = AbrController::new_for_path(abr_cfg.clone(), st.path_kind, st.rtt_ms);
+    peer.sync_video_burst_policy(&initial_abr);
 
     let enc_cfg = EncoderConfig {
         width: record.negotiated.width,
@@ -343,7 +346,18 @@ pub async fn spawn_session_pumps(
                     .await;
             }
             primary_recovery_rx = Some(started.runner.encoder_recovery_receiver());
-            started.runner.request_idr();
+            if let Some(requested) = started.runner.validated_startup_request() {
+                subordinate_runners
+                    .cursor_registry()
+                    .confirm_initial_fallback(
+                        record.negotiated.display_id,
+                        primary_generation,
+                        started.runner.runner_id(),
+                        requested,
+                    );
+            } else {
+                started.runner.request_idr();
+            }
             tasks.push(spawn_host_media_fatal_watcher(
                 started.runner.fatal_exit_receiver(),
                 Arc::clone(&peer),
@@ -433,11 +447,7 @@ pub async fn spawn_session_pumps(
         }));
     }
 
-    let abr = Arc::new(Mutex::new(AbrController::new_for_path(
-        abr_cfg.clone(),
-        st.path_kind,
-        st.rtt_ms,
-    )));
+    let abr = Arc::new(Mutex::new(initial_abr));
     let active_codec = Arc::new(Mutex::new(record.negotiated.selected_codec));
     let audio_enabled = Arc::new(AtomicBool::new(
         !video_free && record.negotiated.audio_enabled && deps.enable_audio_capture,

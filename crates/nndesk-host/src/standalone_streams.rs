@@ -1,4 +1,5 @@
 //! 连接级 ABR 与独立编码器生命周期。
+//! @author kongweiguang
 
 use super::*;
 
@@ -150,6 +151,7 @@ impl Session {
             .sample_abr_inputs(self.runners.values().all(WindowMediaRunner::idle));
         self.abr
             .set_relay_cap_policy((self.start.relay_cap_policy_provider)());
+        self.start.peer.sync_video_burst_policy(&self.abr);
         let decision = self.abr.observe_with_activity(&sample, activity);
         self.start.config.bitrate_kbps = decision.recommended_bitrate_kbps;
         self.start.config.target_fps = decision

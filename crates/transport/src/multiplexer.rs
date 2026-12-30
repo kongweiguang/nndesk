@@ -370,6 +370,15 @@ impl IrohPeerTransport {
         self.incoming_video.release_display(display_id);
     }
 
+    /// 仅供自动码率调节合并最近已写完的同屏中继恢复请求，用户和解码端主动请求不走该入口。
+    pub fn take_recent_relay_repair(&self, display_id: u16) -> bool {
+        let repaired = self.video_hub.take_relay_repair(display_id);
+        if repaired {
+            tracing::debug!(target: "nndesk_transport::video_sender", display_id, "中继已发送恢复关键帧，合并本轮 ABR 自动刷新");
+        }
+        repaired
+    }
+
     /// 返回当前活跃的 Plane 2 发送屏幕槽位（升序）。
     pub fn active_video_send_displays(&self) -> Vec<u16> {
         self.video_hub.active_displays()
@@ -390,6 +399,11 @@ impl IrohPeerTransport {
     /// 实现“仅当同一 `display_id` 的全部活跃订阅会话均积压 > 25ms 时才触发上游编码背压”。
     pub fn set_video_backpressure_hub(&self, hub: Arc<VideoDisplayBackpressureHub>) {
         self.video_hub.set_backpressure_hub(hub);
+    }
+
+    /// 让发送端使用与编码端一致的自建或公共中继策略，当前路径和 RTT 由各发送槽位重采样。
+    pub fn sync_video_burst_policy(&self, controller: &crate::abr::AbrController) {
+        self.video_hub.sync_burst_policy(controller);
     }
 
     /// 同步更新本连接视频目标码率（kbps）：立即作用于现有及后续新建屏幕发送槽位的大体积 4K IDR 动态预算缩放。

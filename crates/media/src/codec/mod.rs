@@ -328,7 +328,7 @@ impl EncoderFactory {
                 config.clone(),
                 h264_profile_hint,
             ) {
-                Ok(vt) => {
+                Ok(vt) if vt.is_hardware() => {
                     info!(
                         ?codec,
                         backend = ?CodecBackendKind::VideoToolbox,
@@ -337,6 +337,9 @@ impl EncoderFactory {
                         "已启用 macOS Apple VideoToolbox 硬件视频编码器"
                     );
                     return Ok((CodecBackendKind::VideoToolbox, Box::new(vt)));
+                }
+                Ok(_) => {
+                    warn!(?codec, "VideoToolbox 未确认硬件编码，继续下一候选");
                 }
                 Err(err) => {
                     warn!(?codec, "macOS VideoToolbox 硬件编码器初始化失败：{err}");

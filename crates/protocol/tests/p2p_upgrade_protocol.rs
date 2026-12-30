@@ -421,13 +421,18 @@ fn traversal_v3_roundtrips_feature_bits_bounds_and_trailing_bytes() {
         Reachability, TraversalPlanV3, TraversalResourceLimit, TraversalStrategy,
     };
     use nndesk_protocol::{
-        FEAT_TRAVERSAL_V3, FEAT_VIDEO_DELIVERY_FEEDBACK, try_decode_control_frame,
+        FEAT_SAME_ACCOUNT_TAKEOVER, FEAT_TRAVERSAL_V3, FEAT_VIDEO_DELIVERY_FEEDBACK,
+        FEAT_VIDEO_KEYFRAME_RECEIPT, try_decode_control_frame,
     };
 
     assert_eq!(FEAT_TRAVERSAL_V3, 1 << 20);
     assert_eq!(FEAT_VIDEO_DELIVERY_FEEDBACK, 1 << 21);
     assert_eq!(KNOWN_FEATURE_BITS & FEAT_TRAVERSAL_V3, 0);
     assert_eq!(KNOWN_FEATURE_BITS & FEAT_VIDEO_DELIVERY_FEEDBACK, 0);
+    // 只协商视频回执的旧主控端不可误触发同账号接管，也不能接受相关消息。
+    assert_eq!(FEAT_VIDEO_KEYFRAME_RECEIPT & FEAT_SAME_ACCOUNT_TAKEOVER, 0);
+    assert_eq!(FEAT_VIDEO_KEYFRAME_RECEIPT, 1 << 23);
+    assert_eq!(KNOWN_FEATURE_BITS & FEAT_VIDEO_KEYFRAME_RECEIPT, 0);
 
     let profile = NatProfileV3 {
         generation: 99,

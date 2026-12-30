@@ -347,6 +347,7 @@ pub(super) fn run(
         start.record.session_generation,
     );
     let abr = AbrController::new(start.abr.clone());
+    start.peer.sync_video_burst_policy(&abr);
     let peer_capabilities = start
         .orchestrator
         .peer_capabilities_ext(start.record.session_id);

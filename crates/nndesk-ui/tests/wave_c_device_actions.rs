@@ -300,6 +300,12 @@ fn wol_modal_validates_draft_preserves_on_error_and_saves_or_clears(
         window.click("wol-mac-input", cx);
         window.input("AA:BB:CC:DD:EE:FF", cx);
         replace_input(window, "wol-port-input", "0", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("wol-port-input").value(),
+            Some("0"),
+            "必须先将端口完整替换为零"
+        );
         window.click("modal-wol-save", cx);
         window.render_frame(cx);
         assert!(

@@ -20,20 +20,20 @@ use std::{
 };
 
 use iroh::endpoint::{Connection, PathId, VarInt};
-use nndesk_protocol::{DatagramPacket, VIDEO_FRAME_HEADER_SIZE};
+use nndesk_protocol::{DatagramPacket, FEAT_VIDEO_DELIVERY_FEEDBACK, VIDEO_FRAME_HEADER_SIZE};
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
 use crate::{
     multiplexer_sidecar::{MediaRoute, RouteEpochOutcome, run_until_route_epoch},
-    video_delivery_feedback::{
-        DeliveryFeedbackSample, DeliveryPathIdentity, VideoDeliveryFeedbackEstimator, to_wire_epoch,
-    },
+    video_burst_policy::VideoBurstPolicy,
+    video_delivery_estimator::VideoDeliveryFeedbackEstimator,
+    video_delivery_feedback::{DeliveryFeedbackSample, DeliveryPathIdentity, to_wire_epoch},
     video_display_hub::DisplaySlotBackpressureHandle,
     video_gop_stream::{
         ActiveGopStream, DrainingGopAdjudication, DrainingGopSlot, GopBudgetWaitCtx,
-        GopPacingSample, SenderSlotHooks as LegacySenderSlotHooks,
+        GopPacingSample, GopStreamEstimator, SenderSlotHooks as LegacySenderSlotHooks,
         confirm_first_idr_drain_if_complete, mark_mid_write_reset_in_backlog,
         mark_prewrite_drop_in_backlog, park_active_gop, report_backlog_lag,
         wait_for_gop_send_budget_with_rb,
@@ -50,17 +50,65 @@ use crate::{
 pub struct SenderFeedbackHandle {
     display_id: u16,
     estimator: Arc<StdMutex<VideoDeliveryFeedbackEstimator>>,
+    burst_policy: VideoBurstPolicy,
 }
 
 impl SenderFeedbackHandle {
+    /// 将回执送入同一估计器，并在关键帧被确认时唤醒等待排空的发送任务。
+    pub(crate) fn ingest_with_wake(
+        &self,
+        packet: &DatagramPacket,
+        now: Instant,
+        wake: &Notify,
+    ) -> bool {
+        let Some(sample) = DeliveryFeedbackSample::from_datagram(packet) else {
+            return false;
+        };
+        let (updated, delivered) = self
+            .estimator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .ingest_and_check_receipt(sample, now);
+        if delivered {
+            wake.notify_one();
+        }
+        updated
+    }
+
     /// 创建绑定到指定 `display_id` 的交付反馈句柄（初始启用态由特性位协商决定）。
     pub fn new(display_id: u16, delivery_feedback_enabled: bool) -> Self {
+        Self::with_policy(
+            display_id,
+            if delivery_feedback_enabled {
+                FEAT_VIDEO_DELIVERY_FEEDBACK
+            } else {
+                0
+            },
+            VideoBurstPolicy::default(),
+        )
+    }
+
+    /// 每屏反馈独立计算，只有经主机确认的中继策略在同一连接内共享。
+    pub(crate) fn with_policy(
+        display_id: u16,
+        common: u64,
+        burst_policy: VideoBurstPolicy,
+    ) -> Self {
+        let mut estimator = VideoDeliveryFeedbackEstimator::new(false);
+        estimator.set_delivery_features(common);
         Self {
             display_id,
-            estimator: Arc::new(StdMutex::new(VideoDeliveryFeedbackEstimator::new(
-                delivery_feedback_enabled,
-            ))),
+            burst_policy,
+            estimator: Arc::new(StdMutex::new(estimator)),
         }
+    }
+
+    /// 双边均宣告逐关键帧回执，才允许在正常发送预算之外额外等待；旧反馈仍用于测速。
+    pub(crate) fn set_delivery_features(&self, common: u64) {
+        self.estimator
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .set_delivery_features(common);
     }
 
     /// 切换双边 `FEAT_VIDEO_DELIVERY_FEEDBACK` 协商状态；关闭时立即清空估值并回退 `R_0`。
@@ -92,6 +140,41 @@ impl SenderFeedbackHandle {
             .sync_identity(identity)
     }
 
+    /// 绑定发送循环后才要求本地写入边界，独立的反馈句柄仍可直接处理外部提供的样本。
+    fn begin_sender(&self) {
+        self.estimator
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .begin_sender();
+    }
+
+    /// 直连只在新槽或换路后的第一帧登记序号，后续帧无需为中继计时额外取锁。
+    fn note_direct_frame(&self, seq: u64) {
+        self.estimator
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .note_path_frame(seq);
+    }
+
+    /// 每个中继 GoP 仅登记一个回执，等待预算时无需再持有反馈锁。
+    fn track_keyframe(&self, gop: &mut GopStreamEstimator, seq: u64, bytes: usize) {
+        let receipt = self
+            .estimator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .watch_keyframe(seq, bytes, Instant::now());
+        debug!(seq, bytes, tracked = receipt.is_some(), "中继关键帧登记");
+        gop.watch_keyframe(receipt);
+    }
+
+    /// 写入前记下增量帧的本地发送时刻，仅用于区分编码间隔和网络排队。
+    fn note_delta(&self, seq: u64, bytes: usize, is_keepalive: bool, now: Instant) {
+        self.estimator
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .note_delta(seq, bytes, is_keepalive, now);
+    }
+
     /// 吸收接收端回传的 `DatagramPacket::VideoDeliveryFeedback` 数据包。
     pub fn ingest_datagram(&self, packet: &DatagramPacket, now: Instant) -> bool {
         let Some(sample) = DeliveryFeedbackSample::from_datagram(packet) else {
@@ -117,6 +200,34 @@ impl SenderFeedbackHandle {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .effective_rb_bps(bounds, now)
+    }
+
+    /// 直连只按原有的在途字节窗口准入，换路时直接丢弃旧帧。两者均不读取中继突发策略或交付估值。
+    /// 路径身份由调用方在分流前同步，以免首个直连帧误用旧中继的回执。
+    fn sample_delta_rate(
+        &self,
+        pacing: &GopPacingSample,
+        bytes: u64,
+        sample_bounds: impl FnOnce() -> DeliveryRateBounds,
+    ) -> u64 {
+        if !pacing.strict_relay_pacing || pacing.route_changed {
+            return pacing.slot_bps;
+        }
+        self.delta_rb_bps(sample_bounds(), Instant::now(), bytes, pacing.budget_bytes)
+    }
+
+    /// 只对超出常规预算的增量评估短时突发。已欠字节和后续排空仍按当前分配额计算。
+    fn delta_rb_bps(
+        &self,
+        bounds: DeliveryRateBounds,
+        now: Instant,
+        bytes: u64,
+        budget: u64,
+    ) -> u64 {
+        self.estimator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .bounded_rate(bounds, now, bytes > budget)
     }
 }
 
@@ -470,6 +581,11 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
     let mut recovery = SenderRecoveryCoordinator::new();
     let mut last_epoch = 0;
     let mut last_pause_generation = 0;
+    if let Some(fb) = &feedback {
+        fb.begin_sender();
+    }
+    // 换路后可能连续空转或丢帧，直到实际写入前才能解除旧回执隔离。
+    let mut first_write_on_path = false;
 
     loop {
         let pause_state = *budget_pause_rx.borrow_and_update();
@@ -535,7 +651,7 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
         recovery.begin_cycle(&backlog, now, &shared_skip_flag, &on_idr_needed);
         let link_snap = crate::stats::inspect_route(&conn, epoch);
         if let Some(ref fb) = feedback {
-            let _ = fb.sync_identity(epoch, 0, 0, link_snap.path_id);
+            first_write_on_path |= fb.sync_identity(epoch, 0, 0, link_snap.path_id);
         }
         let slots_now = active_slot_count.load(Ordering::Acquire).max(1);
         let configured_raw = target_bitrate_kbps.load(Ordering::Acquire);
@@ -571,8 +687,16 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
                 maintenance.first_idr_stream_draining,
             )
         };
+        // 队列为空只表示应用写完了。大首图仍在网络中时，先让采集端保留最新画面，避免 P 帧过期断链。
+        let keyframe_pause = active_gop
+            .as_ref()
+            .filter(|_| resolved.strict_relay_pacing)
+            .and_then(|gop| {
+                gop.estimator
+                    .keyframe_pause(now, drain_rate_bps, budget_bytes)
+            });
         if let Some(ref bp) = bp_handle {
-            bp.report_lag(oldest_lag);
+            bp.report_lag(oldest_lag.max(keyframe_pause.unwrap_or_default()));
         }
         recovery.release_protection_if_ready(&backlog, now, &shared_skip_flag, &on_idr_needed);
 
@@ -665,6 +789,10 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
                     // 首帧流可能在判定与调度之间刚排空：短轮询回顶确认交付并释放待触发恢复需求。
                     wakeup_delay = Some(Duration::from_millis(1));
                 }
+                // 后续关键帧也需要定时解除背压；有效回执、切路或取消均可提前唤醒。
+                if let Some(delay) = keyframe_pause {
+                    wakeup_delay = Some(wakeup_delay.map_or(delay, |d| d.min(delay)));
+                }
                 tokio::select! {
                     biased;
                     _ = shutdown.cancelled() => break,
@@ -713,6 +841,8 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
         let Some((frame, is_keepalive)) = next_entry else {
             continue;
         };
+        let recovering_relay =
+            resolved.strict_relay_pacing && recovery.idr_state().is_skipping_deltas();
         let (frame, is_keepalive, keyframe_repairs_chain) = match recovery.handle_dequeued_frame(
             &backlog,
             frame,
@@ -829,33 +959,24 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
                 };
                 let (cur_epoch, cur_conn) = route.snapshot();
                 let cur_snap = crate::stats::inspect_route(&cur_conn, cur_epoch);
-                let _ = fb.sync_identity(cur_epoch, 0, 0, cur_snap.path_id);
-                let cwnd_cap_bps = cur_snap
-                    .path_stats
-                    .as_ref()
-                    .filter(|s| s.cwnd > 0 && !cur_snap.rtt.is_zero())
-                    .map(|s| {
-                        ((s.cwnd as f64) / cur_snap.rtt.as_secs_f64().max(0.000_5)).max(1.0) as u64
-                    });
-                let slots = active_slot_count.load(Ordering::Acquire).max(1) as u64;
-                let path_cap_bps = u64::from(
-                    crate::abr_config::AbrConfig::default()
-                        .effective_path_bitrate_cap(cur_snap.path_kind, cur_snap.rtt_ms),
-                )
-                .saturating_mul(1_000)
-                    / 8;
-                // `R_0` is already constrained by the live target and pacing; spare capacity comes
-                // from the path policy, split across active displays without raising a policy cap.
-                let policy_cap_bps = (path_cap_bps / slots).max(1);
-                fb.effective_rb_bps(
-                    DeliveryRateBounds {
-                        r0_bps: pacing.slot_bps,
-                        policy_cap_bps,
+                first_write_on_path |= fb.sync_identity(cur_epoch, 0, 0, cur_snap.path_id);
+                fb.sample_delta_rate(pacing, delta_wire_bytes as u64, || {
+                    let cwnd_cap_bps = cur_snap
+                        .path_stats
+                        .as_ref()
+                        .filter(|s| s.cwnd > 0 && !cur_snap.rtt.is_zero())
+                        .map(|s| {
+                            ((s.cwnd as f64) / cur_snap.rtt.as_secs_f64().max(0.000_5)).max(1.0)
+                                as u64
+                        });
+                    fb.burst_policy.bounds(
+                        cur_snap.path_kind,
+                        cur_snap.rtt_ms,
+                        active_slot_count.load(Ordering::Acquire),
+                        pacing.slot_bps,
                         cwnd_cap_bps,
-                        aggregate_display_cap_bps: None,
-                    },
-                    Instant::now(),
-                )
+                    )
+                })
             };
             let wait_result = match run_until_sender_interrupt(
                 &route,
@@ -896,6 +1017,14 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
             match wait_result.outcome {
                 VideoWriteOutcome::Sent => {}
                 VideoWriteOutcome::Reset => {
+                    debug!(
+                        seq = frame.header.frame_seq,
+                        bytes = delta_wire_bytes,
+                        lag_ms = frame.enqueued_at.elapsed().as_millis(),
+                        budget_ms = budget.as_millis(),
+                        latest_slot_bps,
+                        "增量帧在发送前被取消"
+                    );
                     park_active_gop(
                         &mut active_gop,
                         &mut draining_gop,
@@ -993,6 +1122,29 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
                 continue;
             };
 
+            if let Some(fb) = feedback.as_ref() {
+                if !resolved.strict_relay_pacing {
+                    if first_write_on_path {
+                        fb.note_direct_frame(frame.header.frame_seq);
+                    }
+                } else if is_keyframe {
+                    fb.track_keyframe(&mut gop.estimator, frame.header.frame_seq, base_frame_bytes);
+                    if gop.estimator.waiting_for_keyframe_receipt()
+                        && base_frame_bytes as u64 > budget_bytes.saturating_mul(2)
+                        && let Some(bp) = bp_handle.as_ref()
+                    {
+                        bp.report_lag(write_budget);
+                    }
+                } else {
+                    fb.note_delta(
+                        frame.header.frame_seq,
+                        base_frame_bytes,
+                        is_keepalive,
+                        Instant::now(),
+                    );
+                }
+                first_write_on_path = false;
+            }
             let ctx = VideoWriteGuard {
                 budget: write_budget,
                 is_keyframe,
@@ -1051,10 +1203,13 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
                 } else {
                     0
                 };
-                backlog
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .set_outstanding_debt_bytes(updated_debt);
+                {
+                    let mut queue = backlog.lock().unwrap_or_else(|p| p.into_inner());
+                    queue.set_outstanding_debt_bytes(updated_debt);
+                    if recovering_relay && is_keyframe && keyframe_repairs_chain {
+                        queue.note_relay_repair(epoch, last_pause_generation, finish_now);
+                    }
+                }
                 recovery.record_frame_write_success(
                     &backlog,
                     is_keyframe,
@@ -1105,3 +1260,7 @@ use crate::video_gop_stream::wait_for_gop_send_budget;
 #[cfg(test)]
 #[path = "../tests/unit/video_route_epoch.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/relay_keyframe.rs"]
+mod relay_keyframe;

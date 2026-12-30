@@ -58,6 +58,9 @@ pub const FEAT_VIDEO_DELIVERY_FEEDBACK: u64 = 1 << 21;
 /// 特性位：支持同账号受信任设备显式接管（`SessionTakeoverRequest` / `SessionTakeoverConflict` / `SessionTakenOver`）；
 /// 暂不并入 `KNOWN_FEATURE_BITS`，由已适配的组合根显式宣告，确保旧版或未适配跨仓端保持原有行为。
 pub const FEAT_SAME_ACCOUNT_TAKEOVER: u64 = 1 << 22;
+/// 主控端收到完整关键帧即反馈，无需等周期采样。仅与双边交付反馈位同时协商后允许被控端等待。
+/// 沿用原 29 字节反馈包，不并入默认能力；旧版只声明周期反馈，不能保证逐关键帧回执。
+pub const FEAT_VIDEO_KEYFRAME_RECEIPT: u64 = 1 << 23;
 /// 当前版本已定义的全部特性位（未来新增位只许追加更高位）。
 pub const KNOWN_FEATURE_BITS: u64 = FEAT_DIAG_PROBE
     | FEAT_REMOTE_FILE_OFFER

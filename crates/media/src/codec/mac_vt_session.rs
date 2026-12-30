@@ -4,6 +4,9 @@
 //!
 //! @author kongweiguang
 
+#[path = "mac_vt_session_rate.rs"]
+mod rate;
+
 use std::{ffi::c_void, ptr};
 
 use nndesk_application::{AppError, ports::media::EncoderConfig};
@@ -11,28 +14,26 @@ use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use tracing::{debug, info, warn};
 
 use crate::codec::{
-    clamp_encoder_bitrate_bps, clamp_encoder_bitrate_kbps,
     mac_vt_ffi::{
-        CM_TIME_INVALID, CfDictBuilder, CfTypeRef, K_CF_ALLOCATOR_DEFAULT, K_CF_BOOLEAN_FALSE,
-        K_CF_BOOLEAN_TRUE, K_VT_COMP_PROP_ALLOW_FRAME_REORDERING, K_VT_COMP_PROP_ALLOW_OPEN_GOP,
-        K_VT_COMP_PROP_ALLOW_TEMPORAL_COMPRESSION, K_VT_COMP_PROP_AVERAGE_BIT_RATE,
+        CM_TIME_INVALID, CfDictBuilder, CfRef, CfTypeRef, K_CF_ALLOCATOR_DEFAULT,
+        K_CF_BOOLEAN_FALSE, K_CF_BOOLEAN_TRUE, K_VT_COMP_PROP_ALLOW_FRAME_REORDERING,
+        K_VT_COMP_PROP_ALLOW_OPEN_GOP, K_VT_COMP_PROP_ALLOW_TEMPORAL_COMPRESSION,
         K_VT_COMP_PROP_COLOR_PRIMARIES, K_VT_COMP_PROP_ENABLE_LTR,
-        K_VT_COMP_PROP_EXPECTED_FRAME_RATE, K_VT_COMP_PROP_MAX_KEY_FRAME_INTERVAL,
-        K_VT_COMP_PROP_PRIORITIZE_SPEED, K_VT_COMP_PROP_PROFILE_LEVEL, K_VT_COMP_PROP_REAL_TIME,
-        K_VT_COMP_PROP_TRANSFER_FUNCTION, K_VT_COMP_PROP_USING_HW_ENCODER,
-        K_VT_COMP_PROP_YCBCR_MATRIX, K_VT_ENC_SPEC_ENABLE_HW, K_VT_ENC_SPEC_ENABLE_LOW_LATENCY,
-        K_VT_ENC_SPEC_REQUIRE_HW, K_VT_ENCODE_FRAME_OPTION_FORCE_KEY_FRAME,
-        K_VT_PROFILE_H264_BASELINE_AUTO, K_VT_PROFILE_H264_HIGH_AUTO, K_VT_PROFILE_HEVC_MAIN_AUTO,
-        K_VT_PROFILE_HEVC_MAIN10_AUTO, OsStatus, VtCompressionOutputCallback,
-        VtCompressionSessionRef, cf_boolean_get_value, cf_release, create_cf_str, vt_codec_type,
-        vt_colorimetry_refs, vt_compression_session_complete_frames, vt_compression_session_create,
+        K_VT_COMP_PROP_MAX_KEY_FRAME_INTERVAL, K_VT_COMP_PROP_PRIORITIZE_SPEED,
+        K_VT_COMP_PROP_PROFILE_LEVEL, K_VT_COMP_PROP_REAL_TIME, K_VT_COMP_PROP_TRANSFER_FUNCTION,
+        K_VT_COMP_PROP_USING_HW_ENCODER, K_VT_COMP_PROP_YCBCR_MATRIX, K_VT_ENC_SPEC_ENABLE_HW,
+        K_VT_ENC_SPEC_ENABLE_LOW_LATENCY, K_VT_ENC_SPEC_REQUIRE_HW,
+        K_VT_ENCODE_FRAME_OPTION_FORCE_KEY_FRAME, K_VT_PROFILE_H264_BASELINE_AUTO,
+        K_VT_PROFILE_H264_HIGH_AUTO, K_VT_PROFILE_HEVC_MAIN_AUTO, K_VT_PROFILE_HEVC_MAIN10_AUTO,
+        OsStatus, VtCompressionOutputCallback, VtCompressionSessionRef, cf_boolean_get_value,
+        cf_release, create_cf_str, vt_codec_type, vt_colorimetry_refs,
+        vt_compression_session_complete_frames, vt_compression_session_create,
         vt_compression_session_invalidate, vt_compression_session_prepare_to_encode_frames,
-        vt_session_copy_property, vt_set_data_rate_limit, vt_set_i32_property,
-        vt_set_named_i32_property, vt_set_property,
+        vt_session_copy_property, vt_set_i32_property, vt_set_named_i32_property, vt_set_property,
     },
     mac_vt_policy::{
-        cap_expected_fps, compute_data_rate_limit, select_vt_colorimetry,
-        should_apply_data_rate_limits, should_flush_each_frame, should_try_low_latency,
+        VtRateWindow, select_vt_colorimetry, should_flush_each_frame, should_try_low_latency,
+        vt_session_uses_hardware,
     },
 };
 
@@ -47,6 +48,8 @@ const VT_APPLE_SILICON_THROUGHPUT_MODE: i32 = 5;
 pub(crate) struct VtCompressionSessionGuard {
     pub(crate) raw: VtCompressionSessionRef,
     pub(crate) skip_complete_on_drop: bool,
+    required_hardware: bool,
+    pub(super) rate_window: VtRateWindow,
 }
 
 impl Drop for VtCompressionSessionGuard {
@@ -91,7 +94,7 @@ pub(crate) fn build_configured_vt_session(
         .ok_or_else(|| AppError::Media(format!("不支持的 VideoToolbox 编解码器：{codec:?}")))?;
     let try_ll = should_try_low_latency(codec, config.width, config.height);
 
-    let (guard, low_latency_active) = if try_ll {
+    let (mut guard, low_latency_active) = if try_ll {
         match create_raw_vt_session(
             codec,
             codec_type,
@@ -138,30 +141,12 @@ pub(crate) fn build_configured_vt_session(
 
     let flush_each_frame = should_flush_each_frame(codec, low_latency_active);
     let (is_hdr10, actual_chroma_444) = configure_session_properties(
-        guard.raw,
+        &mut guard,
         codec,
         config,
         constrained_baseline,
         low_latency_active,
     )?;
-
-    // 宽松 EnableHW 创建可能落到软件编码器：按实际会话属性判定硬软，避免上层虚报硬件加速。
-    let using_hardware = unsafe {
-        let mut value = std::ptr::null();
-        let st = vt_session_copy_property(
-            guard.raw,
-            K_VT_COMP_PROP_USING_HW_ENCODER,
-            std::ptr::null(),
-            &mut value,
-        );
-        if st == 0 && !value.is_null() {
-            let hw = cf_boolean_get_value(value) != 0;
-            cf_release(value);
-            hw
-        } else {
-            false
-        }
-    };
 
     // SAFETY: `guard.raw` 为刚完成属性写入的有效硬件会话。
     let prep_st = unsafe { vt_compression_session_prepare_to_encode_frames(guard.raw) };
@@ -173,6 +158,31 @@ pub(crate) fn build_configured_vt_session(
         );
     }
 
+    // SAFETY: 与能力探测一致，在准备后查询。Copy 返回的 CFBoolean 由 CfRef 释放。
+    let mut value = ptr::null();
+    let status = unsafe {
+        vt_session_copy_property(
+            guard.raw,
+            K_VT_COMP_PROP_USING_HW_ENCODER,
+            K_CF_ALLOCATOR_DEFAULT,
+            &mut value,
+        )
+    };
+    let reported = CfRef::from_owned(value).map(|v| {
+        // SAFETY: 系统定义的 UsingHardwareAcceleratedVideoEncoder 值为 CFBoolean。
+        unsafe { cf_boolean_get_value(v.as_ptr()) != 0 }
+    });
+    let using_hardware =
+        vt_session_uses_hardware(guard.required_hardware, prep_st == 0, status, reported);
+    debug!(
+        ?codec,
+        required = guard.required_hardware,
+        prep_st,
+        status,
+        ?reported,
+        using_hardware,
+        "VideoToolbox 硬件状态"
+    );
     Ok(ConfiguredVtSession {
         guard,
         low_latency_active,
@@ -232,6 +242,8 @@ fn create_raw_vt_session(
             return Ok(VtCompressionSessionGuard {
                 raw: raw_session,
                 skip_complete_on_drop: false,
+                required_hardware: require_hw,
+                rate_window: VtRateWindow::default(),
             });
         }
         last_status = status;
@@ -243,12 +255,13 @@ fn create_raw_vt_session(
 
 /// 写入实时、零重排、速度优先、禁 OpenGOP、4:4:4 / 10-bit ProfileLevel、ThroughputMode、码率与色彩属性。
 fn configure_session_properties(
-    raw: VtCompressionSessionRef,
+    session: &mut VtCompressionSessionGuard,
     codec: VideoCodecKind,
     config: &EncoderConfig,
     constrained_baseline: bool,
     low_latency: bool,
 ) -> Result<(bool, bool), AppError> {
+    let raw = session.raw;
     let is_10bit = codec == VideoCodecKind::Hevc && config.color_depth == ColorDepth::Bit10;
     let want_444 =
         codec == VideoCodecKind::Hevc && !is_10bit && config.chroma == ChromaSubsampling::Yuv444;
@@ -359,7 +372,7 @@ fn configure_session_properties(
             }
         }
 
-        apply_vt_rate_and_fps(raw, codec, config, None, low_latency);
+        session.apply_rate_and_fps(codec, config, None, low_latency, false);
 
         log_if_rejected(
             "MaxKeyFrameInterval",
@@ -385,62 +398,6 @@ fn configure_session_properties(
             vt_set_property(raw, K_VT_COMP_PROP_YCBCR_MATRIX, matrix),
         );
         Ok((colorimetry.is_hdr10, actual_444))
-    }
-}
-
-/// 应用或热更新码率（含 `0.5s / 1.35x` `DataRateLimits` 升降序保护）与 Level 5.2 封顶帧率。
-/// 约束：平均码率 kbps 与 `AverageBitRate` bps 统一经共享编码器码率契约归一，保留 51/106 kbps 多屏低份额；
-/// `DataRateLimits` 维持既有的 `0.5s / 1.35x` 突发策略，但必须使用同一归一 kbps，避免独立下限抬高预算。
-pub(crate) fn apply_vt_rate_and_fps(
-    raw: VtCompressionSessionRef,
-    codec: VideoCodecKind,
-    config: &EncoderConfig,
-    prev_bitrate_kbps: Option<u32>,
-    low_latency: bool,
-) {
-    let clamped_kbps = clamp_encoder_bitrate_kbps(config.bitrate_kbps);
-    // 上限 500_000 kbps -> 500_000_000 bps，正值且小于 i32::MAX，显式钳制保证转换绝对安全。
-    let bitrate_bps = clamp_encoder_bitrate_bps(config.bitrate_kbps).min(i32::MAX as u32) as i32;
-    let limit = compute_data_rate_limit(clamped_kbps);
-    let apply_limits = should_apply_data_rate_limits(low_latency);
-    let lowering =
-        prev_bitrate_kbps.is_some_and(|prev| clamped_kbps < clamp_encoder_bitrate_kbps(prev));
-
-    let expected_fps =
-        cap_expected_fps(codec, config.width, config.height, config.target_fps.max(1));
-    if expected_fps != config.target_fps {
-        debug!(
-            requested = config.target_fps,
-            capped = expected_fps,
-            "H.264 ExpectedFrameRate 已按 Level 5.2 MaxMBPS 封顶"
-        );
-    }
-
-    // SAFETY: 系统静态键只读。
-    unsafe {
-        if lowering && apply_limits {
-            log_if_rejected("DataRateLimits", vt_set_data_rate_limit(raw, limit));
-            log_if_rejected(
-                "AverageBitRate",
-                vt_set_i32_property(raw, K_VT_COMP_PROP_AVERAGE_BIT_RATE, bitrate_bps),
-            );
-        } else {
-            log_if_rejected(
-                "AverageBitRate",
-                vt_set_i32_property(raw, K_VT_COMP_PROP_AVERAGE_BIT_RATE, bitrate_bps),
-            );
-            if apply_limits {
-                log_if_rejected("DataRateLimits", vt_set_data_rate_limit(raw, limit));
-            }
-        }
-        log_if_rejected(
-            "ExpectedFrameRate",
-            vt_set_i32_property(
-                raw,
-                K_VT_COMP_PROP_EXPECTED_FRAME_RATE,
-                i32::from(expected_fps),
-            ),
-        );
     }
 }
 

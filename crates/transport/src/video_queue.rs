@@ -218,6 +218,8 @@ pub struct VideoFrameBacklog {
     resume_cleanup_generation: Option<u64>,
     /// 当前未偿还的序列化视频借债 `U`（字节），由发送循环实时同步，供采集/编码准入点零额外锁读取。
     outstanding_debt_bytes: u64,
+    /// 该路上一次成功写完的断链修复。主动刷新、定时关键帧和首帧都不登记。
+    relay_repaired_at: Option<Instant>,
 }
 
 impl VideoFrameBacklog {
@@ -245,6 +247,7 @@ impl VideoFrameBacklog {
             budget_generation: 0,
             resume_cleanup_generation: None,
             outstanding_debt_bytes: 0,
+            relay_repaired_at: None,
         }
     }
 
@@ -256,6 +259,25 @@ impl VideoFrameBacklog {
     /// 返回当前未偿还的序列化视频借债 `U`（字节），供采集/编码端背压准入使用。
     pub fn outstanding_debt_bytes(&self) -> u64 {
         self.outstanding_debt_bytes
+    }
+
+    /// 仅记录本屏在当前路由代次完整写出的恢复帧。
+    pub(crate) fn note_relay_repair(&mut self, epoch: u64, generation: u64, now: Instant) {
+        if self.route_epoch == epoch
+            && self.budget_generation == generation
+            && !self.reference_chain_broken
+        {
+            self.relay_repaired_at = Some(now);
+        }
+    }
+
+    /// 检查并消费本次中继恢复，避免 ABR 对同一事件重复请求整屏。
+    pub(crate) fn take_relay_repair(&mut self, now: Instant) -> bool {
+        // ABR 每隔 250 ms 采样，决策与实际请求还会跨一拍。只合并三拍内的一次重复请求。
+        self.relay_repaired_at
+            .take()
+            .and_then(|at| now.checked_duration_since(at))
+            .is_some_and(|age| !self.reference_chain_broken && age <= Duration::from_millis(750))
     }
 
     /// 记录一次采集阶段因持续背压跳过的帧。
@@ -375,7 +397,14 @@ impl VideoFrameBacklog {
     /// 标记参考链因丢失指定序号帧而断裂，记录修复阈值并置即时 IDR 需求；
     /// 仅在参考链从健康转为断裂时累计一次 `gop_chain_incidents`。
     fn mark_reference_chain_broken(&mut self, dropped_seq: u64) {
+        self.relay_repaired_at = None;
         if !self.reference_chain_broken {
+            tracing::debug!(
+                dropped_seq,
+                debt = self.outstanding_debt_bytes,
+                pending = self.pending.len(),
+                "视频队列丢帧导致参考链断裂"
+            );
             self.metrics.gop_chain_incidents = self.metrics.gop_chain_incidents.saturating_add(1);
         }
         self.reference_chain_broken = true;
@@ -435,11 +464,13 @@ impl VideoFrameBacklog {
 
     /// 记录一次已出队但尚未写入流的帧因超过时效预算被丢弃的事件（不误计为在途流 `RESET_STREAM`）。
     pub fn record_dropped_expired(&mut self) {
+        self.relay_repaired_at = None;
         self.metrics.dropped_expired_frames = self.metrics.dropped_expired_frames.saturating_add(1);
     }
 
     /// 记录一次在途慢流因拥塞超时被 `reset()` 强行中止的事件（计入 ABR 拥塞反馈）。
     pub fn record_in_flight_reset(&mut self) {
+        self.relay_repaired_at = None;
         self.metrics.reset_in_flight_streams =
             self.metrics.reset_in_flight_streams.saturating_add(1);
     }
@@ -584,6 +615,7 @@ impl VideoFrameBacklog {
     ///
     /// 设计约束：在清理任何恢复帧之前锁定历史水印；空队列使用序号 0，保持首个正序号 IDR 可修复。
     pub fn clear_for_budget_pause(&mut self) {
+        self.relay_repaired_at = None;
         self.lock_pause_watermark();
         self.resume_cleanup_generation = None;
         self.pending.clear();
@@ -595,6 +627,7 @@ impl VideoFrameBacklog {
     ///
     /// 设计约束：只清理严格早于本次 generation 的恢复标记；相同或更新标记不得被旧暂停误删。
     pub fn on_hub_budget_pause(&mut self, generation: u64) {
+        self.relay_repaired_at = None;
         self.budget_generation = self.budget_generation.max(generation);
         self.lock_pause_watermark();
         if self
@@ -712,6 +745,7 @@ impl VideoFrameBacklog {
             return;
         }
         self.route_epoch = new_epoch;
+        self.relay_repaired_at = None;
         let old_pending = std::mem::take(&mut self.pending);
         let mut retained = VecDeque::with_capacity(old_pending.len());
         let mut evicted_max_seq: Option<u64> = None;

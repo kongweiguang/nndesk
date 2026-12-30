@@ -21,6 +21,49 @@ pub const MAX_VIDEO_PAYLOAD_BYTES: u32 = 32 * 1024 * 1024;
 /// 单条 QUIC Datagram 安全载荷上限（1200 字节），兼容常规网络 Path MTU。
 pub const MAX_DATAGRAM_BYTES: usize = 1200;
 
+const VIDEO_EPOCH_MAGIC: &[u8; 12] = b"NNDeskEpoch1";
+
+/// 将从零开始的内部代际映射到非零线缆代次。65535 之后回到 1，0 保留给无效值。
+pub fn video_wire_epoch(generation: u64) -> u16 {
+    (generation % u64::from(u16::MAX) + 1) as u16
+}
+
+/// 按非零半环顺序还原单调代际，返回相同代际表示同一条路径上的另一条流。
+/// 旧主机第一次切换使用前导 1，新主机将 1 留给初始路径，首次切换从 2 开始。
+pub fn video_generation_from_prefix(current: u64, wire: u16, legacy_mapping: bool) -> Option<u64> {
+    if wire == 0 {
+        return None;
+    }
+    let previous = if legacy_mapping {
+        current.checked_sub(1).map_or(u16::MAX, video_wire_epoch)
+    } else {
+        video_wire_epoch(current)
+    };
+    let ring = u64::from(u16::MAX);
+    let distance = (u64::from(wire) + ring - u64::from(previous)) % ring;
+    if distance > ring / 2 {
+        return None;
+    }
+    current.checked_add(distance)
+}
+
+/// 生成已有的路由代次前导，0 保留给无效代次。与普通帧使用相同长度，避免额外读操作。
+pub fn video_epoch_prefix(epoch: std::num::NonZeroU16) -> [u8; VIDEO_FRAME_HEADER_SIZE] {
+    let mut bytes = [0xff; VIDEO_FRAME_HEADER_SIZE];
+    bytes[..12].copy_from_slice(VIDEO_EPOCH_MAGIC);
+    bytes[12..14].copy_from_slice(&epoch.get().to_be_bytes());
+    bytes
+}
+
+/// 只有完整哨兵才是路由前导，浏览器和原生主控端必须使用完全相同的解码约束。
+pub fn decode_video_epoch_prefix(bytes: &[u8; VIDEO_FRAME_HEADER_SIZE]) -> Option<u16> {
+    if !bytes.starts_with(VIDEO_EPOCH_MAGIC) {
+        return None;
+    }
+    let epoch = std::num::NonZeroU16::new(u16::from_be_bytes([bytes[12], bytes[13]]))?;
+    (*bytes == video_epoch_prefix(epoch)).then_some(epoch.get())
+}
+
 const VALID_FRAME_FLAGS_MASK: u8 = FrameFlags::KEY_FRAME
     | FrameFlags::HDR10
     | FrameFlags::CHROMA_444

@@ -1,4 +1,4 @@
-//! 视频接收端交付速率反馈（`R_b`）估计器与路径/代际失效状态机。
+//! 视频交付反馈的共享约束、路径身份与接收端逐屏累计。
 //!
 //! 设计约束（对应冻结架构第 3 节第 6 项）：
 //! - 反馈缺失、过期、乱序、未协商或样本不足时，一律回退至保守常规单屏服务速率 `R_0`；
@@ -31,6 +31,11 @@ pub const DELIVERY_FEEDBACK_MIN_BYTES: u64 = 4_096;
 /// 接收端实测交付速率的保守安全系数（0.85），为 TCP/QUIC 重传与协议头抖动留出余量。
 const SAFETY_FACTOR_NUM: u128 = 85;
 const SAFETY_FACTOR_DEN: u128 = 100;
+
+/// 为交付估算和发送计时统一预留传输余量。用宽整数保留原有的向下取整顺序。
+pub(crate) fn with_delivery_margin(value: u128) -> u128 {
+    value * SAFETY_FACTOR_NUM / SAFETY_FACTOR_DEN
+}
 
 /// 用于标识交付反馈有效域的完整路径身份。
 ///
@@ -116,148 +121,6 @@ impl DeliveryRateBounds {
     }
 }
 
-/// 发送端单屏视频交付速率 `R_b` 估计器（纯内存状态机，支持确定性回归测试）。
-#[derive(Clone, Debug, Default)]
-pub struct VideoDeliveryFeedbackEstimator {
-    enabled: bool,
-    identity: Option<DeliveryPathIdentity>,
-    last_frame_seq: u64,
-    last_received_wire_bytes: u64,
-    last_receiver_elapsed_us: u64,
-    has_baseline: bool,
-    estimated_rb_bps: Option<u64>,
-    last_updated_at: Option<Instant>,
-}
-
-impl VideoDeliveryFeedbackEstimator {
-    /// 创建初始未启用且无历史样本的交付速率估计器。
-    pub fn new(enabled: bool) -> Self {
-        Self {
-            enabled,
-            ..Self::default()
-        }
-    }
-
-    /// 更新特征位协商状态；关闭时立即清空全部缓存样本与 `R_b` 回退至 `R_0`。
-    pub fn set_enabled(&mut self, enabled: bool) {
-        if self.enabled != enabled {
-            self.enabled = enabled;
-            if !enabled {
-                self.invalidate();
-            }
-        }
-    }
-
-    /// 同步当前发送端路径身份；任意维度变化（含 native Iroh 路径身份变化）均立即失效旧 `R_b`。
-    pub fn sync_identity(&mut self, identity: DeliveryPathIdentity) -> bool {
-        if self.identity == Some(identity) {
-            return false;
-        }
-        self.invalidate();
-        self.identity = Some(identity);
-        true
-    }
-
-    /// 主动失效当前 `R_b` 估值与基线样本（如显示器重启、流重建或路径切换）。
-    pub fn invalidate(&mut self) {
-        self.last_frame_seq = 0;
-        self.last_received_wire_bytes = 0;
-        self.last_receiver_elapsed_us = 0;
-        self.has_baseline = false;
-        self.estimated_rb_bps = None;
-        self.last_updated_at = None;
-    }
-
-    /// 吸收一条接收端交付反馈样本。
-    ///
-    /// 返回 `true` 表示本次成功更新了有效 `R_b` 估值；首条基线样本、未启用、代际不匹配、
-    /// 乱序倒退或窗口字节/时长不足时均返回 `false`。
-    pub fn ingest(&mut self, sample: DeliveryFeedbackSample, now: Instant) -> bool {
-        if !self.enabled || sample.route_epoch == 0 {
-            return false;
-        }
-        let Some(identity) = self.identity else {
-            return false;
-        };
-        if identity.route_epoch != sample.route_epoch || identity.display_id != sample.display_id {
-            return false;
-        }
-        if !self.has_baseline {
-            self.has_baseline = true;
-            self.last_frame_seq = sample.latest_frame_seq;
-            self.last_received_wire_bytes = sample.received_wire_bytes;
-            self.last_receiver_elapsed_us = sample.receiver_elapsed_us;
-            self.last_updated_at = Some(now);
-            return false;
-        }
-        // 严格拒绝乱序、重复或倒退样本，绝不污染 `R_b`。
-        if sample.latest_frame_seq < self.last_frame_seq
-            || sample.received_wire_bytes < self.last_received_wire_bytes
-            || sample.receiver_elapsed_us <= self.last_receiver_elapsed_us
-        {
-            return false;
-        }
-
-        let delta_bytes = sample
-            .received_wire_bytes
-            .saturating_sub(self.last_received_wire_bytes);
-        let delta_us = sample
-            .receiver_elapsed_us
-            .saturating_sub(self.last_receiver_elapsed_us);
-        if delta_us < DELIVERY_FEEDBACK_MIN_ELAPSED_US || delta_bytes < DELIVERY_FEEDBACK_MIN_BYTES
-        {
-            // 样本不足：不覆盖基线累计起点，等待后续窗口跨过最小字节与时长阈值。
-            return false;
-        }
-
-        self.last_frame_seq = sample.latest_frame_seq;
-        self.last_received_wire_bytes = sample.received_wire_bytes;
-        self.last_receiver_elapsed_us = sample.receiver_elapsed_us;
-        self.last_updated_at = Some(now);
-
-        // 宽整数计算：delta_bytes * 1_000_000 / delta_us * 0.85，零溢出与浮点误差。
-        let raw_bps = ((delta_bytes as u128) * 1_000_000u128) / (delta_us as u128);
-        let safe_bps = (raw_bps * SAFETY_FACTOR_NUM) / SAFETY_FACTOR_DEN;
-        let measured = safe_bps.clamp(1, u64::MAX as u128) as u64;
-
-        let smoothed = match self.estimated_rb_bps {
-            None => measured,
-            Some(prev) if measured < prev => {
-                // 吞吐下降快收敛（0.65 新样本 + 0.35 历史），及时收缩大帧借债上限。
-                ((u128::from(measured) * 65 + u128::from(prev) * 35) / 100) as u64
-            }
-            Some(prev) => {
-                // 吞吐上升慢收敛（0.30 新样本 + 0.70 历史），防止突发微窗口虚高。
-                ((u128::from(measured) * 30 + u128::from(prev) * 70) / 100) as u64
-            }
-        };
-        self.estimated_rb_bps = Some(smoothed.max(1));
-        true
-    }
-
-    /// 计算当前生效的突发服务速率 `R_b`（字节/秒）。
-    ///
-    /// 若反馈关闭、无估值或已超时过期，严格回退至 `R_0`；新鲜估值允许低于 `R_0`，但不低于 1 B/s，
-    /// 并同时受 `policy_cap_bps`、`cwnd_cap_bps` 与 `aggregate_display_cap_bps` 约束。
-    pub fn effective_rb_bps(&self, bounds: DeliveryRateBounds, now: Instant) -> u64 {
-        let r0 = bounds.r0_bps.max(1);
-        if !self.enabled {
-            return r0;
-        }
-        let Some(rb) = self.estimated_rb_bps else {
-            return r0;
-        };
-        let Some(updated_at) = self.last_updated_at else {
-            return r0;
-        };
-        if now.saturating_duration_since(updated_at) > DELIVERY_FEEDBACK_STALE_TIMEOUT {
-            return r0;
-        }
-        let upper = bounds.effective_upper_bound_bps();
-        rb.clamp(1, upper)
-    }
-}
-
 /// 接收端单屏累计接收字节与历时状态。
 #[derive(Clone, Debug)]
 struct DisplayRxAccumulator {
@@ -270,6 +133,7 @@ struct DisplayRxAccumulator {
     received_wire_bytes: u64,
     started_at: Instant,
     last_emit_at: Option<Instant>,
+    last_elapsed_us: Option<u64>,
     last_emitted_seq: u64,
     last_emitted_bytes: u64,
 }
@@ -345,6 +209,7 @@ impl VideoDeliveryFeedbackTracker {
                 received_wire_bytes: 0,
                 started_at: now,
                 last_emit_at: None,
+                last_elapsed_us: None,
                 last_emitted_seq: 0,
                 last_emitted_bytes: 0,
             },
@@ -376,6 +241,8 @@ impl VideoDeliveryFeedbackTracker {
         }
         if keyframe {
             acc.latest_keyframe_stream = Some(stream_id);
+            // 发送端需要确切的关键帧序号。只让当前屏幕的这次确认绕过增量帧节流。
+            acc.last_emit_at = None;
         }
         acc.last_frame_at = Some(now);
         true
@@ -450,6 +317,10 @@ impl VideoDeliveryFeedbackTracker {
                 .saturating_duration_since(acc.started_at)
                 .as_micros()
                 .min(u64::MAX as u128) as u64;
+            // 同一微秒内到达的相邻关键帧也必须通过发送端的时间单调性检查。
+            let elapsed_us =
+                elapsed_us.max(acc.last_elapsed_us.map_or(0, |prev| prev.saturating_add(1)));
+            acc.last_elapsed_us = Some(elapsed_us);
             acc.last_emit_at = Some(now);
             acc.last_emitted_seq = acc.latest_frame_seq;
             acc.last_emitted_bytes = acc.received_wire_bytes;

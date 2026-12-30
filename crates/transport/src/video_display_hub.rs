@@ -9,7 +9,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex as StdMutex, RwLock as StdRwLock,
-        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -29,6 +29,7 @@ pub use crate::video_backpressure_hub::{
     DisplaySlotBackpressureHandle, VideoDisplayBackpressureHub,
 };
 use crate::{
+    video_burst_policy::VideoBurstPolicy,
     video_queue::{QueuedVideoFrame, VideoFrameBacklog, VideoQueueConfig, VideoQueueMetrics},
     video_sender::{
         BudgetPauseState, IdrNeededCallback, SenderFeedbackHandle, SenderSlotHooks,
@@ -100,7 +101,8 @@ pub(crate) struct VideoSendHub {
     backpressure_hub: StdRwLock<Arc<VideoDisplayBackpressureHub>>,
     active_slot_count: Arc<AtomicUsize>,
     target_bitrate_kbps: Arc<AtomicU32>,
-    delivery_feedback_enabled: Arc<AtomicBool>,
+    burst_policy: VideoBurstPolicy,
+    delivery_feedback_features: AtomicU64,
     /// 权威快照中的真实主屏；尚未接入快照时才回退为已注册槽位中的最小 ID。
     primary_display_id: StdMutex<Option<u16>>,
     /// 编码端本轮重配产生的权威拓扑；存在时禁止发送端另行推算主屏和暂停集合。
@@ -128,13 +130,30 @@ impl VideoSendHub {
             backpressure_hub: StdRwLock::new(VideoDisplayBackpressureHub::new()),
             active_slot_count: Arc::new(AtomicUsize::new(0)),
             target_bitrate_kbps: Arc::new(AtomicU32::new(0)),
-            delivery_feedback_enabled: Arc::new(AtomicBool::new(false)),
+            burst_policy: VideoBurstPolicy::default(),
+            delivery_feedback_features: AtomicU64::new(0),
             primary_display_id: StdMutex::new(None),
             authoritative_budget: StdMutex::new(None),
             slots: StdMutex::new(HashMap::new()),
             retired_metrics: StdMutex::new(VideoQueueMetrics::default()),
             retired_tasks: StdMutex::new(Vec::new()),
         }
+    }
+
+    /// ABR 只在槽位与路由都一致时合并已经处理的刷新。查询不能阻塞控制面，忙时保留原请求。
+    pub(crate) fn take_relay_repair(&self, display_id: u16) -> bool {
+        let Ok(slots) = self.slots.try_lock() else {
+            return false;
+        };
+        let Some(slot) = slots.get(&display_id) else {
+            return false;
+        };
+        let Ok(mut backlog) = slot.backlog.try_lock() else {
+            return false;
+        };
+        !slot.skip_flag.load(Ordering::Acquire)
+            && self.conn.epoch() == backlog.route_epoch()
+            && backlog.take_relay_repair(Instant::now())
     }
 
     /// 获取屏幕槽位表互斥锁（容忍中毒恢复以保障退出清理不崩溃）。
@@ -168,16 +187,19 @@ impl VideoSendHub {
         self.backpressure_hub().token_for_display(display_id)
     }
 
-    /// 按双边 `FEAT_VIDEO_DELIVERY_FEEDBACK` 协商结果开关所有活跃槽位的交付反馈估计器。
-    pub(crate) fn set_delivery_feedback_enabled(&self, enabled: bool) {
-        self.delivery_feedback_enabled
-            .store(enabled, Ordering::Release);
-        for slot in self.lock_slots().values() {
-            slot.feedback_handle.set_enabled(enabled);
+    /// 新建和既有显示槽必须看到同一份能力交集，避免只支持周期反馈的旧端触发关键帧等待。
+    pub(crate) fn set_delivery_feedback_features(&self, common: u64) {
+        let slots = self.lock_slots();
+        self.delivery_feedback_features
+            .store(common, Ordering::Release);
+        for slot in slots.values() {
+            slot.feedback_handle.set_delivery_features(common);
+            // 队列空时发送循环可能正在等关键帧排空，能力撤销或补发后应立即重算背压。
+            slot.video_notify.notify_one();
         }
     }
 
-    /// 将入站 `DatagramPacket::VideoDeliveryFeedback` 路由至对应 `display_id` 发送槽位。
+    /// 仅向匹配显示器交付回执并唤醒已确认的关键帧，避免空队列时长时间等待估算排空。
     pub(crate) fn ingest_delivery_feedback(
         &self,
         packet: &nndesk_protocol::DatagramPacket,
@@ -190,11 +212,16 @@ impl VideoSendHub {
         let handle = self
             .lock_slots()
             .get(display_id)
-            .map(|slot| slot.feedback_handle.clone());
+            .map(|slot| (slot.feedback_handle.clone(), Arc::clone(&slot.video_notify)));
         match handle {
-            Some(handle) => handle.ingest_datagram(packet, now),
+            Some((handle, wake)) => handle.ingest_with_wake(packet, now, &wake),
             None => false,
         }
+    }
+
+    /// 发布连接专属的突发边界，不触碰各屏已有回执、队列或当前编码目标。
+    pub(crate) fn sync_burst_policy(&self, controller: &crate::abr::AbrController) {
+        self.burst_policy.publish(controller);
     }
 
     /// 同步更新本连接视频目标码率（kbps），并作为后续新建屏幕槽位的预算依据。
@@ -395,9 +422,10 @@ impl VideoSendHub {
             target_bitrate_kbps: Arc::clone(&self.target_bitrate_kbps),
             budget_pause_rx,
         };
-        let feedback_handle = SenderFeedbackHandle::new(
+        let feedback_handle = SenderFeedbackHandle::with_policy(
             display_id,
-            self.delivery_feedback_enabled.load(Ordering::Acquire),
+            self.delivery_feedback_features.load(Ordering::Acquire),
+            self.burst_policy.clone(),
         );
         let task = self.runtime.spawn(run_video_sender_with_slot_and_feedback(
             self.conn.clone(),

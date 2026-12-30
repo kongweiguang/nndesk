@@ -373,3 +373,29 @@ fn backpressure_defers_p_frames_without_blocking_urgent_idr_requests() {
         MacZeroCopySubmitAction::WaitUs(25_000)
     );
 }
+
+/// macOS 的低延迟编码器可能不提供 UsingHardware 属性。必须区分强制硬编、偏好硬编和系统明确否认。
+#[test]
+fn strict_hardware_creation_only_substitutes_an_unsupported_property() {
+    use nndesk_media::codec::mac_vt_policy::{
+        VT_PROPERTY_NOT_SUPPORTED_ERR, vt_session_uses_hardware,
+    };
+    let unsupported = VT_PROPERTY_NOT_SUPPORTED_ERR;
+    assert_eq!(unsupported, -12900);
+    assert!(vt_session_uses_hardware(true, true, unsupported, None));
+    assert!(!vt_session_uses_hardware(false, true, unsupported, None));
+    assert!(!vt_session_uses_hardware(true, false, unsupported, None));
+    for required in [true, false] {
+        assert!(vt_session_uses_hardware(required, true, 0, Some(true)));
+        assert!(!vt_session_uses_hardware(required, true, 0, Some(false)));
+        assert!(!vt_session_uses_hardware(required, true, 0, None));
+        assert!(!vt_session_uses_hardware(required, true, -12903, None));
+        assert!(!vt_session_uses_hardware(required, false, 0, Some(true)));
+        assert!(!vt_session_uses_hardware(
+            required,
+            true,
+            unsupported,
+            Some(false)
+        ));
+    }
+}

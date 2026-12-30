@@ -603,7 +603,10 @@ impl HostMediaRunner {
         let (cursor_tx, cursor_rx) = bounded::<CursorInfo>(config.cursor_queue_depth.max(1));
         let cursor_mailbox = Arc::new(CursorMailbox::new());
         let cursor_mailbox_for_thread = Arc::clone(&cursor_mailbox);
-        let cursor_mode = Arc::new(CursorModeControl::new(config.cursor_capture_mode));
+        let mut initial_cursor = CursorModeControl::new(config.cursor_capture_mode);
+        initial_cursor.validated_startup_request =
+            wait_validated_output.then_some(config.cursor_capture_mode);
+        let cursor_mode = Arc::new(initial_cursor);
         let cursor_mode_for_thread = Arc::clone(&cursor_mode);
         let stop_flag = Arc::new(AtomicBool::new(false));
         let pending_idr = Arc::new(AtomicBool::new(false));
@@ -873,6 +876,14 @@ impl HostMediaRunner {
     /// 恢复此前暂停的采集租约；若底层无法重新获取画面，采集线程会同步上报致命退出。
     pub fn resume_capture_lease(&self, timeout: Duration) -> Result<(), AppError> {
         self.capture_lease_handle().resume_capture_lease(timeout)
+    }
+
+    /// 只在初次挂载使用。标准管线已经检查首张独立解码帧，光标尚未迁移时无需再触发相同启动命令。
+    /// 异步的零拷贝路径及后续切换仍由原有的刷新流程处理。
+    pub fn validated_startup_request(&self) -> Option<CursorCaptureMode> {
+        self.cursor_mode
+            .validated_startup_request
+            .filter(|_| self.cursor_capture_mode_revision() == 0)
     }
 
     /// 非阻塞请求下一帧立即输出带内联参数集的 IDR 关键帧。
@@ -2570,7 +2581,7 @@ impl HostLoopState {
 }
 
 /// 运行通用采集编码主循环；预算暂停时仍排空命令但跳过采集、静帧补编与保活，恢复后强制 IDR。
-/// 暂停保留最后一张真实桌面静帧；只有实际切屏、访问丢失或捕获尺寸变化才清缓存，色彩变化仍重编原像素。
+/// 暂停保留最后一张静帧。普通 Mac 路径先约束编码尺寸，保留物理尺寸供拓扑和未出帧的光标使用。
 pub(crate) fn run_host_loop(ctx: HostLoopContext) {
     #[cfg(windows)]
     let initial_device_name = ctx.capturer.active_display_device_name().map(str::to_owned);
@@ -2701,6 +2712,23 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
             continue;
         }
         let tick_start = Instant::now();
+        // 与 Mac 零拷贝路径一致，普通路径在编码前响应下游背压。不要在阻塞时制造一串会过期的 P 帧。
+        // 留着最近完成的静帧，下一拍重新检查命令。启动、切屏和紧急 IDR 不受普通增量抑制。
+        #[cfg(target_os = "macos")]
+        if state.still_frame.is_some()
+            && !state.pending_idr_reencode
+            && state.pending_display_switch.is_none()
+            && !state.awaiting_cursor_epoch_frame
+            && ctx.config.is_backpressured()
+        {
+            sleep_for_frame_pacing(
+                tick_start,
+                state.frame_interval,
+                &ctx.stop_flag,
+                &ctx.cmd_rx,
+            );
+            continue;
+        }
         let capture_result = state.capturer.capture_next(ctx.config.capture_timeout_ms);
         if state.rollback_expired_display_switch() {
             if let Ok(CaptureOutcome::Frame(frame)) = capture_result
@@ -2710,6 +2738,19 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
             }
             continue;
         }
+        let physical_size = match &capture_result {
+            Ok(CaptureOutcome::Frame(frame)) => Some((frame.width, frame.height)),
+            _ => None,
+        };
+        #[cfg(target_os = "macos")]
+        let capture_result = capture_result.and_then(|mut outcome| {
+            if let Some(limit) = ctx.config.mac_capture_limit
+                && let CaptureOutcome::Frame(frame) = &mut outcome
+            {
+                super::mac_frame_limit::fit_frame(frame, limit, state.recycle_pool.as_ref())?;
+            }
+            Ok(outcome)
+        });
         match capture_result {
             Ok(CaptureOutcome::Unchanged) => {
                 #[cfg(windows)]
@@ -2729,6 +2770,18 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
                             .last_pipeline_shape
                             .map_or((1, 1), |shape| (shape.width, shape.height))
                     });
+                    #[cfg(target_os = "macos")]
+                    let cursor = if ctx.config.mac_capture_limit.is_some()
+                        && let Some((id, src_w, src_h)) = state.counters.captured_dimensions()
+                        && id == state.active_display_id
+                    {
+                        // 与随帧光标共用编码坐标，保证归一化邮箱和旧像素通道同时对齐。
+                        crate::codec::mac_vt_policy::scale_cursor_info_for_frame(
+                            cursor, src_w, src_h, width, height,
+                        )
+                    } else {
+                        cursor
+                    };
                     dispatch_cursor_observation(
                         &state.cursor_mailbox,
                         &mut state.cursor_tracker,
@@ -2805,9 +2858,10 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
                     state.reset_display_switch_state();
                 }
                 state.counters.record_capture_healthy();
+                let (width, height) = physical_size.unwrap_or((frame.width, frame.height));
                 state
                     .counters
-                    .set_captured_dimensions(frame.display_id, frame.width, frame.height);
+                    .set_captured_dimensions(frame.display_id, width, height);
                 if track_captured_dimensions(
                     &mut state.captured_dimensions,
                     &mut state.last_pipeline_shape,

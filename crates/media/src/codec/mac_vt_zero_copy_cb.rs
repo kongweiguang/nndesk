@@ -42,6 +42,8 @@ pub(super) struct InFlightFrameRecord {
     pub submit_mono_us: u64,
     pub req_key_gen: u64,
     pub requested_key: bool,
+    // 调码率前已在途的帧即使晚到，也不能触发新预算的跳帧保护。
+    pub before_rate_cut: bool,
 }
 
 /// 编码线程与 VideoToolbox 后台回调线程共享的异步流水与 JIT 估算状态。
@@ -56,6 +58,7 @@ pub(super) struct AsyncZeroCopyInner {
     pub satisfied_key_gen: u64,
     pub last_format_ptr: usize,
     pub invalid_session_flagged: bool,
+    pub frame_dropped: bool,
 }
 
 impl AsyncZeroCopyInner {
@@ -72,6 +75,15 @@ impl AsyncZeroCopyInner {
             satisfied_key_gen: 0,
             last_format_ptr: 0,
             invalid_session_flagged: false,
+            frame_dropped: false,
+        }
+    }
+
+    /// 标记仍在途的旧帧并丢弃上个预算的跳帧信号，最多处理两条记录。
+    pub(super) fn begin_rate_cut(&mut self) {
+        self.frame_dropped = false;
+        for record in &mut self.in_flight_records {
+            record.before_rate_cut = true;
         }
     }
 
@@ -186,13 +198,24 @@ pub(super) unsafe extern "C" fn vt_zero_copy_output_callback(
         && (info_flags & K_VT_ENCODE_INFO_FRAME_DROPPED) == 0
         && !sample_buffer.is_null();
 
-    let Some(record) = shared
-        .mutex
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .take_matching_record(source_frame_ref_con as usize, vt_done_us, valid_out, status)
-    else {
-        return;
+    let record = {
+        let mut inner = shared.mutex.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(record) = inner.take_matching_record(
+            source_frame_ref_con as usize,
+            vt_done_us,
+            valid_out,
+            status,
+        ) else {
+            return;
+        };
+        // 此处只记录驱动明确报告的跳帧，异常状态仍按原路径交给编码线程。
+        if !record.before_rate_cut
+            && status == 0
+            && info_flags & K_VT_ENCODE_INFO_FRAME_DROPPED != 0
+        {
+            inner.frame_dropped = true;
+        }
+        record
     };
 
     if !valid_out {
@@ -223,3 +246,7 @@ pub(super) unsafe extern "C" fn vt_zero_copy_output_callback(
         waker();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/units/mac_vt_zero_copy_callback.rs"]
+mod tests;

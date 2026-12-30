@@ -95,6 +95,17 @@ fn run_primary_video_bridge_loop<F>(
             .clone();
         match rx.recv_timeout(Duration::from_millis(25)) {
             Ok(frame) => {
+                // recv_timeout 等待时可能已切换运行器。只在锁内核对来源，发送回调不得占用槽位锁。
+                let current = encoded_slot_bridge
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if current.1 != runner_generation || !current.0.same_channel(&rx) {
+                    continue;
+                }
+                drop(current);
+                if video_bridge_cancel.is_cancelled() {
+                    break;
+                }
                 if let Err(err) = send_frame(frame, runner_generation) {
                     debug!("被控端发送视频帧结束：{err}");
                     break;
@@ -1984,7 +1995,7 @@ pub(crate) fn spawn_abr_loop_task(args: AbrLoopArgs) -> JoinHandle<()> {
         let mut pending_display_switch: Option<u16> = None;
         let mut display_switch_retries = 0u8;
         let mut last_runner_instance_id: Option<u64> = None;
-        let mut request_primary_idr_next_tick = false;
+        let mut request_primary_idr_next_tick: Option<(u16, bool)> = None;
         let mut pending_recovery_negotiation: Option<PendingRecoveryNegotiation> = None;
         loop {
             tokio::select! {
@@ -2092,11 +2103,12 @@ pub(crate) fn spawn_abr_loop_task(args: AbrLoopArgs) -> JoinHandle<()> {
                                 );
                             }
                         }
-                        if request_primary_idr_next_tick {
-                            if let Some(runner) = runner_guard.as_ref() {
-                                runner.request_idr();
-                            }
-                            request_primary_idr_next_tick = false;
+                        if let Some((display_id, relay)) = request_primary_idr_next_tick.take()
+                            && let Some(runner) = runner_guard.as_ref()
+                            && !(relay && runner.active_display_id() == display_id
+                                && peer_abr.take_recent_relay_repair(display_id))
+                        {
+                            runner.request_idr();
                         }
                         let effective_primary_id = current_runner.map_or_else(
                             || current_active.unwrap_or(0),
@@ -2262,6 +2274,7 @@ pub(crate) fn spawn_abr_loop_task(args: AbrLoopArgs) -> JoinHandle<()> {
                     let (decision, effective_cap_kbps, smoothed_jitter_ms) = {
                         let mut guard = abr.lock().unwrap_or_else(|p| p.into_inner());
                         guard.set_relay_cap_policy(relay_cap_policy);
+                        peer_abr.sync_video_burst_policy(&guard);
                         let decision = guard.observe_with_activity(&sample, activity);
                         let effective_rtt_u32 = activity
                             .rtt_ms_f32
@@ -2330,7 +2343,7 @@ pub(crate) fn spawn_abr_loop_task(args: AbrLoopArgs) -> JoinHandle<()> {
                     if trigger_idr {
                         last_abr_idr_at = Some(Instant::now());
                         streams.request_idr_all();
-                        request_primary_idr_next_tick = true;
+                        request_primary_idr_next_tick = Some((effective_primary_id, is_relay_like));
                     }
                 }
             }

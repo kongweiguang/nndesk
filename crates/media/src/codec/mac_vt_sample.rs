@@ -186,9 +186,14 @@ pub(crate) fn decode_vt_encoded_sample_to_annex_b(
             "VideoToolbox 异步编码回调失败：OSStatus={status}"
         )));
     }
-    if (info_flags & K_VT_ENCODE_INFO_FRAME_DROPPED) != 0 || sample_buffer.is_null() {
+    if (info_flags & K_VT_ENCODE_INFO_FRAME_DROPPED) != 0 {
         return Err(AppError::Media(
             "VideoToolbox 编码器丢弃了当前帧（kVTEncodeInfo_FrameDropped）".to_owned(),
+        ));
+    }
+    if sample_buffer.is_null() {
+        return Err(AppError::Media(
+            "VideoToolbox 无丢帧标志且未提供编码样本".to_owned(),
         ));
     }
     let is_sync = is_sample_buffer_sync(sample_buffer);

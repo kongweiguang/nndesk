@@ -120,6 +120,17 @@ async fn virtual_clipboard_origin_and_sequence_suppress_bidir_ping_pong_while_ke
     );
 }
 
+/// Mac 声明的来源标记必须是独立的反向域名类型，不能把 Windows 自定义格式名传给 AppKit。
+#[test]
+fn mac_origin_is_a_distinct_pasteboard_type() {
+    assert_ne!(
+        MAC_PASTEBOARD_ORIGIN_UTI,
+        WIN_VIRTUAL_CLIPBOARD_ORIGIN_FORMAT
+    );
+    assert!(MAC_PASTEBOARD_ORIGIN_UTI.starts_with("com.kongweiguang.nndesk."));
+}
+
+/// 验证延迟承诺的双标记、防回环与暂存生命周期。
 #[test]
 fn mac_pasteboard_promise_cache_declares_transient_caches_repeat_paste_and_cleans_stage_on_exit() {
     let dir = tempdir().expect("tempdir");

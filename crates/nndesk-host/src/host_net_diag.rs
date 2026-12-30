@@ -27,12 +27,13 @@ use nndesk_transport::{
 
 use crate::host_ext_handlers::WebRtcSessionSlot;
 
-/// 无头端点不监听独立应用协议，不能让客户端把已知协议误认为可用能力；显式开启活跃视频会话穿透 V3、交付反馈与同账号接管。
+/// 无头端点不监听独立应用协议，不能让客户端把已知协议误认为可用能力；显式开启活跃视频会话穿透 V3、交付反馈、逐关键帧回执与同账号接管。
 pub const HOST_EXT_FEATURE_BITS: u64 = nndesk_protocol::KNOWN_FEATURE_BITS
     | nndesk_protocol::FEAT_CURSOR_PRESENTATION
     | nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH
     | nndesk_protocol::FEAT_TRAVERSAL_V3
     | nndesk_protocol::FEAT_VIDEO_DELIVERY_FEEDBACK
+    | nndesk_protocol::FEAT_VIDEO_KEYFRAME_RECEIPT
     | nndesk_protocol::FEAT_SAME_ACCOUNT_TAKEOVER;
 
 /// 能力与 ALPN 监听保持一致，锁屏只影响实时授权而不改变协议支持。

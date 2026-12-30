@@ -12,6 +12,8 @@
 mod ffi;
 #[path = "mac_sck_readback.rs"]
 mod readback;
+#[path = "mac_sck_size.rs"]
+mod size;
 
 use std::{
     ffi::c_void,
@@ -42,14 +44,14 @@ use self::{
         select_sck_pixel_format,
     },
     readback::{MetalAreaDownscaler, readback_pixel_buffer_to_captured_frame},
+    size::{FrameAction, SckOutputSize},
 };
 use crate::{
     capture::sck_cursor_state::SckCursorConfigState,
     codec::{
         mac_vt_ffi::{K_CV_PIXEL_FORMAT_TYPE_420F, K_CV_PIXEL_FORMAT_TYPE_420V, SendCvPixelBuffer},
         mac_vt_policy::{
-            FractionalFramePacer, compute_metal_area_grid_taps, resolve_downscale_dimensions,
-            resolve_effective_frame_dimensions, scale_cursor_info_for_frame,
+            FractionalFramePacer, compute_metal_area_grid_taps, scale_cursor_info_for_frame,
         },
     },
     frame_pool::FrameBufferPool,
@@ -66,7 +68,7 @@ pub struct MacSckScreenCapturer {
     selected_cg_display_id: u32,
     target_fps: u16,
     preferred_fourcc: u32,
-    desired_output_size: Option<(u32, u32)>,
+    output: SckOutputSize,
     excluded_windows: Option<Vec<u32>>,
     metal_scaler: Option<MetalAreaDownscaler>,
     pacer: FractionalFramePacer,
@@ -91,7 +93,7 @@ struct SckInitSpec {
     target_fps: u16,
     refresh_hz: u16,
     preferred_fourcc: u32,
-    desired_output_size: Option<(u32, u32)>,
+    output: SckOutputSize,
     metal_scaler: Option<MetalAreaDownscaler>,
 }
 
@@ -117,6 +119,28 @@ impl MacSckScreenCapturer {
         desired_output_size: Option<(u32, u32)>,
         pool: FrameBufferPool,
     ) -> Result<Self, AppError> {
+        Self::new_zero_copy_with_limit(
+            display_id,
+            target_fps,
+            chroma,
+            color_depth,
+            desired_output_size,
+            None,
+            pool,
+        )
+    }
+
+    /// 宿主管线额外提供双端上限，切屏时旧分辨率可以释放，能力约束不能丢失。
+    pub(crate) fn new_zero_copy_with_limit(
+        display_id: Option<u16>,
+        target_fps: u16,
+        chroma: ChromaSubsampling,
+        color_depth: ColorDepth,
+        desired_output_size: Option<(u32, u32)>,
+        limit: Option<(u32, u32)>,
+        pool: FrameBufferPool,
+    ) -> Result<Self, AppError> {
+        let mut output = SckOutputSize::new(desired_output_size, limit);
         if !is_sck_available() {
             return Err(AppError::Media(
                 "当前 macOS 版本低于 12.3，不支持 ScreenCaptureKit 屏幕采集".to_owned(),
@@ -137,7 +161,7 @@ impl MacSckScreenCapturer {
                 target_fps: clamped_fps,
                 refresh_hz: 60,
                 preferred_fourcc,
-                desired_output_size,
+                output,
                 metal_scaler,
             }));
         }
@@ -152,9 +176,7 @@ impl MacSckScreenCapturer {
         } else {
             clamped_fps
         };
-        let resolved_desired = desired_output_size.and_then(|(lw, lh)| {
-            resolve_downscale_dimensions(selected.info.width, selected.info.height, lw, lh)
-        });
+        output.initialize((selected.info.width, selected.info.height));
 
         let mut capturer = Self::build_unstarted(SckInitSpec {
             pool,
@@ -163,7 +185,7 @@ impl MacSckScreenCapturer {
             target_fps: init_fps,
             refresh_hz: selected.info.refresh_hz,
             preferred_fourcc,
-            desired_output_size: resolved_desired,
+            output,
             metal_scaler,
         });
         match capturer.start_stream_for_cg_display(selected.cg_display_id) {
@@ -292,7 +314,12 @@ impl MacSckScreenCapturer {
 
     /// 返回当前生效的等比缩小目标分辨率（`None` 表示原生 1:1 跟随源显示器物理分辨率）。
     pub const fn desired_output_size(&self) -> Option<(u32, u32)> {
-        self.desired_output_size
+        self.output.desired
+    }
+
+    /// 显示器漂移检测使用物理像素；光标和编码器仍使用缩放后的帧尺寸。
+    pub(crate) const fn source_dimensions(&self) -> Option<(u32, u32)> {
+        self.output.source
     }
 
     /// 热更新期望输出尺寸上限（`None` 或不小于当前源物理尺寸时走原生 1:1）、目标帧率与色度格式。
@@ -304,11 +331,19 @@ impl MacSckScreenCapturer {
         color_depth: ColorDepth,
     ) -> Result<(), AppError> {
         let next_fourcc = select_sck_pixel_format(chroma, color_depth);
-        self.desired_output_size = resolve_desired_for_display(
-            self.selected_cg_display_id,
-            self.selected_display_id,
-            desired_output_size,
-        );
+        if self.output.limit.is_none() {
+            self.output.desired = resolve_desired_for_display(
+                self.selected_cg_display_id,
+                self.selected_display_id,
+                desired_output_size,
+            );
+        } else if let Some(source) = self.output.source {
+            if desired_output_size != self.output.desired {
+                self.output.reconfigure(source, desired_output_size);
+            }
+        } else {
+            self.output = SckOutputSize::new(desired_output_size, self.output.limit);
+        }
         self.target_fps = target_fps.clamp(10, 240);
 
         if next_fourcc != self.preferred_fourcc {
@@ -319,12 +354,21 @@ impl MacSckScreenCapturer {
             return Ok(());
         }
 
+        self.update_stream_config()
+    }
+
+    /// 只提交有效句柄的尺寸和帧率；配置被拒绝时交由运行器处理，不能继续发送超限帧。
+    fn update_stream_config(&self) -> Result<(), AppError> {
         if !self.handle.is_null() {
             let (sck_w, sck_h) = self.sck_stream_target_dimensions();
-            // SAFETY: `self.handle` 有效。
-            unsafe {
-                let _ =
-                    nndesk_sck_update_config(self.handle, sck_w, sck_h, i32::from(self.target_fps));
+            // SAFETY: 句柄由当前采集线程独占，调用期间不会被销毁。
+            let rc = unsafe {
+                nndesk_sck_update_config(self.handle, sck_w, sck_h, i32::from(self.target_fps))
+            };
+            if rc != 0 {
+                return Err(AppError::Media(format!(
+                    "更新 ScreenCaptureKit 采集配置失败（rc={rc}）"
+                )));
             }
         }
         Ok(())
@@ -385,12 +429,13 @@ impl MacSckScreenCapturer {
                     let can_metal = (res.pixel_format == K_CV_PIXEL_FORMAT_TYPE_420V
                         || res.pixel_format == K_CV_PIXEL_FORMAT_TYPE_420F)
                         && self.metal_scaler.is_some();
-                    let (eff_w, eff_h) = resolve_effective_frame_dimensions(
-                        res.width,
-                        res.height,
-                        self.desired_output_size,
-                        can_metal,
-                    );
+                    let changed = self
+                        .output
+                        .refresh_source((res.source_width, res.source_height));
+                    if changed && !can_metal {
+                        self.update_stream_config()?;
+                    }
+                    let (eff_w, eff_h) = self.output.frame_size((res.width, res.height), can_metal);
 
                     self.pacer
                         .reconfigure(self.target_fps, res.display_hz.max(1));
@@ -416,6 +461,26 @@ impl MacSckScreenCapturer {
                             pb = scaled_pb;
                             out_w = eff_w;
                             out_h = eff_h;
+                        } else if self.output.limit.is_some() {
+                            warn!("Metal 缩小失败，改由 ScreenCaptureKit 执行协商缩放");
+                            self.metal_scaler = None;
+                            self.update_stream_config()?;
+                            return Ok(MacZeroCopyOutcome::Unchanged);
+                        }
+                    }
+                    match self.output.check_frame((out_w, out_h)) {
+                        FrameAction::Accept => {}
+                        FrameAction::Discard => return Ok(MacZeroCopyOutcome::Unchanged),
+                        FrameAction::Rebuild => {
+                            warn!(out_w, out_h, "SCK 重配后持续超限，重建采集流");
+                            drop(pb);
+                            self.try_recover_stream()?;
+                            return Ok(MacZeroCopyOutcome::AccessLost);
+                        }
+                        FrameAction::Fail => {
+                            return Err(AppError::Media(format!(
+                                "SCK 重建后仍输出超出协商上限的帧：{out_w}×{out_h}"
+                            )));
                         }
                     }
 
@@ -475,7 +540,7 @@ impl MacSckScreenCapturer {
             target_fps,
             refresh_hz,
             preferred_fourcc,
-            desired_output_size,
+            output,
             metal_scaler,
         } = spec;
         Self {
@@ -484,7 +549,7 @@ impl MacSckScreenCapturer {
             selected_cg_display_id,
             target_fps,
             preferred_fourcc,
-            desired_output_size,
+            output,
             excluded_windows: None,
             metal_scaler,
             pacer: FractionalFramePacer::new(target_fps, refresh_hz),
@@ -504,7 +569,7 @@ impl MacSckScreenCapturer {
         if self.preferred_fourcc == K_CV_PIXEL_FORMAT_TYPE_420V && self.metal_scaler.is_some() {
             (0, 0)
         } else {
-            self.desired_output_size.unwrap_or((0, 0))
+            self.output.desired.unwrap_or((0, 0))
         }
     }
 
@@ -615,6 +680,12 @@ impl MacSckScreenCapturer {
         };
 
         self.selected_display_id = target.info.id;
+        let source = (target.info.width, target.info.height);
+        if self.selected_cg_display_id != 0 && self.selected_cg_display_id != target.cg_display_id {
+            self.output.select_display(source);
+        } else {
+            self.output.refresh_source(source);
+        }
         match self.start_stream_for_cg_display(target.cg_display_id) {
             Ok(()) => Ok(()),
             Err(err @ AppError::PermissionDenied(_)) => Err(err),
@@ -661,7 +732,8 @@ impl ScreenCapturer for MacSckScreenCapturer {
             .find(|e| e.info.id == display_id)
             .ok_or_else(|| AppError::Media(format!("未找到目标 macOS 显示器 id={display_id}")))?;
         self.selected_display_id = display_id;
-        self.desired_output_size = None;
+        self.output
+            .select_display((target.info.width, target.info.height));
         self.pacer
             .reconfigure(self.target_fps, target.info.refresh_hz.max(1));
         self.start_stream_for_cg_display(target.cg_display_id)

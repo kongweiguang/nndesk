@@ -66,7 +66,12 @@ fn commit_profile_non_runner_state(
     prev_audio: bool,
     abr: nndesk_transport::AbrController,
 ) {
-    *ctx.abr.lock().unwrap_or_else(|p| p.into_inner()) = abr;
+    {
+        // 只发布已经通过重配校验的配置，与调码率线程保持相同的锁顺序。
+        let mut active = ctx.abr.lock().unwrap_or_else(|p| p.into_inner());
+        ctx.peer.sync_video_burst_policy(&abr);
+        *active = abr;
+    }
     ctx.clipboard_sync_enabled
         .store(clipboard_sync, Ordering::SeqCst);
     *ctx.control_state
@@ -809,6 +814,11 @@ async fn rebuild_media_runner_with_request(
     .with_initial_frame_seq(carry_seq)
     .with_cursor_capture_mode(cursor_capture_mode)
     .with_backpressure_token(ctx.peer.video_send_backpressure_token(display_id));
+    #[cfg(target_os = "macos")]
+    let media_config = media_config.with_mac_capture_capabilities(
+        &ctx.orchestrator.host_capabilities(),
+        &ctx.peer_capabilities,
+    );
     let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
 
     // Stage 3：消费 Stage 1 编码器并打开独占采集句柄；失败即恢复旧租约。

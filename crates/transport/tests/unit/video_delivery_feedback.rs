@@ -2,6 +2,7 @@
 //! @author kongweiguang
 
 use super::*;
+use crate::video_delivery_estimator::VideoDeliveryFeedbackEstimator;
 
 fn bounds(r0: u64, policy: u64, cwnd: Option<u64>, agg: Option<u64>) -> DeliveryRateBounds {
     DeliveryRateBounds {
@@ -117,6 +118,43 @@ fn estimator_fallbacks_clamps_and_invalidates_on_native_path_change() {
         est.effective_rb_bps(b, t0 + Duration::from_millis(150)),
         92_750
     );
+}
+
+/// 物理路径在同一线缆代次内迁移，旧回执不能在新路径首帧写入前后重新建立测速基线。
+#[test]
+fn late_feedback_after_native_migration_cannot_rebuild_old_rate() {
+    let start = Instant::now();
+    let mut est = VideoDeliveryFeedbackEstimator::new(true);
+    let path = |id: u32| DeliveryPathIdentity {
+        route_epoch: 1,
+        connection_generation: 0,
+        stream_incarnation: 0,
+        native_path_id: Some(PathId::from(id)),
+        display_id: 0,
+    };
+    let sample = |seq, bytes, elapsed| DeliveryFeedbackSample {
+        route_epoch: 1,
+        display_id: 0,
+        latest_frame_seq: seq,
+        received_wire_bytes: bytes,
+        receiver_elapsed_us: elapsed,
+    };
+    let limits = bounds(92_750, 1_000_000, None, None);
+    est.begin_sender();
+    est.sync_identity(path(10));
+    est.note_delta(10, 10_000, false, start);
+    est.note_delta(20, 100_000, false, start);
+    est.sync_identity(path(11));
+    est.ingest(sample(10, 10_000, 100_000), start);
+    est.ingest(sample(20, 110_000, 200_000), start);
+    assert_eq!(est.effective_rb_bps(limits, start), limits.r0_bps);
+    est.note_delta(21, 6_000, false, start);
+    assert!(!est.ingest(sample(20, 110_000, 200_000), start));
+    assert!(!est.ingest(sample(21, 116_000, 300_000), start));
+    let later = start + Duration::from_millis(100);
+    est.note_delta(22, 10_000, false, later);
+    assert!(est.ingest(sample(22, 126_000, 400_000), later));
+    assert_eq!(est.effective_rb_bps(limits, later), 85_000);
 }
 
 /// 新鲜反馈可降到 `R_0` 以下，并在极低速率样本下钳到 1 B/s 安全地板。

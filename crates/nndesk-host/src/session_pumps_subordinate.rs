@@ -1149,6 +1149,11 @@ impl SubordinateDisplayMap {
                     target.enc_cfg.target_fps,
                     &runtime.peer,
                 );
+                #[cfg(target_os = "macos")]
+                let media_config = media_config.with_mac_capture_capabilities(
+                    &runtime.deps.orchestrator.host_capabilities(),
+                    &target.peer_caps,
+                );
                 let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
                 let mut effective_deps = runtime.deps.clone();
                 effective_deps.prefer_hardware_encoder = target.prefer_hw;
@@ -1656,6 +1661,11 @@ impl SubordinateDisplayMap {
         );
         let media_config =
             self.subordinate_media_config(display_id, target.enc_cfg.target_fps, &runtime.peer);
+        #[cfg(target_os = "macos")]
+        let media_config = media_config.with_mac_capture_capabilities(
+            &runtime.deps.orchestrator.host_capabilities(),
+            &target.peer_caps,
+        );
         let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
         let (started, suspended_old_lease) = match self
             .prepare_suspend_and_spawn_subordinate(SubordinateHandoffRequest {
@@ -2387,6 +2397,11 @@ impl SubordinateDisplayMap {
                 resolve_h264_profile_hint(&sync_peer_caps),
             );
             let media_config = self.subordinate_media_config(display_id, next_cfg.target_fps, peer);
+            #[cfg(target_os = "macos")]
+            let media_config = media_config.with_mac_capture_capabilities(
+                &deps.orchestrator.host_capabilities(),
+                &sync_peer_caps,
+            );
             let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
             match self
                 .prepare_suspend_and_spawn_subordinate(SubordinateHandoffRequest {

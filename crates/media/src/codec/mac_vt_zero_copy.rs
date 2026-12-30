@@ -24,8 +24,8 @@ use cb::{
 pub use cb::{ZeroCopyEncodedOutput, ZeroCopyEncoderWakeFn};
 
 use super::mac_vt_session::{
-    VtCompressionSessionGuard, apply_vt_rate_and_fps, build_configured_vt_session,
-    build_force_keyframe_options, validate_vt_encoder_config,
+    VtCompressionSessionGuard, build_configured_vt_session, build_force_keyframe_options,
+    validate_vt_encoder_config,
 };
 use crate::codec::{
     annex_b::ParameterSetCache,
@@ -170,14 +170,21 @@ impl MacVtZeroCopyEncoder {
         if shape_changed || self.session.is_none() {
             return self.rebuild_session();
         }
-        if let Some(session) = &self.session {
-            apply_vt_rate_and_fps(
-                session.raw,
+        if let Some(session) = &mut self.session {
+            session.apply_rate_and_fps(
                 self.codec,
                 &self.config,
                 Some(prev_kbps),
                 self.low_latency_active,
+                self.using_hardware,
             );
+            if session.rate_window.is_first_frame_after_cut() {
+                self.shared
+                    .mutex
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .begin_rate_cut();
+            }
         }
         Ok(())
     }
@@ -197,6 +204,7 @@ impl MacVtZeroCopyEncoder {
             guard.force_key_gen = guard.force_key_gen.wrapping_add(1).max(1);
             guard.last_format_ptr = 0;
             guard.invalid_session_flagged = false;
+            guard.frame_dropped = false;
         }
 
         let refcon = (&raw mut *self.shared).cast::<c_void>();
@@ -221,8 +229,9 @@ impl MacVtZeroCopyEncoder {
             fps = self.config.target_fps,
             bitrate_kbps = self.config.bitrate_kbps,
             low_latency = self.low_latency_active,
+            using_hardware = self.using_hardware,
             chroma_444 = self.actual_chroma_444,
-            "macOS VideoToolbox IOSurface 零拷贝硬件编码会话就绪"
+            "macOS VideoToolbox IOSurface 零拷贝编码会话已创建"
         );
         Ok(())
     }
@@ -270,7 +279,7 @@ impl MacVtZeroCopyEncoder {
         }
 
         let submit_mono_us = self.shared.now_mono_us();
-        let (token, need_key) = {
+        let (token, need_key, no_previous_frame, frame_dropped) = {
             let mut guard = self.shared.mutex.lock().unwrap_or_else(|p| p.into_inner());
             if guard.jit.in_flight() >= 2 {
                 return Ok(());
@@ -282,6 +291,7 @@ impl MacVtZeroCopyEncoder {
             if need_key {
                 guard.in_flight_key_gen = req_gen;
             }
+            let no_previous_frame = guard.jit.in_flight() == 0;
             guard.jit.on_submitted(submit_mono_us);
             let epoch = guard.session_epoch;
             guard.in_flight_records.push_back(InFlightFrameRecord {
@@ -293,8 +303,14 @@ impl MacVtZeroCopyEncoder {
                 submit_mono_us,
                 req_key_gen: req_gen,
                 requested_key: need_key,
+                before_rate_cut: false,
             });
-            (token, need_key)
+            (
+                token,
+                need_key,
+                no_previous_frame,
+                std::mem::take(&mut guard.frame_dropped),
+            )
         };
 
         let frame_options = build_force_keyframe_options(need_key)?;
@@ -308,11 +324,27 @@ impl MacVtZeroCopyEncoder {
         // SAFETY: 以微秒刻度构造严格单调递增 `CMTime`。
         let pts = unsafe { cm_time_make(pts_us, 1_000_000) };
 
-        let raw_session = self
+        let session = self
             .session
-            .as_ref()
-            .ok_or_else(|| AppError::Media("零拷贝 VideoToolbox 会话未初始化".to_owned()))?
-            .raw;
+            .as_mut()
+            .ok_or_else(|| AppError::Media("零拷贝 VideoToolbox 会话未初始化".to_owned()))?;
+        if need_key
+            && no_previous_frame
+            && self.using_hardware
+            && session.prepare_cut_keyframe(
+                &self.config,
+                self.actual_chroma_444,
+                self.is_hdr10,
+                vt_zero_copy_output_callback,
+                (&raw mut *self.shared).cast::<c_void>(),
+            )
+        {
+            self.param_cache.clear();
+        }
+        if frame_dropped {
+            session.recover_after_drop(&self.config);
+        }
+        let raw_session = session.raw_for_frame(&self.config);
 
         // SAFETY: VideoToolbox 在内部对 `pixel_buffer` 自动 `CFRetain` 直至硬件编码完成。
         let st = unsafe {

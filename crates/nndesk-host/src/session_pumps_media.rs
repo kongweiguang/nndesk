@@ -121,7 +121,7 @@ enum PreparedHostEncoderKind {
     Standard(Box<nndesk_media::SelectedEncoder>),
 }
 
-/// 公共标准路径运行器启动实现，供常规路径与 Windows DXGI 不支持时的受控回退复用。
+/// 启动无头主机普通采集路径，保留运行器跨屏复用的协商上限。
 fn spawn_standard_runner(
     selected: nndesk_media::SelectedEncoder,
     media_config: HostMediaConfig,
@@ -332,6 +332,9 @@ pub(crate) async fn start_host_media_runner_with_meta(
         peer_capabilities.supported_codecs.clone(),
         h264_hint,
     );
+    #[cfg(target_os = "macos")]
+    let media_config = media_config
+        .with_mac_capture_capabilities(&deps.orchestrator.host_capabilities(), peer_capabilities);
     start_host_media_runner_with_request(deps, request, media_config, pool).await
 }
 
@@ -1576,7 +1579,7 @@ pub(super) fn spawn_abr_task(args: AbrTaskArgs) -> JoinHandle<()> {
         let mut pending_display_switch: Option<u16> = None;
         let mut display_switch_retries = 0u8;
         let mut last_runner_instance_id: Option<u64> = None;
-        let mut request_primary_idr_next_tick = false;
+        let mut request_primary_idr_next_tick: Option<(u16, bool)> = None;
         let mut pending_recovery_negotiation: Option<PendingRecoveryNegotiation> = None;
         loop {
             tokio::select! {
@@ -1686,11 +1689,12 @@ pub(super) fn spawn_abr_task(args: AbrTaskArgs) -> JoinHandle<()> {
                                 );
                             }
                         }
-                        if request_primary_idr_next_tick {
-                            if let Some(runner) = runner_guard.as_ref() {
-                                runner.request_idr();
-                            }
-                            request_primary_idr_next_tick = false;
+                        if let Some((display_id, relay)) = request_primary_idr_next_tick.take()
+                            && let Some(runner) = runner_guard.as_ref()
+                            && !(relay && runner.active_display_id() == display_id
+                                && peer.take_recent_relay_repair(display_id))
+                        {
+                            runner.request_idr();
                         }
                         let effective_primary_id = current_runner.map_or_else(
                             || current_active.unwrap_or(0),
@@ -1855,6 +1859,7 @@ pub(super) fn spawn_abr_task(args: AbrTaskArgs) -> JoinHandle<()> {
                     let (decision, effective_cap_kbps, smoothed_jitter_ms) = {
                         let mut guard = abr.lock().unwrap_or_else(|p| p.into_inner());
                         guard.set_relay_cap_policy(relay_cap_policy);
+                        peer.sync_video_burst_policy(&guard);
                         let decision = guard.observe_with_activity(&sample, activity);
                         let effective_rtt_u32 = activity
                             .rtt_ms_f32
@@ -1923,7 +1928,7 @@ pub(super) fn spawn_abr_task(args: AbrTaskArgs) -> JoinHandle<()> {
                     if trigger_idr {
                         last_abr_idr_at = Some(Instant::now());
                         streams.request_idr_all();
-                        request_primary_idr_next_tick = true;
+                        request_primary_idr_next_tick = Some((effective_primary_id, is_relay_like));
                     }
                 }
             }

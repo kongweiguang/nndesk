@@ -216,12 +216,12 @@ impl SidecarMux {
     /// 根据双边已发布/已接收的能力位同步 `FEAT_VIDEO_DELIVERY_FEEDBACK` 开关至收发两侧。
     pub(crate) fn refresh_delivery_feedback_enabled(&self) {
         let snap = self.writer.traversal_state().snapshot();
-        let enabled = ((snap.local_published_features & snap.remote_received_features)
-            & FEAT_VIDEO_DELIVERY_FEEDBACK)
-            != 0;
-        self.delivery_feedback_enabled
-            .store(enabled, Ordering::Release);
-        self.video.set_delivery_feedback_enabled(enabled);
+        let common = snap.local_published_features & snap.remote_received_features;
+        self.delivery_feedback_enabled.store(
+            common & FEAT_VIDEO_DELIVERY_FEEDBACK != 0,
+            Ordering::Release,
+        );
+        self.video.set_delivery_feedback_features(common);
     }
 
     /// 构造沿当前活跃 `MediaRoute` 最尽力发送 `VideoDeliveryFeedback` 数据报的回调。

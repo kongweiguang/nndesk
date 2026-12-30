@@ -281,6 +281,11 @@ impl ClipboardHarness {
         viewer_sys_clip: Option<Arc<SystemClipboardPort>>,
         injector_builder: nndesk_desktop::host_service::InjectorBuilder,
     ) -> Result<Self, Box<dyn Error>> {
+        // 文件承诺经独立 AppKit 路径挂载，仅替换文本后端仍会覆盖用户的系统剪贴板。
+        #[cfg(target_os = "macos")]
+        assert!(
+            nndesk_infrastructure::MacPasteboardPromiseManager::use_private_pasteboard_for_tests()
+        );
         let temp = TempDir::new()?;
         let host_ep = Arc::new(IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?);
         let viewer_ep = Arc::new(IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?);

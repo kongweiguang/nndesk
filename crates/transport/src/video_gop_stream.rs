@@ -33,6 +33,7 @@ pub use crate::video_idr_demand::{
 use crate::{
     video_display_hub::DisplaySlotBackpressureHandle,
     video_idr_demand::{BACKPRESSURE_POLL_STEP, VideoWriteOutcome},
+    video_keyframe_receipt::KeyframeReceipt,
     video_queue::VideoFrameBacklog,
 };
 
@@ -70,9 +71,72 @@ pub struct GopStreamEstimator {
     last_rate_bps: Cell<u64>,
     frames_written: u64,
     has_complete_keyframe: bool,
+    receipt: Option<Arc<KeyframeReceipt>>,
+    keyframe_end: u64,
+    keyframe_written_at: Option<Instant>,
 }
 
 impl GopStreamEstimator {
+    /// 只在对端可发送回执时施加额外背压，首图提前登记不改变旧端的原有节奏。
+    pub(crate) fn waiting_for_keyframe_receipt(&self) -> bool {
+        self.receipt
+            .as_ref()
+            .is_some_and(|receipt| receipt.is_waiting())
+    }
+
+    /// 只保护大于两个 80 ms 窗口、尚无后继帧的中继关键帧。回执丢失也至多暂停编码一秒。
+    /// 写入后不延长增量帧的原有期限，后续帧仍须满足原有速率与拥塞窗口。
+    pub(crate) fn keyframe_pause(&self, now: Instant, rate: u64, budget: u64) -> Option<Duration> {
+        if !self.waiting_for_keyframe_receipt()
+            || self.total_written_bytes != self.keyframe_end
+            || self.keyframe_end <= budget.saturating_mul(2)
+        {
+            return None;
+        }
+        let age = now.saturating_duration_since(self.keyframe_written_at?);
+        let left = Duration::from_secs(1).saturating_sub(age);
+        if left.is_zero() || self.estimated_unsent_bytes(now, rate) <= budget {
+            return None;
+        }
+        self.remaining_drain_delay(now, rate)
+            .map(|delay| delay.min(left))
+    }
+
+    /// 按同一时刻的积压和剩余期限裁决。中继关键帧已实收且旧债不超过一个窗口时，
+    /// 可等待排空再复核一次超窗帧；醒来后仍需重新采样，不能带债放行或延长原期限。
+    pub(crate) fn evaluate_send_budget(
+        &self,
+        now: Instant,
+        pacing: &GopPacingSample,
+        rb_bps: u64,
+        frame_bytes: u64,
+        remaining: Duration,
+    ) -> (u64, GopBudgetStep) {
+        let unsent = self.estimated_unsent_bytes(now, pacing.slot_bps);
+        let step = evaluate_gop_budget_step_with_rb(pacing, rb_bps, unsent, frame_bytes, remaining);
+        if step == GopBudgetStep::Drop
+            && pacing.strict_relay_pacing
+            && !pacing.route_changed
+            && frame_bytes > pacing.budget_bytes
+            && (1..=pacing.budget_bytes).contains(&unsent)
+            && self
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.is_delivered())
+            && let Some(delay) = self.remaining_drain_delay(now, pacing.slot_bps)
+            && evaluate_gop_budget_step_with_rb(
+                pacing,
+                rb_bps,
+                0,
+                frame_bytes,
+                remaining.saturating_sub(delay),
+            ) == GopBudgetStep::Ready
+        {
+            return (unsent, GopBudgetStep::Wait(delay));
+        }
+        (unsent, step)
+    }
+
     /// 在流创建时刻初始化空估算器。
     pub fn new(now: Instant) -> Self {
         Self {
@@ -82,7 +146,17 @@ impl GopStreamEstimator {
             last_rate_bps: Cell::new(0),
             frames_written: 0,
             has_complete_keyframe: false,
+            receipt: None,
+            keyframe_end: 0,
+            keyframe_written_at: None,
         }
+    }
+
+    /// 只关联当前流的关键帧回执。写入成功后才记录可扣减的字节边界。
+    pub(crate) fn watch_keyframe(&mut self, receipt: Option<Arc<KeyframeReceipt>>) {
+        self.receipt = receipt;
+        self.keyframe_end = 0;
+        self.keyframe_written_at = None;
     }
 
     /// 返回本条 GoP 流自打开以来累计完整写入的总字节数（严格单调递增，不受其它流影响）。
@@ -120,6 +194,17 @@ impl GopStreamEstimator {
             self.backlog_bytes_f64
                 .set((backlog - elapsed_secs * prev_rate).max(0.0));
             self.last_accounted_at.set(now);
+        }
+        // 只抵扣已经确认的前缀。后续增量帧继续按原速率和原时限排队。
+        if self.keyframe_end > 0
+            && self
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.is_delivered())
+        {
+            let remaining = self.total_written_bytes.saturating_sub(self.keyframe_end);
+            self.backlog_bytes_f64
+                .set(self.backlog_bytes_f64.get().min(remaining as f64));
         }
         self.last_rate_bps.set(new_rate);
     }
@@ -175,6 +260,8 @@ impl GopStreamEstimator {
         self.frames_written = self.frames_written.saturating_add(1);
         if is_keyframe {
             self.has_complete_keyframe = true;
+            self.keyframe_end = self.total_written_bytes;
+            self.keyframe_written_at = Some(now);
         }
     }
 }
@@ -496,13 +583,14 @@ pub async fn wait_for_gop_send_budget_with_rb(
         let remaining = ctx
             .budget
             .saturating_sub(now.saturating_duration_since(ctx.enqueued_at));
-        let unsent = ctx.estimator.estimated_unsent_bytes(now, slot_bps);
+        let (unsent, step) =
+            ctx.estimator
+                .evaluate_send_budget(now, &pacing, rb_bps, ctx.frame_bytes, remaining);
         ctx.backlog
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .set_outstanding_debt_bytes(unsent);
-        match evaluate_gop_budget_step_with_rb(&pacing, rb_bps, unsent, ctx.frame_bytes, remaining)
-        {
+        match step {
             GopBudgetStep::Ready => {
                 return GopBudgetWaitResult {
                     outcome: VideoWriteOutcome::Sent,
@@ -510,6 +598,15 @@ pub async fn wait_for_gop_send_budget_with_rb(
                 };
             }
             GopBudgetStep::Drop => {
+                tracing::debug!(
+                    unsent,
+                    frame = ctx.frame_bytes,
+                    slot_bps,
+                    rb_bps,
+                    budget = pacing.budget_bytes,
+                    remaining_ms = remaining.as_millis(),
+                    "增量帧超出传输预算"
+                );
                 return GopBudgetWaitResult {
                     outcome: VideoWriteOutcome::Reset,
                     slot_bps,

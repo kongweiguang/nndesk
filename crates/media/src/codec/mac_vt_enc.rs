@@ -30,15 +30,16 @@ use tracing::{debug, info, warn};
 pub use mac_vt_zero_copy::{MacVtZeroCopyEncoder, ZeroCopyEncodedOutput, ZeroCopyEncoderWakeFn};
 
 use self::mac_vt_session::{
-    VtCompressionSessionGuard, apply_vt_rate_and_fps, build_configured_vt_session,
-    build_force_keyframe_options, validate_vt_encoder_config,
+    VtCompressionSessionGuard, build_configured_vt_session, build_force_keyframe_options,
+    validate_vt_encoder_config,
 };
 use crate::codec::{
     annex_b::ParameterSetCache,
     mac_vt_ffi::{
-        CM_TIME_INVALID, CfDictBuilder, CmSampleBufferRef, OsStatus, cm_time_make,
-        create_pixel_buffer_from_frame, mac_vt_sample::decode_vt_encoded_sample_to_annex_b,
-        vt_compression_session_complete_frames, vt_compression_session_encode_frame,
+        CM_TIME_INVALID, CfDictBuilder, CmSampleBufferRef, K_VT_ENCODE_INFO_FRAME_DROPPED,
+        OsStatus, cm_time_make, create_pixel_buffer_from_frame,
+        mac_vt_sample::decode_vt_encoded_sample_to_annex_b, vt_compression_session_complete_frames,
+        vt_compression_session_encode_frame,
     },
     mac_vt_policy::VtEncodeSeqGate,
 };
@@ -213,9 +214,10 @@ impl MacVtEncoder {
             fps = self.config.target_fps,
             bitrate_kbps = self.config.bitrate_kbps,
             low_latency = self.low_latency_active,
+            using_hardware = self.using_hardware,
             chroma_444 = self.actual_chroma_444,
             hdr10 = self.is_hdr10,
-            "Apple VideoToolbox 硬件编码器初始化完成"
+            "Apple VideoToolbox 编码会话初始化完成"
         );
         Ok(())
     }
@@ -245,6 +247,7 @@ impl VideoEncoder for MacVtEncoder {
         Some(cfg)
     }
 
+    /// 形状不变时保留参考帧，将码率变化交给同步与零拷贝共用的会话策略。
     fn reconfigure(&mut self, cfg: &EncoderConfig) -> Result<(), AppError> {
         if cfg.width == 0 || cfg.height == 0 {
             return Err(AppError::Media(format!(
@@ -262,13 +265,13 @@ impl VideoEncoder for MacVtEncoder {
         if needs_rebuild || self.session.is_none() {
             return self.rebuild_session();
         }
-        if let Some(session) = &self.session {
-            apply_vt_rate_and_fps(
-                session.raw,
+        if let Some(session) = &mut self.session {
+            session.apply_rate_and_fps(
                 self.codec,
                 &self.config,
                 Some(prev_kbps),
                 self.low_latency_active,
+                self.using_hardware,
             );
         }
         Ok(())
@@ -285,6 +288,7 @@ impl VideoEncoder for MacVtEncoder {
         self.force_next_keyframe = true;
     }
 
+    /// 按当前采集尺寸提交帧。硬件主动跳帧时保留空输出，不能把跳过的帧当成有效关键帧。
     fn encode(
         &mut self,
         frame: &CapturedFrame,
@@ -337,11 +341,23 @@ impl VideoEncoder for MacVtEncoder {
 
         let frame_options = build_force_keyframe_options(force_idr)?;
 
-        let raw_session = self
+        let session = self
             .session
-            .as_ref()
-            .ok_or_else(|| AppError::Media("VideoToolbox 编码会话尚未初始化".to_owned()))?
-            .raw;
+            .as_mut()
+            .ok_or_else(|| AppError::Media("VideoToolbox 编码会话尚未初始化".to_owned()))?;
+        if force_idr
+            && self.using_hardware
+            && session.prepare_cut_keyframe(
+                &self.config,
+                self.actual_chroma_444,
+                self.is_hdr10,
+                vt_encode_output_callback,
+                (&raw mut *self.callback_state).cast::<c_void>(),
+            )
+        {
+            self.param_cache.clear();
+        }
+        let raw_session = session.raw_for_frame(&self.config);
         let fps = i32::from(self.config.target_fps.max(1));
         // SAFETY: `cm_time_make` 为纯值构造，`encode_seq` 仅作不透明序号令牌。
         let pts = unsafe { cm_time_make(self.frame_index as i64, fps) };
@@ -439,12 +455,21 @@ impl VideoEncoder for MacVtEncoder {
         }
         drop(guard);
 
-        let summary = self.param_cache.inspect_and_update(self.codec, out);
-        self.param_cache
-            .ensure_parameter_sets_on_idr(self.codec, summary, out);
+        // 系统主动跳过的帧不携带样本，不更新参数集或消费尚未兑现的关键帧请求。
+        let is_keyframe = if out.is_empty() {
+            if let Some(session) = &mut self.session {
+                session.recover_after_drop(&self.config);
+            }
+            false
+        } else {
+            let summary = self.param_cache.inspect_and_update(self.codec, out);
+            self.param_cache
+                .ensure_parameter_sets_on_idr(self.codec, summary, out);
+            idr_out || summary.has_idr
+        };
 
         Ok(EncodedPacketMeta {
-            is_keyframe: idr_out || summary.has_idr,
+            is_keyframe,
             encode_time_us: start.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
             is_hdr10: self.is_hdr10,
             is_chroma_444: self.actual_chroma_444,
@@ -475,6 +500,17 @@ unsafe extern "C" fn vt_encode_output_callback(
     guard.failed = true;
     guard.annexb.clear();
 
+    // 低延迟码控可以在大 IDR 后主动丢帧。与零拷贝路径一样，它没有损坏会话。
+    // 上层用空输出来跟踪持续饥饿，真正的 OSStatus 错误与缺少标志的空回调仍走失败路径。
+    if status == 0 && info_flags & K_VT_ENCODE_INFO_FRAME_DROPPED != 0 {
+        guard.failed = false;
+        guard.idr_out = false;
+        guard.error_detail = None;
+        drop(guard);
+        debug!(callback_seq, "VideoToolbox 主动跳帧");
+        state.cv.notify_one();
+        return;
+    }
     let mut annexb = std::mem::take(&mut guard.annexb);
     let res = decode_vt_encoded_sample_to_annex_b(status, info_flags, sample_buffer, &mut annexb);
     guard.annexb = annexb;
@@ -496,3 +532,7 @@ unsafe extern "C" fn vt_encode_output_callback(
     drop(guard);
     state.cv.notify_one();
 }
+
+#[cfg(test)]
+#[path = "../../tests/units/mac_vt_encode_callback.rs"]
+mod callback_tests;

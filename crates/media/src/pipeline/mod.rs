@@ -8,6 +8,8 @@ pub mod cursor_mailbox;
 pub mod host_recovery;
 pub mod host_runner;
 #[cfg(target_os = "macos")]
+mod mac_frame_limit;
+#[cfg(target_os = "macos")]
 pub mod mac_vram_host;
 pub mod still_keepalive;
 pub mod stream_budget;
@@ -192,6 +194,9 @@ impl HostEncodeBackpressureHook {
 #[derive(Clone, Debug)]
 pub struct HostMediaConfig {
     pub initial_display_id: u16,
+    /// Mac 普通采集与零拷贝共用的协商输出上限。显示器上报继续使用物理尺寸。
+    #[cfg(target_os = "macos")]
+    pub mac_capture_limit: Option<(u32, u32)>,
     pub target_fps: u16,
     pub capture_timeout_ms: u32,
     pub encoded_queue_depth: usize,
@@ -211,6 +216,8 @@ impl Default for HostMediaConfig {
     fn default() -> Self {
         Self {
             initial_display_id: 0,
+            #[cfg(target_os = "macos")]
+            mac_capture_limit: None,
             target_fps: 60,
             capture_timeout_ms: 16,
             encoded_queue_depth: 4,
@@ -224,6 +231,20 @@ impl Default for HostMediaConfig {
 }
 
 impl HostMediaConfig {
+    /// 同一采集运行器可跨屏复用，只保存双端能力交集。按当前屏幕宽高等比缩小。
+    #[cfg(target_os = "macos")]
+    pub fn with_mac_capture_capabilities(
+        mut self,
+        host: &nndesk_protocol::CodecCapabilities,
+        peer: &nndesk_protocol::CodecCapabilities,
+    ) -> Self {
+        self.mac_capture_limit = Some((
+            host.max_width.min(peer.max_width),
+            host.max_height.min(peer.max_height),
+        ));
+        self
+    }
+
     /// 设置启动时请求的光标采集形态；后端不支持时由 `set_cursor_capture_mode` 返回真实降级值。
     pub fn with_cursor_capture_mode(mut self, mode: CursorCaptureMode) -> Self {
         self.cursor_capture_mode = mode;
