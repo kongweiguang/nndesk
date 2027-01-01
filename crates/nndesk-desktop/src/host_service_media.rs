@@ -25,6 +25,44 @@ use tracing::warn;
 use super::HostRuntimeDeps;
 use crate::host_net_diag::{capture_backend_short_label, default_platform_capture_backend_label};
 
+/// 构造绑定到指定显示槽位的 Wave B 静止无损补帧链路健康探测钩子。
+pub(crate) fn build_still_refinement_link_probe(
+    peer: Arc<nndesk_transport::IrohPeerTransport>,
+    display_id: u16,
+    active_enc_cfg: Arc<std::sync::Mutex<EncoderConfig>>,
+) -> nndesk_media::StillRefinementLinkProbe {
+    let bp = peer.video_send_backpressure_token(display_id);
+    let weak_peer = Arc::downgrade(&peer);
+    nndesk_media::StillRefinementLinkProbe::new(move || {
+        use nndesk_application::ports::transport::PeerTransport;
+        let Some(peer) = weak_peer.upgrade() else {
+            return nndesk_media::StillRefinementLinkHealth {
+                is_direct_p2p: false,
+                rtt_ms: u32::MAX,
+                packet_loss_pct: 100.0,
+                backpressured: true,
+                target_bitrate_kbps: 0,
+            };
+        };
+        let stats = peer.stats();
+        let target_bitrate_kbps = active_enc_cfg
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .bitrate_kbps;
+        nndesk_media::StillRefinementLinkHealth {
+            is_direct_p2p: matches!(
+                stats.path_kind,
+                nndesk_domain::TransportPathKind::DirectLan
+                    | nndesk_domain::TransportPathKind::DirectWan
+            ),
+            rtt_ms: stats.rtt_ms,
+            packet_loss_pct: stats.packet_loss_pct,
+            backpressured: bp.is_backpressured(),
+            target_bitrate_kbps,
+        }
+    })
+}
+
 /// 被控端媒体运行器启动结果：同时携带权威生效编码格式、归一化配置、启动边界最终硬编准入值与采集后端标签。
 pub(crate) struct StartedHostMedia {
     pub runner: HostMediaRunner,

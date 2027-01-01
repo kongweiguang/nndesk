@@ -30,8 +30,8 @@ use media::{
 };
 pub use media::{build_negotiated_abr_controller, build_negotiated_stream_profile};
 pub(crate) use media::{
-    prepare_host_media_encoder, spawn_prepared_host_media_runner, spawn_runner_bridges,
-    start_host_media_runner_with_meta,
+    build_still_refinement_link_probe, prepare_host_media_encoder,
+    spawn_prepared_host_media_runner, spawn_runner_bridges, start_host_media_runner_with_meta,
 };
 pub use running::{
     PublishedPeerCapabilitiesState, RunningHostSession, run_video_capabilities_publisher,
@@ -275,6 +275,11 @@ pub(crate) async fn spawn_session_pumps_with_loopback(
                 privacy_active: deps.system_control.effective_privacy_mode()
                     != PrivacyScreenMode::Off,
             });
+        let still_refinement_enabled = deps
+            .orchestrator
+            .peer_capabilities_ext(record.session_id)
+            .is_some_and(|caps| caps.supports(nndesk_protocol::FEAT_STILL_REFINEMENT));
+        subordinate_runners.set_still_refinement_enabled(still_refinement_enabled);
         let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
         let media_config = HostMediaConfig {
             initial_display_id: record.negotiated.display_id,
@@ -285,7 +290,15 @@ pub(crate) async fn spawn_session_pumps_with_loopback(
             ..HostMediaConfig::default()
         }
         .with_cursor_capture_mode(planned_cursor_mode)
-        .with_backpressure_token(peer.video_send_backpressure_token(record.negotiated.display_id));
+        .with_backpressure_token(peer.video_send_backpressure_token(record.negotiated.display_id))
+        .with_still_refinement(
+            still_refinement_enabled,
+            media::build_still_refinement_link_probe(
+                Arc::clone(&peer),
+                record.negotiated.display_id,
+                Arc::clone(&active_enc_cfg),
+            ),
+        );
         let started = start_host_media_runner_with_meta(
             deps,
             record.negotiated.selected_codec,

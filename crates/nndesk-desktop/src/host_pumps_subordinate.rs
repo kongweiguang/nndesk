@@ -421,6 +421,8 @@ pub(crate) struct SubordinateDisplayMap {
     next_rebuild_task_id: Arc<AtomicU64>,
     /// 串行化“快照读取→权威预算发布”；锁序固定为 rebalance_lock → inner → budget。
     rebalance_lock: Arc<Mutex<()>>,
+    /// 双端是否同时协商 `FEAT_STILL_REFINEMENT`。
+    still_refinement_enabled: Arc<std::sync::atomic::AtomicBool>,
     /// 运行期观察与退避钩子；默认 `None`，调用前必须克隆并释放锁。
     runtime_hook: Arc<Mutex<Option<Arc<dyn SubordinateRuntimeHook>>>>,
 }
@@ -452,8 +454,25 @@ impl SubordinateDisplayMap {
             next_generation: Arc::new(AtomicU64::new(1)),
             next_rebuild_task_id: Arc::new(AtomicU64::new(1)),
             rebalance_lock: Arc::new(Mutex::new(())),
+            still_refinement_enabled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             runtime_hook: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// 设置当前会话是否已双端协商启用 `FEAT_STILL_REFINEMENT`。
+    pub(crate) fn set_still_refinement_enabled(&self, enabled: bool) {
+        self.still_refinement_enabled
+            .store(enabled, Ordering::Release);
+    }
+
+    /// 读取当前会话是否已双端协商启用 `FEAT_STILL_REFINEMENT`。
+    pub(crate) fn still_refinement_enabled(&self) -> bool {
+        self.still_refinement_enabled.load(Ordering::Acquire)
+    }
+
+    /// 返回共享的活跃编码器配置引用，供静止补帧探针实时读取目标码率。
+    pub(crate) fn active_enc_cfg_arc(&self) -> Arc<Mutex<EncoderConfig>> {
+        Arc::clone(&self.total)
     }
 
     /// 配置主屏光标首帧策略，返回应写入 HostMediaConfig 的计划采集形态。
@@ -871,7 +890,7 @@ impl SubordinateDisplayMap {
         let carry_seq = old_runner_seq
             .max(current_wire_seq.saturating_add(1))
             .max(1);
-        let config = HostMediaConfig {
+        let mut config = HostMediaConfig {
             initial_display_id: display_id,
             target_fps,
             capture_timeout_ms: 16,
@@ -882,6 +901,22 @@ impl SubordinateDisplayMap {
         .with_initial_frame_seq(carry_seq)
         .with_cursor_capture_mode(self.cursor.actual_capture_mode(display_id))
         .with_backpressure_token(peer.video_send_backpressure_token(display_id));
+        let maybe_peer_arc = self
+            .peer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .and_then(Weak::upgrade);
+        if let Some(peer_arc) = maybe_peer_arc {
+            config = config.with_still_refinement(
+                self.still_refinement_enabled(),
+                crate::host_service::build_still_refinement_link_probe(
+                    peer_arc,
+                    display_id,
+                    Arc::clone(&self.total),
+                ),
+            );
+        }
         let hook = {
             let guard = self.runtime_hook.lock().unwrap_or_else(|p| p.into_inner());
             guard.clone()
@@ -2068,6 +2103,20 @@ impl SubordinateDisplayMap {
             .accepts_video_frame(display_id, runner_generation)
         {
             return Ok(());
+        }
+        let is_lossless_still = (header.flags & nndesk_protocol::FrameFlags::LOSSLESS_STILL) != 0;
+        if is_lossless_still {
+            // 非参考无损静帧：不递增 `wire_seqs`、不推进光标迁移边界、不走 WebRTC 通道，
+            // 使丢包/抢占时后续运动帧序号仍严格连续不触发误报缺口。
+            if let Some(ref bridge) = maybe_bridge
+                && bridge.should_hold_relay_video()
+            {
+                return Ok(());
+            }
+            let entry = seqs.entry(display_id).or_insert(1);
+            header.frame_seq = *entry;
+            drop(seqs);
+            return peer.try_enqueue_video_frame_owned(header, payload, false);
         }
         if !self
             .cursor
