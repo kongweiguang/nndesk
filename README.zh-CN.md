@@ -44,13 +44,14 @@
 
 ## 核心亮点
 
-- **零拷贝硬编硬解、真彩 4:4:4 与 4K 支持**：Windows 端采用 DXGI 显存采集（支持 GDI 透明降级与静态 `1–2 fps` 保活节能）+ HLSL 色彩着色器 + 动态加载 Native NVENC（双遍编码 + 空间 AQ），支持最高 4K **H.264 / HEVC 4:4:4 真彩**与 **10-bit HDR**，并内置**零依赖 D3D11VA HEVC（4:2:0 / 4:4:4）硬解**；macOS 端采用 ScreenCaptureKit `IOSurface` 零拷贝直通、Metal 面积平均缩小与低延迟 VideoToolbox HEVC；硬件不可用时按 `Native NVENC / VideoToolbox → Media Foundation → OpenH264` 自动回退。
+- **零拷贝硬编硬解、真彩 4:4:4、静态补帧与 4K 支持**：Windows 端采用 DXGI 显存采集（支持 GDI 透明降级与静态 `1–2 fps` 保活节能）+ HLSL 色彩着色器 + 动态加载 Native NVENC（双遍编码 + 空间 AQ），支持最高 4K **H.264 / HEVC 4:4:4 真彩**与 **10-bit HDR**，并内置**零依赖 D3D11VA HEVC（4:2:0 / 4:4:4）硬解**；macOS 端采用 ScreenCaptureKit `IOSurface` 零拷贝直通、Metal 面积平均缩小与低延迟 VideoToolbox HEVC。针对文字锐度与静置低开销：CPU 管线执行视觉静帧去重（`frames_visually_identical`），远控画布对齐物理像素整数边界并支持 `1×/2×` 吸附（指针命中同步复用同一矩形），双向协商 `FEAT_STILL_REFINEMENT` + `FrameFlags::LOSSLESS_STILL` 后，在画面静止满 **400 ms** 时经可抢占短命 QUIC 单向流发送单次**无损 RGB24 Fast PNG 静态补帧**（上限 `1.5 MiB`、VRAM 冷却 `1.2 s`），运动恢复即重置该流而不破坏 GoP 参考链或触发 `RequestIdr`。硬件不可用时按 `Native NVENC / VideoToolbox → Media Foundation → OpenH264` 自动回退。
 - **四平面 QUIC 隔离、Traversal V3 与 BBRv3 拥塞控制**：单条加密连接隔离控制（P0）、鼠移与音频（P1）、GoP 保序视频帧（P2，拥塞即时 `reset` 与双向 IDR 自愈）和文件/端口映射（P3，限窗切片），满速传大文件不卡顿画面与键鼠；内置 **Traversal V3**（观测先行 + 非对称生日打洞）、BBRv3、Wi-Fi/AWDL 抗抖动 ABR、国内 STUN 探测、面向浏览器主控的 WebRTC P2P 桥接、中继防雪崩与可配置自定义中继码率上限。
+- **按设备分层媒体偏好与 macOS 交互加固**：用户期望 `desired_profile`（含显式 `BitrateMode` 与无损 `BitrateChoice` 往返水合）与运行期 `negotiated` / ABR 降级严格解耦；绑定本机环境的单设备 `audio_volume`、`prefer_hardware_codec` 以及未保存/局域网设备的兜底 `desired_profile` 持久化至本地 `session_device_prefs.json`（按规范化 `endpoint_id` 存于 `by_endpoint_id`，保留 256 条 LRU，仅在离散点击与滑块 `SliderEvent::Release` 时落盘）。macOS 端以 `CGDisplayHideCursor(0)` 确认制协同 1×1 全透明 `NSCursor` 主线程压制拖拽重影，并按会话隔离虚拟文件承诺剪贴板所有权。
 - **超低延迟音频与双向语音对讲**：内置纯 Rust Opus（`48 kHz`）、自适应防爆音抖动缓冲、WASAPI 进程环回采集、**AEC3** 回声消除、多声道混音与音频设备热切换，支持双向麦克风语音对讲透传。
 - **多屏独立窗、无头虚拟屏与看门狗自愈**：支持单会话多屏独立拆窗、无物理显示器主机自动挂载虚拟屏兜底，以及基于 `IddCx` 的独占/扩展虚拟屏（支持 Windows **原地无缝改分辨率**与回滚、**断开远控后保留虚拟屏**常驻开关、CCD 三级拓扑恢复、DPI 联动、双端真熄屏隐私防护与进程强杀看门狗自愈）；设置页独立「**驱动**」分页统一管理虚拟屏（`MttVDD`、`SudoVDA`、`Parsec VDD`）与虚拟声卡驱动。
   - 排障提示：Windows 在热插拔或拔除虚拟屏后可能把同一个显示编号复用给另一块屏，该屏的远端鼠标定位会出于防误点保护暂停，重连一次会话即可按真实设备身份重建鼠标绑定。
-- **完整远控工具箱、多端协同与双向虚拟文件剪贴板**：内置 **GPUI 原生远程终端**（ConPTY / POSIX PTY，支持 Session 0 持久化）、双栏流式文件传输与 `BLAKE3` 断点续传、**双向系统级虚拟文件剪贴板（`Ctrl+C/V` 与 `⌘C/V` 无阻塞异步流式复制粘贴文件）**、**直接拖放文件与嵌套文件夹到远控画布**、TCP 端口映射、远程应用独立窗口、隐私黑屏、锁定远端输入、断开/锁输入快捷键、持久化会话窗口与 HUD/1:1 缩放偏好、被控端一键静音、`ViewOnly` 只读观看模式、侧栏折叠「更多」只读设备信息页与 WoL 唤醒配置、主控台「本机被控中」被控视图与系统托盘被控角标（含默认静默开机自启到托盘、动态 tooltip 与一键断开）、可扩展多语言（i18n）及独立 `nndesk-host` Windows 系统服务（UAC / 锁屏穿透与 UIPI 提权安全入口）。
-- **本地优先安全、同账号接管与签名自更新**：SQLite WAL 设备簿、原子 TOML 配置与 `Argon2id + XChaCha20-Poly1305` 凭据加密库；内置 **Ed25519 签名验证应用内自更新**（设置 → 关于），配合 `nnDesk Server` 打通与 `nnDesk Mobile` / `nnDesk Web` 的同账号免密信任闭环（`controller_endpoint_ids`），并支持**同账号可信设备显式会话接管**（被控端安全开关 + 占用冲突确认接管）。
+- **完整远控工具箱、多端协同与双向虚拟文件剪贴板**：内置 **GPUI 原生远程终端**（ConPTY / POSIX PTY，支持 Session 0 持久化）、双栏流式文件传输与 `BLAKE3` 断点续传、**双向系统级虚拟文件剪贴板（`Ctrl+C/V` 与 `⌘C/V` 无阻塞异步流式复制粘贴文件）**、**直接拖放文件与嵌套文件夹到远控画布**、TCP 端口映射、远程应用独立窗口、隐私黑屏、锁定远端输入、断开/锁输入快捷键、持久化会话窗口与 HUD/1:1 缩放偏好、设备列表活跃出站会话在线投影与跨网保存外部设备（`ExplicitLocal`）直连入口（`可直连`）、被控端一键静音、`ViewOnly` 只读观看模式、侧栏折叠「更多」只读设备信息页与 WoL 唤醒配置、主控台「本机被控中」被控视图与系统托盘被控角标（含默认静默开机自启到托盘、动态 tooltip 与一键断开）、可扩展多语言（i18n）及独立 `nndesk-host` Windows 系统服务（UAC / 锁屏穿透与 UIPI 提权安全入口）。
+- **本地优先安全、三端同账号接管与签名自更新**：规范化 Schema v1 SQLite WAL 设备簿（`devices.sqlite`，双态 `ExplicitLocal` / `AccountOnly` 来源、`idx_account_devices_device_id` 外键索引、孤立 `account_only` 清理及原子 `update_device_default_profile`）、原子 TOML 配置与 `Argon2id + XChaCha20-Poly1305` 凭据加密库，支持可选记住无人值守访问密码（`Zeroizing` 内存清零，仅在 `AuthResult { accepted: true }` 后写入，遇 `AuthFailed` 自动清除且不死循环重试，设备菜单提供「清除已存密码」）；内置 **Ed25519 签名验证应用内自更新**（设置 → 关于），配合 `nnDesk Server` 打通与 `nnDesk Mobile` / `nnDesk Web` 的同账号免密信任闭环（`controller_endpoint_ids`），并在 **桌面端、移动端与 nnDesk Web 三端**统一支持**显式同账号桌面接管**（覆盖物理屏与虚拟屏的跨对端桌面独占、串行化 `desktop_media_gate` DXGI/SCK 拆建门，以及抑制自动重连的 `SessionTakenOver` 提示）。
 
 ## 跨网与局域网连接原理
 
@@ -94,7 +95,7 @@
 
 #### 环境准备
 
-- 安装仓库锁定的 Rust 工具链（见 [rust-toolchain.toml](rust-toolchain.toml)，Edition `2024` / MSRV `1.98`）：
+- 安装仓库锁定的 Rust 工具链（见 [rust-toolchain.toml](rust-toolchain.toml)，Edition `2024` / MSRV `1.100`，锁定 `1.100.0`）：
   - **Windows**：Visual Studio MSVC 构建工具
   - **macOS**：Xcode Command Line Tools
   - **Linux (Ubuntu/Debian)**：安装 X11 / Wayland / Vulkan / ALSA 等系统开发包（见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）
@@ -120,7 +121,7 @@ nndesk-host.exe --install-service
 nndesk-host.exe --uninstall-service
 ```
 
-> **数据隔离**：正式构建默认使用 `~/.nndesk`，开发构建使用 `~/.nndesk-dev`，可通过 `NNDESK_CONFIG_ROOT` 指定独立目录。运行全仓 CI 门禁：`cargo --locked run -p xtask -- ci`。
+> **数据隔离**：正式构建默认使用 `~/.nndesk`，开发构建使用 `~/.nndesk-dev`，可通过 `NNDESK_CONFIG_ROOT` 指定独立目录。运行全仓 CI 门禁：`cargo --locked run -p xtask -- ci`（别名：`cargo xtask ci`；`cargo xtask fmt` 与 `cargo xtask ci` 在 Windows 原生按分片调用 `rustfmt --edition 2024` 并支持 `--write`，根治 `os error 206`）。
 
 ## 系统架构
 
@@ -136,7 +137,7 @@ nndesk-host.exe --uninstall-service
 | Crate | 职责 |
 | --- | --- |
 | `nndesk-domain` | 设备、会话状态机、画质预设与访问策略（零 I/O 与 OS 依赖） |
-| `nndesk-protocol` | `nndesk/1` 线缆协议（v3）、24B 视频帧头、多屏槽位、VTE 终端网格与 HID 键码契约 |
+| `nndesk-protocol` | `nndesk/1` 线缆协议（v3）、28B 视频帧头（及共享 28B `NNDeskEpoch1` 路由代次前导）、多屏槽位、VTE 终端网格与 HID 键码契约 |
 | `nndesk-application` | 出站端口 Traits 与主控/被控/账号同步/文件传输/远程终端/端口映射编排 |
 | `nndesk-transport` | Iroh 1.5 端点、mDNS、STUN / QAD 证书固定、四平面 QUIC、BBRv3 与 ABR |
 | `nndesk-media` | 跨平台桌面采集、硬件编解码、Opus + AEC3 音频热切换与键鼠输入注入 |

@@ -18,6 +18,14 @@
 !.vscode/extensions.json
 .idea/
 .codegraph/
+.worktrees/
 .env
 .env.*
 !.env.example
+
+# 临时构建与脚本缓存
+__pycache__/
+*.py[cod]
+Thumbs.db
+*.pdb
+*.obj
