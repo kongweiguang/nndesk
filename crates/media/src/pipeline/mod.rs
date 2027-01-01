@@ -220,8 +220,8 @@ pub struct HostMediaConfig {
     pub keepalive_interval: Duration,
     /// 可选下游发送背压抑制钩子（供传输层 `VideoSendBackpressureToken` 或测试注入接入）。
     pub backpressure_hook: Option<HostEncodeBackpressureHook>,
-    /// 双端是否同时协商 `FEAT_STILL_REFINEMENT`（默认 `false`；单应用窗口模式保持旁路）。
-    pub still_refinement_enabled: bool,
+    /// 双端是否同时协商 `FEAT_STILL_REFINEMENT`（共享原子标志，支持握手后迟到的 `PeerCapabilitiesExt` 即时生效；默认 `false`）。
+    pub still_refinement_enabled: Arc<AtomicBool>,
     /// 可选实时链路健康探针，决定静止 400ms 时是否允许发送无损 RGB24 Fast PNG 补帧。
     pub still_refinement_link_probe: Option<StillRefinementLinkProbe>,
 }
@@ -241,7 +241,7 @@ impl Default for HostMediaConfig {
             initial_frame_seq: 1,
             keepalive_interval: DEFAULT_STILL_KEEPALIVE_INTERVAL,
             backpressure_hook: None,
-            still_refinement_enabled: false,
+            still_refinement_enabled: Arc::new(AtomicBool::new(false)),
             still_refinement_link_probe: None,
         }
     }
@@ -307,13 +307,27 @@ impl HostMediaConfig {
 
     /// 配置 Wave B 静止 400ms 无损 RGB24 Fast PNG 补帧开关与链路健康探针。
     pub fn with_still_refinement(
-        mut self,
+        self,
         enabled: bool,
+        link_probe: StillRefinementLinkProbe,
+    ) -> Self {
+        self.with_still_refinement_flag(Arc::new(AtomicBool::new(enabled)), link_probe)
+    }
+
+    /// 挂载可动态更新的 `FEAT_STILL_REFINEMENT` 协商原子开关与链路健康探针。
+    pub fn with_still_refinement_flag(
+        mut self,
+        enabled: Arc<AtomicBool>,
         link_probe: StillRefinementLinkProbe,
     ) -> Self {
         self.still_refinement_enabled = enabled;
         self.still_refinement_link_probe = Some(link_probe);
         self
+    }
+
+    /// 读取当前时刻 `FEAT_STILL_REFINEMENT` 协商开关是否启用。
+    pub fn is_still_refinement_enabled(&self) -> bool {
+        self.still_refinement_enabled.load(Ordering::Acquire)
     }
 }
 

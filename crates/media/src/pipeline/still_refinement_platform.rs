@@ -221,6 +221,7 @@ pub(crate) fn capture_cg_display_bgra(
         fn CGImageGetWidth(image: *mut c_void) -> usize;
         fn CGImageGetHeight(image: *mut c_void) -> usize;
         fn CGImageGetBitsPerPixel(image: *mut c_void) -> usize;
+        fn CGImageGetBitmapInfo(image: *mut c_void) -> u32;
         fn CGImageGetBytesPerRow(image: *mut c_void) -> usize;
         fn CGImageGetDataProvider(image: *mut c_void) -> *mut c_void;
         fn CGImageRelease(image: *mut c_void);
@@ -242,11 +243,17 @@ pub(crate) fn capture_cg_display_bgra(
         let width = CGImageGetWidth(image);
         let height = CGImageGetHeight(image);
         let bpp = CGImageGetBitsPerPixel(image);
+        let bitmap_info = CGImageGetBitmapInfo(image);
         let bytes_per_row = CGImageGetBytesPerRow(image);
+        let byte_order = bitmap_info & 0x7000;
+        let alpha_info = bitmap_info & 0x1F;
+        // 仅接受标准小端 `32BGRA`（`kCGBitmapByteOrder32Little` + `PremultipliedFirst` / `NoneSkipFirst`），防止通道错位。
+        let is_bgra8 = byte_order == (2 << 12) && (alpha_info == 2 || alpha_info == 6);
         let result = (|| {
             if width == 0
                 || height == 0
                 || bpp != 32
+                || !is_bgra8
                 || width > STILL_REFINEMENT_MAX_DIMENSION as usize
                 || height > STILL_REFINEMENT_MAX_DIMENSION as usize
             {

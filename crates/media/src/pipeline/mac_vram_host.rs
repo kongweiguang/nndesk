@@ -615,7 +615,7 @@ impl MacCaptureLoopState {
             return;
         }
         if should_bypass_still_refinement(
-            ctx.config.still_refinement_enabled,
+            ctx.config.is_still_refinement_enabled(),
             self.active_cfg.chroma,
             self.active_cfg.color_depth,
             ctx.config.still_refinement_link_probe.as_ref(),
@@ -648,7 +648,7 @@ impl MacCaptureLoopState {
             || self.cursor_capture_epoch != frame_epoch
             || ctx.budget_gate.is_paused()
             || should_bypass_still_refinement(
-                ctx.config.still_refinement_enabled,
+                ctx.config.is_still_refinement_enabled(),
                 self.active_cfg.chroma,
                 self.active_cfg.color_depth,
                 ctx.config.still_refinement_link_probe.as_ref(),

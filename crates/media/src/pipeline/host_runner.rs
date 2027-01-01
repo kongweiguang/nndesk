@@ -1316,7 +1316,7 @@ struct HostLoopState {
     still_frame: Option<CapturedFrame>,
     still_frame_cursor_epoch: u64,
     still_pacing: StillPacingTracker,
-    still_refinement_enabled: bool,
+    still_refinement_enabled: Arc<AtomicBool>,
     still_refinement_link_probe: Option<StillRefinementLinkProbe>,
     still_refinement: StillRefinementTracker,
     pending_idr_reencode: bool,
@@ -2194,8 +2194,9 @@ impl HostLoopState {
             ),
             |shape| (shape.chroma, shape.color_depth),
         );
+        let enabled = self.still_refinement_enabled.load(Ordering::Acquire);
         if should_bypass_still_refinement(
-            self.still_refinement_enabled,
+            enabled,
             chroma,
             color_depth,
             self.still_refinement_link_probe.as_ref(),
@@ -2228,7 +2229,7 @@ impl HostLoopState {
             || self.cursor_capture_epoch != frame_epoch
             || self.budget_gate.is_paused()
             || should_bypass_still_refinement(
-                self.still_refinement_enabled,
+                self.still_refinement_enabled.load(Ordering::Acquire),
                 chroma,
                 color_depth,
                 self.still_refinement_link_probe.as_ref(),
@@ -2719,7 +2720,7 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
         still_frame: None,
         still_frame_cursor_epoch: 0,
         still_pacing: StillPacingTracker::new(ctx.config.keepalive_interval, Instant::now()),
-        still_refinement_enabled: ctx.config.still_refinement_enabled,
+        still_refinement_enabled: Arc::clone(&ctx.config.still_refinement_enabled),
         still_refinement_link_probe: ctx.config.still_refinement_link_probe.clone(),
         still_refinement: StillRefinementTracker::new(Duration::ZERO, Instant::now()),
         pending_idr_reencode: false,

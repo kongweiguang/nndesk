@@ -241,7 +241,7 @@ fn make_loop_state(
         still_frame: None,
         still_frame_cursor_epoch: 0,
         still_pacing: StillPacingTracker::new(Duration::from_millis(750), Instant::now()),
-        still_refinement_enabled: false,
+        still_refinement_enabled: Arc::new(AtomicBool::new(false)),
         still_refinement_link_probe: None,
         still_refinement: crate::pipeline::still_refinement::StillRefinementTracker::new(
             Duration::ZERO,

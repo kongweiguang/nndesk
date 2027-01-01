@@ -101,7 +101,7 @@ pub(crate) struct VramLoopState {
     pub(crate) last_pipeline_shape: Option<EncoderPipelineShape>,
     pub(crate) still_cache: Option<StillFrameCache>,
     pub(crate) still_pacing: StillPacingTracker,
-    pub(crate) still_refinement_enabled: bool,
+    pub(crate) still_refinement_enabled: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) still_refinement_link_probe: Option<StillRefinementLinkProbe>,
     pub(crate) still_refinement: StillRefinementTracker,
     pub(crate) pending_idr_reencode: bool,
@@ -689,7 +689,7 @@ impl VramLoopState {
             |shape| (shape.chroma, shape.color_depth),
         );
         if should_bypass_still_refinement(
-            self.still_refinement_enabled,
+            self.still_refinement_enabled.load(Ordering::Acquire),
             chroma,
             color_depth,
             self.still_refinement_link_probe.as_ref(),
@@ -725,7 +725,7 @@ impl VramLoopState {
             || self.cursor_capture_epoch != frame_epoch
             || self.budget_gate.is_paused()
             || should_bypass_still_refinement(
-                self.still_refinement_enabled,
+                self.still_refinement_enabled.load(Ordering::Acquire),
                 chroma,
                 color_depth,
                 self.still_refinement_link_probe.as_ref(),

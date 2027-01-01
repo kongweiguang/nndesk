@@ -308,8 +308,8 @@ pub async fn spawn_session_pumps(
             .with_backpressure_token(
                 peer.video_send_backpressure_token(record.negotiated.display_id),
             )
-            .with_still_refinement(
-                still_refinement_enabled,
+            .with_still_refinement_flag(
+                subordinate_runners.still_refinement_enabled_flag(),
                 crate::host_service::build_still_refinement_link_probe(
                     Arc::clone(&peer),
                     record.negotiated.display_id,

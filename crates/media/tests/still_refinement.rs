@@ -434,7 +434,6 @@ fn unnegotiated_host_emits_zero_lossless_still_packets() {
         HostMediaConfig {
             target_fps: 30,
             keepalive_interval: Duration::from_millis(650),
-            still_refinement_enabled: false,
             ..HostMediaConfig::default()
         },
         None,
@@ -453,6 +452,66 @@ fn unnegotiated_host_emits_zero_lossless_still_packets() {
         }
     }
     assert_eq!(still_count, 0, "未协商 FEAT_STILL_REFINEMENT 时必须零补帧");
+}
+
+#[test]
+fn late_still_refinement_flag_enables_emission_after_spawn() {
+    let base_frame = make_bgra_frame(0, 16, 8, 80, [18, 36, 54, 255], 0x44);
+    let enabled_flag = Arc::new(AtomicBool::new(false));
+    let probe = StillRefinementLinkProbe::new(|| StillRefinementLinkHealth {
+        is_direct_p2p: true,
+        rtt_ms: 10,
+        packet_loss_pct: 0.0,
+        backpressured: false,
+        target_bitrate_kbps: 8_000,
+    });
+    let runner = HostMediaRunner::spawn(
+        Box::new(DuplicateVmCapturer {
+            frame: base_frame,
+            emitted: 0,
+        }),
+        Box::new(StubEncoder { force_kf: true }),
+        HostMediaConfig {
+            target_fps: 30,
+            keepalive_interval: Duration::from_millis(900),
+            ..HostMediaConfig::default()
+        }
+        .with_still_refinement_flag(Arc::clone(&enabled_flag), probe),
+        None,
+    )
+    .expect("spawn host runner");
+
+    // 模拟握手后尚未收到 `PeerCapabilitiesExt`：前 500ms 必须零补帧。
+    let phase1 = Instant::now();
+    let mut still_before = 0usize;
+    while phase1.elapsed() < Duration::from_millis(500) {
+        if let Ok(pkt) = runner
+            .encoded_receiver()
+            .recv_timeout(Duration::from_millis(30))
+            && pkt.header.frame_flags().unwrap().is_lossless_still()
+        {
+            still_before += 1;
+        }
+    }
+    assert_eq!(still_before, 0, "迟到能力到达前必须零补帧");
+
+    // 模拟 `handle_peer_capabilities` 动态置位：无需重启运行器即刻发出 1 帧补帧。
+    enabled_flag.store(true, Ordering::Release);
+    let phase2 = Instant::now();
+    let mut still_after = 0usize;
+    while phase2.elapsed() < Duration::from_millis(400) {
+        if let Ok(pkt) = runner
+            .encoded_receiver()
+            .recv_timeout(Duration::from_millis(30))
+            && pkt.header.frame_flags().unwrap().is_lossless_still()
+        {
+            still_after += 1;
+        }
+    }
+    assert_eq!(
+        still_after, 1,
+        "动态置位 FEAT_STILL_REFINEMENT 后必须补发 1 帧"
+    );
 }
 
 struct StubDecoder {

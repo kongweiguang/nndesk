@@ -442,7 +442,7 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
         last_pipeline_shape: None,
         still_cache: None,
         still_pacing: StillPacingTracker::new(ctx.config.keepalive_interval, Instant::now()),
-        still_refinement_enabled: ctx.config.still_refinement_enabled,
+        still_refinement_enabled: Arc::clone(&ctx.config.still_refinement_enabled),
         still_refinement_link_probe: ctx.config.still_refinement_link_probe.clone(),
         still_refinement: crate::pipeline::still_refinement::StillRefinementTracker::new(
             crate::pipeline::still_refinement::STILL_REFINEMENT_VRAM_COOLDOWN,

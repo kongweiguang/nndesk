@@ -451,9 +451,9 @@ impl SubordinateDisplayMap {
             .store(enabled, Ordering::Release);
     }
 
-    /// 读取当前会话是否已双端协商启用 `FEAT_STILL_REFINEMENT`。
-    pub(crate) fn still_refinement_enabled(&self) -> bool {
-        self.still_refinement_enabled.load(Ordering::Acquire)
+    /// 克隆可跨媒体重建与迟到 `PeerCapabilitiesExt` 实时同步的协商原子标志。
+    pub(crate) fn still_refinement_enabled_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.still_refinement_enabled)
     }
 
     /// 返回共享的活跃编码器配置引用，供静止补帧探针实时读取目标码率。
@@ -543,6 +543,9 @@ impl SubordinateDisplayMap {
 
     /// 处理首次或迟到的对端能力声明，并立即补发所有流的当前呈现与快照。
     pub(crate) fn handle_peer_capabilities(&self, feature_bits: u64) {
+        self.set_still_refinement_enabled(
+            (feature_bits & nndesk_protocol::FEAT_STILL_REFINEMENT) != 0,
+        );
         let _ = self
             .cursor
             .set_peer_supports_cursor_presentation(peer_supports_cursor_presentation(feature_bits));
@@ -894,8 +897,8 @@ impl SubordinateDisplayMap {
             .as_ref()
             .and_then(Weak::upgrade);
         if let Some(peer_arc) = maybe_peer_arc {
-            config = config.with_still_refinement(
-                self.still_refinement_enabled(),
+            config = config.with_still_refinement_flag(
+                self.still_refinement_enabled_flag(),
                 super::media::build_still_refinement_link_probe(
                     peer_arc,
                     display_id,
