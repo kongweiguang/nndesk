@@ -680,8 +680,135 @@ fn windows_elevation_probe_and_startup_ack_script_lifecycle() {
     assert!(!cancel_sentinel.exists());
 }
 
+/// 探测当前桌面外壳窗口（`GetShellWindow()`）所属 `explorer.exe` 进程的真实管理员令牌状态。
+///
+/// 设计原因：标准 UAC（`EnableLUA=1`）桌面上 `explorer.exe` 为非提权普通令牌，而在 GitHub Actions
+/// `windows-latest`（`EnableLUA=0` 的 `runneradmin`）上外壳本身即以管理员令牌运行。
+/// COM `IShellDispatch2::ShellExecute` 忠实继承外壳令牌，因此断言目标应为外壳自身真实态。
+/// 返回 `None` 表示当前会话无桌面外壳窗口（应跳过测试）；全部句柄与 SID 由 RAII 守卫释放。
+#[cfg(windows)]
+fn probe_explorer_shell_is_admin() -> Option<bool> {
+    use windows::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{AllocateAndInitializeSid, FreeSid, PSID, SECURITY_NT_AUTHORITY, TOKEN_QUERY},
+        System::{
+            SystemServices::{DOMAIN_ALIAS_RID_ADMINS, SECURITY_BUILTIN_DOMAIN_RID},
+            Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
+        },
+        UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId},
+    };
+
+    struct OwnedHandle(HANDLE);
+    impl Drop for OwnedHandle {
+        /// 测试结束或早退时释放 Windows 内核句柄，防止句柄泄漏。
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                // SAFETY: 句柄由 `OpenProcess` 或 `OpenProcessToken` 成功返回并由本守卫独占。
+                unsafe {
+                    let _ = CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    struct OwnedSid(PSID);
+    impl Drop for OwnedSid {
+        /// 释放 `AllocateAndInitializeSid` 分配的安全标识符内存。
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                // SAFETY: SID 由 `AllocateAndInitializeSid` 成功分配并由本守卫独占。
+                unsafe {
+                    let _ = FreeSid(self.0);
+                }
+            }
+        }
+    }
+
+    // SAFETY: Win32 查询当前桌面外壳窗口句柄，无副作用。
+    let shell_hwnd = unsafe { GetShellWindow() };
+    if shell_hwnd.is_invalid() {
+        return None;
+    }
+    let mut shell_pid = 0_u32;
+    // SAFETY: `shell_hwnd` 已判非无效，`shell_pid` 为栈上有效可写变量。
+    unsafe {
+        GetWindowThreadProcessId(shell_hwnd, Some(&mut shell_pid));
+    }
+    if shell_pid == 0 {
+        return None;
+    }
+    // SAFETY: 仅请求只读最小信息权限查询外壳进程令牌。
+    let proc_handle = OwnedHandle(
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, shell_pid) }
+            .expect("打开桌面外壳进程查询句柄失败"),
+    );
+    let mut raw_token = HANDLE::default();
+    // SAFETY: `proc_handle.0` 有效且 `raw_token` 为栈上输出槽位。
+    unsafe { OpenProcessToken(proc_handle.0, TOKEN_QUERY, &mut raw_token) }
+        .expect("打开桌面外壳进程令牌失败");
+    let token_handle = OwnedHandle(raw_token);
+
+    let mut raw_sid = PSID::default();
+    // SAFETY: 构造标准 `BUILTIN\Administrators` SID，成功返回后由 `OwnedSid` 托管释放。
+    unsafe {
+        AllocateAndInitializeSid(
+            &SECURITY_NT_AUTHORITY,
+            2,
+            SECURITY_BUILTIN_DOMAIN_RID as u32,
+            DOMAIN_ALIAS_RID_ADMINS as u32,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            &mut raw_sid,
+        )
+    }
+    .expect("构造 Administrators SID 失败");
+    let admin_sid = OwnedSid(raw_sid);
+
+    // 直接通过 `TOKEN_QUERY` 查询 `TokenGroups`，核验 `Administrators` SID 是否处于启用且非 DENY_ONLY 状态；
+    // 无需 `TOKEN_DUPLICATE` / `DuplicateToken`，在标准 UAC 降权外壳与 `EnableLUA=0` 提权外壳上均准确可靠。
+    use windows::Win32::{
+        Security::{EqualSid, GetTokenInformation, TOKEN_GROUPS, TokenGroups},
+        System::SystemServices::{SE_GROUP_ENABLED, SE_GROUP_USE_FOR_DENY_ONLY},
+    };
+    let mut needed = 0_u32;
+    // SAFETY: 首次传入 `None` 缓冲以探测所需字节长度，预期返回 `ERROR_INSUFFICIENT_BUFFER`。
+    let _ = unsafe { GetTokenInformation(token_handle.0, TokenGroups, None, 0, &mut needed) };
+    assert!(needed > 0, "GetTokenInformation(TokenGroups) 返回空长度");
+    // 使用 `Vec<u64>` 确保缓冲满足 `TOKEN_GROUPS` 的 8 字节指针自然对齐。
+    let mut buf = vec![0_u64; (needed as usize).div_ceil(std::mem::size_of::<u64>())];
+    let buf_len = (buf.len() * std::mem::size_of::<u64>()) as u32;
+    // SAFETY: `token_handle.0` 有效且缓冲可写、长度足够、8 字节对齐。
+    unsafe {
+        GetTokenInformation(
+            token_handle.0,
+            TokenGroups,
+            Some(buf.as_mut_ptr().cast()),
+            buf_len,
+            &mut needed,
+        )
+    }
+    .expect("查询桌面外壳进程令牌组信息失败");
+    // SAFETY: `GetTokenInformation(TokenGroups)` 成功后缓冲起始为有效的变长 `TOKEN_GROUPS` 结构。
+    let groups = unsafe { &*buf.as_ptr().cast::<TOKEN_GROUPS>() };
+    // SAFETY: `groups.GroupCount` 由内核在刚写入的有效缓冲中返回。
+    let entries =
+        unsafe { std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize) };
+    let is_admin = entries.iter().any(|entry| {
+        let enabled = (entry.Attributes & (SE_GROUP_ENABLED as u32)) != 0
+            && (entry.Attributes & (SE_GROUP_USE_FOR_DENY_ONLY as u32)) == 0;
+        // SAFETY: `entry.Sid` 与 `admin_sid.0` 均指向有效的 SID。
+        enabled && unsafe { EqualSid(entry.Sid, admin_sid.0) }.is_ok()
+    });
+    Some(is_admin)
+}
+
 /// 真实 Windows COM 集成测试：验证 Rust `windows 0.62.2` 的 Explorer 桌面外壳委托链路
-/// 能拉起干净的非提权普通用户 PowerShell（`IsAdmin=False`）。
+/// 能拉起与当前 `explorer.exe` 外壳令牌一致的 PowerShell 子进程（标准 UAC 为 `IsAdmin=False`，
+/// `EnableLUA=0` 的管理员外壳 CI runner 为 `IsAdmin=True`）。
 ///
 /// 无头无桌面会话（如无 `explorer.exe` 的 CI runner）时优雅跳过。
 #[cfg(windows)]
@@ -693,6 +820,10 @@ fn windows_explorer_shell_launches_clean_unelevated_process() {
     use nndesk_infrastructure::platform::win_elevation::{
         encode_powershell_encoded_command, launch_via_explorer_shell,
         resolve_windows_powershell_exe,
+    };
+
+    let Some(explorer_is_admin) = probe_explorer_shell_is_admin() else {
+        return;
     };
 
     let temp = tempfile::tempdir().expect("tempdir");
@@ -722,9 +853,14 @@ fn windows_explorer_shell_launches_clean_unelevated_process() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let content = fs::read_to_string(&out_file).expect("Explorer 代理启动的探针应写出结果文件");
+    let expected = if explorer_is_admin {
+        "IsAdmin=True"
+    } else {
+        "IsAdmin=False"
+    };
     assert_eq!(
         content.trim_start_matches('\u{feff}').trim(),
-        "IsAdmin=False",
-        "经 Explorer 桌面外壳启动的进程应运行在普通非提权用户上下文"
+        expected,
+        "经 Explorer 桌面外壳启动的进程应忠实继承外壳令牌权限（explorer_is_admin={explorer_is_admin}）"
     );
 }
