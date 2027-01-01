@@ -21,6 +21,7 @@ fn every_console_modal_variant_participates_in_dialog_focus_containment() {
             "QuickAppManager",
             "PortForward",
             "ConnectLanPeer",
+            "PromptPeerPassword",
             "ConfirmDisableHostService",
             "ConfirmClearUnattendedPassword",
         ]
@@ -64,6 +65,7 @@ fn end_sentinel_ownership_matches_quick_app_child_views() {
         "ConfirmPowerAction",
         "PortForward",
         "ConnectLanPeer",
+        "PromptPeerPassword",
         "ConfirmDisableHostService",
         "ConfirmClearUnattendedPassword",
     ] {
