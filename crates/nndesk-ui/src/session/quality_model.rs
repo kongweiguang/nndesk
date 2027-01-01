@@ -80,6 +80,23 @@ impl BitrateChoice {
         };
     }
 
+    /// 从 `StreamProfile` 无损还原码率档位高亮状态（区分自动、8/14/30M 预设与自定义 Mbps）。
+    pub fn from_stream_profile(profile: &StreamProfile) -> Self {
+        let kbps = profile.max_bitrate_kbps;
+        if profile.quality_preset == QualityPreset::Balanced && kbps == Self::AUTO_MAX_KBPS {
+            return Self::Auto;
+        }
+        match kbps {
+            Self::HD_KBPS => Self::Preset(Self::HD_KBPS),
+            Self::ULTRA_HD_KBPS => Self::Preset(Self::ULTRA_HD_KBPS),
+            Self::ORIGINAL_KBPS => Self::Preset(Self::ORIGINAL_KBPS),
+            other => {
+                let mbps = (other / 1_000).clamp(Self::MIN_CUSTOM_MBPS, Self::MAX_CUSTOM_MBPS);
+                Self::Custom(mbps * 1_000)
+            }
+        }
+    }
+
     /// 判断当前是否处于「自动」高亮态。
     pub const fn is_auto(self) -> bool {
         matches!(self, Self::Auto)

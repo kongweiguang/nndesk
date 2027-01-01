@@ -426,6 +426,33 @@ impl RemoteSessionView {
         }
     }
 
+    /// 在音量滑块松手（`SliderEvent::Release`）或快捷静音恢复时更新增益并异步落盘。
+    pub(crate) fn commit_audio_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
+        let clamped = volume.clamp(0.0, 1.0);
+        match self.bridge.commit_audio_volume(clamped) {
+            Ok(()) => {
+                self.audio_volume = clamped;
+                if clamped > 0.0 {
+                    self.last_nonzero_volume = clamped;
+                }
+                let audio_supported = self.feature_capability(SessionFeature::SystemAudio).enabled;
+                if should_auto_unmute_on_volume_change(
+                    self.snapshot.profile.audio_enabled,
+                    clamped,
+                    audio_supported,
+                ) {
+                    let mut next = self.snapshot.profile.clone();
+                    next.audio_enabled = true;
+                    if self.bridge.update_profile(next.clone()).is_ok() {
+                        self.snapshot.profile = next;
+                    }
+                }
+                cx.notify();
+            }
+            Err(err) => self.show_error_banner(err, cx),
+        }
+    }
+
     /// 响应声音子菜单内扬声器快捷按钮点击，并在恢复音量时同步 `SliderState`。
     pub(crate) fn toggle_audio_mute_quick(
         &mut self,
@@ -441,7 +468,7 @@ impl RemoteSessionView {
         };
 
         if audio_enabled && vol_pct == 0 {
-            self.set_audio_volume(restored, cx);
+            self.commit_audio_volume(restored, cx);
             if let Some(window) = window {
                 self.volume_slider.update(cx, |s, cx| {
                     s.set_value((restored * 100.0).round(), window, cx);
@@ -450,7 +477,7 @@ impl RemoteSessionView {
         } else if !audio_enabled && vol_pct == 0 {
             self.set_remote_audio_enabled(true, cx);
             if self.snapshot.profile.audio_enabled {
-                self.set_audio_volume(restored, cx);
+                self.commit_audio_volume(restored, cx);
                 if let Some(window) = window {
                     self.volume_slider.update(cx, |s, cx| {
                         s.set_value((restored * 100.0).round(), window, cx);

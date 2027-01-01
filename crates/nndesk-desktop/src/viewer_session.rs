@@ -137,6 +137,10 @@ pub type TransportReadyHook =
 /// 收到远端 `HostInfo.host_name` 真实计算机名后的自愈通知钩子。
 pub type RemoteHostNameHook = Arc<dyn Fn(EndpointIdentity, Option<DeviceOs>, String) + Send + Sync>;
 
+/// 用户显式调整期望串流配置后的异步持久化钩子（已保存设备落 `devices.default_profile_json`，临时会话落全局兜底）。
+pub type DesiredProfilePersistHook =
+    Arc<dyn Fn(Option<DeviceId>, StreamProfile) + Send + Sync>;
+
 /// 重连前按最新云端心跳、mDNS 局域网发现与本地系统服务快照动态刷新目标直连地址与中继提示的回调类型。
 pub type PeerAddressRefresher = Arc<dyn Fn(&PeerAddress) -> PeerAddress + Send + Sync>;
 
@@ -157,6 +161,9 @@ pub struct LiveViewerSession {
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) orchestrator: Arc<ViewerSessionOrchestrator>,
     pub(crate) request: Mutex<ViewerConnectRequest>,
+    /// 用户显式期望的串流配置（单一真值源：仅在初始水合、用户点击控制中心与宿主权威光标模式回滚时更新，
+    /// 绝不被协商降级或 ABR 调速覆写污染）。
+    pub(crate) desired_profile: Mutex<StreamProfile>,
     pub(crate) file_transfer: Arc<FileTransferService>,
     pub(crate) clipboard: Option<Arc<dyn ClipboardPort>>,
     pub(crate) system_clipboard: Mutex<Option<Arc<SystemClipboardPort>>>,
@@ -232,6 +239,7 @@ pub struct LiveViewerSession {
     pub(crate) iroh_transport_slot: Mutex<Option<SharedIrohTransportSlot>>,
     pub(crate) on_transport_ready: Mutex<Option<TransportReadyHook>>,
     pub(crate) on_remote_host_name: Mutex<Option<RemoteHostNameHook>>,
+    pub(crate) on_desired_profile_changed: Mutex<Option<DesiredProfilePersistHook>>,
     pub(crate) peer_address_refresher: Mutex<Option<PeerAddressRefresher>>,
     /// 本机活跃 Home Relay 读取回调：强制中转且目标未携带 `relay_url` 时用于回退寻址。
     pub(crate) home_relay_provider: Mutex<Option<HomeRelayProvider>>,
@@ -311,12 +319,13 @@ impl LiveViewerSession {
         let device_id = init.request.device_id;
         let audio_enabled = init.request.profile.audio_enabled && init.enable_audio_playback;
         let clipboard_sync = init.request.profile.clipboard_sync;
+        let initial_desired_profile = init.request.profile.clone();
         let orchestrator = Arc::new(ViewerSessionOrchestrator::new(
             init.endpoint,
             init.request.target.endpoint_id.clone(),
             init.request.device_id,
             init.request.access_mode,
-            init.request.profile.clone(),
+            initial_desired_profile.clone(),
         )?);
         Ok(Arc::new(Self {
             force_relay_error: Mutex::new(None),
@@ -327,6 +336,7 @@ impl LiveViewerSession {
             runtime: init.runtime,
             orchestrator,
             request: Mutex::new(init.request),
+            desired_profile: Mutex::new(initial_desired_profile),
             file_transfer: init.file_transfer,
             clipboard: init.clipboard,
             system_clipboard: Mutex::new(None),
@@ -392,6 +402,7 @@ impl LiveViewerSession {
             iroh_transport_slot: Mutex::new(None),
             on_transport_ready: Mutex::new(None),
             on_remote_host_name: Mutex::new(None),
+            on_desired_profile_changed: Mutex::new(None),
             peer_address_refresher: Mutex::new(None),
             home_relay_provider: Mutex::new(None),
             latest_slot: Mutex::new(Arc::new(AtomicLatestFrameSlot::new())),
@@ -474,6 +485,26 @@ impl LiveViewerSession {
             .peer_credentials
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(store);
+    }
+
+    /// 注入用户显式更新 `desired_profile` 后的异步持久化回调。
+    pub fn set_on_desired_profile_changed(&self, hook: DesiredProfilePersistHook) {
+        *self
+            .on_desired_profile_changed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(hook);
+    }
+
+    /// 触发期望串流配置的异步持久化（仅在用户主动操作控制中心时调用，绝不在协商回包时触发）。
+    pub(crate) fn persist_desired_profile(&self, profile: StreamProfile) {
+        let hook = self
+            .on_desired_profile_changed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(cb) = hook {
+            cb(self.device_id, profile);
+        }
     }
 
     /// 注入控制台窗口命令通道，用于在会话进入 `Streaming` 或终态断开时即时刷新侧栏在线状态。

@@ -15,6 +15,7 @@ use nndesk_application::{
     AppError, ApplicationTaskExecutor, ShutdownDeadline, ViewerConnectRequest,
     ports::{
         media::VirtualDisplayPort,
+        storage::DeviceRepository,
         system::ClipboardPort,
         transport::{LanDiscovery, PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint},
     },
@@ -312,14 +313,31 @@ impl DesktopRuntime {
         };
 
         let settings = self.cached_settings();
+        let ui_prefs = self.prefs.ui_preferences();
         let codec_report = self.codec_report();
-        let prefer_hw_decoder =
-            nndesk_media::is_hardware_codec_allowed() && codec_report.has_hardware_decoder();
+        let device_hw_pref = self
+            .prefs
+            .resolve_session_prefer_hardware_codec(req.device_id, Some(&ticket.address.endpoint_id));
+        let prefer_hw_decoder = crate::session_device_prefs::effective_prefer_hardware_codec(
+            ui_prefs.hardware_codec_enabled,
+            nndesk_media::is_hardware_codec_allowed(),
+            device_hw_pref,
+        ) && codec_report.has_hardware_decoder();
+        let initial_audio_volume = self
+            .prefs
+            .resolve_session_audio_volume(req.device_id, Some(&ticket.address.endpoint_id));
+        let initial_profile = if req.device_id.is_none() {
+            self.prefs
+                .resolve_last_desired_profile()
+                .unwrap_or(req.profile)
+        } else {
+            req.profile
+        };
         let connect_req = ViewerConnectRequest {
             target: ticket.address,
             device_id: req.device_id,
             access_mode: req.access_mode,
-            profile: req.profile,
+            profile: initial_profile,
             auth_method,
             credential: credential_bytes,
             capabilities: codec_report.viewer_capabilities(),
@@ -352,6 +370,7 @@ impl DesktopRuntime {
             force_relay_flag,
             active_transport_forced_relay,
         )?;
+        session.set_audio_volume(initial_audio_volume);
         session.set_iroh_transport_slot(captured_peer);
         session.set_peer_credentials(Arc::clone(&self.peer_credentials));
         session.set_window_cmd_tx(self.window_cmd_tx.clone());
@@ -380,6 +399,34 @@ impl DesktopRuntime {
         let rt_for_name = Arc::clone(self);
         session.set_on_remote_host_name(Arc::new(move |ep, os, real_name| {
             rt_for_name.heal_peer_device_name(ep, os, real_name);
+        }));
+        let rt_for_profile = Arc::downgrade(self);
+        let prefs_for_profile = Arc::clone(&self.prefs);
+        let repo_for_profile = Arc::clone(&self.device_repo);
+        let runtime_handle_for_profile = self.runtime_handle.clone();
+        session.set_on_desired_profile_changed(Arc::new(move |device_id, profile| {
+            if let Some(dev_id) = device_id {
+                let repo = Arc::clone(&repo_for_profile);
+                let rt_weak = rt_for_profile.clone();
+                runtime_handle_for_profile.spawn(async move {
+                    if let Ok(Some(mut dev)) = repo.get_device(dev_id).await {
+                        dev.default_profile = profile;
+                        if repo.save_device_details(&dev).await.is_ok()
+                            && let Some(rt) = rt_weak.upgrade()
+                        {
+                            rt.bump_devices_data_version();
+                            let _ = rt.refresh_devices_cache_from_source().await;
+                        }
+                    }
+                });
+            } else {
+                let prefs = Arc::clone(&prefs_for_profile);
+                let _ = runtime_handle_for_profile.spawn_blocking(move || {
+                    if let Err(err) = prefs.save_last_desired_profile(profile) {
+                        warn!("保存临时会话全局期望画质配置失败：{err}");
+                    }
+                });
+            }
         }));
         let relay_endpoint = Arc::clone(&self.endpoint);
         session.set_home_relay_provider(Arc::new(move || {

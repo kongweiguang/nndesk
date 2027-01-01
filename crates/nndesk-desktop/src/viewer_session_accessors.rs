@@ -121,7 +121,8 @@ impl LiveViewerSession {
         self.lock_on_disconnect.swap(false, Ordering::AcqRel)
     }
 
-    /// 用被控端权威返回的 `StreamNegotiation` 同步本地 `profile` 并解除乐观保护锁。
+    /// 记录最新权威协商结果 `StreamNegotiation` 并解除乐观保护锁；
+    /// 绝不反向覆写 `desired_profile` 或 `request.profile`，防止临时协商降级或 ABR 调速污染用户期望。
     pub fn sync_profile_from_negotiated(&self, negotiated: &StreamNegotiation) {
         *self
             .optimistic_profile
@@ -131,12 +132,6 @@ impl LiveViewerSession {
             .synced_negotiated_profile
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(negotiated.clone());
-        let mut req = self.request.lock().unwrap_or_else(|p| p.into_inner());
-        req.profile.preferred_codec = negotiated.selected_codec;
-        req.profile.chroma = negotiated.chroma;
-        req.profile.color_depth = negotiated.color_depth;
-        req.profile.target_fps = negotiated.target_fps;
-        req.profile.audio_enabled = negotiated.audio_enabled;
     }
 
     /// 应用远端协商结果：同步本地 profile、更新编排器协商参数与活跃主显示器，
@@ -263,18 +258,9 @@ impl LiveViewerSession {
             .filter(|(ts, _)| ts.elapsed() < OPTIMISTIC_PROFILE_GUARD_WINDOW);
         if let Some((_, opt_profile)) = optimistic {
             snap.profile = opt_profile;
-        } else if snap.negotiated.is_some()
-            && let Some(neg) = self
-                .synced_negotiated_profile
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
-        {
-            snap.profile.preferred_codec = neg.selected_codec;
-            snap.profile.chroma = neg.chroma;
-            snap.profile.color_depth = neg.color_depth;
-            snap.profile.target_fps = neg.target_fps;
-            snap.profile.audio_enabled = neg.audio_enabled;
+        } else {
+            // `snap.profile` 始终代表用户期望 `desired_profile`；实际生效态独立读 `snap.negotiated`。
+            snap.profile = self.desired_profile();
         }
         if snap.phase == SessionPhase::Closed {
             if self.service_takeover_reconnecting.load(Ordering::Acquire) {
@@ -306,13 +292,17 @@ impl LiveViewerSession {
         })
     }
 
-    /// 读取当前会话本地维护的请求档位配置副本，供控制面在解码能力受阻时构造回退协商请求。
-    pub fn current_profile(&self) -> StreamProfile {
-        self.request
+    /// 读取用户当前期望的 `StreamProfile` 副本（不被协商降级或软解钳制覆写）。
+    pub fn desired_profile(&self) -> StreamProfile {
+        self.desired_profile
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .profile
             .clone()
+    }
+
+    /// 读取当前会话本地维护的期望档位配置副本，供控制面在解码能力受阻时构造回退协商请求。
+    pub fn current_profile(&self) -> StreamProfile {
+        self.desired_profile()
     }
 
     /// 记录用户主动发起的乐观 `StreamProfile` 更新，防止异步发送与远端回包窗口期内被 240ms 快照轮询覆盖。
@@ -368,6 +358,10 @@ impl LiveViewerSession {
         );
         self.clipboard_sync
             .store(profile.clipboard_sync, Ordering::Relaxed);
+        *self
+            .desired_profile
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = profile.clone();
         self.request
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -534,7 +528,11 @@ impl LiveViewerSession {
         // 防止 NegotiateStream 清除乐观锁或守卫过期后快照复活被拒模式。
         self.orchestrator
             .reconcile_confirmed_cursor_mode(host_requested_mode);
-        // 同步更新请求配置中的 cursor_mode。
+        // 同步更新期望配置与请求配置中的 cursor_mode。
+        self.desired_profile
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .cursor_mode = host_requested_mode;
         self.request
             .lock()
             .unwrap_or_else(|p| p.into_inner())

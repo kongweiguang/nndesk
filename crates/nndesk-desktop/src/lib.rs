@@ -28,6 +28,7 @@ pub mod runtime;
 pub mod server_client;
 pub mod service_host_client;
 pub mod session_bridge;
+pub mod session_device_prefs;
 pub mod session_window_bounds;
 pub mod shared_peer;
 pub mod single_instance;

@@ -209,6 +209,7 @@ impl SessionCommandBridge for DesktopSessionBridge {
     fn update_profile(&self, profile: StreamProfile) -> Result<(), String> {
         profile.validate().map_err(|err| err.to_string())?;
         self.session.remember_profile(profile.clone());
+        self.session.persist_desired_profile(profile.clone());
         let sess = Arc::clone(&self.session);
         self.session.runtime.spawn(async move {
             if let Err(err) = sess.orchestrator.update_profile_hot(profile).await {
@@ -550,7 +551,23 @@ impl SessionCommandBridge for DesktopSessionBridge {
         )
     }
     fn set_audio_volume(&self, volume: f32) -> Result<(), String> {
+        // 拖拽过程仅更新内存增益，严禁每帧写盘。
         self.session.set_audio_volume(volume);
+        Ok(())
+    }
+    fn commit_audio_volume(&self, volume: f32) -> Result<(), String> {
+        self.session.set_audio_volume(volume);
+        if let Some(prefs) = self.prefs.as_ref().map(Arc::clone) {
+            let device_id = self.session.device_id();
+            let endpoint_id = self.session.snapshot().target_endpoint;
+            self.session.runtime.spawn_blocking(move || {
+                if let Err(err) =
+                    prefs.save_session_audio_volume(device_id, Some(&endpoint_id), volume)
+                {
+                    warn!(?device_id, volume, "保存按设备本地播放音量失败：{err}");
+                }
+            });
+        }
         Ok(())
     }
     fn audio_volume(&self) -> f32 {
@@ -576,6 +593,17 @@ impl SessionCommandBridge for DesktopSessionBridge {
     }
     fn set_hardware_codec(&self, enabled: bool) -> Result<(), String> {
         self.session.set_prefer_hardware_decoder(enabled);
+        if let Some(prefs) = self.prefs.as_ref().map(Arc::clone) {
+            let device_id = self.session.device_id();
+            let endpoint_id = self.session.snapshot().target_endpoint;
+            self.session.runtime.spawn_blocking(move || {
+                if let Err(err) =
+                    prefs.save_session_prefer_hardware_codec(device_id, Some(&endpoint_id), enabled)
+                {
+                    warn!(?device_id, enabled, "保存按设备硬编解码偏好失败：{err}");
+                }
+            });
+        }
         self.spawn_control(
             ControlMessage::SetHardwareCodec { enabled },
             "set_hardware_codec",

@@ -526,8 +526,12 @@ impl DesktopUiBridge {
                     warn!(%deleted_id, "删除设备后清理已存无人值守密码失败：{err}");
                 }
                 let prefs = Arc::clone(&rt.prefs);
+                let deleted_ep_for_prefs = deleted_ep.clone();
                 if let Err(err) = tokio::task::spawn_blocking(move || {
-                    prefs.remove_session_window_sizes_for_device(deleted_id)
+                    let bounds_res = prefs.remove_session_window_sizes_for_device(deleted_id);
+                    let media_res =
+                        prefs.remove_session_device_prefs(deleted_id, Some(&deleted_ep_for_prefs));
+                    bounds_res.and(media_res)
                 })
                 .await
                 .map_err(|e| e.to_string())

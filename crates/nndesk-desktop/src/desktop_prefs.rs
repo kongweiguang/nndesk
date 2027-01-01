@@ -338,6 +338,7 @@ pub struct DesktopPrefsManager {
     recent_targets: Mutex<Vec<String>>,
     port_forward_rules: Mutex<Vec<PersistedPortForwardRule>>,
     session_window_bounds: Mutex<SessionWindowBoundsStore>,
+    session_device_prefs: Mutex<crate::session_device_prefs::SessionDevicePrefsStore>,
     sleep_prevented: Mutex<bool>,
 }
 
@@ -383,6 +384,8 @@ impl DesktopPrefsManager {
             read_json::<SessionWindowBoundsStore>(&root_dir.join(SESSION_WINDOW_BOUNDS_FILE))
                 .unwrap_or_default();
         session_window_bounds.sanitize();
+        let session_device_prefs =
+            crate::session_device_prefs::SessionDevicePrefsStore::load(root_dir);
         let mgr = Self {
             root_dir: root_dir.to_path_buf(),
             skip_os_side_effects: isolated || is_isolated_config_root(),
@@ -397,6 +400,7 @@ impl DesktopPrefsManager {
             recent_targets: Mutex::new(recent),
             port_forward_rules: Mutex::new(persisted_rules),
             session_window_bounds: Mutex::new(session_window_bounds),
+            session_device_prefs: Mutex::new(session_device_prefs),
             sleep_prevented: Mutex::new(false),
         };
         if prefs.prevent_sleep
@@ -942,6 +946,109 @@ impl DesktopPrefsManager {
     /// 退出应用时强制复位系统防休眠状态。
     pub fn reset_sleep_state(&self) {
         let _ = self.apply_prevent_sleep(false);
+    }
+
+    /// 按设备主键/端点摘要解析初始本地播放音量（0ms 内存读取，兜底全局或 `1.0`）。
+    pub fn resolve_session_audio_volume(
+        &self,
+        device_id: Option<DeviceId>,
+        endpoint_id: Option<&EndpointIdentity>,
+    ) -> f32 {
+        self.session_device_prefs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .resolve_audio_volume(device_id, endpoint_id)
+    }
+
+    /// 持久化指定设备（或全局兜底）的本地播放音量（仅应在 `SliderEvent::Release` 或静音恢复时调用）。
+    pub fn save_session_audio_volume(
+        &self,
+        device_id: Option<DeviceId>,
+        endpoint_id: Option<&EndpointIdentity>,
+        volume: f32,
+    ) -> Result<(), String> {
+        let snapshot = {
+            let mut store = self
+                .session_device_prefs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.set_audio_volume(device_id, endpoint_id, volume);
+            store.clone()
+        };
+        snapshot.save(&self.root_dir)
+    }
+
+    /// 按设备主键/端点摘要解析记忆的硬编解码偏好（`None` 表示跟随全局设置）。
+    pub fn resolve_session_prefer_hardware_codec(
+        &self,
+        device_id: Option<DeviceId>,
+        endpoint_id: Option<&EndpointIdentity>,
+    ) -> Option<bool> {
+        self.session_device_prefs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .resolve_prefer_hardware_codec(device_id, endpoint_id)
+    }
+
+    /// 持久化指定设备（或全局兜底）的会话级硬编解码偏好（不被全局关闭覆写）。
+    pub fn save_session_prefer_hardware_codec(
+        &self,
+        device_id: Option<DeviceId>,
+        endpoint_id: Option<&EndpointIdentity>,
+        prefer_hw: bool,
+    ) -> Result<(), String> {
+        let snapshot = {
+            let mut store = self
+                .session_device_prefs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.set_prefer_hardware_codec(device_id, endpoint_id, prefer_hw);
+            store.clone()
+        };
+        snapshot.save(&self.root_dir)
+    }
+
+    /// 读取无 `DeviceId` 临时协助会话的全局期望串流配置兜底。
+    pub fn resolve_last_desired_profile(&self) -> Option<nndesk_domain::StreamProfile> {
+        self.session_device_prefs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .resolve_last_desired_profile()
+    }
+
+    /// 保存无 `DeviceId` 临时协助会话的全局期望串流配置兜底。
+    pub fn save_last_desired_profile(
+        &self,
+        profile: nndesk_domain::StreamProfile,
+    ) -> Result<(), String> {
+        let snapshot = {
+            let mut store = self
+                .session_device_prefs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.set_last_desired_profile(profile);
+            store.clone()
+        };
+        snapshot.save(&self.root_dir)
+    }
+
+    /// 删除设备时联动清理其在 `session_device_prefs.json` 中的本机媒体偏好。
+    pub fn remove_session_device_prefs(
+        &self,
+        device_id: DeviceId,
+        endpoint_id: Option<&EndpointIdentity>,
+    ) -> Result<(), String> {
+        let snapshot = {
+            let mut store = self
+                .session_device_prefs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if !store.remove_device(device_id, endpoint_id) {
+                return Ok(());
+            }
+            store.clone()
+        };
+        snapshot.save(&self.root_dir)
     }
 }
 
