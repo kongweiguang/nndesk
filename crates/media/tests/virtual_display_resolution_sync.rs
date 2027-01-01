@@ -268,6 +268,10 @@ impl ScreenCapturer for FixedDimCapturer {
 
 struct DummyEncoder;
 
+#[cfg(target_os = "macos")]
+#[path = "units/mac_capture_dimensions.rs"]
+mod mac_capture_dimensions;
+
 impl VideoEncoder for DummyEncoder {
     fn kind(&self) -> VideoCodecKind {
         VideoCodecKind::H264

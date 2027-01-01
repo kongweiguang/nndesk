@@ -121,7 +121,7 @@ enum PreparedHostEncoderKind {
     Standard(Box<nndesk_media::SelectedEncoder>),
 }
 
-/// 公共标准路径运行器启动实现，供常规路径与 Windows DXGI 不支持时的受控回退复用。
+/// 启动无头主机普通采集路径，保留运行器跨屏复用的协商上限。
 fn spawn_standard_runner(
     selected: nndesk_media::SelectedEncoder,
     media_config: HostMediaConfig,
@@ -332,6 +332,9 @@ pub(crate) async fn start_host_media_runner_with_meta(
         peer_capabilities.supported_codecs.clone(),
         h264_hint,
     );
+    #[cfg(target_os = "macos")]
+    let media_config = media_config
+        .with_mac_capture_capabilities(&deps.orchestrator.host_capabilities(), peer_capabilities);
     start_host_media_runner_with_request(deps, request, media_config, pool).await
 }
 
