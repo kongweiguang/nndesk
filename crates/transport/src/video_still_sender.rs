@@ -110,15 +110,17 @@ pub(crate) async fn send_lossless_still_stream(
 
     let write_outcome = {
         let write_fut = write_still_chunks_preemptible(
-            &mut send,
-            ctx.epoch,
-            &header_bytes,
-            &frame.payload,
-            frame.enqueued_at,
-            budget,
-            ctx.backlog,
-            ctx.preempt_notify,
-            ctx.shutdown,
+            StillWriteCtx {
+                send: &mut send,
+                epoch: ctx.epoch,
+                header_bytes: &header_bytes,
+                payload: &frame.payload,
+                enqueued_at: frame.enqueued_at,
+                budget,
+                backlog: ctx.backlog,
+                preempt_notify: ctx.preempt_notify,
+                shutdown: ctx.shutdown,
+            },
             &mut bytes_written,
         );
         run_until_sender_interrupt(
@@ -158,71 +160,94 @@ pub(crate) async fn send_lossless_still_stream(
     }
 }
 
-/// 分块写入可选 `video_epoch` 前导、28B 帧头与 PNG 载荷；任意分块前/中若检测到新运动帧入队立即中止。
-#[allow(clippy::too_many_arguments)]
-async fn write_still_chunks_preemptible(
-    send: &mut iroh::endpoint::SendStream,
+/// 供分块抢占写入共享的上下文参数包，消除多参数函数并避免使用 `#[allow]`。
+struct StillWriteCtx<'a> {
+    send: &'a mut iroh::endpoint::SendStream,
     epoch: u64,
-    header_bytes: &[u8; VIDEO_FRAME_HEADER_SIZE],
-    payload: &[u8],
+    header_bytes: &'a [u8; VIDEO_FRAME_HEADER_SIZE],
+    payload: &'a [u8],
     enqueued_at: std::time::Instant,
     budget: Duration,
-    backlog: &Arc<StdMutex<VideoFrameBacklog>>,
-    preempt_notify: &Arc<Notify>,
-    shutdown: &CancellationToken,
+    backlog: &'a Arc<StdMutex<VideoFrameBacklog>>,
+    preempt_notify: &'a Arc<Notify>,
+    shutdown: &'a CancellationToken,
+}
+
+/// 读取队列是否存在待发运动帧或关键帧。
+fn backlog_has_motion(backlog: &Arc<StdMutex<VideoFrameBacklog>>) -> bool {
+    backlog
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .has_pending_motion_or_keyframe()
+}
+
+/// 写出单个切片并确保首次及后续唤醒均无 Lost Wakeup 竞态（先注册/启用 `Notified` 再检查队列）。
+async fn write_still_slice(
+    ctx: &mut StillWriteCtx<'_>,
+    chunk: &[u8],
     bytes_written: &mut usize,
 ) -> bool {
-    let mut write_slice = async |chunk: &[u8]| -> bool {
-        let preempted = preempt_notify.notified();
-        tokio::pin!(preempted);
-        preempted.as_mut().enable();
-        let has_motion = backlog
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .has_pending_motion_or_keyframe();
-        if has_motion {
-            return false;
-        }
-        let remaining = budget.saturating_sub(enqueued_at.elapsed());
-        if remaining.is_zero() {
-            return false;
-        }
-        tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => false,
-            _ = async {
-                loop {
-                    preempt_notify.notified().await;
-                    let motion = backlog
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .has_pending_motion_or_keyframe();
-                    if motion {
-                        break;
-                    }
-                }
-            } => false,
-            res = tokio::time::timeout(remaining, send.write_all(chunk)) => match res {
-                Ok(Ok(())) => {
-                    *bytes_written = bytes_written.saturating_add(chunk.len());
-                    true
-                }
-                _ => false,
-            },
-        }
-    };
-
-    if epoch != 0 {
-        let prefix = crate::video_epoch::prefix(epoch);
-        if !write_slice(&prefix).await {
-            return false;
-        }
-    }
-    if !write_slice(header_bytes).await {
+    let preempted = ctx.preempt_notify.notified();
+    tokio::pin!(preempted);
+    preempted.as_mut().enable();
+    if backlog_has_motion(ctx.backlog) {
         return false;
     }
+    let remaining = ctx.budget.saturating_sub(ctx.enqueued_at.elapsed());
+    if remaining.is_zero() {
+        return false;
+    }
+    let mut first_wait = Some(preempted);
+    let wait_for_motion = async {
+        loop {
+            if let Some(p) = first_wait.take() {
+                p.await;
+            } else {
+                let next = ctx.preempt_notify.notified();
+                tokio::pin!(next);
+                next.as_mut().enable();
+                if backlog_has_motion(ctx.backlog) {
+                    break;
+                }
+                next.await;
+            }
+            if backlog_has_motion(ctx.backlog) {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = ctx.shutdown.cancelled() => false,
+        _ = wait_for_motion => false,
+        res = tokio::time::timeout(remaining, ctx.send.write_all(chunk)) => match res {
+            Ok(Ok(())) => {
+                *bytes_written = bytes_written.saturating_add(chunk.len());
+                true
+            }
+            _ => false,
+        },
+    }
+}
+
+/// 分块写入可选 `video_epoch` 前导、28B 帧头与 PNG 载荷；任意分块前/中若检测到新运动帧入队立即中止。
+async fn write_still_chunks_preemptible(
+    mut ctx: StillWriteCtx<'_>,
+    bytes_written: &mut usize,
+) -> bool {
+    if ctx.epoch != 0 {
+        let prefix = crate::video_epoch::prefix(ctx.epoch);
+        if !write_still_slice(&mut ctx, &prefix, bytes_written).await {
+            return false;
+        }
+    }
+    let header = ctx.header_bytes;
+    if !write_still_slice(&mut ctx, header, bytes_written).await {
+        return false;
+    }
+    let payload = ctx.payload;
     for chunk in payload.chunks(STILL_STREAM_CHUNK_BYTES) {
-        if !write_slice(chunk).await {
+        if !write_still_slice(&mut ctx, chunk, bytes_written).await {
             return false;
         }
     }
