@@ -197,9 +197,16 @@ static NSPasteboardType const kNNDeskOriginType = @"NNDeskVirtualClipboardOrigin
 
 @end
 
-/// 在主线程执行同步闭包（已在主线程或无 AppKit 主循环的无头守护/测试进程中直接执行，避免 `dispatch_sync` 死锁）。
+/// GUI 交给主线程。无 AppKit 主循环时不能同步派发到主队列，也不能让多个工作线程
+/// 同时修改 AppKit 的类型表和所有者表。锁只覆盖本桥的同步操作，不跨主队列等待。
 static void nndesk_mac_pb_run_on_main(dispatch_block_t block) {
-  if ([NSThread isMainThread] || NSApp == nil) {
+  if (NSApp == nil) {
+    @synchronized([NNDeskPasteboardPromiseProvider class]) {
+      @autoreleasepool {
+        block();
+      }
+    }
+  } else if ([NSThread isMainThread]) {
     @autoreleasepool {
       block();
     }
@@ -212,7 +219,34 @@ static void nndesk_mac_pb_run_on_main(dispatch_block_t block) {
   }
 }
 
-/// 挂载一批延迟虚拟文件承诺至 `NSPasteboard.generalPasteboard`，返回持有引用的 provider 指针与新 `changeCount`。
+/// 仅集成测试进程在会话启动前指定专用粘贴板，按与挂载相同的串行规则访问。
+static NSPasteboard *privatePasteboard;
+
+/// 返回当前进程的目标，正常运行时仍使用系统粘贴板。
+static NSPasteboard *nndesk_mac_pb_target(void) {
+  return privatePasteboard ?: [NSPasteboard generalPasteboard];
+}
+
+/// 整个测试进程共用一块临时粘贴板，创建失败由调用端终止测试，不能回退到真实剪贴板。
+bool nndesk_mac_pb_use_private_for_tests(void) {
+  __block bool installed = false;
+  nndesk_mac_pb_run_on_main(^{
+    if (privatePasteboard == nil) {
+      privatePasteboard = [NSPasteboard pasteboardWithUniqueName];
+      if (privatePasteboard != nil) {
+        atexit_b(^{
+          @autoreleasepool {
+            [privatePasteboard releaseGlobally];
+          }
+        });
+      }
+    }
+    installed = privatePasteboard != nil;
+  });
+  return installed;
+}
+
+/// 挂载一批延迟虚拟文件承诺，返回持有引用的 provider 指针与新 `changeCount`。
 void *nndesk_mac_pb_promise_mount(
     uint64_t offer_id,
     size_t top_item_count,
@@ -236,7 +270,7 @@ void *nndesk_mac_pb_promise_mount(
                                                          rustCtx:rust_ctx
                                                        resolveFn:resolve_fn
                                                     releaseCtxFn:release_ctx_fn];
-    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    NSPasteboard *pb = nndesk_mac_pb_target();
     [pb clearContents];
     BOOL ok = [pb writeObjects:provider.items];
     if (ok) {
@@ -267,7 +301,7 @@ int64_t nndesk_mac_pb_promise_withdraw(
         (__bridge_transfer NNDeskPasteboardPromiseProvider *)provider_handle;
     [provider withdraw];
     if (expected_change_count >= 0) {
-      NSPasteboard *pb = [NSPasteboard generalPasteboard];
+      NSPasteboard *pb = nndesk_mac_pb_target();
       if ((int64_t)[pb changeCount] == expected_change_count) {
         [pb clearContents];
         afterClearCount = (int64_t)[pb changeCount];
@@ -277,8 +311,8 @@ int64_t nndesk_mac_pb_promise_withdraw(
   return afterClearCount;
 }
 
-/// 读取宿主机 `NSPasteboard.generalPasteboard` 中的本地文件列表（以 `\n` 分隔的 UTF-8 路径）；
-/// 若命中 `skip_own_change_count`、`NNDeskVirtualClipboardOrigin` 或 `TransientType` 则返回 `0`（绝不提前触发数据提供者）。
+/// 读取粘贴板中的本地文件列表（以 `\n` 分隔的 UTF-8 路径）；
+/// 若命中 `skip_own_change_count`、来源标记或 `TransientType` 则返回 `0`（绝不提前触发数据提供者）。
 size_t nndesk_mac_pb_read_local_file_paths(
     int64_t skip_own_change_count,
     char *out_buf,
@@ -288,7 +322,7 @@ size_t nndesk_mac_pb_read_local_file_paths(
   }
   __block size_t written = 0;
   nndesk_mac_pb_run_on_main(^{
-    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    NSPasteboard *pb = nndesk_mac_pb_target();
     int64_t cc = (int64_t)[pb changeCount];
     if (skip_own_change_count >= 0 && cc == skip_own_change_count) {
       return;

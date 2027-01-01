@@ -27,6 +27,14 @@ pub struct MacPasteboardPromiseManager {
 }
 
 impl MacPasteboardPromiseManager {
+    /// 在集成测试的独立进程内、创建会话之前调用，防止回环测试覆盖用户剪贴板。
+    #[cfg(target_os = "macos")]
+    #[doc(hidden)]
+    pub fn use_private_pasteboard_for_tests() -> bool {
+        // SAFETY: 无外部指针，临时粘贴板仅由桥接层串行创建和使用。
+        unsafe { ffi::nndesk_mac_pb_use_private_for_tests() }
+    }
+
     /// 以指定会话暂存根目录构造延迟粘贴板承诺管理器。
     pub fn new(stage_root: PathBuf) -> Self {
         Self {
@@ -189,6 +197,9 @@ mod ffi {
     pub(super) type ReleaseCtxCb = unsafe extern "C" fn(*mut c_void);
 
     unsafe extern "C" {
+        /// 为测试进程选择临时粘贴板。
+        pub(super) fn nndesk_mac_pb_use_private_for_tests() -> bool;
+
         /// 向 macOS `NSPasteboard.generalPasteboard` 挂载延迟虚拟文件承诺并返回保留句柄与新 `changeCount`。
         pub(super) fn nndesk_mac_pb_promise_mount(
             offer_id: u64,
