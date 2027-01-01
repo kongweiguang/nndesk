@@ -315,9 +315,10 @@ impl DesktopRuntime {
         let settings = self.cached_settings();
         let ui_prefs = self.prefs.ui_preferences();
         let codec_report = self.codec_report();
-        let device_hw_pref = self
-            .prefs
-            .resolve_session_prefer_hardware_codec(req.device_id, Some(&ticket.address.endpoint_id));
+        let device_hw_pref = self.prefs.resolve_session_prefer_hardware_codec(
+            req.device_id,
+            Some(&ticket.address.endpoint_id),
+        );
         let prefer_hw_decoder = crate::session_device_prefs::effective_prefer_hardware_codec(
             ui_prefs.hardware_codec_enabled,
             nndesk_media::is_hardware_codec_allowed(),

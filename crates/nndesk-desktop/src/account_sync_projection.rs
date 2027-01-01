@@ -5,7 +5,9 @@
 use std::collections::HashSet;
 
 use nndesk_application::ports::{storage::DeviceRepository, transport::LanDiscovery};
-use nndesk_domain::{Device, DeviceDiscoverySource, DeviceId, DeviceStatus, EndpointIdentity, SessionPhase};
+use nndesk_domain::{
+    Device, DeviceDiscoverySource, DeviceId, DeviceStatus, EndpointIdentity, SessionPhase,
+};
 use uuid::Uuid;
 
 use super::{AccountIdentityState, AccountSyncManager};
@@ -122,10 +124,7 @@ fn overlay_active_outbound_sessions(rt: &crate::runtime::DesktopRuntime, devices
     let mut active_device_ids: HashSet<DeviceId> = HashSet::new();
 
     {
-        let sessions = rt
-            .viewer_sessions
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let sessions = rt.viewer_sessions.lock().unwrap_or_else(|p| p.into_inner());
         for session in sessions.iter() {
             let snap = session.snapshot();
             let live = matches!(
@@ -142,10 +141,7 @@ fn overlay_active_outbound_sessions(rt: &crate::runtime::DesktopRuntime, devices
     }
 
     {
-        let transports = rt
-            .file_transports
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let transports = rt.file_transports.lock().unwrap_or_else(|p| p.into_inner());
         for (ep, entry) in transports.iter() {
             if !entry.cancel.is_cancelled() {
                 active_endpoints.insert(ep.clone());

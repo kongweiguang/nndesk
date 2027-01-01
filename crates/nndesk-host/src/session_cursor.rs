@@ -174,12 +174,9 @@ impl HostCursorRegistry {
         stream.last_observation = None;
         stream.cached_shape = None;
         // 仅丢弃尚未转发的非线缆请求；已进入传输的边界必须跨 runner 替换继续出版。
-        stream
-            .publication
-            .presentations
-            .retain(|pending| {
-                pending.wire_frame_seq.is_some() || pending.wire_runner_frame_seq.is_some()
-            });
+        stream.publication.presentations.retain(|pending| {
+            pending.wire_frame_seq.is_some() || pending.wire_runner_frame_seq.is_some()
+        });
         if installs_primary {
             // 每一次主屏（含同屏替换）安装都推进策略代次并重新武装，避免旧期望清除后漏审新实例。
             state.desired_policy_revision = state.desired_policy_revision.saturating_add(1);
@@ -264,13 +261,9 @@ impl HostCursorRegistry {
         runner_frame_seq: u64,
     ) -> bool {
         if state.primary.as_ref().is_some_and(|stream| {
-            stream
-                .publication
-                .presentations
-                .iter()
-                .any(|pending| {
-                    pending.wire_frame_seq.is_some() || pending.wire_runner_frame_seq.is_some()
-                })
+            stream.publication.presentations.iter().any(|pending| {
+                pending.wire_frame_seq.is_some() || pending.wire_runner_frame_seq.is_some()
+            })
         }) {
             return false;
         }

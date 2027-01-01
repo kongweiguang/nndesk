@@ -496,7 +496,10 @@ impl LiveViewerSession {
                     | nndesk_application::SystemControlKind::DetachVirtualDisplay
             )
         {
-            let detail = ack.detail.as_deref().unwrap_or("虚拟显示器操作被拒绝或失败");
+            let detail = ack
+                .detail
+                .as_deref()
+                .unwrap_or("虚拟显示器操作被拒绝或失败");
             self.record_virtual_display_error(detail);
         }
         if Self::is_security_control_action(ack.action) {
@@ -522,7 +525,10 @@ impl LiveViewerSession {
                     | nndesk_application::SystemControlKind::DetachVirtualDisplay
             )
         {
-            let detail = ack.detail.as_deref().unwrap_or("虚拟显示器操作被拒绝或失败");
+            let detail = ack
+                .detail
+                .as_deref()
+                .unwrap_or("虚拟显示器操作被拒绝或失败");
             self.record_virtual_display_error(detail);
         }
         let outcome = self

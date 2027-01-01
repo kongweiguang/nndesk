@@ -392,8 +392,9 @@ impl RemoteSessionView {
                 }
             },
         );
-        let vol_sub = cx.subscribe(&volume_slider, |view, _, event: &SliderEvent, cx| {
-            match event {
+        let vol_sub = cx.subscribe(
+            &volume_slider,
+            |view, _, event: &SliderEvent, cx| match event {
                 SliderEvent::Change(val) => {
                     let volume = (val.start() / 100.0).clamp(0.0, 1.0);
                     view.set_audio_volume(volume, cx);
@@ -402,8 +403,8 @@ impl RemoteSessionView {
                     let volume = (val.start() / 100.0).clamp(0.0, 1.0);
                     view.commit_audio_volume(volume, cx);
                 }
-            }
-        });
+            },
+        );
 
         let last_locale = crate::i18n::current_locale();
         let pf_name_input = cx.new(|cx| {

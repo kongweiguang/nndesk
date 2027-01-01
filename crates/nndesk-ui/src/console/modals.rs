@@ -916,11 +916,7 @@ pub fn render_console_modal(
         ConsoleModal::PromptPeerPassword {
             peer_name, peer_os, ..
         } => crate::console::peer_password_modal::render_peer_password_modal(
-            view,
-            peer_name,
-            *peer_os,
-            theme,
-            cx,
+            view, peer_name, *peer_os, theme, cx,
         ),
         ConsoleModal::ConfigureWol { device_id, .. } => {
             wol_modal::render_wol_modal_card(view, *device_id, theme, window, cx)

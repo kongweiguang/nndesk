@@ -11,11 +11,23 @@ fn redact_diagnostic_error_masks_paths_tickets_and_tokens() {
                unix=/Users/bob/.config/nndesk linux=/home/charlie/vdd.log";
     let redacted = redact_diagnostic_error(raw);
 
-    assert!(!redacted.contains("alice"), "Windows 用户名未脱敏：{redacted}");
+    assert!(
+        !redacted.contains("alice"),
+        "Windows 用户名未脱敏：{redacted}"
+    );
     assert!(!redacted.contains("bob"), "macOS 用户名未脱敏：{redacted}");
-    assert!(!redacted.contains("charlie"), "Linux 用户名未脱敏：{redacted}");
-    assert!(!redacted.contains("secretTicketPayload123"), "协助票据未脱敏：{redacted}");
-    assert!(!redacted.contains("eyJhbGciOiJIUzI1NiJ9"), "Bearer 令牌未脱敏：{redacted}");
+    assert!(
+        !redacted.contains("charlie"),
+        "Linux 用户名未脱敏：{redacted}"
+    );
+    assert!(
+        !redacted.contains("secretTicketPayload123"),
+        "协助票据未脱敏：{redacted}"
+    );
+    assert!(
+        !redacted.contains("eyJhbGciOiJIUzI1NiJ9"),
+        "Bearer 令牌未脱敏：{redacted}"
+    );
     assert!(redacted.contains("挂载虚拟屏失败"));
     assert!(redacted.contains("<ticket>"));
     assert!(redacted.contains("Bearer <token>"));

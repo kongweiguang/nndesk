@@ -46,11 +46,13 @@ impl HostCursorRegistry {
                 true
             }
         });
-        stream.superseded_preparations.push(PreparedWireReservation {
-            runner_generation: prepared_generation,
-            runner_frame_seq,
-            presentations,
-        });
+        stream
+            .superseded_preparations
+            .push(PreparedWireReservation {
+                runner_generation: prepared_generation,
+                runner_frame_seq,
+                presentations,
+            });
         stream.prepared_wire_frame_seq = None;
         stream.prepared_wire_generation = 0;
         stream.prepared_wire_boundaries.clear();
@@ -68,8 +70,8 @@ impl HostCursorRegistry {
         let Some(primary_display_id) = state.primary_display_id else {
             return false;
         };
-        let Some(old_generation) = Self::stream_ref(&state, primary_display_id)
-            .map(|stream| stream.runner_generation)
+        let Some(old_generation) =
+            Self::stream_ref(&state, primary_display_id).map(|stream| stream.runner_generation)
         else {
             return false;
         };
@@ -85,12 +87,7 @@ impl HostCursorRegistry {
                 return false;
             }
             // 目标回到旧主屏时由普通替换撤销任何待切屏，并让 install 移交旧预留。
-            self.install_runner_locked(
-                &mut state,
-                primary_display_id,
-                generation,
-                snapshot,
-            );
+            self.install_runner_locked(&mut state, primary_display_id, generation, snapshot);
             self.changed.notify_one();
             return true;
         }

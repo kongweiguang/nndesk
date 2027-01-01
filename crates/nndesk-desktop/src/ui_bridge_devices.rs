@@ -755,10 +755,7 @@ impl DesktopUiBridge {
     }
 
     /// 清除指定设备在 `SecretVault` 中保存的无人值守访问密码并即时刷新控制台快照。
-    pub(super) fn clear_saved_peer_password_impl(
-        &self,
-        device_id: DeviceId,
-    ) -> Result<(), String> {
+    pub(super) fn clear_saved_peer_password_impl(&self, device_id: DeviceId) -> Result<(), String> {
         if is_real_gui_thread() {
             return Err(t("desktop.device.delete_requires_background").to_owned());
         }

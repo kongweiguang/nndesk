@@ -125,13 +125,7 @@ fn prepare_wire_frame_locked(
         let start = stream.publication.presentations.len();
         let mut staged = true;
         for boundary in &drained {
-            if !stage_boundary_locked(
-                state,
-                display_id,
-                generation,
-                *boundary,
-                runner_frame_seq,
-            ) {
+            if !stage_boundary_locked(state, display_id, generation, *boundary, runner_frame_seq) {
                 staged = false;
                 break;
             }
@@ -181,10 +175,13 @@ fn commit_superseded_preparation_locked(
 ) -> Option<bool> {
     let index = {
         let stream = HostCursorRegistry::stream_ref(state, display_id)?;
-        stream.superseded_preparations.iter().position(|reservation| {
-            reservation.runner_generation == generation
-                && reservation.runner_frame_seq == runner_frame_seq
-        })?
+        stream
+            .superseded_preparations
+            .iter()
+            .position(|reservation| {
+                reservation.runner_generation == generation
+                    && reservation.runner_frame_seq == runner_frame_seq
+            })?
     };
     {
         let stream = HostCursorRegistry::stream_mut(state, display_id)?;
@@ -232,12 +229,8 @@ impl HostCursorRegistry {
                 // 因此本次失败后等待到的通知一定对应状态已推进的事件。
                 let publisher = wants_switch.then(|| state.publisher.clone()).flatten();
                 let observed = publisher.as_ref().map(CursorPublisher::capacity_epoch);
-                let outcome = prepare_wire_frame_locked(
-                    &mut state,
-                    display_id,
-                    generation,
-                    runner_frame_seq,
-                );
+                let outcome =
+                    prepare_wire_frame_locked(&mut state, display_id, generation, runner_frame_seq);
                 (outcome, publisher, observed)
             };
             match outcome {
@@ -343,19 +336,13 @@ impl HostCursorRegistry {
             // 旧 Scope 的已转发边界必须先于新 Scope 出版；饱和时保留待切屏状态重试。
             let previous = state.primary_display_id.filter(|previous| {
                 Self::stream_ref(&state, *previous).is_some_and(|stream| {
-                    stream
-                        .publication
-                        .presentations
-                        .iter()
-                        .any(|pending| {
-                            pending.wire_frame_seq.is_some()
-                                || pending.wire_runner_frame_seq.is_some()
-                        })
+                    stream.publication.presentations.iter().any(|pending| {
+                        pending.wire_frame_seq.is_some() || pending.wire_runner_frame_seq.is_some()
+                    })
                 })
             });
             if let Some(previous) = previous {
-                let flush =
-                    flush_publication_locked(&mut state, previous, &mut outcome.messages);
+                let flush = flush_publication_locked(&mut state, previous, &mut outcome.messages);
                 outcome.backpressured |= flush == FlushOutcome::Backpressured;
             }
             outcome.display_switched = self.install_display_switch_locked(
@@ -424,8 +411,7 @@ impl HostCursorRegistry {
             }
         }
         let had_pending = Self::stream_ref(&state, display_id).is_some_and(|stream| {
-            !stream.publication.presentations.is_empty()
-                || stream.publication.needs_forced_snapshot
+            !stream.publication.presentations.is_empty() || stream.publication.needs_forced_snapshot
         });
         let flush = flush_publication_locked(&mut state, display_id, &mut outcome.messages);
         outcome.backpressured |= flush == FlushOutcome::Backpressured;

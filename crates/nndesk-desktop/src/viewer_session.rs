@@ -138,8 +138,7 @@ pub type TransportReadyHook =
 pub type RemoteHostNameHook = Arc<dyn Fn(EndpointIdentity, Option<DeviceOs>, String) + Send + Sync>;
 
 /// 用户显式调整期望串流配置后的异步持久化钩子（已保存设备落 `devices.default_profile_json`，临时会话落全局兜底）。
-pub type DesiredProfilePersistHook =
-    Arc<dyn Fn(Option<DeviceId>, StreamProfile) + Send + Sync>;
+pub type DesiredProfilePersistHook = Arc<dyn Fn(Option<DeviceId>, StreamProfile) + Send + Sync>;
 
 /// 重连前按最新云端心跳、mDNS 局域网发现与本地系统服务快照动态刷新目标直连地址与中继提示的回调类型。
 pub type PeerAddressRefresher = Arc<dyn Fn(&PeerAddress) -> PeerAddress + Send + Sync>;
@@ -230,7 +229,8 @@ pub struct LiveViewerSession {
     pub(crate) preferred_display_id: Mutex<Option<u16>>,
     pub(crate) fallback_auth_method: Mutex<Option<AuthMethod>>,
     pub(crate) peer_credentials: Mutex<Option<Arc<crate::peer_credentials::PeerCredentialStore>>>,
-    pub(crate) window_cmd_tx: Mutex<Option<crossbeam_channel::Sender<crate::runtime::WindowCommand>>>,
+    pub(crate) window_cmd_tx:
+        Mutex<Option<crossbeam_channel::Sender<crate::runtime::WindowCommand>>>,
     pub(crate) remember_password_on_auth: AtomicBool,
     pub(crate) used_saved_password: AtomicBool,
     pub(crate) pending_remember_password: Mutex<Option<zeroize::Zeroizing<String>>>,
@@ -477,10 +477,7 @@ impl LiveViewerSession {
     }
 
     /// 注入对端无人值守密码 Vault 存储服务（仅在握手收到 `AuthResult { accepted: true }` 后落盘）。
-    pub fn set_peer_credentials(
-        &self,
-        store: Arc<crate::peer_credentials::PeerCredentialStore>,
-    ) {
+    pub fn set_peer_credentials(&self, store: Arc<crate::peer_credentials::PeerCredentialStore>) {
         *self
             .peer_credentials
             .lock()

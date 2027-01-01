@@ -254,11 +254,8 @@ fn stage_requested_publication_locked(state: &mut CursorRegistryState, display_i
     if stream.publication.presentations.len() >= MAX_PENDING_PRESENTATIONS {
         return false;
     }
-    let (revision, actual_mode, first_runner_frame_seq) = stream
-        .publication
-        .presentations
-        .back()
-        .map_or(
+    let (revision, actual_mode, first_runner_frame_seq) =
+        stream.publication.presentations.back().map_or(
             (
                 stream.presented.revision,
                 stream.presented.capture_mode,
@@ -272,16 +269,19 @@ fn stage_requested_publication_locked(state: &mut CursorRegistryState, display_i
                 )
             },
         );
-    stream.publication.presentations.push_back(PendingPresentation {
-        requested_mode: stream.requested_mode,
-        actual_mode,
-        revision,
-        first_runner_frame_seq,
-        wire_frame_seq: None,
-        wire_runner_frame_seq: None,
-        runner_generation: stream.runner_generation,
-        force_epoch: true,
-    });
+    stream
+        .publication
+        .presentations
+        .push_back(PendingPresentation {
+            requested_mode: stream.requested_mode,
+            actual_mode,
+            revision,
+            first_runner_frame_seq,
+            wire_frame_seq: None,
+            wire_runner_frame_seq: None,
+            runner_generation: stream.runner_generation,
+            force_epoch: true,
+        });
     true
 }
 
@@ -302,16 +302,19 @@ fn stage_reannounce_locked(state: &mut CursorRegistryState, display_id: u16) {
     }
     let boundary = stream.presented;
     let wire = (stream.presented_wire_frame_seq != 0).then_some(stream.presented_wire_frame_seq);
-    stream.publication.presentations.push_back(PendingPresentation {
-        requested_mode: stream.requested_mode,
-        actual_mode: boundary.capture_mode,
-        revision: boundary.revision,
-        first_runner_frame_seq: boundary.first_runner_frame_seq,
-        wire_frame_seq: wire,
-        wire_runner_frame_seq: None,
-        runner_generation: stream.runner_generation,
-        force_epoch: true,
-    });
+    stream
+        .publication
+        .presentations
+        .push_back(PendingPresentation {
+            requested_mode: stream.requested_mode,
+            actual_mode: boundary.capture_mode,
+            revision: boundary.revision,
+            first_runner_frame_seq: boundary.first_runner_frame_seq,
+            wire_frame_seq: wire,
+            wire_runner_frame_seq: None,
+            runner_generation: stream.runner_generation,
+            force_epoch: true,
+        });
     stream.publication.needs_forced_snapshot = false;
 }
 
@@ -326,16 +329,18 @@ fn stage_boundary_locked(
     let Some(stream) = HostCursorRegistry::stream_mut(state, display_id) else {
         return false;
     };
-    let last_revision = stream.publication.presentations.back().map_or(
-        stream.presented.revision,
-        |pending| {
-            if pending.runner_generation == generation {
-                pending.revision
-            } else {
-                0
-            }
-        },
-    );
+    let last_revision =
+        stream
+            .publication
+            .presentations
+            .back()
+            .map_or(stream.presented.revision, |pending| {
+                if pending.runner_generation == generation {
+                    pending.revision
+                } else {
+                    0
+                }
+            });
     let reserved_initial = usize::from(stream.pending_initial_presentation.is_some());
     if stream.runner_generation != generation
         || boundary.revision < last_revision
@@ -345,16 +350,19 @@ fn stage_boundary_locked(
     }
     // 迟到的旧编码帧不得让平台应用态回退；后续命令仍以最新 applied revision 围栏。
     update_applied(stream, boundary.revision, boundary.capture_mode);
-    stream.publication.presentations.push_back(PendingPresentation {
-        requested_mode: stream.requested_mode,
-        actual_mode: boundary.capture_mode,
-        revision: boundary.revision,
-        first_runner_frame_seq: boundary.first_runner_frame_seq,
-        wire_frame_seq: None,
-        wire_runner_frame_seq: Some(runner_frame_seq),
-        runner_generation: generation,
-        force_epoch: false,
-    });
+    stream
+        .publication
+        .presentations
+        .push_back(PendingPresentation {
+            requested_mode: stream.requested_mode,
+            actual_mode: boundary.capture_mode,
+            revision: boundary.revision,
+            first_runner_frame_seq: boundary.first_runner_frame_seq,
+            wire_frame_seq: None,
+            wire_runner_frame_seq: Some(runner_frame_seq),
+            runner_generation: generation,
+            force_epoch: false,
+        });
     true
 }
 

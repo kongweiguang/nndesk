@@ -81,7 +81,9 @@ impl PeerCredentialStore {
         let normalized = normalize_password(password)?;
         let key = peer_unattended_vault_key(endpoint_id);
         let secret_bytes = Zeroizing::new(normalized.as_bytes().to_vec());
-        self.vault.store_secret(&key, secret_bytes.as_slice()).await?;
+        self.vault
+            .store_secret(&key, secret_bytes.as_slice())
+            .await?;
         self.set_cached(endpoint_id, true);
         Ok(())
     }

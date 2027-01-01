@@ -8,9 +8,7 @@ const SCK_CURSOR_CONFIG_INDETERMINATE_MARKER: &str = "ScreenCaptureKit 光标配
 pub(crate) fn is_retryable_cursor_capture_error(error: &AppError) -> bool {
     match error {
         AppError::Timeout(_) | AppError::Media(_) => true,
-        AppError::InvalidState(message) => {
-            message.contains(SCK_CURSOR_CONFIG_INDETERMINATE_MARKER)
-        }
+        AppError::InvalidState(message) => message.contains(SCK_CURSOR_CONFIG_INDETERMINATE_MARKER),
         _ => false,
     }
 }
@@ -33,9 +31,11 @@ fn refresh_pending_capture_reconcile_locked(state: &mut CursorRegistryState) {
     let live = |stream: &CursorStreamState| {
         stream.runner_identity != 0 && stream.reconciled_policy_revision < desired
     };
-    let primary_live = state.primary.as_ref().filter(|stream| stream.runner_identity != 0);
-    let converged = primary_live
-        .is_none_or(|stream| stream.reconciled_policy_revision >= desired)
+    let primary_live = state
+        .primary
+        .as_ref()
+        .filter(|stream| stream.runner_identity != 0);
+    let converged = primary_live.is_none_or(|stream| stream.reconciled_policy_revision >= desired)
         && !state.displays.values().any(live);
     if converged && state.pending_display_switch.is_none() {
         state.pending_capture_reconcile = false;
@@ -161,7 +161,9 @@ impl HostCursorRegistry {
     pub(crate) fn prune_displays_not_in(&self, active_ids: &HashSet<u16>) {
         let mut state = self.lock();
         let before = state.displays.len();
-        state.displays.retain(|display_id, _| active_ids.contains(display_id));
+        state
+            .displays
+            .retain(|display_id, _| active_ids.contains(display_id));
         if state.displays.len() != before {
             refresh_pending_capture_reconcile_locked(&mut state);
             drop(state);
@@ -179,8 +181,7 @@ impl HostCursorRegistry {
         runner: &dyn CursorModeController,
     ) -> bool {
         if !self.has_pending_capture_reconcile()
-            || !self
-                .runner_binding_matches(display_id, generation, runner_identity)
+            || !self.runner_binding_matches(display_id, generation, runner_identity)
         {
             return false;
         }
@@ -264,11 +265,7 @@ impl HostCursorRegistry {
                         let current_revision = {
                             let mut state = self.lock();
                             Self::complete_capture_command(
-                                &mut state,
-                                display_id,
-                                generation,
-                                applied,
-                                true,
+                                &mut state, display_id, generation, applied, true,
                             );
                             state.desired_policy_revision
                         };
@@ -282,11 +279,7 @@ impl HostCursorRegistry {
                         let applied = runner.applied_state();
                         let mut state = self.lock();
                         Self::complete_capture_command(
-                            &mut state,
-                            display_id,
-                            generation,
-                            applied,
-                            false,
+                            &mut state, display_id, generation, applied, false,
                         );
                         drop(state);
                         self.changed.notify_one();
@@ -303,11 +296,7 @@ impl HostCursorRegistry {
                         let applied = runner.applied_state();
                         let mut state = self.lock();
                         Self::complete_capture_command(
-                            &mut state,
-                            display_id,
-                            generation,
-                            applied,
-                            true,
+                            &mut state, display_id, generation, applied, true,
                         );
                         drop(state);
                         self.changed.notify_one();

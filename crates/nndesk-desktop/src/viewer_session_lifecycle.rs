@@ -636,9 +636,7 @@ impl LiveViewerSession {
         &self,
         endpoint_id: &nndesk_domain::EndpointIdentity,
     ) {
-        let should_remember = self
-            .remember_password_on_auth
-            .swap(false, Ordering::AcqRel);
+        let should_remember = self.remember_password_on_auth.swap(false, Ordering::AcqRel);
         let pending = self
             .pending_remember_password
             .lock()

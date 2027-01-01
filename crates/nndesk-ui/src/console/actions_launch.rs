@@ -54,10 +54,8 @@ impl MainConsoleView {
                 profile,
                 preferred_display_id,
             });
-            let input_focus = gpui_kit::Focusable::focus_handle(
-                self.lan_connect_credential_input.read(cx),
-                cx,
-            );
+            let input_focus =
+                gpui_kit::Focusable::focus_handle(self.lan_connect_credential_input.read(cx), cx);
             self.begin_modal_focus(&input_focus, window, cx);
             cx.notify();
             return;

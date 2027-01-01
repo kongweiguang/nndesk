@@ -611,7 +611,9 @@ fn redact_user_path_segments(input: &str) -> String {
             rebuilt.push_str("<redacted>");
             let after = &rest[idx + marker.len()..];
             let end = after
-                .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '"' | '\''))
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '"' | '\'')
+                })
                 .unwrap_or(after.len());
             rest = &after[end..];
         }

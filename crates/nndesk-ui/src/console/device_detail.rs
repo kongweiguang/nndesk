@@ -181,17 +181,19 @@ pub(crate) fn render_device_context_menu(
                             false,
                         )
                         .test_support()
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.device_menu_open = false;
-                            view.launch_device_session_in(
-                                device_id,
-                                nndesk_domain::AccessMode::FullControl,
-                                profile.clone(),
-                                None,
-                                window,
-                                cx,
-                            );
-                        })),
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.device_menu_open = false;
+                                view.launch_device_session_in(
+                                    device_id,
+                                    nndesk_domain::AccessMode::FullControl,
+                                    profile.clone(),
+                                    None,
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )),
                     )
                 })
                 .child(
@@ -228,9 +230,9 @@ pub(crate) fn render_device_context_menu(
                             cx.spawn(async move |this, cx| {
                                 let res = cx
                                     .background_executor()
-                                    .spawn(async move {
-                                        bridge.clear_saved_peer_password(device_id)
-                                    })
+                                    .spawn(
+                                        async move { bridge.clear_saved_peer_password(device_id) },
+                                    )
                                     .await;
                                 let _ = this.update(cx, |view, cx| match res {
                                     Ok(()) => {
