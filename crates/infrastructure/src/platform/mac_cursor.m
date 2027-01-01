@@ -15,7 +15,9 @@
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 /// 仅在已启动 AppKit (`NSApp != nil`) 时于主线程执行轻量光标操作；后台线程异步投递避免死锁。
 static void nndesk_mac_cursor_run_on_main(dispatch_block_t block) {
@@ -40,10 +42,9 @@ static NSCursor *nndesk_mac_transparent_nscursor(void) {
   static NSCursor *s_transparent_cursor = nil;
   static dispatch_once_t once_token;
   dispatch_once(&once_token, ^{
-    unsigned char zero_pixel[4] = {0, 0, 0, 0};
-    unsigned char *planes[1] = {zero_pixel};
+    // 传入 `NULL` 让 AppKit 自行分配并托管像素缓冲，避免引用栈内存导致返回后悬空指针 UB。
     NSBitmapImageRep *rep =
-        [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:planes
+        [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
                                                 pixelsWide:1
                                                 pixelsHigh:1
                                              bitsPerSample:8
@@ -53,10 +54,12 @@ static NSCursor *nndesk_mac_transparent_nscursor(void) {
                                             colorSpaceName:NSCalibratedRGBColorSpace
                                                bytesPerRow:4
                                               bitsPerPixel:32];
-    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(1.0, 1.0)];
-    if (rep != nil) {
-      [image addRepresentation:rep];
+    if (rep == nil || rep.bitmapData == NULL) {
+      return;
     }
+    memset(rep.bitmapData, 0, (size_t)rep.bytesPerRow);
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(1.0, 1.0)];
+    [image addRepresentation:rep];
     s_transparent_cursor =
         [[NSCursor alloc] initWithImage:image hotSpot:NSZeroPoint];
   });

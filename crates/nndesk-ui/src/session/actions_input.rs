@@ -144,14 +144,6 @@ impl RemoteSessionView {
             return;
         }
         self.sync_local_cursor_visibility();
-        #[cfg(target_os = "macos")]
-        if self.local_cursor_hidden_claimed
-            && !self.native_hide_failed
-            && self.last_cursor_decision.hide_native
-        {
-            // macOS 鼠标按下/拖拽起手同样触发 cursor-rect 重置，幂等重申透明光标。
-            let _ = self.bridge.set_local_cursor_hidden(true);
-        }
         let coord = map_window_point(self, position);
         let display_id = self.snapshot.active_display_id.unwrap_or(0);
         if let Some(event) = self.input_bridge.on_mouse_button(
