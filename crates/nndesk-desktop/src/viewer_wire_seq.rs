@@ -22,14 +22,21 @@ pub enum WireSeqObservation {
         /// 丢失的帧数（`seq - prev - 1`）。
         missing: u64,
     },
-    /// 序号回退或重复（被控端编码泵重建 / 重复投递），重建基线且不判缺口。
+    /// 关键帧序号回退或重复（被控端编码泵重建），合法重锚基线且不判缺口。
     Rewound,
+    /// 非关键帧迟到乱序或重复（`seq <= prev && !is_keyframe`），保留原水位且不判缺口。
+    OutOfOrder,
 }
 
 impl WireSeqObservation {
     /// 是否需要把对应屏幕的恢复门禁标记为线缆缺口。
     pub const fn is_gap(self) -> bool {
         matches!(self, Self::Gap { .. })
+    }
+
+    /// 是否属于应丢弃且不回退基线的迟到乱序/重复非关键帧。
+    pub const fn is_out_of_order(self) -> bool {
+        matches!(self, Self::OutOfOrder)
     }
 }
 
@@ -45,18 +52,47 @@ impl DisplayWireSeqTracker {
         Self::default()
     }
 
-    /// 观测指定屏幕的一帧线缆序号并返回判定；各屏序列互不干扰。
+    /// 观测指定屏幕的一帧线缆序号（保留向后兼容签名，默认按允许重锚处理）。
+    ///
+    /// 新调用方应优先使用 [`Self::observe_frame`] 并传入真实 `is_keyframe` 标志，
+    /// 以防止迟到乱序非关键帧回写 `last_seq` 引发下一帧假缺口与 IDR 风暴。
     pub fn observe(&mut self, display_id: u16, frame_seq: u64) -> WireSeqObservation {
-        let result = match self.last_seq.get(&display_id).copied() {
-            None => WireSeqObservation::Baseline,
-            Some(prev) if frame_seq == prev.saturating_add(1) => WireSeqObservation::Contiguous,
-            Some(prev) if frame_seq > prev => WireSeqObservation::Gap {
-                missing: frame_seq - prev - 1,
-            },
-            Some(_) => WireSeqObservation::Rewound,
-        };
-        self.last_seq.insert(display_id, frame_seq);
-        result
+        self.observe_frame(display_id, frame_seq, true)
+    }
+
+    /// 观测指定屏幕的一帧线缆序号并结合关键帧标志决定是否允许重锚基线。
+    ///
+    /// 设计约束（M2.4 同源修复）：
+    /// - 迟到乱序或重复的非关键帧（`frame_seq <= prev && !is_keyframe`）绝不覆写 `last_seq`，
+    ///   防止下一正常帧 `prev + 1` 被误判为 `Gap` 并误触 IDR 请求；
+    /// - 仅真关键帧回退（被控端编码泵重建回 1）才重锚 `last_seq`。
+    pub fn observe_frame(
+        &mut self,
+        display_id: u16,
+        frame_seq: u64,
+        is_keyframe: bool,
+    ) -> WireSeqObservation {
+        match self.last_seq.get(&display_id).copied() {
+            None => {
+                self.last_seq.insert(display_id, frame_seq);
+                WireSeqObservation::Baseline
+            }
+            Some(prev) if frame_seq == prev.saturating_add(1) => {
+                self.last_seq.insert(display_id, frame_seq);
+                WireSeqObservation::Contiguous
+            }
+            Some(prev) if frame_seq > prev => {
+                self.last_seq.insert(display_id, frame_seq);
+                WireSeqObservation::Gap {
+                    missing: frame_seq - prev - 1,
+                }
+            }
+            Some(_) if is_keyframe => {
+                self.last_seq.insert(display_id, frame_seq);
+                WireSeqObservation::Rewound
+            }
+            Some(_) => WireSeqObservation::OutOfOrder,
+        }
     }
 
     /// 某屏收到 `StreamReset` 或被退订时清理其基线，下一帧重新建立基线而不误判缺口。
