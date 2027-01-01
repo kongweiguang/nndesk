@@ -141,7 +141,30 @@ impl IncomingVideoQueue {
         self.notify.notify_waiters();
     }
 
-    /// 记录一次入站视频 GoP 流被 `reset()` 或半截断开事件（保持既有调用签名兼容）。
+    /// 写入非参考无损静帧（单槽最新覆盖），不修改交付水位、不驱逐运动帧、不触碰参考链恢复状态。
+    pub fn push_lossless_still(&self, frame: IncomingVideoFrame) {
+        let mut state = self.lock();
+        if state.closed {
+            return;
+        }
+        let display_id = frame.header.display_id;
+        let seq = frame.header.frame_seq;
+        if state
+            .slots
+            .get(&display_id)
+            .and_then(|slot| slot.last_delivered_seq)
+            .is_some_and(|last| seq <= last)
+        {
+            trace!(
+                frame_seq = seq,
+                display_id, "丢弃已过期的入站 LOSSLESS_STILL"
+            );
+            return;
+        }
+        state.lossless_stills.insert(display_id, frame);
+        drop(state);
+        self.notify.notify_waiters();
+    }
     pub fn record_stream_reset(&self, display_id: Option<u16>) {
         let _ = self.record_stream_reset_from_stream(None, display_id, None);
     }
@@ -388,6 +411,13 @@ impl IncomingVideoQueue {
                     Some((key, None)) => {
                         if let Some(entry) = state.frames.remove(&key) {
                             let (display_id, seq) = key;
+                            if state
+                                .lossless_stills
+                                .get(&display_id)
+                                .is_some_and(|still| still.header.frame_seq <= seq)
+                            {
+                                state.lossless_stills.remove(&display_id);
+                            }
                             state.slot_mut(display_id).last_delivered_seq = Some(seq);
                             state.next_display = display_id.wrapping_add(1);
                             return Some(VideoRecvEvent::Frame(entry.frame));
@@ -395,8 +425,26 @@ impl IncomingVideoQueue {
                         None
                     }
                     Some((_, Some(delay))) => Some(delay),
-                    None if state.closed => return None,
-                    None => None,
+                    None => {
+                        while let Some((&display_id, _)) = state.lossless_stills.iter().next() {
+                            let Some(still) = state.lossless_stills.remove(&display_id) else {
+                                break;
+                            };
+                            let stale = state
+                                .slots
+                                .get(&display_id)
+                                .and_then(|slot| slot.last_delivered_seq)
+                                .is_some_and(|last| still.header.frame_seq <= last);
+                            if !stale {
+                                // 不推进 `last_delivered_seq`，以免同序号的后续新运动帧被误判为迟到包丢弃。
+                                return Some(VideoRecvEvent::Frame(still));
+                            }
+                        }
+                        if state.closed {
+                            return None;
+                        }
+                        None
+                    }
                 }
             };
 

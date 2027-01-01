@@ -175,6 +175,11 @@ impl QueuedVideoFrame {
     pub fn is_still_keepalive(&self) -> bool {
         (self.header.flags & FrameFlags::STILL_KEEPALIVE) != 0
     }
+
+    /// 判断该待发帧是否为非参考无损静态补帧（可被新运动帧无损抢占且绝不标断链）。
+    pub fn is_lossless_still(&self) -> bool {
+        (self.header.flags & FrameFlags::LOSSLESS_STILL) != 0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -218,6 +223,8 @@ pub struct VideoFrameBacklog {
     resume_cleanup_generation: Option<u64>,
     /// 当前未偿还的序列化视频借债 `U`（字节），由发送循环实时同步，供采集/编码准入点零额外锁读取。
     outstanding_debt_bytes: u64,
+    /// 当前是否有一条独立短命 `LOSSLESS_STILL` Uni-Stream 正在发送途中（用于即时唤醒抢占）。
+    still_in_flight: bool,
 }
 
 impl VideoFrameBacklog {
@@ -245,7 +252,25 @@ impl VideoFrameBacklog {
             budget_generation: 0,
             resume_cleanup_generation: None,
             outstanding_debt_bytes: 0,
+            still_in_flight: false,
         }
+    }
+
+    /// 标记独立短命 `LOSSLESS_STILL` Uni-Stream 是否正在写入途中。
+    pub fn set_still_in_flight(&mut self, in_flight: bool) {
+        self.still_in_flight = in_flight;
+    }
+
+    /// 查询当前是否有独立短命 `LOSSLESS_STILL` Uni-Stream 正在写入途中。
+    pub fn is_still_in_flight(&self) -> bool {
+        self.still_in_flight
+    }
+
+    /// 查询队列中是否存在任何常规运动帧、保活帧或关键帧（不含 `LOSSLESS_STILL`）。
+    pub fn has_pending_motion_or_keyframe(&self) -> bool {
+        self.pending
+            .iter()
+            .any(|entry| !entry.frame.is_lossless_still())
     }
 
     /// 同步当前发送侧未偿还的序列化借债 `U`（字节）。
@@ -482,14 +507,50 @@ impl VideoFrameBacklog {
     ) -> Vec<u64> {
         let frame_seq = frame.header.frame_seq;
         if epoch < self.route_epoch {
-            self.metrics.enqueued_frames = self.metrics.enqueued_frames.saturating_add(1);
+            if !frame.is_lossless_still() {
+                self.metrics.enqueued_frames = self.metrics.enqueued_frames.saturating_add(1);
+            }
             return vec![frame_seq];
         }
+        let mut evicted = self.prune_expired(now);
+
+        // 非参考无损静帧：不抬高 `max_seen_seq`、不计入拥塞丢帧、不打断参考链。
+        // 断链恢复中或队列已有待发运动帧/IDR 时直接让路丢弃；否则仅保留最新一条。
+        if frame.is_lossless_still() {
+            if self.reference_chain_broken || self.has_pending_motion_or_keyframe() {
+                evicted.push(frame_seq);
+                return evicted;
+            }
+            self.pending.retain(|entry| {
+                if entry.frame.is_lossless_still() {
+                    evicted.push(entry.frame.header.frame_seq);
+                    false
+                } else {
+                    true
+                }
+            });
+            self.pending.push_back(PendingVideoEntry {
+                frame,
+                is_keepalive: false,
+                route_epoch: epoch,
+            });
+            return evicted;
+        }
+
+        // 任何新运动帧、保活帧或真 IDR 入队时立即无损淘汰待发 `LOSSLESS_STILL`，绝不标断链。
+        self.pending.retain(|entry| {
+            if entry.frame.is_lossless_still() {
+                evicted.push(entry.frame.header.frame_seq);
+                false
+            } else {
+                true
+            }
+        });
+
         self.max_seen_seq = Some(
             self.max_seen_seq
                 .map_or(frame_seq, |seen| seen.max(frame_seq)),
         );
-        let mut evicted = self.prune_expired(now);
         self.metrics.enqueued_frames = self.metrics.enqueued_frames.saturating_add(1);
 
         // 新 IDR 到达：旧待发关键帧同样被更新 IDR 取代，连同其后旧参考链增量一并清理，
@@ -718,7 +779,7 @@ impl VideoFrameBacklog {
         for entry in old_pending {
             if entry.route_epoch >= new_epoch {
                 retained.push_back(entry);
-            } else {
+            } else if !entry.frame.is_lossless_still() {
                 let seq = entry.frame.header.frame_seq;
                 evicted_max_seq = Some(evicted_max_seq.map_or(seq, |seen| seen.max(seq)));
             }
@@ -746,6 +807,16 @@ impl VideoFrameBacklog {
         let mut chain_broken = false;
         let mut old = std::mem::take(&mut self.pending);
         while let Some(entry) = old.pop_front() {
+            if entry.frame.is_lossless_still() {
+                let budget = self.frame_budget(&entry.frame);
+                if now.saturating_duration_since(entry.frame.enqueued_at) > budget {
+                    // 非参考无损静帧超时过期绝不触发断链或计入拥塞丢帧。
+                    expired_seqs.push(entry.frame.header.frame_seq);
+                } else {
+                    retained.push_back(entry);
+                }
+                continue;
+            }
             if chain_broken && !entry.frame.is_keyframe() {
                 let dropped_seq = entry.frame.header.frame_seq;
                 expired_seqs.push(dropped_seq);

@@ -548,7 +548,9 @@ impl VideoSendHub {
                     let evicted = backlog.push_for_epoch(frame, is_keepalive, route_epoch, now);
                     (
                         evicted,
-                        backlog.should_preempt_in_flight(false),
+                        backlog.should_preempt_in_flight(false)
+                            || (backlog.is_still_in_flight()
+                                && backlog.has_pending_motion_or_keyframe()),
                         backlog.oldest_pending_lag(now),
                     )
                 };

@@ -47,6 +47,9 @@ use crate::{
     },
 };
 
+#[path = "video_still_sender.rs"]
+mod video_still_sender;
+
 /// 将 `RelayCapPolicy` 编码为无锁原子值：`0` 表示公共默认 N0（4 Mbps），非零为已归一化的自建上限（kbps）。
 ///
 /// 设计约束：`MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS >= 1_000`，因此零值与合法自定义上限严格互斥，
@@ -236,6 +239,9 @@ pub use crate::video_delivery_feedback::DeliveryRateBounds;
 pub(crate) const VIDEO_KEYFRAME_PRIORITY: i32 = 50;
 pub(crate) const VIDEO_DELTA_PRIORITY: i32 = 30;
 pub const VIDEO_RESET_ERROR_CODE: u32 = 0x1002;
+/// 独立短命 `LOSSLESS_STILL` 无损静帧子流被抢占中止专用 `RESET_STREAM` 错误码。
+/// 接收端即使在零字节头到达前收到该错误码也静默丢弃，根绝 QUIC `RESET_STREAM` 丢弃已发帧头引发的误报 `RequestIdr`。
+pub const STILL_REFINEMENT_RESET_ERROR_CODE: u32 = 0x1003;
 const FIRST_IDR_WAIT_POLL: Duration = Duration::from_millis(5);
 
 /// 预算暂停的单调状态：暂停进入时递增 generation，恢复只清除 paused 而保留 generation。
@@ -355,7 +361,7 @@ pub async fn run_video_sender_with_feedback(
 
 /// 发送操作被路由代次或预算暂停打断后的统一结果，保留原操作完成值供既有发送状态机继续处理。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum SenderOperationOutcome<T> {
+pub(crate) enum SenderOperationOutcome<T> {
     Completed(T),
     RouteChanged,
     BudgetPaused,
@@ -403,7 +409,7 @@ async fn wait_for_budget_resume(
 
 /// 统一竞争路由代次变化与预算暂停，任何一个先发生都立即丢弃阻塞操作并回到主循环顶部处理。
 /// generation 比较覆盖 watch 合并后的 `暂停 → 恢复`，避免最终 paused=false 漏掉清理。
-async fn run_until_sender_interrupt<T, F>(
+pub(crate) async fn run_until_sender_interrupt<T, F>(
     route: &MediaRoute,
     known_epoch: u64,
     budget_pause_rx: &mut watch::Receiver<BudgetPauseState>,
@@ -958,6 +964,28 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(
             Instant::now(),
             latest_effective_drain_bps,
         );
+        if frame.is_lossless_still() {
+            // 非参考无损静帧走独立短命 Uni-Stream，绝不混入或污染 `active_gop` 与 `draining_gop`。
+            video_still_sender::send_lossless_still_stream(
+                &frame,
+                header_bytes,
+                budget,
+                video_still_sender::LosslessStillSendCtx {
+                    route: &route,
+                    epoch,
+                    backlog: &backlog,
+                    preempt_notify: &preempt_notify,
+                    budget_pause_rx: &mut budget_pause_rx,
+                    last_pause_generation,
+                    feedback: feedback.as_ref(),
+                    had_pressure,
+                    reset_code: VarInt::from_u32(STILL_REFINEMENT_RESET_ERROR_CODE),
+                    shutdown: &shutdown,
+                },
+            )
+            .await;
+            continue;
+        }
         if is_keyframe {
             let kf_now = Instant::now();
             // 关键帧裁决前重新同步最新确认帧号与 R_b，避免模拟残余借债把已交付的旧流误判为 ResetImmediate。
