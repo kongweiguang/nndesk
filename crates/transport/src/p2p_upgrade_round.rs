@@ -84,6 +84,36 @@ struct ObservedSocket {
     ipv6_socket: Option<UdpSocket>,
 }
 
+/// Traversal V3 打洞与直连侧车建立所需的参数上下文。
+struct PunchV3Params<'a> {
+    id: u64,
+    identity: EphemeralSidecarIdentity,
+    pin: [u8; 32],
+    remote_profile: NatProfileV3,
+    remote_candidates: Vec<String>,
+    effective: EffectiveTraversalPlanV3,
+    own_role: PunchRole,
+    mode: PunchMode,
+    sockets: Vec<UdpSocket>,
+    initiator: bool,
+    round_permit: &'a RoundPermit,
+}
+
+/// Traversal V1/V2 打洞与直连侧车建立所需的参数上下文。
+struct PunchV12Params {
+    id: u64,
+    identity: EphemeralSidecarIdentity,
+    pin: [u8; 32],
+    remote_profile: NatProfile,
+    remote_candidates: Vec<String>,
+    plan: Option<TraversalPlan>,
+    own_role: PunchRole,
+    mode: PunchMode,
+    legacy_remote_stride: Option<i32>,
+    sockets: Vec<UdpSocket>,
+    initiator: bool,
+}
+
 /// 将传输层 `StunV3Evidence` 零损投影为领域层 `NatProfileV3`（保持 1:1 字段与判别值语义）。
 pub(crate) fn stun_v3_evidence_to_nat_profile_v3(evidence: &StunV3Evidence) -> NatProfileV3 {
     let egress_behavior = match evidence.egress_behavior {
@@ -668,17 +698,19 @@ impl RoundContext {
                 let _guard = descriptor_guard;
                 self.run_punch_v3(
                     mux,
-                    id,
-                    identity,
-                    pin,
-                    remote_profile,
-                    direct_candidates,
-                    effective,
-                    role,
-                    mode,
-                    sockets,
-                    true,
-                    &round_permit,
+                    PunchV3Params {
+                        id,
+                        identity,
+                        pin,
+                        remote_profile,
+                        remote_candidates: direct_candidates,
+                        effective,
+                        own_role: role,
+                        mode,
+                        sockets,
+                        initiator: true,
+                        round_permit: &round_permit,
+                    },
                     handshaking,
                 )
                 .await
@@ -768,17 +800,19 @@ impl RoundContext {
                 let _guard = descriptor_guard;
                 self.run_punch_v3(
                     mux,
-                    id,
-                    identity,
-                    pin,
-                    remote_profile,
-                    direct_candidates,
-                    effective,
-                    role,
-                    mode,
-                    sockets,
-                    false,
-                    &round_permit,
+                    PunchV3Params {
+                        id,
+                        identity,
+                        pin,
+                        remote_profile,
+                        remote_candidates: direct_candidates,
+                        effective,
+                        own_role: role,
+                        mode,
+                        sockets,
+                        initiator: false,
+                        round_permit: &round_permit,
+                    },
                     handshaking,
                 )
                 .await
@@ -855,17 +889,19 @@ impl RoundContext {
                 let (direct, send, recv) = self
                     .run_punch(
                         mux,
-                        id,
-                        identity,
-                        pin,
-                        remote_profile,
-                        direct_candidates,
-                        Some(plan),
-                        role,
-                        mode,
-                        None,
-                        sockets,
-                        true,
+                        PunchV12Params {
+                            id,
+                            identity,
+                            pin,
+                            remote_profile,
+                            remote_candidates: direct_candidates,
+                            plan: Some(plan),
+                            own_role: role,
+                            mode,
+                            legacy_remote_stride: None,
+                            sockets,
+                            initiator: true,
+                        },
                         handshaking,
                     )
                     .await?;
@@ -930,17 +966,19 @@ impl RoundContext {
             let (direct, send, recv) = self
                 .run_punch(
                     mux,
-                    id,
-                    identity,
-                    pin,
-                    remote_profile,
-                    direct_candidates,
-                    Some(plan),
-                    role,
-                    mode,
-                    None,
-                    sockets,
-                    false,
+                    PunchV12Params {
+                        id,
+                        identity,
+                        pin,
+                        remote_profile,
+                        remote_candidates: direct_candidates,
+                        plan: Some(plan),
+                        own_role: role,
+                        mode,
+                        legacy_remote_stride: None,
+                        sockets,
+                        initiator: false,
+                    },
                     handshaking,
                 )
                 .await?;
@@ -1008,17 +1046,19 @@ impl RoundContext {
             let (direct, send, recv) = self
                 .run_punch(
                     mux,
-                    id,
-                    identity,
-                    pin,
-                    NatProfile::default(),
-                    direct_candidates,
-                    None,
-                    PunchRole::Stable,
-                    mode,
-                    port_stride,
-                    sockets,
-                    true,
+                    PunchV12Params {
+                        id,
+                        identity,
+                        pin,
+                        remote_profile: NatProfile::default(),
+                        remote_candidates: direct_candidates,
+                        plan: None,
+                        own_role: PunchRole::Stable,
+                        mode,
+                        legacy_remote_stride: port_stride,
+                        sockets,
+                        initiator: true,
+                    },
                     handshaking,
                 )
                 .await?;
@@ -1066,17 +1106,19 @@ impl RoundContext {
             let (direct, send, recv) = self
                 .run_punch(
                     mux,
-                    id,
-                    identity,
-                    pin,
-                    NatProfile::default(),
-                    direct_candidates,
-                    None,
-                    PunchRole::Stable,
-                    mode,
-                    port_stride,
-                    sockets,
-                    false,
+                    PunchV12Params {
+                        id,
+                        identity,
+                        pin,
+                        remote_profile: NatProfile::default(),
+                        remote_candidates: direct_candidates,
+                        plan: None,
+                        own_role: PunchRole::Stable,
+                        mode,
+                        legacy_remote_stride: port_stride,
+                        sockets,
+                        initiator: false,
+                    },
                     handshaking,
                 )
                 .await?;
@@ -1086,23 +1128,25 @@ impl RoundContext {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn run_punch_v3(
         &self,
         mux: &SidecarMux,
-        id: u64,
-        identity: EphemeralSidecarIdentity,
-        pin: [u8; 32],
-        remote_profile: NatProfileV3,
-        remote_candidates: Vec<String>,
-        effective: EffectiveTraversalPlanV3,
-        own_role: PunchRole,
-        mode: PunchMode,
-        sockets: Vec<UdpSocket>,
-        initiator: bool,
-        round_permit: &RoundPermit,
+        params: PunchV3Params<'_>,
         handshaking: impl FnOnce(),
     ) -> Result<(Arc<DirectQuicSidecar>, noq::SendStream, noq::RecvStream), AppError> {
+        let PunchV3Params {
+            id,
+            identity,
+            pin,
+            remote_profile,
+            remote_candidates,
+            effective,
+            own_role,
+            mode,
+            sockets,
+            initiator,
+            round_permit,
+        } = params;
         let predicted_ports = if effective.max_predicted_targets > 0 {
             remote_profile.predicted_ports(16, usize::from(effective.max_predicted_targets))
         } else {
@@ -1182,23 +1226,25 @@ impl RoundContext {
         Ok((Arc::new(direct), send, recv))
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn run_punch(
         &self,
         mux: &SidecarMux,
-        id: u64,
-        identity: EphemeralSidecarIdentity,
-        pin: [u8; 32],
-        remote_profile: NatProfile,
-        remote_candidates: Vec<String>,
-        plan: Option<TraversalPlan>,
-        own_role: PunchRole,
-        mode: PunchMode,
-        legacy_remote_stride: Option<i32>,
-        sockets: Vec<UdpSocket>,
-        initiator: bool,
+        params: PunchV12Params,
         handshaking: impl FnOnce(),
     ) -> Result<(Arc<DirectQuicSidecar>, noq::SendStream, noq::RecvStream), AppError> {
+        let PunchV12Params {
+            id,
+            identity,
+            pin,
+            remote_profile,
+            remote_candidates,
+            plan,
+            own_role,
+            mode,
+            legacy_remote_stride,
+            sockets,
+            initiator,
+        } = params;
         // 双侧可预测必须使用零邻居容差：每步只发送一个中心端口，才能与对端预测序号严格对齐；
         // 稳定端向困难端预测时保留 ±2 容差以吸收分配器抖动。
         let neighbor_tolerance = if matches!(

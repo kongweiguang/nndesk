@@ -226,6 +226,15 @@ pub enum TransportPathKind {
     Relay,
 }
 
+/// 串流码率控制模式：显式区分自动适配、预设档位与用户自定义滑块值，避免仅凭 `quality_preset` 猜测。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum BitrateMode {
+    #[default]
+    Auto,
+    Preset,
+    Custom,
+}
+
 /// 远程桌面串流参数配置，支持运行中热切换且无需断开重连。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StreamProfile {
@@ -239,6 +248,8 @@ pub struct StreamProfile {
     pub cursor_mode: CursorMode,
     pub audio_enabled: bool,
     pub clipboard_sync: bool,
+    #[serde(default)]
+    pub bitrate_mode: BitrateMode,
 }
 
 impl StreamProfile {
@@ -256,6 +267,7 @@ impl StreamProfile {
             cursor_mode: CursorMode::DesktopLocal,
             audio_enabled: true,
             clipboard_sync: true,
+            bitrate_mode: BitrateMode::Auto,
         }
     }
 
@@ -272,6 +284,7 @@ impl StreamProfile {
             cursor_mode: CursorMode::DesktopLocal,
             audio_enabled: true,
             clipboard_sync: true,
+            bitrate_mode: BitrateMode::Preset,
         }
     }
 
@@ -288,6 +301,7 @@ impl StreamProfile {
             cursor_mode: CursorMode::GameRelativeLocked,
             audio_enabled: true,
             clipboard_sync: false,
+            bitrate_mode: BitrateMode::Preset,
         }
     }
 
@@ -304,6 +318,7 @@ impl StreamProfile {
             cursor_mode: CursorMode::DesktopLocal,
             audio_enabled: true,
             clipboard_sync: true,
+            bitrate_mode: BitrateMode::Preset,
         }
     }
 

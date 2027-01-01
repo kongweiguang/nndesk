@@ -1,7 +1,9 @@
 //! 同账号受信任设备显式接管协议扩展回归测试（Issue #74）：
-//! 1. `FEAT_SAME_ACCOUNT_TAKEOVER == 1 << 22` 且不并入 `KNOWN_FEATURE_BITS`（组合根显式宣告）；
+//! 1. `FEAT_SAME_ACCOUNT_TAKEOVER == 1 << 22` 且已晋升入 `KNOWN_FEATURE_BITS`；
 //! 2. 三个新变体严格追加在 `ControlMessage` 尾部（判别子 76 / 77 / 78），不改变既有变体序号；
 //! 3. `required_feature_bit` / `has_required_features` 门控准确且编解码零误差。
+//!
+//! @author kongweiguang
 
 use nndesk_protocol::{
     ControlMessage, CursorStateUpdate, CursorStreamScope, FEAT_SAME_ACCOUNT_TAKEOVER,
@@ -10,12 +12,12 @@ use nndesk_protocol::{
 };
 
 #[test]
-fn same_account_takeover_feature_bit_is_explicit_opt_in() {
+fn same_account_takeover_feature_bit_is_promoted_to_known() {
     assert_eq!(FEAT_SAME_ACCOUNT_TAKEOVER, 1 << 22);
-    assert_eq!(
+    assert_ne!(
         KNOWN_FEATURE_BITS & FEAT_SAME_ACCOUNT_TAKEOVER,
         0,
-        "FEAT_SAME_ACCOUNT_TAKEOVER 应由已适配组合根显式宣告，避免未适配跨仓端误收新变体"
+        "FEAT_SAME_ACCOUNT_TAKEOVER 已稳定并纳入 KNOWN_FEATURE_BITS 基线能力"
     );
     assert_eq!(MAX_CONTROL_MESSAGE_DISCRIMINANT, 78);
 }
@@ -65,8 +67,8 @@ fn same_account_takeover_variants_preserve_discriminants_and_roundtrip() {
 
     for (expected_discriminant, msg) in cases {
         assert_eq!(msg.required_feature_bit(), FEAT_SAME_ACCOUNT_TAKEOVER);
-        assert!(!msg.has_required_features(KNOWN_FEATURE_BITS));
-        assert!(msg.has_required_features(KNOWN_FEATURE_BITS | FEAT_SAME_ACCOUNT_TAKEOVER));
+        assert!(!msg.has_required_features(0));
+        assert!(msg.has_required_features(KNOWN_FEATURE_BITS));
 
         let wire = encode_control_frame(&msg).expect("encode takeover message");
         assert_eq!(wire[4], expected_discriminant);

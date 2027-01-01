@@ -145,7 +145,7 @@ async fn handshake(
                         ..
                     } => {
                         let reason = reason.unwrap();
-                        if reason.contains("SessionConflict") {
+                        if reason.contains("占用交互槽位") {
                             break Err(AppError::Conflict(reason));
                         }
                         assert!(reason.contains("撤权"));

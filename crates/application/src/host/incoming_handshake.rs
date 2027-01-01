@@ -198,7 +198,7 @@ impl HostSessionOrchestrator {
 
         let mut claim = None;
         let mut initial_peer_capabilities_ext = None;
-        let mut takeover_request = None;
+        let mut takeover_intent = super::slot_ownership::TakeoverIntent::None;
         let requested_profile = loop {
             match recv_control_with_deadline(&transport, deadline).await? {
                 ControlMessage::SessionReconnectClaim {
@@ -227,8 +227,12 @@ impl HostSessionOrchestrator {
                 }
                 ControlMessage::SessionTakeoverRequest {
                     force_replace_desktop,
-                } if interactive && takeover_request.is_none() => {
-                    takeover_request = Some(force_replace_desktop);
+                } if interactive && !takeover_intent.is_requested() => {
+                    takeover_intent = if force_replace_desktop {
+                        super::slot_ownership::TakeoverIntent::ForceReplaceDesktop
+                    } else {
+                        super::slot_ownership::TakeoverIntent::CheckOnly
+                    };
                 }
                 ControlMessage::UpdateProfile(profile) => {
                     profile.validate()?;
@@ -263,7 +267,7 @@ impl HostSessionOrchestrator {
                 purpose,
                 claim,
                 is_same_account_trusted,
-                takeover_request,
+                takeover_intent,
                 self.resolve_now(now),
             ) {
                 Ok(owners) => owners,

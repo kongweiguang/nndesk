@@ -54,6 +54,7 @@ impl SqliteDeviceRepository {
                     .map_err(|err| InfraError::database("剪除已解绑账号主机", err.to_string()))?;
                 }
             }
+            sql::cleanup_orphan_account_only_devices_tx(&tx)?;
 
             let rows = sql::load_account_device_rows(&tx, &scope)?;
             let devices = hydrate_devices(&tx, rows)?;
@@ -104,15 +105,15 @@ impl SqliteDeviceRepository {
             let conn = repo.lock_conn()?;
             let rows = load_device_rows_with_filter(
                 &conn,
-                "WHERE local_provenance IN ('explicit_local', 'legacy_unknown')",
-                None,
+                "WHERE local_provenance = ?1",
+                Some(LocalDeviceProvenance::ExplicitLocal.as_str()),
             )?;
             hydrate_devices(&conn, rows)
         })
         .await
     }
 
-    /// 仅删除账号关联记录，供登出与账号切换保留设备资料和快速启动数据。
+    /// 清理账号关联记录，并在同一写事务内回收无任何本地资料残留的孤儿 `account_only` 设备行。
     pub(super) async fn clear_account_scope_impl(
         &self,
         scope: &AccountScope,
@@ -120,12 +121,18 @@ impl SqliteDeviceRepository {
         let repo = self.clone();
         let scope = scope.clone();
         run_blocking("清理账号设备范围", move || {
-            let conn = repo.lock_conn()?;
-            conn.execute(
+            let mut conn = repo.lock_conn()?;
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| InfraError::database("开启清理账号范围事务", err.to_string()))?;
+            tx.execute(
                 "DELETE FROM account_devices WHERE server_url = ?1 AND user_id = ?2",
                 params![scope.server_url, scope.user_id],
             )
             .map_err(|err| InfraError::database("清理账号设备关联", err.to_string()))?;
+            sql::cleanup_orphan_account_only_devices_tx(&tx)?;
+            tx.commit()
+                .map_err(|err| InfraError::database("提交清理账号范围事务", err.to_string()))?;
             Ok(())
         })
         .await
@@ -159,7 +166,7 @@ impl SqliteDeviceRepository {
         .await
     }
 
-    /// 移除一个账号的主机关联行，保留对应 `devices` 行及其本地扩展数据。
+    /// 移除一个账号的主机关联行，并回收无本地资料且无其他账号引用的孤儿 `account_only` 设备行。
     pub(super) async fn remove_single_account_host_impl(
         &self,
         scope: &AccountScope,
@@ -169,14 +176,22 @@ impl SqliteDeviceRepository {
         let scope = scope.clone();
         let endpoint_id = endpoint_id.as_str().to_owned();
         run_blocking("移除账号主机关联", move || {
-            let conn = repo.lock_conn()?;
-            let removed = conn
+            let mut conn = repo.lock_conn()?;
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| InfraError::database("开启移除账号主机事务", err.to_string()))?;
+            let removed = tx
                 .execute(
                     "DELETE FROM account_devices
                      WHERE server_url = ?1 AND user_id = ?2 AND endpoint_id = ?3",
                     params![scope.server_url, scope.user_id, endpoint_id],
                 )
                 .map_err(|err| InfraError::database("移除账号主机关联", err.to_string()))?;
+            if removed > 0 {
+                sql::cleanup_orphan_account_only_devices_tx(&tx)?;
+            }
+            tx.commit()
+                .map_err(|err| InfraError::database("提交移除账号主机事务", err.to_string()))?;
             Ok(removed > 0)
         })
         .await

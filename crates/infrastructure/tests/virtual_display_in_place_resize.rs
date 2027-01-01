@@ -1,4 +1,6 @@
 //! Windows 虚拟屏原地改分辨率与 PnP 重命名事务回归测试（覆盖 B1–B5 基础设施层约束）。
+//!
+//! @author kongweiguang
 
 use std::sync::{Arc, Mutex};
 

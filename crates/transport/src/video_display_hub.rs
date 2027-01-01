@@ -33,7 +33,7 @@ use crate::{
     video_queue::{QueuedVideoFrame, VideoFrameBacklog, VideoQueueConfig, VideoQueueMetrics},
     video_sender::{
         BudgetPauseState, IdrNeededCallback, SenderFeedbackHandle, SenderSlotHooks,
-        encode_relay_cap_policy, run_video_sender_with_slot_and_feedback,
+        VideoSenderRunConfig, encode_relay_cap_policy, run_video_sender_with_slot_and_feedback,
     },
 };
 
@@ -425,14 +425,16 @@ impl VideoSendHub {
         )
         .with_relay_cap_policy(Arc::clone(&self.relay_cap_policy_kbps));
         let task = self.runtime.spawn(run_video_sender_with_slot_and_feedback(
-            self.conn.clone(),
-            Arc::clone(&backlog),
-            Arc::clone(&video_notify),
-            Arc::clone(&preempt_notify),
-            hook,
-            hooks,
-            Some(feedback_handle.clone()),
-            cancel.clone(),
+            VideoSenderRunConfig {
+                route: self.conn.clone(),
+                backlog: Arc::clone(&backlog),
+                video_notify: Arc::clone(&video_notify),
+                preempt_notify: Arc::clone(&preempt_notify),
+                on_idr_needed: hook,
+                hooks,
+                feedback: Some(feedback_handle.clone()),
+                shutdown: cancel.clone(),
+            },
         ));
         debug!(display_id, "Plane 2 为新屏幕创建独立发送槽位");
         DisplaySendSlot {

@@ -39,7 +39,10 @@ use crate::{
         DisplayIdrNeededCallback, IdrCallbackSlots, VideoDisplayBackpressureHub, VideoSendHub,
     },
     video_queue::{QueuedVideoFrame, VideoFrameBacklog, VideoQueueConfig, VideoQueueMetrics},
-    video_receiver::{IncomingVideoQueue, VideoRecvEvent, run_video_receiver_with_feedback},
+    video_receiver::{
+        IncomingVideoQueue, VideoReceiverFeedbackConfig, VideoRecvEvent,
+        run_video_receiver_with_feedback,
+    },
     video_sender::IdrNeededCallback,
 };
 
@@ -183,9 +186,11 @@ impl IrohPeerTransport {
             Arc::clone(&incoming_video),
             Arc::clone(&rx_metrics),
             recv_hook.clone(),
-            delivery_feedback_enabled.clone(),
-            Some(primary_feedback_cb),
-            Arc::clone(&feedback_tracker),
+            VideoReceiverFeedbackConfig {
+                delivery_feedback_enabled: delivery_feedback_enabled.clone(),
+                on_delivery_feedback: Some(primary_feedback_cb),
+                feedback_tracker: Arc::clone(&feedback_tracker),
+            },
             shutdown.clone(),
         ));
 

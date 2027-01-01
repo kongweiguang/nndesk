@@ -5,15 +5,101 @@
 use chrono::{DateTime, Utc};
 use nndesk_application::AppError;
 use nndesk_domain::{
-    AccessMode, Device, DeviceDiscoverySource, DeviceId, DeviceOs, DeviceStatus, EndpointIdentity,
-    MacAddress, QuickAppLaunchMode, QuickLaunchApp, QuickLaunchPreset, StreamProfile,
-    WakeOnLanConfig,
+    AccessMode, BitrateMode, ChromaSubsampling, ColorDepth, CursorMode, Device,
+    DeviceDiscoverySource, DeviceId, DeviceOs, DeviceStatus, EndpointIdentity, MacAddress,
+    QualityPreset, QuickAppLaunchMode, QuickLaunchApp, QuickLaunchPreset, StreamProfile,
+    VideoCodecKind, WakeOnLanConfig,
     device::{MAX_QUICK_LAUNCH_APPS, MAX_QUICK_LAUNCH_PRESETS},
 };
 use rusqlite::{Connection, ErrorCode, params};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::error::InfraError;
+
+/// SQLite 中 `default_profile_json` / `profile_json` 的容错反序列化 DTO。
+///
+/// 设计原因：字段演化或单行 JSON 损坏时若直接报错会连带阻断整个 `list_devices()`，
+/// 此处通过全默认字段吸收缺失属性，并在解析/校验失败时记录警告并回退 `StreamProfile::default()`。
+#[derive(Debug, Deserialize)]
+struct StreamProfileStorageDto {
+    #[serde(default = "default_quality_preset")]
+    quality_preset: QualityPreset,
+    #[serde(default = "default_target_fps")]
+    target_fps: u16,
+    #[serde(default = "default_min_bitrate_kbps")]
+    min_bitrate_kbps: u32,
+    #[serde(default = "default_max_bitrate_kbps")]
+    max_bitrate_kbps: u32,
+    #[serde(default = "default_preferred_codec")]
+    preferred_codec: VideoCodecKind,
+    #[serde(default = "default_chroma")]
+    chroma: ChromaSubsampling,
+    #[serde(default = "default_color_depth")]
+    color_depth: ColorDepth,
+    #[serde(default)]
+    cursor_mode: CursorMode,
+    #[serde(default = "default_true")]
+    audio_enabled: bool,
+    #[serde(default = "default_true")]
+    clipboard_sync: bool,
+    #[serde(default)]
+    bitrate_mode: BitrateMode,
+}
+
+fn default_quality_preset() -> QualityPreset {
+    StreamProfile::default().quality_preset
+}
+fn default_target_fps() -> u16 {
+    StreamProfile::default().target_fps
+}
+fn default_min_bitrate_kbps() -> u32 {
+    StreamProfile::default().min_bitrate_kbps
+}
+fn default_max_bitrate_kbps() -> u32 {
+    StreamProfile::default().max_bitrate_kbps
+}
+fn default_preferred_codec() -> VideoCodecKind {
+    StreamProfile::default().preferred_codec
+}
+fn default_chroma() -> ChromaSubsampling {
+    StreamProfile::default().chroma
+}
+fn default_color_depth() -> ColorDepth {
+    StreamProfile::default().color_depth
+}
+fn default_true() -> bool {
+    true
+}
+
+/// 容错解码 SQLite 内保存的 `StreamProfile` JSON；畸形或违反领域不变量时记录 `warn!` 并回退默认值。
+fn decode_stream_profile_tolerant(raw: &str, column: &str, owner_id: &str) -> StreamProfile {
+    let dto = match serde_json::from_str::<StreamProfileStorageDto>(raw) {
+        Ok(dto) => dto,
+        Err(error) => {
+            tracing::warn!(column, owner_id, %error, "设备画质配置 JSON 解析失败，回退默认配置");
+            return StreamProfile::default();
+        }
+    };
+    let profile = StreamProfile {
+        quality_preset: dto.quality_preset,
+        target_fps: dto.target_fps,
+        min_bitrate_kbps: dto.min_bitrate_kbps,
+        max_bitrate_kbps: dto.max_bitrate_kbps,
+        preferred_codec: dto.preferred_codec,
+        chroma: dto.chroma,
+        color_depth: dto.color_depth,
+        cursor_mode: dto.cursor_mode,
+        audio_enabled: dto.audio_enabled,
+        clipboard_sync: dto.clipboard_sync,
+        bitrate_mode: dto.bitrate_mode,
+    };
+    if let Err(error) = profile.validate() {
+        tracing::warn!(column, owner_id, %error, "设备画质配置未通过校验，回退默认配置");
+        return StreamProfile::default();
+    }
+    profile
+}
 
 /// 原始设备表行结构，便于与关联的 `quick_launch_presets` 两段无 N+1 拼装。
 pub(crate) struct RawDeviceRow {
@@ -214,8 +300,8 @@ fn load_presets_for_device(
     for (id, name, description, profile_json, preferred_display_id, access_mode) in raw_rows {
         let id = Uuid::parse_str(&id)
             .map_err(|err| InfraError::database("解析预设 UUID", err.to_string()))?;
-        let profile: StreamProfile = serde_json::from_str(&profile_json)
-            .map_err(|err| InfraError::database("反序列化预设画质配置", err.to_string()))?;
+        let profile =
+            decode_stream_profile_tolerant(&profile_json, "profile_json", &id.to_string());
         let preferred_display_id = match preferred_display_id {
             Some(value) => Some(u16::try_from(value).map_err(|_| {
                 InfraError::database("解析预设显示器编号", format!("超出 u16 范围：{value}"))
@@ -289,8 +375,8 @@ fn decode_device_row(
         .map_err(|err| InfraError::database("解析设备节点标识", err.to_string()))?;
     let lan_addresses: Vec<String> = serde_json::from_str(&row.lan_addresses_json)
         .map_err(|err| InfraError::database("反序列化局域网地址列表", err.to_string()))?;
-    let default_profile: StreamProfile = serde_json::from_str(&row.default_profile_json)
-        .map_err(|err| InfraError::database("反序列化默认画质配置", err.to_string()))?;
+    let default_profile =
+        decode_stream_profile_tolerant(&row.default_profile_json, "default_profile_json", &row.id);
     let last_seen_at = row
         .last_seen_at
         .as_deref()

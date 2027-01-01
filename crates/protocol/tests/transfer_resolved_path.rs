@@ -1,5 +1,5 @@
 //! `FileTransferFrame::AcceptWithPath` 与 `FEAT_TRANSFER_RESOLVED_PATH` 线缆兼容性回归测试：
-//! 1. `FEAT_TRANSFER_RESOLVED_PATH == 1 << 15` 且暂不并入 `KNOWN_FEATURE_BITS`（参考 `FEAT_CURSOR_PRESENTATION` 显式宣告模式）；
+//! 1. `FEAT_TRANSFER_RESOLVED_PATH == 1 << 15` 且已晋升入 `KNOWN_FEATURE_BITS`；
 //! 2. 既有 `FileTransferFrame::Accept` 的 postcard 判别码与编码字节保持严格向后兼容；
 //! 3. 末尾追加的 `FileTransferFrame::AcceptWithPath` 可无损编解码往返。
 //!
@@ -12,12 +12,12 @@ use nndesk_protocol::{
 };
 
 #[test]
-fn resolved_path_feature_bit_is_explicit_opt_in() {
+fn resolved_path_feature_bit_is_promoted_to_known() {
     assert_eq!(FEAT_TRANSFER_RESOLVED_PATH, 1 << 15);
-    assert_eq!(
+    assert_ne!(
         KNOWN_FEATURE_BITS & FEAT_TRANSFER_RESOLVED_PATH,
         0,
-        "FEAT_TRANSFER_RESOLVED_PATH 应采用组合根显式宣告，避免未适配跨仓客户端误收 AcceptWithPath"
+        "FEAT_TRANSFER_RESOLVED_PATH 已稳定并纳入 KNOWN_FEATURE_BITS 基线能力"
     );
 }
 

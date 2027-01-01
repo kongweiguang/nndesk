@@ -223,6 +223,7 @@ fn stream_profile_validation_and_device_aggregate_invariants() {
             cursor_mode: CursorMode::DesktopLocal,
             audio_enabled: true,
             clipboard_sync: true,
+            bitrate_mode: nndesk_domain::BitrateMode::Preset,
         },
         preferred_display_id: Some(0),
         access_mode: AccessMode::FullControl,

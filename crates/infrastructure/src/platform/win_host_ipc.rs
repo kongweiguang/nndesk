@@ -305,27 +305,6 @@ impl HostServiceConfigPatch {
             && self.hardware_codec_enabled.is_some()
             && self.keep_virtual_displays_on_disconnect.is_some()
     }
-
-    /// 将新版 `PatchValue::Clear`（JSON `null`）转换为 v0.1.29 旧版服务可识别的空串清除语义（`Set("")`）。
-    ///
-    /// 设计原因：v0.1.29 服务端使用 `Option<Option<String>>` 反序列化 `HostServiceConfigPatch`，
-    /// JSON `null` 会被 `serde` 折叠为外层 `None` 直接跳过，导致清除无人值守密码、云端会话或恢复自动驱动出现假成功；
-    /// 而 JSON `""`（`Some(Some(""))`）在旧版服务各对应字段中均会走明确清除/归一化为自动分支。
-    pub fn into_legacy_clear_compatible(mut self) -> Self {
-        if self.unattended_secret_b64.is_clear() {
-            self.unattended_secret_b64 = PatchValue::Set(String::new());
-        }
-        if self.account_session_json.is_clear() {
-            self.account_session_json = PatchValue::Set(String::new());
-        }
-        if self.preferred_virtual_display.is_clear() {
-            self.preferred_virtual_display = PatchValue::Set(String::new());
-        }
-        if self.preferred_virtual_audio.is_clear() {
-            self.preferred_virtual_audio = PatchValue::Set(String::new());
-        }
-        self
-    }
 }
 
 /// 首次开启系统服务时的平滑身份移交载荷（保留老用户原 `EndpointId`、云端绑定与全部安全策略）。

@@ -18,21 +18,12 @@ fn wire_epoch_wraps_u16_max_to_one_and_never_zero() {
 
     let generation = AtomicU64::new(last);
     assert_eq!(
-        advance_received_generation(&generation, u16::MAX, false),
+        advance_received_generation(&generation, u16::MAX),
         Some(last)
     );
-    assert_eq!(
-        advance_received_generation(&generation, 1, false),
-        Some(last + 1)
-    );
-    assert_eq!(
-        advance_received_generation(&generation, u16::MAX, false),
-        None
-    );
-    assert_eq!(
-        advance_received_generation(&generation, 2, false),
-        Some(last + 2)
-    );
+    assert_eq!(advance_received_generation(&generation, 1), Some(last + 1));
+    assert_eq!(advance_received_generation(&generation, u16::MAX), None);
+    assert_eq!(advance_received_generation(&generation, 2), Some(last + 2));
 }
 
 /// 初始中继会话和首次切换必须使用不同的合法反馈身份。

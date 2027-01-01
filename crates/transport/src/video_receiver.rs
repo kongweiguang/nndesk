@@ -75,6 +75,23 @@ pub fn salvage_partial_header_attribution(header_prefix: &[u8]) -> (Option<u16>,
     }
 }
 
+/// Plane 2 视频接收循环的交付反馈上下文，收拢协商门禁、回传回调与多屏追踪状态。
+pub struct VideoReceiverFeedbackConfig {
+    pub delivery_feedback_enabled: Arc<AtomicBool>,
+    pub on_delivery_feedback: Option<DeliveryFeedbackCallback>,
+    pub feedback_tracker: Arc<StdMutex<VideoDeliveryFeedbackTracker>>,
+}
+
+impl Default for VideoReceiverFeedbackConfig {
+    fn default() -> Self {
+        Self {
+            delivery_feedback_enabled: Arc::new(AtomicBool::new(false)),
+            on_delivery_feedback: None,
+            feedback_tracker: Arc::new(StdMutex::new(VideoDeliveryFeedbackTracker::new())),
+        }
+    }
+}
+
 /// 后台 Plane 2 视频帧接收循环：通过 `JoinSet` 监管所有入站 Uni-Stream 读取任务，
 /// 在检测到未被新关键帧覆盖的有效 `StreamReset` 时即时通知，并按 `500ms` 周期催促自愈。
 pub async fn run_video_receiver(
@@ -91,9 +108,7 @@ pub async fn run_video_receiver(
         incoming_video,
         backlog,
         on_stream_reset,
-        Arc::new(AtomicBool::new(false)),
-        None,
-        Arc::new(StdMutex::new(VideoDeliveryFeedbackTracker::new())),
+        VideoReceiverFeedbackConfig::default(),
         shutdown,
     )
     .await;
@@ -101,20 +116,21 @@ pub async fn run_video_receiver(
 
 /// 支持按 `FEAT_VIDEO_DELIVERY_FEEDBACK` 双边协商门禁回传 29 字节 `VideoDeliveryFeedback` 的接收主循环。
 ///
-/// 设计约束：只有 `delivery_feedback_enabled == true` 且非零 `route_epoch` 已建立时才产出反馈包；
-/// Wave 3 `multiplexer*.rs` 可直接传入协商原子位与 Datagram 发送回调。
-#[allow(clippy::too_many_arguments)]
+/// 设计约束：只有 `delivery_feedback_enabled == true` 且非零 `route_epoch` 已建立时才产出反馈包。
 pub async fn run_video_receiver_with_feedback(
     conn: QuicConn,
     epoch: Arc<std::sync::atomic::AtomicU64>,
     incoming_video: Arc<IncomingVideoQueue>,
     backlog: Arc<StdMutex<VideoFrameBacklog>>,
     on_stream_reset: IdrNeededCallback,
-    delivery_feedback_enabled: Arc<AtomicBool>,
-    on_delivery_feedback: Option<DeliveryFeedbackCallback>,
-    feedback_tracker: Arc<StdMutex<VideoDeliveryFeedbackTracker>>,
+    feedback_config: VideoReceiverFeedbackConfig,
     shutdown: CancellationToken,
 ) {
+    let VideoReceiverFeedbackConfig {
+        delivery_feedback_enabled,
+        on_delivery_feedback,
+        feedback_tracker,
+    } = feedback_config;
     let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_VIDEO_RECEIVERS));
     let mut active_readers = JoinSet::new();
 
@@ -363,7 +379,7 @@ async fn read_namespaced_stream(
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .accept_prefix(limit, wire_epoch as u16)
             } else {
-                crate::video_epoch::advance_received_generation(limit, wire_epoch as u16, false)
+                crate::video_epoch::advance_received_generation(limit, wire_epoch as u16)
             };
             let Some(generation) = generation else {
                 return VideoGopStreamOutcome::Completed;

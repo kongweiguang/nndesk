@@ -132,6 +132,20 @@ impl DeviceRepository for InMemoryDeviceRepo {
         Ok(())
     }
 
+    async fn update_device_default_profile(
+        &self,
+        endpoint_id: &EndpointIdentity,
+        profile: &StreamProfile,
+    ) -> Result<bool, AppError> {
+        profile.validate()?;
+        let mut map = self.devices.lock().expect("lock");
+        if let Some(device) = map.values_mut().find(|d| &d.endpoint_id == endpoint_id) {
+            device.default_profile = profile.clone();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     async fn delete_device(&self, id: DeviceId) -> Result<bool, AppError> {
         Ok(self.devices.lock().expect("lock").remove(&id).is_some())
     }

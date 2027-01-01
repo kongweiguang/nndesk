@@ -21,7 +21,7 @@ use crate::{
             ActiveHostSession, CommittedHostMediaProfile, EffectiveStreamConstraint,
             HostInternalState, HostMediaProfileTransaction, HostSessionOrchestrator,
         },
-        slot_ownership::{
+        virtual_display_registry::{
             purge_detached_virtual_displays, resolve_detached_display_ids_in_topology,
         },
     },

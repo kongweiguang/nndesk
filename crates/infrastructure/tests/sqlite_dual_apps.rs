@@ -1,6 +1,6 @@
 //! 双列表持久化与跨连接并发回归。@author kongweiguang
 
-use std::{error::Error, path::Path, sync::Arc};
+use std::{error::Error, sync::Arc};
 
 use chrono::Utc;
 use nndesk_application::{DeviceDirectoryService, ports::storage::DeviceRepository};
@@ -39,165 +39,40 @@ fn device() -> Device {
     .unwrap()
 }
 
-/// 从真实设备聚合还原 v2 表结构，并保持 WAL 连接打开以验证快照包含未 checkpoint 的记录。
-async fn legacy(path: &Path) -> Result<(Device, Connection), Box<dyn Error>> {
-    let repo = SqliteDeviceRepository::open(path)?;
+/// 校验规范 Schema v1 拒绝高于当前支持版本的库文件，且双列表重开后保持完整。
+#[tokio::test]
+async fn rejects_future_schema_and_persists_dual_app_lists() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("apps.db");
+    let repo = SqliteDeviceRepository::open(&path)?;
     let mut saved = device();
     saved.upsert_quick_app(app(0, DesktopQuick), Utc::now())?;
     repo.save_device(&saved).await?;
-    drop(repo);
-    let conn = Connection::open(path)?;
-    conn.execute_batch(
-        "DROP INDEX idx_quick_apps_device_order;
-        ALTER TABLE device_quick_apps DROP COLUMN launch_mode;
-        ALTER TABLE device_quick_apps DROP COLUMN app_id;
-        ALTER TABLE devices DROP COLUMN last_app_tab;
-        CREATE INDEX idx_quick_apps_device_order ON device_quick_apps(device_id,sort_order);
-        DELETE FROM schema_migrations WHERE version=3;
-        PRAGMA user_version=2;
-        UPDATE devices SET notes='wal';",
-    )?;
-    Ok((saved, conn))
-}
-
-/// 校验 v2 快照独立可读，升级后默认页签、原行号和新增模式均可重开。
-#[tokio::test]
-async fn migrates_live_wal_and_preserves_recovery_copy() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("apps.db");
-    let (saved, _writer) = legacy(&path).await?;
-    let repo = SqliteDeviceRepository::open(&path)?;
-    let backup = Connection::open(dir.path().join("apps.db.v2.bak"))?;
-    assert_eq!(
-        backup.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
-        2
-    );
-    assert_eq!(
-        backup.query_row("SELECT notes FROM devices", [], |row| row
-            .get::<_, String>(0))?,
-        "wal"
-    );
-    assert!(
-        backup
-            .prepare("SELECT launch_mode FROM device_quick_apps")
-            .is_err()
-    );
-    let old = repo.get_device(saved.id).await?.unwrap();
-    assert_eq!(old.last_app_tab, DesktopQuick);
-    assert_eq!(old.quick_apps[0].id, saved.quick_apps[0].id);
-    assert_eq!(old.quick_apps[0].launch_mode, DesktopQuick);
-    assert_eq!(old.quick_apps[0].app_id, None);
     repo.upsert_quick_app_atomic(saved.id, app(0, StandaloneApp))
         .await?;
     repo.set_device_last_app_tab_atomic(saved.id, StandaloneApp)
         .await?;
     drop(repo);
-    let repo = SqliteDeviceRepository::open(path)?;
-    assert_eq!(repo.schema_version().await?, 4);
+
+    let repo = SqliteDeviceRepository::open(&path)?;
+    assert_eq!(repo.schema_version().await?, 1);
     let current = repo.get_device(saved.id).await?.unwrap();
     assert_eq!(current.last_app_tab, StandaloneApp);
     assert_eq!(current.quick_apps.len(), 2);
     assert_eq!(current.quick_apps[1].app_id.as_deref(), Some("id-0"));
-    Ok(())
-}
+    drop(repo);
 
-/// 最后一步插入历史时失败也必须撤销所有 DDL 和版本号；未来库不得降级。
-#[tokio::test]
-async fn rolls_back_failed_ddl_and_rejects_future_schema() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("apps.db");
-    let (_, conn) = legacy(&path).await?;
-    conn.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON schema_migrations BEGIN SELECT RAISE(ABORT,'forced'); END;")?;
-    assert!(
-        SqliteDeviceRepository::open(&path)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("forced")
-    );
-    assert_eq!(
-        conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
-        2
-    );
-    assert!(
-        conn.prepare("SELECT launch_mode FROM device_quick_apps")
-            .is_err()
-    );
-    assert!(conn.prepare("SELECT last_app_tab FROM devices").is_err());
-    assert_eq!(
-        conn.query_row("SELECT count(*) FROM device_quick_apps", [], |row| row
-            .get::<_, i64>(0))?,
-        1
-    );
-    conn.execute_batch("DROP TRIGGER fail")?;
-    drop(SqliteDeviceRepository::open(&path)?);
-    conn.execute_batch("PRAGMA user_version=5")?;
+    let conn = Connection::open(&path)?;
+    conn.execute_batch("PRAGMA user_version=2")?;
+    drop(conn);
     assert!(matches!(
         SqliteDeviceRepository::open(path),
         Err(InfraError::UnsupportedSchemaVersion {
-            found: 5,
-            supported: 4,
+            found: 2,
+            supported: 1,
             ..
         })
     ));
-    Ok(())
-}
-
-/// 上次失败留下的恢复副本不能冒充重试时的新快照，也不能被覆盖。
-#[tokio::test]
-async fn failed_migration_retry_preserves_old_and_snapshots_current_v2() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("apps.db");
-    let (_, conn) = legacy(&path).await?;
-    conn.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON schema_migrations BEGIN SELECT RAISE(ABORT,'forced'); END;")?;
-    assert!(SqliteDeviceRepository::open(&path).is_err());
-    let first = dir.path().join("apps.db.v2.bak");
-    assert!(first.exists());
-    conn.execute_batch("DROP TRIGGER fail; UPDATE devices SET notes='after-failure';")?;
-    drop(SqliteDeviceRepository::open(&path)?);
-    let mut snapshots = Vec::new();
-    for entry in std::fs::read_dir(dir.path())? {
-        let path = entry?.path();
-        if path
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("apps.db.v2")
-            && path.extension().is_some_and(|ext| ext == "bak")
-        {
-            let backup = Connection::open(&path)?;
-            snapshots.push((
-                path,
-                backup.query_row("SELECT notes FROM devices", [], |row| {
-                    row.get::<_, String>(0)
-                })?,
-            ));
-        }
-    }
-    assert_eq!(snapshots.len(), 2);
-    assert!(
-        snapshots
-            .iter()
-            .any(|(path, note)| path == &first && note == "wal")
-    );
-    assert!(
-        snapshots
-            .iter()
-            .any(|(path, note)| path != &first && note == "after-failure")
-    );
-    Ok(())
-}
-
-/// 不能把用户同名文件当成恢复快照覆盖或移除。
-#[tokio::test]
-async fn migration_does_not_overwrite_unrelated_backup_file() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("apps.db");
-    let (_, _conn) = legacy(&path).await?;
-    let backup = dir.path().join("apps.db.v2.bak");
-    std::fs::write(&backup, b"unrelated")?;
-    assert!(SqliteDeviceRepository::open(&path).is_err());
-    assert_eq!(std::fs::read(&backup)?, b"unrelated");
     Ok(())
 }
 

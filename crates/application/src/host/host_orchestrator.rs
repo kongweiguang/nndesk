@@ -26,7 +26,7 @@ use crate::{
         control_router::{recompute_session_negotiation, reconcile_restored_displays},
         display_slots::{SessionVirtualDisplaySlots, rewrite_handle_device_rebinding},
         incoming_handshake::pin_params_for_policy,
-        slot_ownership::{VirtualDisplaySlotRegistry, extract_physical_displays},
+        virtual_display_registry::{VirtualDisplaySlotRegistry, extract_physical_displays},
     },
     ports::{
         media::{DisplayInfo, VirtualDisplayHandle, VirtualDisplayPort},
@@ -1115,18 +1115,20 @@ impl HostSessionOrchestrator {
     /// - 调用外部 `resize_virtual_display` 前后分别持锁校验并在 OS 调用期间释放 `state` 锁，
     ///   同时维持 `virtual_display_op_lock -> state` 单向锁序，防止迟到回滚覆盖并发替换的新屏；
     /// - 仅在 `topology_visible && resized_back` 时同步还原缓存拓扑分辨率，避免驱动未回切却伪造旧模式。
-    #[allow(clippy::too_many_arguments)]
     pub fn rollback_unconfirmed_in_place_resize(
         &self,
-        session_id: SessionId,
-        expected_topology_generation: Option<u64>,
-        topology_visible: bool,
-        previous: &VirtualDisplayHandle,
-        current: &VirtualDisplayHandle,
-        before_displays: &[DisplayDescriptor],
-        restore_active: Option<&DisplayDescriptor>,
-        restore_negotiated: Option<&StreamNegotiation>,
+        params: InPlaceResizeRollback<'_>,
     ) -> Result<(), AppError> {
+        let InPlaceResizeRollback {
+            session_id,
+            expected_topology_generation,
+            topology_visible,
+            previous,
+            current,
+            before_displays,
+            restore_active,
+            restore_negotiated,
+        } = params;
         let _vdd_guard = self
             .virtual_display_op_lock
             .lock()
@@ -2063,6 +2065,18 @@ pub struct PendingDisplayAttach {
     peer_delivered: bool,
 }
 
+/// 原地改分辨率超时回滚所需的拓扑快照与句柄证据上下文。
+pub struct InPlaceResizeRollback<'a> {
+    pub session_id: SessionId,
+    pub expected_topology_generation: Option<u64>,
+    pub topology_visible: bool,
+    pub previous: &'a VirtualDisplayHandle,
+    pub current: &'a VirtualDisplayHandle,
+    pub before_displays: &'a [DisplayDescriptor],
+    pub restore_active: Option<&'a DisplayDescriptor>,
+    pub restore_negotiated: Option<&'a StreamNegotiation>,
+}
+
 impl PendingDisplayAttach {
     /// 在同一次临界区内读取挂载前主流身份、协商参数、拓扑快照与已登记句柄，并初始化三态跟踪字段。
     pub fn begin(host: &HostSessionOrchestrator, session_id: SessionId) -> Self {
@@ -2150,16 +2164,16 @@ impl PendingDisplayAttach {
             current,
         }) = &self.op
         {
-            return host.rollback_unconfirmed_in_place_resize(
+            return host.rollback_unconfirmed_in_place_resize(InPlaceResizeRollback {
                 session_id,
-                self.topology_generation,
-                self.topology_visible,
+                expected_topology_generation: self.topology_generation,
+                topology_visible: self.topology_visible,
                 previous,
                 current,
-                &self.before_displays,
-                self.restore_active.as_ref(),
-                self.restore_negotiated.as_ref(),
-            );
+                before_displays: &self.before_displays,
+                restore_active: self.restore_active.as_ref(),
+                restore_negotiated: self.restore_negotiated.as_ref(),
+            });
         }
         if let (Some(handle), Some(generation)) = (&self.attachment, self.topology_generation) {
             host.rollback_unbound_attachment(

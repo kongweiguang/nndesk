@@ -410,7 +410,7 @@ fn golden_v1_v2_postcard_byte_vectors_are_frozen() {
     }
 }
 
-/// Traversal V3 特性位不并入 `KNOWN_FEATURE_BITS`，内层标签冻结为 `11..=14`，并拒绝超限分配与尾随字节。
+/// Traversal V3 与交付反馈特性位已晋升至 `KNOWN_FEATURE_BITS`，内层标签冻结为 `11..=14`，并拒绝超限分配与尾随字节。
 #[test]
 fn traversal_v3_roundtrips_feature_bits_bounds_and_trailing_bytes() {
     use std::net::Ipv4Addr;
@@ -426,8 +426,8 @@ fn traversal_v3_roundtrips_feature_bits_bounds_and_trailing_bytes() {
 
     assert_eq!(FEAT_TRAVERSAL_V3, 1 << 20);
     assert_eq!(FEAT_VIDEO_DELIVERY_FEEDBACK, 1 << 21);
-    assert_eq!(KNOWN_FEATURE_BITS & FEAT_TRAVERSAL_V3, 0);
-    assert_eq!(KNOWN_FEATURE_BITS & FEAT_VIDEO_DELIVERY_FEEDBACK, 0);
+    assert_ne!(KNOWN_FEATURE_BITS & FEAT_TRAVERSAL_V3, 0);
+    assert_ne!(KNOWN_FEATURE_BITS & FEAT_VIDEO_DELIVERY_FEEDBACK, 0);
 
     let profile = NatProfileV3 {
         generation: 99,

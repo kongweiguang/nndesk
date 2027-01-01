@@ -35,15 +35,12 @@ pub const FEAT_STANDALONE_LIVE_PREVIEW: u64 = 1 << 11;
 pub const FEAT_SYSTEM_CONTROL_TRACKED_ACK: u64 = 1 << 12;
 /// 独立应用输入携带连续重绑 epoch，过期释放不会跨终止边界误伤新持键。
 pub const FEAT_STANDALONE_INPUT_EPOCH: u64 = 1 << 13;
-/// 光标呈现协商与按流状态同步能力；暂不并入 `KNOWN_FEATURE_BITS`，由组合根接线后显式宣告。
+/// 光标呈现协商与按流状态同步能力；已并入 `KNOWN_FEATURE_BITS` 作为基线能力。
 pub const FEAT_CURSOR_PRESENTATION: u64 = 1 << 14;
-/// 特性位：上传握手支持 `FileTransferFrame::AcceptWithPath`，由被控端回传真实落盘路径；
-/// 参考 `FEAT_CURSOR_PRESENTATION` 先例，暂不并入 `KNOWN_FEATURE_BITS`，由已适配的组合根显式宣告，
-/// 避免尚未适配的跨仓端（`nndesk-web` / `nndesk-mobile`）收到 `AcceptWithPath` 中止上传。
+/// 特性位：上传握手支持 `FileTransferFrame::AcceptWithPath`，由被控端回传真实落盘路径；已并入 `KNOWN_FEATURE_BITS`。
 pub const FEAT_TRANSFER_RESOLVED_PATH: u64 = 1 << 15;
 /// 动态特性位：被控端在 `PeerCapabilitiesExt.feature_bits` 中通告真实视频编码能力（17..=19）。
-/// 参考 `FEAT_CURSOR_PRESENTATION` / `FEAT_TRANSFER_RESOLVED_PATH` 先例，不并入 `KNOWN_FEATURE_BITS`，
-/// 由宿主组合根按实时 `CodecCapabilities` 动态置位，避免旧版或静态声明误报编码能力。
+/// 不并入 `KNOWN_FEATURE_BITS`，由宿主组合根按实时 `CodecCapabilities` 动态置位，避免旧版或静态声明误报编码能力。
 pub const FEAT_HOST_VIDEO_CAPS: u64 = 1 << 16;
 /// 动态特性位：被控端支持 HEVC 编码（仅在同时置位 `FEAT_HOST_VIDEO_CAPS` 时有效）。
 pub const FEAT_HOST_HEVC_ENCODE: u64 = 1 << 17;
@@ -51,17 +48,17 @@ pub const FEAT_HOST_HEVC_ENCODE: u64 = 1 << 17;
 pub const FEAT_HOST_YUV444_ENCODE: u64 = 1 << 18;
 /// 动态特性位：被控端支持 10-bit HDR 编码（依赖 HEVC，仅在同时置位哨兵与 HEVC 位时有效）。
 pub const FEAT_HOST_HDR10_ENCODE: u64 = 1 << 19;
-/// 特性位：支持 NAT Traversal V3 四消息协同握手与多出口档案（暂不并入 `KNOWN_FEATURE_BITS`，由组合根显式宣告）。
+/// 特性位：支持 NAT Traversal V3 四消息协同握手与多出口档案；已并入 `KNOWN_FEATURE_BITS`。
 pub const FEAT_TRAVERSAL_V3: u64 = 1 << 20;
-/// 特性位：支持 29 字节 `DatagramPacket::VideoDeliveryFeedback` 接收端交付速率反馈（独立协商，暂不并入 `KNOWN_FEATURE_BITS`）。
+/// 特性位：支持 29 字节 `DatagramPacket::VideoDeliveryFeedback` 接收端交付速率反馈；已并入 `KNOWN_FEATURE_BITS`。
 pub const FEAT_VIDEO_DELIVERY_FEEDBACK: u64 = 1 << 21;
 /// 特性位：支持同账号受信任设备显式接管（`SessionTakeoverRequest` / `SessionTakeoverConflict` / `SessionTakenOver`）；
-/// 暂不并入 `KNOWN_FEATURE_BITS`，由已适配的组合根显式宣告，确保旧版或未适配跨仓端保持原有行为。
+/// 已并入 `KNOWN_FEATURE_BITS`。
 pub const FEAT_SAME_ACCOUNT_TAKEOVER: u64 = 1 << 22;
 /// 特性位：支持静止 400ms 后发送无损 RGB24 Fast PNG 静态补帧（`FrameFlags::LOSSLESS_STILL`）；
 /// 严禁并入 `KNOWN_FEATURE_BITS`，仅桌面 Host 与 Desktop Viewer 显式宣告，双向同时置位才启用。
 pub const FEAT_STILL_REFINEMENT: u64 = 1 << 23;
-/// 当前版本已定义的全部特性位（未来新增位只许追加更高位）。
+/// 当前版本已稳定的全部基线特性位（动态硬件视频能力位与桌面专属 `FEAT_STILL_REFINEMENT` 除外）。
 pub const KNOWN_FEATURE_BITS: u64 = FEAT_DIAG_PROBE
     | FEAT_REMOTE_FILE_OFFER
     | FEAT_MOBILE_VIEWPORT_FIT
@@ -75,7 +72,12 @@ pub const KNOWN_FEATURE_BITS: u64 = FEAT_DIAG_PROBE
     | FEAT_TRAVERSAL_V2
     | FEAT_STANDALONE_LIVE_PREVIEW
     | FEAT_SYSTEM_CONTROL_TRACKED_ACK
-    | FEAT_STANDALONE_INPUT_EPOCH;
+    | FEAT_STANDALONE_INPUT_EPOCH
+    | FEAT_CURSOR_PRESENTATION
+    | FEAT_TRANSFER_RESOLVED_PATH
+    | FEAT_TRAVERSAL_V3
+    | FEAT_VIDEO_DELIVERY_FEEDBACK
+    | FEAT_SAME_ACCOUNT_TAKEOVER;
 
 pub const MAX_APP_ICONS: usize = 32;
 pub const MAX_APP_ICON_BYTES: usize = 64 * 1024;

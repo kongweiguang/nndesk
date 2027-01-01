@@ -351,18 +351,6 @@ async fn feedback_loopback_pair() -> (
     (server_ep, client_ep, client, server)
 }
 
-/// 旧版对端第一次切换时携带线缆代次 1，仍须隔离旧连接的流。
-#[test]
-fn legacy_first_prefixed_epoch_advances_generation() {
-    let generation = std::sync::atomic::AtomicU64::new(0);
-    let mut tracker = VideoDeliveryFeedbackTracker::new();
-    assert_eq!(tracker.accept_prefix(&generation, 1), Some(1));
-    assert_eq!(tracker.wire_epoch(1), 1);
-    assert_eq!(tracker.accept_prefix(&generation, 2), Some(2));
-    assert_eq!(tracker.wire_epoch(2), 2);
-    assert_eq!(tracker.accept_prefix(&generation, 1), None);
-}
-
 /// 真实 QUIC 发送与接收循环在初始路径交换 29 字节反馈，不依赖直连升级。
 #[tokio::test]
 async fn real_sender_receiver_exchange_initial_epoch_feedback_datagrams() {
@@ -380,9 +368,11 @@ async fn real_sender_receiver_exchange_initial_epoch_feedback_datagrams() {
         multiplexer_sidecar::MediaRoute,
         quic_adapter::QuicConn,
         video_queue::{QueuedVideoFrame, VideoFrameBacklog, VideoQueueConfig},
-        video_receiver::{IncomingVideoQueue, run_video_receiver_with_feedback},
+        video_receiver::{
+            IncomingVideoQueue, VideoReceiverFeedbackConfig, run_video_receiver_with_feedback,
+        },
         video_sender::{
-            BudgetPauseState, SenderFeedbackHandle, SenderSlotHooks,
+            BudgetPauseState, SenderFeedbackHandle, SenderSlotHooks, VideoSenderRunConfig,
             run_video_sender_with_slot_and_feedback,
         },
     };
@@ -408,9 +398,11 @@ async fn real_sender_receiver_exchange_initial_epoch_feedback_datagrams() {
         Arc::clone(&incoming),
         receiver_metrics,
         Arc::new(|| {}),
-        Arc::new(AtomicBool::new(true)),
-        Some(callback),
-        tracker,
+        VideoReceiverFeedbackConfig {
+            delivery_feedback_enabled: Arc::new(AtomicBool::new(true)),
+            on_delivery_feedback: Some(callback),
+            feedback_tracker: tracker,
+        },
         shutdown.clone(),
     ));
 
@@ -421,20 +413,22 @@ async fn real_sender_receiver_exchange_initial_epoch_feedback_datagrams() {
     let feedback = SenderFeedbackHandle::new(7, true);
     let (_pause_tx, pause_rx) = watch::channel(BudgetPauseState::default());
     let sender_task = tokio::spawn(run_video_sender_with_slot_and_feedback(
-        MediaRoute::new(client.clone()),
-        Arc::clone(&backlog),
-        Arc::clone(&notify),
-        Arc::new(Notify::new()),
-        Arc::new(|| {}),
-        SenderSlotHooks {
-            shared_skip_flag: Arc::new(AtomicBool::new(false)),
-            bp_handle: None,
-            active_slot_count: Arc::new(AtomicUsize::new(1)),
-            target_bitrate_kbps: Arc::new(AtomicU32::new(2_664)),
-            budget_pause_rx: pause_rx,
+        VideoSenderRunConfig {
+            route: MediaRoute::new(client.clone()),
+            backlog: Arc::clone(&backlog),
+            video_notify: Arc::clone(&notify),
+            preempt_notify: Arc::new(Notify::new()),
+            on_idr_needed: Arc::new(|| {}),
+            hooks: SenderSlotHooks {
+                shared_skip_flag: Arc::new(AtomicBool::new(false)),
+                bp_handle: None,
+                active_slot_count: Arc::new(AtomicUsize::new(1)),
+                target_bitrate_kbps: Arc::new(AtomicU32::new(2_664)),
+                budget_pause_rx: pause_rx,
+            },
+            feedback: Some(feedback.clone()),
+            shutdown: shutdown.clone(),
         },
-        Some(feedback.clone()),
-        shutdown.clone(),
     ));
 
     for seq in 1..=2 {
@@ -484,13 +478,13 @@ async fn real_sender_receiver_exchange_initial_epoch_feedback_datagrams() {
         feedback.effective_rb_bps(bounds(1_000, 1_000_000, None, None), Instant::now()) > 1_000
     );
 
-    // 旧对端首个切换前导为 1；即使旧版初始流还在，也要进入新的内部代际。
-    let mut legacy = client.open_uni().await.unwrap();
-    legacy
-        .write_all(&crate::video_epoch::prefix(0))
+    // 规范线缆映射下初始路径占代次 1，首次切换前导必须使用代次 2（`prefix(1)`）以推进到内部代际 1。
+    let mut switched = client.open_uni().await.unwrap();
+    switched
+        .write_all(&crate::video_epoch::prefix(1))
         .await
         .unwrap();
-    let legacy_header = VideoFrameHeader::new(
+    let switched_header = VideoFrameHeader::new(
         3,
         3,
         7,
@@ -498,12 +492,12 @@ async fn real_sender_receiver_exchange_initial_epoch_feedback_datagrams() {
         FrameFlags::empty().with(FrameFlags::KEY_FRAME),
         8_192,
     );
-    legacy
-        .write_all(&legacy_header.to_bytes().unwrap())
+    switched
+        .write_all(&switched_header.to_bytes().unwrap())
         .await
         .unwrap();
-    legacy.write_all(&[0x44; 8_192]).await.unwrap();
-    legacy.finish().unwrap();
+    switched.write_all(&[0x44; 8_192]).await.unwrap();
+    switched.finish().unwrap();
     let delivered = tokio::time::timeout(Duration::from_secs(3), incoming.pop())
         .await
         .unwrap()
@@ -517,7 +511,7 @@ async fn real_sender_receiver_exchange_initial_epoch_feedback_datagrams() {
     assert!(matches!(
         DatagramPacket::decode(&wire).unwrap(),
         DatagramPacket::VideoDeliveryFeedback {
-            route_epoch: 1,
+            route_epoch: 2,
             display_id: 7,
             ..
         }
@@ -548,7 +542,9 @@ async fn real_receiver_wrap_delivers_new_stream_and_rejects_late_payload() {
     use crate::{
         quic_adapter::QuicConn,
         video_queue::{VideoFrameBacklog, VideoQueueConfig},
-        video_receiver::{IncomingVideoQueue, run_video_receiver_with_feedback},
+        video_receiver::{
+            IncomingVideoQueue, VideoReceiverFeedbackConfig, run_video_receiver_with_feedback,
+        },
     };
 
     let (_server_ep, _client_ep, client, server) = feedback_loopback_pair().await;
@@ -569,9 +565,11 @@ async fn real_receiver_wrap_delivers_new_stream_and_rejects_late_payload() {
             VideoQueueConfig::default(),
         ))),
         Arc::new(|| {}),
-        Arc::new(AtomicBool::new(true)),
-        Some(callback),
-        Arc::clone(&tracker),
+        VideoReceiverFeedbackConfig {
+            delivery_feedback_enabled: Arc::new(AtomicBool::new(true)),
+            on_delivery_feedback: Some(callback),
+            feedback_tracker: Arc::clone(&tracker),
+        },
         shutdown.clone(),
     ));
     let header = |seq, display| {
@@ -1195,7 +1193,9 @@ async fn issue83_receiver_bypasses_emit_interval_for_keyframes() {
     use crate::{
         quic_adapter::QuicConn,
         video_queue::{VideoFrameBacklog, VideoQueueConfig},
-        video_receiver::{IncomingVideoQueue, run_video_receiver_with_feedback},
+        video_receiver::{
+            IncomingVideoQueue, VideoReceiverFeedbackConfig, run_video_receiver_with_feedback,
+        },
     };
 
     let (_server_ep, _client_ep, client, server) = feedback_loopback_pair().await;
@@ -1211,11 +1211,13 @@ async fn issue83_receiver_bypasses_emit_interval_for_keyframes() {
             VideoQueueConfig::default(),
         ))),
         Arc::new(|| {}),
-        Arc::new(AtomicBool::new(true)),
-        Some(Arc::new(move |pkt| {
-            fb_tx.send((Instant::now(), pkt)).unwrap();
-        })),
-        tracker,
+        VideoReceiverFeedbackConfig {
+            delivery_feedback_enabled: Arc::new(AtomicBool::new(true)),
+            on_delivery_feedback: Some(Arc::new(move |pkt| {
+                fb_tx.send((Instant::now(), pkt)).unwrap();
+            })),
+            feedback_tracker: tracker,
+        },
         shutdown.clone(),
     ));
 
@@ -1299,7 +1301,7 @@ async fn issue83_empty_queue_debt_drain_lag_holds_and_auto_releases_backpressure
         video_gop_stream::report_backlog_lag,
         video_queue::{QueuedVideoFrame, VideoFrameBacklog, VideoQueueConfig},
         video_sender::{
-            BudgetPauseState, SenderFeedbackHandle, SenderSlotHooks,
+            BudgetPauseState, SenderFeedbackHandle, SenderSlotHooks, VideoSenderRunConfig,
             run_video_sender_with_slot_and_feedback,
         },
     };
@@ -1346,20 +1348,22 @@ async fn issue83_empty_queue_debt_drain_lag_holds_and_auto_releases_backpressure
     let preempt_notify = Arc::new(Notify::new());
     let (_pause_tx, pause_rx) = watch::channel(BudgetPauseState::default());
     let sender = tokio::spawn(run_video_sender_with_slot_and_feedback(
-        MediaRoute::new(client),
-        Arc::clone(&backlog),
-        Arc::clone(&video_notify),
-        preempt_notify,
-        Arc::new(|| {}),
-        SenderSlotHooks {
-            shared_skip_flag: Arc::new(AtomicBool::new(false)),
-            bp_handle: Some(Arc::clone(&bp_handle)),
-            active_slot_count: Arc::new(AtomicUsize::new(1)),
-            target_bitrate_kbps: Arc::new(AtomicU32::new(1_000)),
-            budget_pause_rx: pause_rx,
+        VideoSenderRunConfig {
+            route: MediaRoute::new(client),
+            backlog: Arc::clone(&backlog),
+            video_notify: Arc::clone(&video_notify),
+            preempt_notify,
+            on_idr_needed: Arc::new(|| {}),
+            hooks: SenderSlotHooks {
+                shared_skip_flag: Arc::new(AtomicBool::new(false)),
+                bp_handle: Some(Arc::clone(&bp_handle)),
+                active_slot_count: Arc::new(AtomicUsize::new(1)),
+                target_bitrate_kbps: Arc::new(AtomicU32::new(1_000)),
+                budget_pause_rx: pause_rx,
+            },
+            feedback: Some(SenderFeedbackHandle::new(0, true)),
+            shutdown: shutdown.clone(),
         },
-        Some(SenderFeedbackHandle::new(0, true)),
-        shutdown.clone(),
     ));
 
     let frame_at = Instant::now();

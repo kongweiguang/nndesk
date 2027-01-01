@@ -202,7 +202,7 @@ pub(crate) async fn execute_viewer_stream_negotiation_with_conflict(
                 let reason = conflict.reason.clone();
                 let allowed = conflict.takeover_allowed;
                 *takeover_conflict = Some(conflict);
-                return Err(if allowed || reason.contains("SessionConflict") {
+                return Err(if allowed || is_session_conflict_reason(&reason) {
                     AppError::Conflict(reason)
                 } else {
                     AppError::PermissionDenied(reason)
@@ -214,7 +214,7 @@ pub(crate) async fn execute_viewer_stream_negotiation_with_conflict(
                 ..
             } => {
                 let reason = reason.unwrap_or_else(|| "主机拒绝会话".into());
-                return Err(if reason.contains("SessionConflict") {
+                return Err(if is_session_conflict_reason(&reason) {
                     AppError::Conflict(reason)
                 } else {
                     AppError::PermissionDenied(reason)
@@ -235,4 +235,9 @@ pub(crate) async fn execute_viewer_stream_negotiation_with_conflict(
         remote_capabilities,
         remote_capabilities_ext,
     })
+}
+
+/// 识别宿主返回的交互槽位冲突原因（兼容旧版 `SessionConflict` 调试串与新版中文可读文案）。
+fn is_session_conflict_reason(reason: &str) -> bool {
+    reason.contains("SessionConflict") || reason.contains("占用交互槽位")
 }

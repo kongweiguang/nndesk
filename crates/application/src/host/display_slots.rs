@@ -16,7 +16,7 @@ use nndesk_protocol::DisplayDescriptor;
 
 use crate::{
     error::AppError,
-    host::slot_ownership::is_opaque_display_token,
+    host::virtual_display_registry::is_opaque_display_token,
     ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
 };
 

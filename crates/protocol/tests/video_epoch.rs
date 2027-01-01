@@ -25,29 +25,17 @@ fn prefix_keeps_wire_layout_and_cannot_be_a_video_header() {
     assert_eq!(decode_video_epoch_prefix(&expected), None);
 }
 
-/// 对齐新旧首条路径，检查半环边界、回绕和内部计数器的溢出保护。
+/// 对齐初始与后续路径的规范映射，检查半环边界、回绕和内部计数器的溢出保护。
 #[test]
 fn generation_only_advances_on_forward_nonzero_epochs() {
-    assert_eq!(video_generation_from_prefix(0, 1, true), Some(1));
-    assert_eq!(video_generation_from_prefix(0, 2, false), Some(1));
-    assert_eq!(video_generation_from_prefix(0, 32_768, false), Some(32_767));
-    assert_eq!(video_generation_from_prefix(0, 32_769, false), None);
-    for legacy in [false, true] {
-        let last = u64::from(u16::MAX) - 1 + u64::from(legacy);
-        assert_eq!(video_generation_from_prefix(last, 0, legacy), None);
-        assert_eq!(
-            video_generation_from_prefix(last, u16::MAX, legacy),
-            Some(last)
-        );
-        assert_eq!(
-            video_generation_from_prefix(last, 1, legacy),
-            Some(last + 1)
-        );
-        assert_eq!(
-            video_generation_from_prefix(last + 1, u16::MAX, legacy),
-            None
-        );
-    }
+    assert_eq!(video_generation_from_prefix(0, 2), Some(1));
+    assert_eq!(video_generation_from_prefix(0, 32_768), Some(32_767));
+    assert_eq!(video_generation_from_prefix(0, 32_769), None);
+    let last = u64::from(u16::MAX) - 1;
+    assert_eq!(video_generation_from_prefix(last, 0), None);
+    assert_eq!(video_generation_from_prefix(last, u16::MAX), Some(last));
+    assert_eq!(video_generation_from_prefix(last, 1), Some(last + 1));
+    assert_eq!(video_generation_from_prefix(last + 1, u16::MAX), None);
     assert_eq!(video_wire_epoch(u64::MAX), 1);
-    assert_eq!(video_generation_from_prefix(u64::MAX, 2, false), None);
+    assert_eq!(video_generation_from_prefix(u64::MAX, 2), None);
 }

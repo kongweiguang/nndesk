@@ -232,6 +232,21 @@ impl DeviceRepository for MemoryDeviceRepository {
         Ok(())
     }
 
+    /// 按端点单列原子更新默认画质配置。
+    async fn update_device_default_profile(
+        &self,
+        endpoint_id: &EndpointIdentity,
+        profile: &nndesk_domain::StreamProfile,
+    ) -> Result<bool, AppError> {
+        profile.validate()?;
+        let mut map = self.devices.lock().expect("devices lock");
+        if let Some(device) = map.values_mut().find(|d| &d.endpoint_id == endpoint_id) {
+            device.default_profile = profile.clone();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// 删除目标内存行并返回是否存在。
     async fn delete_device(&self, id: DeviceId) -> Result<bool, AppError> {
         Ok(self

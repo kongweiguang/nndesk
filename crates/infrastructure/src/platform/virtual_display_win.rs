@@ -372,13 +372,6 @@ pub fn probe_online_idd_interfaces() -> OnlineIddInterfaces {
     OnlineIddInterfaces::default()
 }
 
-/// 只读检查系统是否存在真实在线的 MttVDD 管道或 SudoVDA / Parsec VDD / Amyuni `usbmmidd_v2` 在线 PnP 接口。
-#[cfg(windows)]
-#[allow(dead_code)]
-fn has_connectable_idd_interface() -> bool {
-    probe_online_idd_interfaces().has_any_connectable()
-}
-
 /// 临时未命名手动重置内核等待事件的 RAII 守卫，确保任意早期 `?` 返回都配对释放 `HANDLE`。
 #[cfg(windows)]
 pub(crate) struct WaitEventGuard(Option<HANDLE>);

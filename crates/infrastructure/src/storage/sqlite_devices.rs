@@ -29,7 +29,7 @@ use crate::{
 };
 
 /// 当前设备簿 SQLite schema 版本号；打开高于此版本的库文件必须拒绝写入以防降级破坏。
-pub const CURRENT_DEVICE_DB_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_DEVICE_DB_SCHEMA_VERSION: u32 = 1;
 
 #[path = "sqlite_account_devices.rs"]
 mod account_devices;
@@ -249,8 +249,8 @@ impl SqliteDeviceRepository {
                                 name = ?1, os = ?2, status = ?3, discovery_source = ?4,
                                 favorite = ?5, lan_addresses_json = ?6, last_seen_at = ?7,
                                 updated_at = ?8, wol_mac = ?9, wol_broadcast_addr = ?10,
-                                wol_port = ?11, local_provenance = 'explicit_local'
-                             WHERE id = ?12 AND local_provenance = 'account_only'",
+                                wol_port = ?11, local_provenance = ?12
+                             WHERE id = ?13 AND local_provenance = 'account_only'",
                             params![
                                 device.name,
                                 encode_device_os(device.os),
@@ -263,6 +263,7 @@ impl SqliteDeviceRepository {
                                 wol_mac,
                                 wol_broadcast,
                                 wol_port,
+                                LocalDeviceProvenance::ExplicitLocal.as_str(),
                                 saved_id,
                             ],
                         )
@@ -342,11 +343,7 @@ impl SqliteDeviceRepository {
                     default_profile_json,
                     device.notes,
                     device.last_app_tab.as_str(),
-                    if scope == SaveScope::ExplicitLocal {
-                        LocalDeviceProvenance::ExplicitLocal.as_str()
-                    } else {
-                        LocalDeviceProvenance::LegacyUnknown.as_str()
-                    },
+                    LocalDeviceProvenance::ExplicitLocal.as_str(),
                     scope == SaveScope::Full,
                 ],
             );

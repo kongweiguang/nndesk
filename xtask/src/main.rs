@@ -25,7 +25,14 @@ fn dispatch(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
 
     match task {
         "architecture" => architecture::check(&root),
-        "fmt" => command::cargo(&root, &["fmt", "--all", "--", "--check"]),
+        "fmt" => {
+            let write = match arguments.get(1).map(String::as_str) {
+                None => false,
+                Some("--write") => true,
+                Some(other) => return Err(format!("unknown fmt option: {other}").into()),
+            };
+            command::rustfmt_workspace(&root, write)
+        }
         "check" => command::cargo(
             &root,
             &["--locked", "check", "--workspace", "--all-targets"],
@@ -45,7 +52,7 @@ fn dispatch(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
         "test" => command::cargo(&root, &["--locked", "test", "--workspace"]),
         "ci" | "verify" => {
             architecture::check(&root)?;
-            command::cargo(&root, &["fmt", "--all", "--", "--check"])?;
+            command::rustfmt_workspace(&root, false)?;
             command::cargo(
                 &root,
                 &[

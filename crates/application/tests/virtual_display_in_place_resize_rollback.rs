@@ -1,4 +1,6 @@
 //! 应用层虚拟屏原地改分辨率错误传播与 `PendingDisplayAttach` 超时回滚回归测试（覆盖 B4 + B7）。
+//!
+//! @author kongweiguang
 
 #[allow(dead_code)]
 #[path = "support/reconnect_harness.rs"]

@@ -37,12 +37,12 @@ fn bitmap() -> CursorBitmap {
     }
 }
 
-/// 新变体只能追加为 74/75，特性位保持独立且未提前写入组合根能力集。
+/// 新变体只能追加为 74/75，光标呈现特性位已晋升至 `KNOWN_FEATURE_BITS`。
 #[test]
 fn cursor_variants_are_appended_with_independent_feature_bit() {
     assert_eq!(MAX_CONTROL_MESSAGE_DISCRIMINANT, 78);
     assert_eq!(FEAT_CURSOR_PRESENTATION, 1 << 14);
-    assert_eq!(KNOWN_FEATURE_BITS & FEAT_CURSOR_PRESENTATION, 0);
+    assert_ne!(KNOWN_FEATURE_BITS & FEAT_CURSOR_PRESENTATION, 0);
     assert_eq!(MAX_CURSOR_DIMENSION, 256);
     assert_eq!(MAX_CURSOR_RGBA_BYTES, 256 * 256 * 4);
 

@@ -768,17 +768,17 @@ impl P2pUpgradeController {
                             );
                             *actor.last_telemetry.lock().unwrap() = Some(telemetry);
                             owned_sidecar = Some(direct.clone());
-                            activate(
-                                &session,
-                                &actor,
-                                &mut rx,
+                            activate(ActivateSidecarCtx {
+                                session: &session,
+                                state: &actor,
+                                rx: &mut rx,
                                 id,
                                 initiator,
-                                (direct, send, recv),
-                                &timing,
+                                sidecar: (direct, send, recv),
+                                timing: &timing,
                                 permit,
-                                round_permit.clone(),
-                            )
+                                round_permit: round_permit.clone(),
+                            })
                             .await
                         };
                         tokio::pin!(round);
@@ -1183,12 +1183,11 @@ fn restore_primary(
     }
 }
 
-/// 两侧消费同代次主流栅栏后，以权威许可提交媒体路由。
-#[allow(clippy::too_many_arguments)]
-async fn activate(
-    session: &SidecarMux,
-    state: &State,
-    rx: &mut mpsc::Receiver<Signal>,
+/// 直连侧车切换媒体路由所需的运行态与权威许可上下文。
+struct ActivateSidecarCtx<'a> {
+    session: &'a SidecarMux,
+    state: &'a State,
+    rx: &'a mut mpsc::Receiver<Signal>,
     id: u64,
     initiator: bool,
     sidecar: (
@@ -1196,10 +1195,24 @@ async fn activate(
         noq::SendStream,
         noq::RecvStream,
     ),
-    timing: &OobUpgradeTimingConfig,
+    timing: &'a OobUpgradeTimingConfig,
     permit: CutoverPermit,
     round_permit: RoundPermit,
-) -> Result<RoundCompletion, AppError> {
+}
+
+/// 两侧消费同代次主流栅栏后，以权威许可提交媒体路由。
+async fn activate(ctx: ActivateSidecarCtx<'_>) -> Result<RoundCompletion, AppError> {
+    let ActivateSidecarCtx {
+        session,
+        state,
+        rx,
+        id,
+        initiator,
+        sidecar,
+        timing,
+        permit,
+        round_permit,
+    } = ctx;
     let (sidecar, stream, recv) = sidecar;
     if id != round_permit.session_nonce() {
         return Err(AppError::Cancelled("切换轮次与许可不匹配".into()));

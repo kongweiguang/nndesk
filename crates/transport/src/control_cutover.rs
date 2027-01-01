@@ -98,19 +98,29 @@ async fn lock_bounded<'a, T>(
         .map_err(|_| AppError::Timeout("控制写队列锁等待超出预算".to_owned()))
 }
 
+/// 控制流切向直连侧车时的代次许可与故障状态上下文。
+pub(crate) struct CutoverParams<'a> {
+    pub(crate) nonce: u64,
+    pub(crate) epoch: u32,
+    pub(crate) stream: noq::SendStream,
+    pub(crate) connection: noq::Connection,
+    pub(crate) permit: &'a crate::p2p_upgrade_actor::CutoverPermit,
+    pub(crate) round_permit: &'a RoundPermit,
+    pub(crate) primary_poisoned: Option<&'a AtomicBool>,
+}
+
 impl ControlPlane {
     /// 主流栅栏先完整发送，随后在同一权威代次锁内提交直连写端；撤销时显式结算已发出的栅栏。
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn cutover_checked(
-        &self,
-        nonce: u64,
-        epoch: u32,
-        stream: noq::SendStream,
-        connection: noq::Connection,
-        permit: &crate::p2p_upgrade_actor::CutoverPermit,
-        round_permit: &RoundPermit,
-        primary_poisoned: Option<&AtomicBool>,
-    ) -> Result<(), AppError> {
+    pub(crate) async fn cutover_checked(&self, params: CutoverParams<'_>) -> Result<(), AppError> {
+        let CutoverParams {
+            nonce,
+            epoch,
+            stream,
+            connection,
+            permit,
+            round_permit,
+            primary_poisoned,
+        } = params;
         if nonce != round_permit.session_nonce() {
             return Err(AppError::Cancelled("切换轮次与许可不匹配".into()));
         }

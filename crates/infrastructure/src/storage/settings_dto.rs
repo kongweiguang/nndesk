@@ -14,8 +14,8 @@ use nndesk_application::ports::{
     transport::RelayPolicy,
 };
 use nndesk_domain::{
-    AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, EndpointIdentity, PinRotationPolicy,
-    QualityPreset, StreamProfile, TrustRecord, VideoCodecKind,
+    AccessMode, AccessPolicy, BitrateMode, ChromaSubsampling, ColorDepth, EndpointIdentity,
+    PinRotationPolicy, QualityPreset, StreamProfile, TrustRecord, VideoCodecKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +84,16 @@ pub(crate) enum RelayPolicyDto {
     Disabled,
 }
 
+/// 串流码率控制模式 DTO。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BitrateModeDto {
+    #[default]
+    Auto,
+    Preset,
+    Custom,
+}
+
 /// 默认串流画质配置 DTO。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,6 +108,8 @@ pub(crate) struct StreamProfileDto {
     pub cursor_mode: String,
     pub audio_enabled: bool,
     pub clipboard_sync: bool,
+    #[serde(default)]
+    pub bitrate_mode: BitrateModeDto,
 }
 
 /// 临时 PIN 轮换策略 DTO。
@@ -397,6 +409,11 @@ impl From<&StreamProfile> for StreamProfileDto {
             .to_owned(),
             audio_enabled: profile.audio_enabled,
             clipboard_sync: profile.clipboard_sync,
+            bitrate_mode: match profile.bitrate_mode {
+                BitrateMode::Auto => BitrateModeDto::Auto,
+                BitrateMode::Preset => BitrateModeDto::Preset,
+                BitrateMode::Custom => BitrateModeDto::Custom,
+            },
         }
     }
 }
@@ -435,6 +452,11 @@ impl StreamProfileDto {
             "game_relative_locked" => nndesk_domain::CursorMode::GameRelativeLocked,
             other => return Err(format!("未知的 cursor_mode：{other}")),
         };
+        let bitrate_mode = match self.bitrate_mode {
+            BitrateModeDto::Auto => BitrateMode::Auto,
+            BitrateModeDto::Preset => BitrateMode::Preset,
+            BitrateModeDto::Custom => BitrateMode::Custom,
+        };
         Ok(StreamProfile {
             quality_preset,
             target_fps: self.target_fps,
@@ -446,6 +468,7 @@ impl StreamProfileDto {
             cursor_mode,
             audio_enabled: self.audio_enabled,
             clipboard_sync: self.clipboard_sync,
+            bitrate_mode,
         })
     }
 }

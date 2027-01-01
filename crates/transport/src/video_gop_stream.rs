@@ -15,10 +15,7 @@
 use std::{
     cell::Cell,
     collections::VecDeque,
-    sync::{
-        Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, AtomicU32, AtomicUsize},
-    },
+    sync::{Arc, Mutex as StdMutex},
     time::{Duration, Instant},
 };
 
@@ -421,14 +418,6 @@ impl DrainingGopSlot {
             gop.reset_corrupted(code);
         }
     }
-}
-
-/// 单屏幕发送协程挂载的可选跨层协同钩子（跳过状态原子位、多订阅者背压槽位句柄、并发屏幕计数与共享目标码率）。
-pub(crate) struct SenderSlotHooks {
-    pub(crate) shared_skip_flag: Arc<AtomicBool>,
-    pub(crate) bp_handle: Option<Arc<DisplaySlotBackpressureHandle>>,
-    pub(crate) active_slot_count: Arc<AtomicUsize>,
-    pub(crate) target_bitrate_kbps: Arc<AtomicU32>,
 }
 
 /// 将帧边界完整的 `active_gop` 迁入单槽 `draining_gop`（绝不直接 `reset` 误杀在途 IDR）。

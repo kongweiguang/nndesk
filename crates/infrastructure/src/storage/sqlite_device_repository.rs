@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use nndesk_application::{AppError, ports::storage::DeviceRepository};
 use nndesk_domain::{
     AccountHostSnapshot, AccountScope, Device, DeviceId, EndpointIdentity, LocalDeviceProvenance,
-    QuickAppLaunchMode, QuickLaunchApp,
+    QuickAppLaunchMode, QuickLaunchApp, StreamProfile,
 };
 use rusqlite::params;
 use uuid::Uuid;
@@ -196,6 +196,31 @@ impl DeviceRepository for SqliteDeviceRepository {
     ) -> Result<bool, AppError> {
         self.is_device_in_account_scope_impl(scope, endpoint_id)
             .await
+    }
+
+    /// 按节点标识单列原子更新设备默认画质配置，避免整行保存覆盖并发编辑。
+    async fn update_device_default_profile(
+        &self,
+        endpoint_id: &EndpointIdentity,
+        profile: &StreamProfile,
+    ) -> Result<bool, AppError> {
+        profile.validate()?;
+        let repo = self.clone();
+        let endpoint = endpoint_id.as_str().to_owned();
+        let profile = profile.clone();
+        run_blocking("原子更新设备默认画质配置", move || {
+            let profile_json = serde_json::to_string(&profile)
+                .map_err(|err| InfraError::database("序列化默认画质配置", err.to_string()))?;
+            let conn = repo.lock_conn()?;
+            let updated = conn
+                .execute(
+                    "UPDATE devices SET default_profile_json = ?1, updated_at = ?2 WHERE endpoint_id = ?3",
+                    params![profile_json, Utc::now().to_rfc3339(), endpoint],
+                )
+                .map_err(|err| InfraError::database("更新设备默认画质配置列", err.to_string()))?;
+            Ok(updated > 0)
+        })
+        .await
     }
 
     /// 删除设备行并由外键级联清除其账号关联及本地子表。

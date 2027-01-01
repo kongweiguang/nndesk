@@ -1,46 +1,101 @@
-//! 双列表升级前保留一致快照。@author kongweiguang
+//! 设备簿 SQLite 规范 Schema v1 初始化与结构校验。
+//!
+//! 设计取舍：发布前收口为单一规范 Schema v1（`PRAGMA user_version = 1`），移除历史 V1→V4 渐进
+//! `ALTER TABLE` 阶梯与 `.v2.bak` 快照逻辑；同时去除 `UNIQUE` / 主键前缀已覆盖的冗余索引，
+//! 并补齐 `account_devices(device_id)` 外键索引以加速级联删除与孤儿清理。
+//!
+//! @author kongweiguang
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::Utc;
-use rusqlite::{
-    Connection, OpenFlags, TransactionBehavior,
-    backup::{Backup, StepResult},
-};
-use tempfile::NamedTempFile;
+use rusqlite::{Connection, TransactionBehavior};
 
 use super::{CURRENT_DEVICE_DB_SCHEMA_VERSION, InfraError};
 
-const SCHEMA_V1_DDL: &str = "
+const CANONICAL_SCHEMA_V1_DDL: &str = "
 CREATE TABLE IF NOT EXISTS schema_migrations (
-    version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL
+    version INTEGER PRIMARY KEY,
+    description TEXT NOT NULL,
+    applied_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS devices (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint_id TEXT NOT NULL UNIQUE,
-    os TEXT NOT NULL, status TEXT NOT NULL, discovery_source TEXT NOT NULL,
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    endpoint_id TEXT NOT NULL UNIQUE,
+    os TEXT NOT NULL,
+    status TEXT NOT NULL,
+    discovery_source TEXT NOT NULL,
     favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
-    group_name TEXT, lan_addresses_json TEXT NOT NULL, last_seen_at TEXT,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-    wol_mac TEXT, wol_broadcast_addr TEXT, wol_port INTEGER,
-    default_profile_json TEXT NOT NULL, notes TEXT
+    group_name TEXT,
+    lan_addresses_json TEXT NOT NULL,
+    last_seen_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    wol_mac TEXT,
+    wol_broadcast_addr TEXT,
+    wol_port INTEGER,
+    default_profile_json TEXT NOT NULL,
+    notes TEXT,
+    last_app_tab TEXT NOT NULL DEFAULT 'desktop_quick',
+    local_provenance TEXT NOT NULL DEFAULT 'local'
 );
 CREATE TABLE IF NOT EXISTS quick_launch_presets (
-    id TEXT PRIMARY KEY, device_id TEXT NOT NULL, sort_order INTEGER NOT NULL,
-    name TEXT NOT NULL, description TEXT NOT NULL, profile_json TEXT NOT NULL,
-    preferred_display_id INTEGER, access_mode TEXT NOT NULL,
+    id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    sort_order INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    profile_json TEXT NOT NULL,
+    preferred_display_id INTEGER,
+    access_mode TEXT NOT NULL,
     FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_devices_endpoint_id ON devices(endpoint_id);
-CREATE INDEX IF NOT EXISTS idx_devices_favorite_group ON devices(favorite DESC, group_name, name COLLATE NOCASE);
-CREATE INDEX IF NOT EXISTS idx_presets_device_order ON quick_launch_presets(device_id, sort_order ASC);";
-
-const SCHEMA_V2_DDL: &str = "
 CREATE TABLE IF NOT EXISTS device_quick_apps (
-    id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
-    name TEXT NOT NULL, executable_path TEXT NOT NULL, args_json TEXT NOT NULL,
-    icon_key TEXT, sort_order INTEGER NOT NULL
+    id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    executable_path TEXT NOT NULL,
+    args_json TEXT NOT NULL,
+    icon_key TEXT,
+    sort_order INTEGER NOT NULL,
+    launch_mode TEXT NOT NULL DEFAULT 'desktop_quick',
+    app_id TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_quick_apps_device_order ON device_quick_apps(device_id, sort_order ASC);";
+CREATE TABLE IF NOT EXISTS account_devices (
+    server_url TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    endpoint_id TEXT NOT NULL,
+    device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    os TEXT NOT NULL,
+    favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
+    wol_mac TEXT,
+    wol_broadcast_addr TEXT,
+    wol_port INTEGER,
+    relay_url TEXT,
+    direct_addrs_json TEXT NOT NULL DEFAULT '[]',
+    last_seen_at TEXT,
+    online INTEGER NOT NULL DEFAULT 0 CHECK (online IN (0, 1)),
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (server_url, user_id, endpoint_id)
+);
+CREATE INDEX IF NOT EXISTS idx_devices_favorite_group
+    ON devices(favorite DESC, group_name, name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_presets_device_order
+    ON quick_launch_presets(device_id, sort_order ASC);
+CREATE INDEX IF NOT EXISTS idx_quick_apps_device_order
+    ON device_quick_apps(device_id, launch_mode, sort_order ASC);
+CREATE INDEX IF NOT EXISTS idx_account_devices_device_id
+    ON account_devices(device_id);";
+
+const CORE_TABLES: &[&str] = &[
+    "schema_migrations",
+    "devices",
+    "quick_launch_presets",
+    "device_quick_apps",
+    "account_devices",
+];
 
 /// 检查版本先于修改 WAL 模式，避免降级打开改写未来版本的库文件。
 pub(super) fn read_schema_version(conn: &Connection) -> Result<u32, InfraError> {
@@ -57,55 +112,66 @@ pub(super) fn read_schema_version(conn: &Connection) -> Result<u32, InfraError> 
     Ok(version)
 }
 
-/// 旧库逐版提交，写锁内复核版本，以便多进程同时首次启动也不会重复升级。
-pub(super) fn migrate_schema(conn: &mut Connection, path: &Path) -> Result<(), InfraError> {
-    let initial = read_schema_version(conn)?;
+/// 在写锁事务内初始化规范 Schema v1 并核验全部核心表与关键列存在。
+///
+/// 并发约束：先设置 `busy_timeout` 再只读检查 `user_version`（拒绝未来版本前不修改库文件），
+/// 且对首次冷启动建库时 `PRAGMA journal_mode=WAL` 可能瞬时返回的 `SQLITE_BUSY` 做有界重试。
+pub(super) fn migrate_schema(conn: &mut Connection, _path: &Path) -> Result<(), InfraError> {
     conn.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(migration_error)?;
-    conn.execute_batch(
-        "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
-    )
-    .map_err(migration_error)?;
-    for (version, ddl, description) in [
-        (
-            1,
-            SCHEMA_V1_DDL,
-            "initial devices and quick_launch_presets schema with WAL and FK",
-        ),
-        (
-            2,
-            SCHEMA_V2_DDL,
-            "add device_quick_apps table for remote quick-launch apps",
-        ),
-    ] {
-        if initial >= version {
-            continue;
+    let initial = read_schema_version(conn)?;
+    let mut wal_ready = false;
+    for attempt in 0..20u32 {
+        match conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+        ) {
+            Ok(()) => {
+                wal_ready = true;
+                break;
+            }
+            Err(rusqlite::Error::SqliteFailure(ffi_err, _))
+                if matches!(
+                    ffi_err.code,
+                    rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                ) && attempt < 19 =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(
+                    10 * u64::from(attempt + 1),
+                ));
+            }
+            Err(err) => return Err(migration_error(err)),
         }
+    }
+    if !wal_ready {
+        return Err(InfraError::database(
+            "设备库启用 WAL 模式",
+            "并发建库等待写锁超时",
+        ));
+    }
+    if initial < CURRENT_DEVICE_DB_SCHEMA_VERSION {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(migration_error)?;
-        if read_schema_version(&tx)? >= version {
-            continue;
-        }
-        tx.execute_batch(ddl).map_err(migration_error)?;
-        tx.execute(
-            "INSERT INTO schema_migrations(version, description, applied_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params![version, description, Utc::now().to_rfc3339()],
-        )
-        .map_err(migration_error)?;
-        tx.pragma_update(None, "user_version", version)
+        if read_schema_version(&tx)? < CURRENT_DEVICE_DB_SCHEMA_VERSION {
+            tx.execute_batch(CANONICAL_SCHEMA_V1_DDL)
+                .map_err(migration_error)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version, description, applied_at)
+                 VALUES (?1, ?2, ?3)",
+                rusqlite::params![
+                    CURRENT_DEVICE_DB_SCHEMA_VERSION,
+                    "canonical devices schema v1 with account_devices FK index and two-state provenance",
+                    Utc::now().to_rfc3339(),
+                ],
+            )
             .map_err(migration_error)?;
+            tx.pragma_update(None, "user_version", CURRENT_DEVICE_DB_SCHEMA_VERSION)
+                .map_err(migration_error)?;
+        }
         tx.commit().map_err(migration_error)?;
     }
-    if initial < 3 {
-        let backup = initial != 0 && path != Path::new(":memory:");
-        migrate(conn, backup.then_some(path))?;
-    }
-    if read_schema_version(conn)? < 4 {
-        migrate_v4(conn)?;
-    }
-    // 最终校验也必须等待其他连接的迁移写事务结束；否则 WAL 读视图可能先看到新 user_version、
-    // 尚未看到同一迁移中的 account_devices DDL，从而把进行中的合法升级误报为损坏数据库。
+
+    // 最终校验在写锁事务内执行，确保多连接并发首次建库时 WAL 视图已同步看到完整 DDL。
     let validation_tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(migration_error)?;
@@ -113,94 +179,20 @@ pub(super) fn migrate_schema(conn: &mut Connection, path: &Path) -> Result<(), I
     validation_tx.commit().map_err(migration_error)?;
     conn.prepare("SELECT last_app_tab, local_provenance FROM devices")
         .map_err(migration_error)?;
-    conn.prepare("SELECT launch_mode,app_id FROM device_quick_apps")
+    conn.prepare("SELECT launch_mode, app_id FROM device_quick_apps")
         .map_err(migration_error)?;
     conn.prepare(
-        "SELECT server_url,user_id,endpoint_id,device_id,name,os,favorite,
-                wol_mac,wol_broadcast_addr,wol_port,relay_url,direct_addrs_json,
-                last_seen_at,online,synced_at FROM account_devices",
+        "SELECT server_url, user_id, endpoint_id, device_id, name, os, favorite,
+                wol_mac, wol_broadcast_addr, wol_port, relay_url, direct_addrs_json,
+                last_seen_at, online, synced_at FROM account_devices",
     )
     .map_err(migration_error)?;
     Ok(())
 }
 
-/// 在写锁与单个事务内将 v3 设备簿升级为账号隔离结构，重复启动可安全续跑。
-fn migrate_v4(conn: &mut Connection) -> Result<(), InfraError> {
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(migration_error)?;
-    if read_schema_version(&tx)? >= 4 {
-        return Ok(());
-    }
-    if !has_column(&tx, "devices", "local_provenance")? {
-        tx.execute_batch(
-            "ALTER TABLE devices ADD COLUMN local_provenance TEXT NOT NULL DEFAULT 'legacy_unknown'",
-        )
-        .map_err(migration_error)?;
-    }
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS account_devices (
-            server_url TEXT NOT NULL,
-            user_id TEXT NOT NULL,
-            endpoint_id TEXT NOT NULL,
-            device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
-            name TEXT NOT NULL,
-            os TEXT NOT NULL,
-            favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
-            wol_mac TEXT,
-            wol_broadcast_addr TEXT,
-            wol_port INTEGER,
-            relay_url TEXT,
-            direct_addrs_json TEXT NOT NULL DEFAULT '[]',
-            last_seen_at TEXT,
-            online INTEGER NOT NULL DEFAULT 0 CHECK (online IN (0, 1)),
-            synced_at TEXT NOT NULL,
-            PRIMARY KEY (server_url, user_id, endpoint_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_account_devices_scope
-            ON account_devices(server_url, user_id);",
-    )
-    .map_err(migration_error)?;
-    tx.execute(
-        "INSERT OR IGNORE INTO schema_migrations(version, description, applied_at)
-         VALUES (4, 'account-scoped server-authoritative device state', ?1)",
-        [Utc::now().to_rfc3339()],
-    )
-    .map_err(migration_error)?;
-    tx.pragma_update(None, "user_version", 4)
-        .map_err(migration_error)?;
-    tx.commit().map_err(migration_error)
-}
-
-/// 探测迁移列是否已存在，兼容崩溃后由旧工具手动完成部分 DDL 的数据库。
-fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, InfraError> {
-    let mut stmt = conn
-        .prepare(&format!("PRAGMA table_info({table})"))
-        .map_err(migration_error)?;
-    let columns = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(migration_error)?;
-    for existing in columns {
-        if existing.map_err(migration_error)? == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// 备份与主库均需具备完整的核心表，避免用损坏的快照冒充可恢复数据。
+/// 直接查询 `sqlite_master` 核验全部核心表存在，防止瞬时错误被元数据 API 误判为缺失表。
 fn validate_schema_tables(conn: &Connection) -> Result<(), InfraError> {
-    let mut tables = vec![
-        "schema_migrations",
-        "devices",
-        "quick_launch_presets",
-        "device_quick_apps",
-    ];
-    if read_schema_version(conn)? >= 4 {
-        tables.push("account_devices");
-    }
-    for table in tables {
-        // 直接查询 sqlite_master，避免 `table_exists` 把元数据 API 的瞬时 SQLITE_ERROR 全部映射成“表不存在”。
+    for table in CORE_TABLES {
         let exists: bool = conn
             .query_row(
                 "SELECT EXISTS(
@@ -220,62 +212,7 @@ fn validate_schema_tables(conn: &Connection) -> Result<(), InfraError> {
     Ok(())
 }
 
-/// 将备份失败与 SQL 失败统一为可追踪的迁移故障。
+/// 将 SQL 失败统一包装为可追踪的设备库 schema 初始化故障。
 fn migration_error(error: rusqlite::Error) -> InfraError {
-    InfraError::database("设备库版本校验与升级", error.to_string())
-}
-
-/// 写锁下对每次迁移生成独立快照；重试不覆盖既有副本，且不得沿用过期内容。
-fn snapshot(path: &Path) -> Result<(), InfraError> {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".v2.bak");
-    let mut target = PathBuf::from(name);
-    if target.is_file() {
-        let backup = Connection::open_with_flags(&target, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(migration_error)?;
-        if read_schema_version(&backup)? != 2 {
-            return Err(InfraError::database("校验既有快照", "备份不是 v2 数据库"));
-        }
-        validate_schema_tables(&backup)?;
-        let mut unique = path.as_os_str().to_owned();
-        unique.push(format!(".v2.{}.bak", uuid::Uuid::new_v4()));
-        target = PathBuf::from(unique);
-    }
-    let temp = NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))
-        .map_err(|err| InfraError::storage_io("创建设备库临时快照", err))?;
-    {
-        let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(migration_error)?;
-        let mut dest = Connection::open(temp.path()).map_err(migration_error)?;
-        let backup = Backup::new(&source, &mut dest).map_err(migration_error)?;
-        if !matches!(backup.step(-1).map_err(migration_error)?, StepResult::Done) {
-            return Err(InfraError::database("备份设备库", "快照未完整写入"));
-        }
-    }
-    temp.persist_noclobber(target)
-        .map_err(|err| InfraError::storage_io("发布设备库快照", err.error))?;
-    Ok(())
-}
-
-/// 将 DDL、版本和历史放在一个事务内，等待并发升级后再次核对实际版本。
-fn migrate(conn: &mut Connection, path: Option<&Path>) -> Result<(), InfraError> {
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(migration_error)?;
-    // 写锁等待期间其他连接可能已把同一库升到 v3 或更高；按目标版本幂等跳过，绝不能重放旧 DDL。
-    if read_schema_version(&tx)? >= 3 {
-        return Ok(());
-    }
-    validate_schema_tables(&tx)?;
-    if let Some(path) = path {
-        snapshot(path)?;
-    }
-    tx.execute_batch("ALTER TABLE device_quick_apps ADD COLUMN launch_mode TEXT NOT NULL DEFAULT 'desktop_quick';
-        ALTER TABLE device_quick_apps ADD COLUMN app_id TEXT;
-        DROP INDEX IF EXISTS idx_quick_apps_device_order;
-        CREATE INDEX idx_quick_apps_device_order ON device_quick_apps(device_id, launch_mode, sort_order ASC);
-        ALTER TABLE devices ADD COLUMN last_app_tab TEXT NOT NULL DEFAULT 'desktop_quick';
-        PRAGMA user_version=3;").map_err(migration_error)?;
-    tx.execute("INSERT INTO schema_migrations(version, description, applied_at) VALUES (3, 'dual quick app lists', ?1)", [Utc::now().to_rfc3339()]).map_err(migration_error)?;
-    tx.commit().map_err(migration_error)
+    InfraError::database("设备库版本校验与初始化", error.to_string())
 }

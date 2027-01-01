@@ -28,32 +28,29 @@ impl AccountScope {
     }
 }
 
-/// 设备簿条目的来源标记；旧行保留为未知来源以兼容升级前的数据。
+/// 设备簿条目的二态来源标记：仅区分显式本地保存与纯账号投影主机。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalDeviceProvenance {
+    #[default]
     ExplicitLocal,
     AccountOnly,
-    #[default]
-    LegacyUnknown,
 }
 
 impl LocalDeviceProvenance {
-    /// 返回数据库中稳定使用的来源编码，避免 Rust 变体重命名影响迁移兼容。
+    /// 返回数据库中稳定使用的来源编码，避免 Rust 变体重命名影响存储兼容。
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::ExplicitLocal => "explicit_local",
+            Self::ExplicitLocal => "local",
             Self::AccountOnly => "account_only",
-            Self::LegacyUnknown => "legacy_unknown",
         }
     }
 
     /// 严格解析已知来源编码，未知值由存储层作为损坏数据报告。
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
-            "explicit_local" => Some(Self::ExplicitLocal),
+            "local" => Some(Self::ExplicitLocal),
             "account_only" => Some(Self::AccountOnly),
-            "legacy_unknown" => Some(Self::LegacyUnknown),
             _ => None,
         }
     }

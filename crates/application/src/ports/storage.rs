@@ -349,6 +349,17 @@ pub trait DeviceRepository: Send + Sync {
         Err(AppError::InvalidState("仓储不支持核对账号设备归属".into()))
     }
 
+    /// 按节点标识单列原子更新设备默认画质配置，避免整行回写覆盖并发编辑的其他字段。
+    async fn update_device_default_profile(
+        &self,
+        _endpoint_id: &EndpointIdentity,
+        _profile: &StreamProfile,
+    ) -> Result<bool, AppError> {
+        Err(AppError::InvalidState(
+            "仓储不支持原子更新设备默认画质配置".into(),
+        ))
+    }
+
     /// 按主键删除设备；不存在时返回 `Ok(false)`。
     async fn delete_device(&self, id: DeviceId) -> Result<bool, AppError>;
 }

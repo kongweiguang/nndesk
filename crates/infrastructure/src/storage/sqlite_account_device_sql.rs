@@ -59,9 +59,8 @@ pub(super) fn upsert_account_host_tx(
         .optional()
         .map_err(|err| InfraError::database("查找账号主机设备行", err.to_string()))?;
     let device_id = if let Some(id) = existing_id {
-        // P0-06：已存在的设备行可能是 explicit_local / legacy_unknown 本地设备。
-        // 账号同步只写 account_devices 关联表，绝不回写 devices 行，避免账号名称、收藏、
-        // 在线状态与 WoL 配置污染本地设备目录并在登出后泄露。
+        // 已存在的设备行可能是本地保存设备；账号同步只写 account_devices 关联表，
+        // 绝不回写 devices 行，避免账号名称、收藏、在线状态与 WoL 配置污染本地目录。
         Uuid::parse_str(&id)
             .map(DeviceId)
             .map_err(|err| InfraError::database("解析账号主机设备主键", err.to_string()))?
@@ -140,6 +139,22 @@ pub(super) fn upsert_account_host_tx(
     )
     .map_err(|err| InfraError::database("写入账号主机关联", err.to_string()))?;
     Ok(device_id)
+}
+
+/// 回收不再被任何账号引用且无本地备注、预设或快速应用的孤儿 `account_only` 设备行，防止登出与解绑后持续泄漏。
+pub(super) fn cleanup_orphan_account_only_devices_tx(
+    tx: &Transaction<'_>,
+) -> Result<usize, InfraError> {
+    tx.execute(
+        "DELETE FROM devices
+         WHERE local_provenance = ?1
+           AND NOT EXISTS (SELECT 1 FROM account_devices ad WHERE ad.device_id = devices.id)
+           AND (notes IS NULL OR TRIM(notes) = '')
+           AND NOT EXISTS (SELECT 1 FROM quick_launch_presets p WHERE p.device_id = devices.id)
+           AND NOT EXISTS (SELECT 1 FROM device_quick_apps a WHERE a.device_id = devices.id)",
+        params![LocalDeviceProvenance::AccountOnly.as_str()],
+    )
+    .map_err(|err| InfraError::database("清理孤儿账号设备行", err.to_string()))
 }
 
 /// 读取指定账号关联端点，为事务内剪除缺失行提供稳定快照。

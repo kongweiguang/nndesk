@@ -66,7 +66,7 @@ pub use security::{
 };
 pub use session::{RemoteSession, SessionGeneration, SessionId, SessionPhase, SessionTransition};
 pub use stream::{
-    AccessMode, AudioDeviceBrief, ChromaSubsampling, ColorDepth, CursorMode,
+    AccessMode, AudioDeviceBrief, BitrateMode, ChromaSubsampling, ColorDepth, CursorMode,
     MAX_EXTEND_VIRTUAL_DISPLAYS, MAX_STREAM_BITRATE_KBPS, MAX_TOTAL_DISPLAYS,
     MIN_STREAM_BITRATE_KBPS, P2pUpgradePhase, PrivacyScreenMode, QualityPreset, StreamProfile,
     TelemetrySnapshot, TransportPathKind, VideoCodecKind, VirtualDisplayMode,

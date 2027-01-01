@@ -16,12 +16,12 @@ fn account_scope_normalizes_server_and_user_fields() {
 #[test]
 fn local_device_provenance_round_trips_stable_values() {
     for (value, encoded) in [
-        (LocalDeviceProvenance::ExplicitLocal, "explicit_local"),
+        (LocalDeviceProvenance::ExplicitLocal, "local"),
         (LocalDeviceProvenance::AccountOnly, "account_only"),
-        (LocalDeviceProvenance::LegacyUnknown, "legacy_unknown"),
     ] {
         assert_eq!(value.as_str(), encoded);
         assert_eq!(LocalDeviceProvenance::parse(encoded), Some(value));
     }
+    assert_eq!(LocalDeviceProvenance::parse("legacy_unknown"), None);
     assert_eq!(LocalDeviceProvenance::parse("future_value"), None);
 }

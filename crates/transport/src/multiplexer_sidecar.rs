@@ -8,7 +8,8 @@ use crate::{
     video_display_hub::{IdrCallbackSlots, VideoSendHub},
     video_queue::VideoFrameBacklog,
     video_receiver::{
-        DeliveryFeedbackCallback, IncomingVideoQueue, run_video_receiver_with_feedback,
+        DeliveryFeedbackCallback, IncomingVideoQueue, VideoReceiverFeedbackConfig,
+        run_video_receiver_with_feedback,
     },
     video_sender::IdrNeededCallback,
 };
@@ -265,9 +266,11 @@ impl SidecarMux {
                 self.queue.clone(),
                 self.metrics.clone(),
                 self.reset.clone(),
-                self.delivery_feedback_enabled.clone(),
-                Some(feedback_cb),
-                self.feedback_tracker.clone(),
+                VideoReceiverFeedbackConfig {
+                    delivery_feedback_enabled: self.delivery_feedback_enabled.clone(),
+                    on_delivery_feedback: Some(feedback_cb),
+                    feedback_tracker: self.feedback_tracker.clone(),
+                },
                 cancel.clone(),
             )=>(),
             _ = pump_datagrams(direct.clone(), self.datagrams.clone(), self.video.clone(), cancel.clone())=>(),

@@ -437,53 +437,6 @@ fn legacy_host_service_snapshot_missing_new_auth_fields_decodes_as_none_and_keep
     assert_eq!(legacy_patch.account_session_json, PatchValue::Unchanged);
 }
 
-/// P1-08 回归测试：`HostServiceConfigPatch::into_legacy_clear_compatible` 必须将全部 4 个可清空字段的
-/// `Clear` 转换为旧版 v0.1.29 可识别的空串 `Set("")`，同时原样保留 `Unchanged` 与 `Set(非空)`。
-#[test]
-fn legacy_clear_compatible_converts_clear_to_empty_string_and_preserves_set_and_unchanged() {
-    let patch = HostServiceConfigPatch {
-        unattended_secret_b64: PatchValue::Clear,
-        account_session_json: PatchValue::Set("{\"token\":\"keep\"}".to_owned()),
-        preferred_virtual_display: PatchValue::Clear,
-        preferred_virtual_audio: PatchValue::Unchanged,
-        ..HostServiceConfigPatch::default()
-    };
-
-    let adapted = patch.into_legacy_clear_compatible();
-    assert_eq!(
-        adapted.unattended_secret_b64,
-        PatchValue::Set(String::new())
-    );
-    assert_eq!(
-        adapted.account_session_json,
-        PatchValue::Set("{\"token\":\"keep\"}".to_owned())
-    );
-    assert_eq!(
-        adapted.preferred_virtual_display,
-        PatchValue::Set(String::new())
-    );
-    assert_eq!(adapted.preferred_virtual_audio, PatchValue::Unchanged);
-
-    let framed = encode_host_ipc_frame(&HostServiceRequest::UpdateConfig(adapted))
-        .expect("encode legacy-compatible patch");
-    let raw_json: serde_json::Value = serde_json::from_slice(&framed[4..]).expect("parse raw json");
-    assert_eq!(
-        raw_json.get("unattended_secret_b64"),
-        Some(&serde_json::Value::String(String::new()))
-    );
-    assert_eq!(
-        raw_json.get("preferred_virtual_display"),
-        Some(&serde_json::Value::String(String::new()))
-    );
-    assert_eq!(
-        raw_json.get("account_session_json"),
-        Some(&serde_json::Value::String(
-            "{\"token\":\"keep\"}".to_owned()
-        ))
-    );
-    assert!(raw_json.get("preferred_virtual_audio").is_none());
-}
-
 /// P0-02 回归测试：云端绑定状态 DTO 以 snake_case 稳定编码，覆盖全部状态值。
 #[test]
 fn host_cloud_binding_state_dto_roundtrip_covers_all_states() {

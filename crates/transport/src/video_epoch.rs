@@ -14,16 +14,11 @@ pub(crate) const STREAM_MASK: u64 = 0x0000_ffff_ffff_ffff;
 
 /// 以非零 16 位代次的半环顺序恢复内部单调代际，拒绝迟到旧流。
 ///
-/// 同步 CAS 保证两条认证连接并发接收前导时不会倒退；旧对端以 1 表示首次切换。
-pub(crate) fn advance_received_generation(
-    limit: &AtomicU64,
-    wire: u16,
-    legacy_mapping: bool,
-) -> Option<u64> {
+/// 同步 CAS 保证两条认证连接并发接收前导时不会倒退。
+pub(crate) fn advance_received_generation(limit: &AtomicU64, wire: u16) -> Option<u64> {
     loop {
         let current = limit.load(Ordering::Acquire);
-        let next =
-            nndesk_protocol::frame::video_generation_from_prefix(current, wire, legacy_mapping)?;
+        let next = nndesk_protocol::frame::video_generation_from_prefix(current, wire)?;
         if next == current {
             return Some(current);
         }

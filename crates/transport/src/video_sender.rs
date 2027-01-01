@@ -35,8 +35,7 @@ use crate::{
     video_display_hub::DisplaySlotBackpressureHandle,
     video_gop_stream::{
         ActiveGopStream, DrainingGopAdjudication, DrainingGopSlot, GopBudgetWaitCtx,
-        GopPacingSample, SenderSlotHooks as LegacySenderSlotHooks,
-        confirm_first_idr_drain_if_complete, mark_mid_write_reset_in_backlog,
+        GopPacingSample, confirm_first_idr_drain_if_complete, mark_mid_write_reset_in_backlog,
         mark_prewrite_drop_in_backlog, park_active_gop, report_backlog_lag,
         wait_for_gop_send_budget_with_feedback,
     },
@@ -281,25 +280,8 @@ pub(crate) struct SenderSlotHooks {
     pub(crate) budget_pause_rx: watch::Receiver<BudgetPauseState>,
 }
 
-impl SenderSlotHooks {
-    /// 从位于 GoP 流模块的旧版钩子适配预算暂停接收端，保留 `run_video_sender` 旧组合根入口；
-    /// 调用方必须同时保活 watch 发送端，未关心暂停的场景可使用 generation=0 的常闭通道。
-    fn from_legacy(
-        legacy: LegacySenderSlotHooks,
-        budget_pause_rx: watch::Receiver<BudgetPauseState>,
-    ) -> Self {
-        Self {
-            shared_skip_flag: legacy.shared_skip_flag,
-            bp_handle: legacy.bp_handle,
-            active_slot_count: legacy.active_slot_count,
-            target_bitrate_kbps: legacy.target_bitrate_kbps,
-            budget_pause_rx,
-        }
-    }
-}
-
 /// 后台 Plane 2 视频帧 GoP 保序发送循环（支持外部注入无耦合 `on_idr_needed` 自愈回调）。
-/// 内部暂停通道使用 generation=0 的常闭状态，保持没有 hub 的旧调用行为不变。
+/// 内部暂停通道使用 generation=0 的常闭状态，保持没有 hub 的调用行为不变。
 pub async fn run_video_sender(
     conn: Connection,
     backlog: Arc<StdMutex<VideoFrameBacklog>>,
@@ -308,14 +290,14 @@ pub async fn run_video_sender(
     on_idr_needed: IdrNeededCallback,
     shutdown: CancellationToken,
 ) {
-    let legacy_hooks = LegacySenderSlotHooks {
+    let (_budget_pause_tx, budget_pause_rx) = watch::channel(BudgetPauseState::default());
+    let hooks = SenderSlotHooks {
         shared_skip_flag: Arc::new(AtomicBool::new(false)),
         bp_handle: None,
         active_slot_count: Arc::new(AtomicUsize::new(1)),
         target_bitrate_kbps: Arc::new(AtomicU32::new(0)),
+        budget_pause_rx,
     };
-    let (_budget_pause_tx, budget_pause_rx) = watch::channel(BudgetPauseState::default());
-    let hooks = SenderSlotHooks::from_legacy(legacy_hooks, budget_pause_rx);
     run_video_sender_with_slot(
         MediaRoute::new(conn),
         backlog,
@@ -338,24 +320,24 @@ pub async fn run_video_sender_with_feedback(
     feedback: SenderFeedbackHandle,
     shutdown: CancellationToken,
 ) {
-    let legacy_hooks = LegacySenderSlotHooks {
+    let (_budget_pause_tx, budget_pause_rx) = watch::channel(BudgetPauseState::default());
+    let hooks = SenderSlotHooks {
         shared_skip_flag: Arc::new(AtomicBool::new(false)),
         bp_handle: None,
         active_slot_count: Arc::new(AtomicUsize::new(1)),
         target_bitrate_kbps: Arc::new(AtomicU32::new(0)),
+        budget_pause_rx,
     };
-    let (_budget_pause_tx, budget_pause_rx) = watch::channel(BudgetPauseState::default());
-    let hooks = SenderSlotHooks::from_legacy(legacy_hooks, budget_pause_rx);
-    run_video_sender_with_slot_and_feedback(
-        MediaRoute::new(conn),
+    run_video_sender_with_slot_and_feedback(VideoSenderRunConfig {
+        route: MediaRoute::new(conn),
         backlog,
         video_notify,
         preempt_notify,
         on_idr_needed,
         hooks,
-        Some(feedback),
+        feedback: Some(feedback),
         shutdown,
-    )
+    })
     .await;
 }
 
@@ -567,6 +549,18 @@ fn prepare_budget_resume(
 ///
 /// 设计约束：暂停 watch 使用单调 generation 穿透值合并；任何阻塞操作被预算代次打断时先立即
 /// reset 活跃旧流，再由主循环顶部统一清理旧 deferred/队列并武装恢复参考链。
+/// 内部视频发送主循环运行上下文，聚合路由、队列、通知、槽位钩子与交付反馈句柄。
+pub(crate) struct VideoSenderRunConfig {
+    pub(crate) route: MediaRoute,
+    pub(crate) backlog: Arc<StdMutex<VideoFrameBacklog>>,
+    pub(crate) video_notify: Arc<Notify>,
+    pub(crate) preempt_notify: Arc<Notify>,
+    pub(crate) on_idr_needed: IdrNeededCallback,
+    pub(crate) hooks: SenderSlotHooks,
+    pub(crate) feedback: Option<SenderFeedbackHandle>,
+    pub(crate) shutdown: CancellationToken,
+}
+
 pub(crate) async fn run_video_sender_with_slot(
     route: MediaRoute,
     backlog: Arc<StdMutex<VideoFrameBacklog>>,
@@ -576,31 +570,31 @@ pub(crate) async fn run_video_sender_with_slot(
     hooks: SenderSlotHooks,
     shutdown: CancellationToken,
 ) {
-    run_video_sender_with_slot_and_feedback(
+    run_video_sender_with_slot_and_feedback(VideoSenderRunConfig {
         route,
         backlog,
         video_notify,
         preempt_notify,
         on_idr_needed,
         hooks,
-        None,
+        feedback: None,
         shutdown,
-    )
+    })
     .await;
 }
 
-/// 支持注入 `SenderFeedbackHandle` 的内部视频发送主循环（Wave 3 可直接接入特征协商与活跃路径身份）。
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_video_sender_with_slot_and_feedback(
-    route: MediaRoute,
-    backlog: Arc<StdMutex<VideoFrameBacklog>>,
-    video_notify: Arc<Notify>,
-    preempt_notify: Arc<Notify>,
-    on_idr_needed: IdrNeededCallback,
-    hooks: SenderSlotHooks,
-    feedback: Option<SenderFeedbackHandle>,
-    shutdown: CancellationToken,
-) {
+/// 支持注入 `SenderFeedbackHandle` 的内部视频发送主循环。
+pub(crate) async fn run_video_sender_with_slot_and_feedback(config: VideoSenderRunConfig) {
+    let VideoSenderRunConfig {
+        route,
+        backlog,
+        video_notify,
+        preempt_notify,
+        on_idr_needed,
+        hooks,
+        feedback,
+        shutdown,
+    } = config;
     let SenderSlotHooks {
         shared_skip_flag,
         bp_handle,

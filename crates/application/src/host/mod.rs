@@ -5,12 +5,14 @@
 pub mod auth;
 mod control_router;
 pub mod display_slots;
+mod display_teardown;
 pub mod host_orchestrator;
 mod incoming_handshake;
 mod slot_ownership;
 pub mod standalone_app;
 mod topology_sync;
 pub mod uipi_tracker;
+mod virtual_display_registry;
 
 pub use auth::{
     ColorFormatArbitration, DefaultHostAuthVerifier, HostAuthVerifier, apply_software_codec_clamp,
@@ -26,6 +28,8 @@ pub use host_orchestrator::{
     AssistAuthMode, CommittedHostMediaProfile, ControlledTopologyTransitionGuard,
     DEFAULT_CONTROLLED_TOPOLOGY_RESET_WINDOW, EffectiveStreamConstraint,
     HostMediaProfileTransaction, HostSessionConfig, HostSessionOrchestrator, HostSessionRecord,
+    InPlaceResizeRollback,
 };
+pub use slot_ownership::TakeoverIntent;
 pub use topology_sync::{PendingTopologyDelivery, SessionTopologySyncState};
 pub use uipi_tracker::{InputUipiBlockTracker, is_uipi_recovery_candidate_reliable_event};

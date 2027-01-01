@@ -33,16 +33,12 @@ pub fn video_wire_epoch(generation: u64) -> u16 {
 }
 
 /// 按非零半环顺序还原单调代际，返回相同代际表示同一条路径上的另一条流。
-/// 旧主机第一次切换使用前导 1，新主机将 1 留给初始路径，首次切换从 2 开始。
-pub fn video_generation_from_prefix(current: u64, wire: u16, legacy_mapping: bool) -> Option<u64> {
+/// 初始路径占线缆代次 1，首次切换前导从 2 开始。
+pub fn video_generation_from_prefix(current: u64, wire: u16) -> Option<u64> {
     if wire == 0 {
         return None;
     }
-    let previous = if legacy_mapping {
-        current.checked_sub(1).map_or(u16::MAX, video_wire_epoch)
-    } else {
-        video_wire_epoch(current)
-    };
+    let previous = video_wire_epoch(current);
     let ring = u64::from(u16::MAX);
     let distance = (u64::from(wire) + ring - u64::from(previous)) % ring;
     if distance > ring / 2 {

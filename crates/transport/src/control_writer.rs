@@ -131,15 +131,15 @@ impl ControlWriter {
                             round_permit,
                         } => {
                             control
-                                .cutover_checked(
+                                .cutover_checked(crate::control_cutover::CutoverParams {
                                     nonce,
                                     epoch,
                                     stream,
                                     connection,
-                                    &permit,
-                                    &round_permit,
-                                    Some(&business_poisoned),
-                                )
+                                    permit: &permit,
+                                    round_permit: &round_permit,
+                                    primary_poisoned: Some(&business_poisoned),
+                                })
                                 .await
                         }
                         WriteOp::Failback(nonce) => {

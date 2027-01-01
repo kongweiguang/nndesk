@@ -125,29 +125,29 @@ async fn cutover_entry_rejects_wrong_nonce_and_revoked_round() {
     let control = ControlPlane::pending();
     let (stream, _) = direct.connection().open_bi().await.unwrap();
     let result = control
-        .cutover_checked(
-            124,
-            1,
+        .cutover_checked(crate::control_cutover::CutoverParams {
+            nonce: 124,
+            epoch: 1,
             stream,
-            direct.connection().clone(),
-            &cutover,
-            &round,
-            None,
-        )
+            connection: direct.connection().clone(),
+            permit: &cutover,
+            round_permit: &round,
+            primary_poisoned: None,
+        })
         .await;
     assert!(matches!(result, Err(AppError::Cancelled(_))));
     round.revoke();
     let (stream, _) = direct.connection().open_bi().await.unwrap();
     let result = control
-        .cutover_checked(
-            123,
-            1,
+        .cutover_checked(crate::control_cutover::CutoverParams {
+            nonce: 123,
+            epoch: 1,
             stream,
-            direct.connection().clone(),
-            &cutover,
-            &round,
-            None,
-        )
+            connection: direct.connection().clone(),
+            permit: &cutover,
+            round_permit: &round,
+            primary_poisoned: None,
+        })
         .await;
     assert!(matches!(result, Err(AppError::Cancelled(_))));
     assert!(control.business_write_lock.lock().await.is_none());

@@ -1080,7 +1080,10 @@ async fn real_sender_receiver_feedback_adapts_on_shaped_service_rate_before_upgr
         quic_adapter::QuicConn,
         stats::inspect_connection_path,
         video_queue::{VideoFrameBacklog, VideoQueueConfig},
-        video_receiver::{VideoDeliveryFeedbackTracker, run_video_receiver_with_feedback},
+        video_receiver::{
+            VideoDeliveryFeedbackTracker, VideoReceiverFeedbackConfig,
+            run_video_receiver_with_feedback,
+        },
         video_sender::{DeliveryRateBounds, SenderFeedbackHandle, run_video_sender_with_feedback},
     };
     use tokio_util::sync::CancellationToken;
@@ -1098,9 +1101,11 @@ async fn real_sender_receiver_feedback_adapts_on_shaped_service_rate_before_upgr
             VideoQueueConfig::default(),
         ))),
         Arc::new(|| {}),
-        Arc::new(AtomicBool::new(false)),
-        None,
-        Arc::clone(&receiver_tracker),
+        VideoReceiverFeedbackConfig {
+            delivery_feedback_enabled: Arc::new(AtomicBool::new(false)),
+            on_delivery_feedback: None,
+            feedback_tracker: Arc::clone(&receiver_tracker),
+        },
         shutdown.clone(),
     ));
 

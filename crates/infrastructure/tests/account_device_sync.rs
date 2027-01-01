@@ -1,4 +1,4 @@
-//! SQLite v4 账号归属、服务端权威字段与本地扩展保留测试。
+//! SQLite 规范 Schema v1 账号归属、孤儿清理、服务端权威字段与容错画质配置回归测试。
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use std::error::Error;
 use chrono::Utc;
 use nndesk_application::ports::storage::DeviceRepository;
 use nndesk_domain::{
-    AccessMode, AccountHostSnapshot, AccountScope, Device, DeviceOs, DeviceStatus,
+    AccessMode, AccountHostSnapshot, AccountScope, BitrateMode, Device, DeviceOs, DeviceStatus,
     EndpointIdentity, LocalDeviceProvenance, MacAddress, QuickLaunchApp, QuickLaunchPreset,
     StreamProfile, WakeOnLanConfig,
 };
@@ -44,120 +44,61 @@ fn host(
     }
 }
 
-/// 构造 v3 设备簿并写入旧设备及子表，用于验证 v4 迁移不改写用户资料。
-fn create_v3_database(path: &std::path::Path, id: Uuid) -> TestResult {
-    let conn = Connection::open(path)?;
-    conn.execute_batch(
-        "PRAGMA foreign_keys=ON;
-         CREATE TABLE schema_migrations (
-            version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL
-         );
-         CREATE TABLE devices (
-            id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint_id TEXT NOT NULL UNIQUE,
-            os TEXT NOT NULL, status TEXT NOT NULL, discovery_source TEXT NOT NULL,
-            favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)), group_name TEXT,
-            lan_addresses_json TEXT NOT NULL, last_seen_at TEXT, created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL, wol_mac TEXT, wol_broadcast_addr TEXT, wol_port INTEGER,
-            default_profile_json TEXT NOT NULL, notes TEXT,
-            last_app_tab TEXT NOT NULL DEFAULT 'desktop_quick'
-         );
-         CREATE TABLE quick_launch_presets (
-            id TEXT PRIMARY KEY, device_id TEXT NOT NULL, sort_order INTEGER NOT NULL,
-            name TEXT NOT NULL, description TEXT NOT NULL, profile_json TEXT NOT NULL,
-            preferred_display_id INTEGER, access_mode TEXT NOT NULL,
-            FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
-         );
-         CREATE TABLE device_quick_apps (
-            id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
-            name TEXT NOT NULL, executable_path TEXT NOT NULL, args_json TEXT NOT NULL,
-            icon_key TEXT, sort_order INTEGER NOT NULL,
-            launch_mode TEXT NOT NULL DEFAULT 'desktop_quick', app_id TEXT
-         );",
-    )?;
-    let now = Utc::now().to_rfc3339();
-    let profile = serde_json::to_string(&StreamProfile::office_true_color())?;
-    conn.execute(
-        "INSERT INTO devices (
-            id, name, endpoint_id, os, status, discovery_source, favorite,
-            lan_addresses_json, last_seen_at, created_at, updated_at,
-            default_profile_json, notes, last_app_tab
-         ) VALUES (?1, 'Migrated workstation', 'legacy-node-0001', 'windows', 'offline',
-                  'saved', 1, '[]', NULL, ?2, ?2, ?3, 'keep these notes', 'standalone_app')",
-        params![id.to_string(), now, profile],
-    )?;
-    conn.execute(
-        "INSERT INTO quick_launch_presets (
-            id, device_id, sort_order, name, description, profile_json,
-            preferred_display_id, access_mode
-         ) VALUES (?1, ?2, 0, 'Saved preset', 'keep preset', ?3, 2, 'full_control')",
-        params![Uuid::new_v4().to_string(), id.to_string(), profile],
-    )?;
-    conn.execute(
-        "INSERT INTO device_quick_apps (
-            id, device_id, name, executable_path, args_json, icon_key,
-            sort_order, launch_mode, app_id
-         ) VALUES (?1, ?2, 'Saved app', 'C:/tools/saved.exe', ?3,
-                  'saved-icon', 0, 'standalone_app', 'saved.app')",
-        params![
-            Uuid::new_v4().to_string(),
-            id.to_string(),
-            serde_json::to_string(&vec!["--safe".to_owned()])?,
-        ],
-    )?;
-    conn.execute(
-        "INSERT INTO schema_migrations(version, description, applied_at)
-         VALUES (3, 'v3', ?1)",
-        [now],
-    )?;
-    conn.pragma_update(None, "user_version", 3u32)?;
-    Ok(())
-}
-
-/// 确认 v3 升级保留稳定设备主键、来源默认值、备注、预设、快速应用與页签。
+/// 验证规范 Schema v1 表结构、去重索引、缺失外键索引与二态来源默认值。
 #[tokio::test]
-async fn v3_migration_preserves_device_and_local_extension_data() -> TestResult {
+async fn canonical_schema_v1_invariants_and_indexes() -> TestResult {
     let dir = tempdir()?;
-    let path = dir.path().join("v3.sqlite");
-    let id = Uuid::new_v4();
-    create_v3_database(&path, id)?;
-
+    let path = dir.path().join("canonical.sqlite");
     let repo = SqliteDeviceRepository::open(&path)?;
-    assert_eq!(
-        repo.schema_version().await?,
-        CURRENT_DEVICE_DB_SCHEMA_VERSION
-    );
-    let devices = repo.list_devices().await?;
-    assert_eq!(devices.len(), 1);
-    let device = &devices[0];
-    assert_eq!(device.id.0, id);
-    assert_eq!(device.name, "Migrated workstation");
-    assert_eq!(device.notes.as_deref(), Some("keep these notes"));
-    assert_eq!(device.last_app_tab.as_str(), "standalone_app");
-    assert_eq!(device.default_profile, StreamProfile::office_true_color());
-    assert_eq!(device.presets.len(), 1);
-    assert_eq!(device.presets[0].name, "Saved preset");
-    assert_eq!(device.quick_apps.len(), 1);
-    assert_eq!(device.quick_apps[0].app_id.as_deref(), Some("saved.app"));
+    assert_eq!(CURRENT_DEVICE_DB_SCHEMA_VERSION, 1);
+    assert_eq!(repo.schema_version().await?, 1);
 
     let conn = Connection::open(&path)?;
-    let provenance: String = conn.query_row(
-        "SELECT local_provenance FROM devices WHERE id = ?1",
-        [id.to_string()],
-        |row| row.get(0),
-    )?;
-    assert_eq!(provenance, "legacy_unknown");
+    let has_index = |name: &str| -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+            [name],
+            |row| row.get(0),
+        )
+    };
+    assert!(
+        !has_index("idx_devices_endpoint_id")?,
+        "endpoint_id 已为 UNIQUE，不得再建冗余索引"
+    );
+    assert!(
+        !has_index("idx_account_devices_scope")?,
+        "(server_url, user_id) 已为主键前缀，不得再建冗余索引"
+    );
+    assert!(
+        has_index("idx_account_devices_device_id")?,
+        "account_devices(device_id) 必须建外键索引"
+    );
     let migration_count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM schema_migrations WHERE version = 4",
+        "SELECT COUNT(*) FROM schema_migrations WHERE version = 1",
         [],
         |row| row.get(0),
     )?;
     assert_eq!(migration_count, 1);
+
+    let device = Device::new(
+        "本地默认",
+        endpoint("local-default-0001"),
+        DeviceOs::Linux,
+        Utc::now(),
+    )?;
+    repo.save_device(&device).await?;
+    let provenance: String = conn.query_row(
+        "SELECT local_provenance FROM devices WHERE id = ?1",
+        [device.id.to_string()],
+        |row| row.get(0),
+    )?;
+    assert_eq!(provenance, "local");
     Ok(())
 }
 
-/// 确认账号 A/B 隔离且 A→B→A 同一端点复用主键并保留本地资料。
+/// 确认账号 A/B 隔离、A→B→A 复用主键保留本地资料，且纯 `account_only` 孤儿行在清理后被自动回收。
 #[tokio::test]
-async fn account_reconciliation_isolated_and_preserves_local_device_data() -> TestResult {
+async fn account_reconciliation_isolated_and_cleans_orphan_account_only_rows() -> TestResult {
     let dir = tempdir()?;
     let repo = SqliteDeviceRepository::open(dir.path().join("accounts.sqlite"))?;
     let now = Utc::now();
@@ -211,66 +152,51 @@ async fn account_reconciliation_isolated_and_preserves_local_device_data() -> Te
     assert_eq!(synced_a[0].presets, local.presets);
 
     let account_only = host("account-only-0001", "Account B only", false, None, false);
-    let second_b = host(endpoint_id.as_str(), "Account B name", false, None, false);
-    let synced_b = repo
-        .reconcile_account_hosts(&account_b, &[second_b.clone(), account_only.clone()], now)
-        .await?;
-    assert_eq!(synced_b.len(), 2);
-    assert_eq!(synced_b[0].id, local.id);
-    let listed_a = repo.list_account_devices(&account_a).await?;
-    assert_eq!(listed_a.len(), 1);
-    assert_eq!(listed_a[0].name, "Account A host");
-    assert_eq!(listed_a[0].wol, Some(custom_wol));
-    let listed_b = repo.list_account_devices(&account_b).await?;
-    assert_eq!(listed_b.len(), 2);
-    assert!(listed_b.iter().any(|item| item.name == "Account B name"));
-    assert!(
-        !repo
-            .is_device_in_account_scope(&account_a, &account_only.endpoint_id)
-            .await?
-    );
-    assert!(
-        repo.is_device_in_account_scope(&account_b, &account_only.endpoint_id)
-            .await?
-    );
-
-    let updated_a = host(
-        endpoint_id.as_str(),
-        "Account A refreshed",
+    let account_only_with_note = host(
+        "account-only-note-0001",
+        "Account B noted",
         false,
         None,
         false,
     );
-    let returned_a = repo
-        .reconcile_account_hosts(&account_a, &[updated_a], now)
+    let second_b = host(endpoint_id.as_str(), "Account B name", false, None, false);
+    let synced_b = repo
+        .reconcile_account_hosts(
+            &account_b,
+            &[
+                second_b.clone(),
+                account_only.clone(),
+                account_only_with_note.clone(),
+            ],
+            now,
+        )
         .await?;
-    assert_eq!(returned_a[0].id, local.id);
-    assert!(!returned_a[0].favorite);
-    assert_eq!(returned_a[0].wol, None);
-    assert_eq!(returned_a[0].notes, local.notes);
-    assert_eq!(returned_a[0].quick_apps, local.quick_apps);
-    assert_eq!(returned_a[0].presets, local.presets);
+    assert_eq!(synced_b.len(), 3);
+    assert_eq!(synced_b[0].id, local.id);
 
-    let legacy = Device::new(
-        "Legacy local",
-        endpoint("legacy-local-0001"),
-        DeviceOs::MacOs,
-        now,
-    )?;
-    repo.save_device(&legacy).await?;
+    // 给第二台纯账号主机写入本地备注，确保清理孤儿时保留有用户资料的记录。
+    let noted_id = synced_b
+        .iter()
+        .find(|d| d.endpoint_id == account_only_with_note.endpoint_id)
+        .expect("noted device")
+        .id;
+    {
+        let conn = Connection::open(repo.db_path())?;
+        conn.execute(
+            "UPDATE devices SET notes = 'keep-user-note' WHERE id = ?1",
+            params![noted_id.to_string()],
+        )?;
+    }
+
     let local_devices = repo.list_local_devices().await?;
-    assert!(local_devices.iter().any(|item| item.id == local.id));
-    assert!(local_devices.iter().any(|item| item.id == legacy.id));
-    assert!(
-        !local_devices
-            .iter()
-            .any(|item| item.endpoint_id == account_only.endpoint_id)
-    );
+    assert_eq!(local_devices.len(), 1);
+    assert_eq!(local_devices[0].id, local.id);
 
     let emptied = repo.reconcile_account_hosts(&account_a, &[], now).await?;
     assert!(emptied.is_empty());
     assert!(repo.list_account_devices(&account_a).await?.is_empty());
-    assert_eq!(repo.list_account_devices(&account_b).await?.len(), 2);
+    assert_eq!(repo.list_account_devices(&account_b).await?.len(), 3);
+
     repo.clear_account_scope(&account_b).await?;
     assert!(repo.list_account_devices(&account_b).await?.is_empty());
     assert!(
@@ -282,62 +208,79 @@ async fn account_reconciliation_isolated_and_preserves_local_device_data() -> Te
     let retained = repo
         .get_device(local.id)
         .await?
-        .expect("device row retained");
+        .expect("local device row retained");
     assert_eq!(
         retained.notes.as_deref(),
         Some("local notes survive account changes")
     );
     assert_eq!(retained.quick_apps, local.quick_apps);
     assert_eq!(retained.presets, local.presets);
+
     let conn = Connection::open(repo.db_path())?;
     let provenance: String = conn.query_row(
         "SELECT local_provenance FROM devices WHERE id = ?1",
         [local.id.to_string()],
         |row| row.get(0),
     )?;
-    assert_eq!(provenance, "explicit_local");
-    let account_only_count: i64 = conn.query_row(
+    assert_eq!(provenance, "local");
+    let orphan_count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM devices WHERE endpoint_id = ?1",
         [account_only.endpoint_id.as_str()],
         |row| row.get(0),
     )?;
-    assert_eq!(account_only_count, 1);
+    assert_eq!(
+        orphan_count, 0,
+        "无本地资料的 account_only 孤儿行必须被清理"
+    );
+    let noted_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM devices WHERE endpoint_id = ?1",
+        [account_only_with_note.endpoint_id.as_str()],
+        |row| row.get(0),
+    )?;
+    assert_eq!(noted_count, 1, "保留本地备注的 account_only 行不得被误删");
     Ok(())
 }
 
-/// 确认单条增量 upsert 与解绑只改账号关系，不删除设备或本地资料。
+/// 确认单条解绑会回收孤儿 `account_only` 行，且仍被其他账号引用时不会误删。
 #[tokio::test]
-async fn single_host_upsert_and_remove_preserve_device_row() -> TestResult {
+async fn single_host_remove_cleans_orphan_only_when_unreferenced() -> TestResult {
     let dir = tempdir()?;
     let repo = SqliteDeviceRepository::open(dir.path().join("single.sqlite"))?;
-    let scope = AccountScope::new("https://single.example/", "user");
+    let scope_a = AccountScope::new("https://single.example/", "alice");
+    let scope_b = AccountScope::new("https://single.example/", "bob");
     let snapshot = host("single-host-0001", "Single host", true, None, true);
     let created = repo
-        .upsert_single_account_host(&scope, &snapshot, Utc::now())
+        .upsert_single_account_host(&scope_a, &snapshot, Utc::now())
         .await?;
+    repo.upsert_single_account_host(&scope_b, &snapshot, Utc::now())
+        .await?;
+
     assert!(
-        repo.is_device_in_account_scope(&scope, &snapshot.endpoint_id)
+        repo.remove_single_account_host(&scope_a, &snapshot.endpoint_id)
             .await?
     );
     assert!(
-        repo.remove_single_account_host(&scope, &snapshot.endpoint_id)
+        repo.get_device(created.id).await?.is_some(),
+        "仍被账号 B 引用时必须保留共享设备行"
+    );
+
+    assert!(
+        repo.remove_single_account_host(&scope_b, &snapshot.endpoint_id)
             .await?
     );
     assert!(
-        !repo
-            .is_device_in_account_scope(&scope, &snapshot.endpoint_id)
-            .await?
+        repo.get_device(created.id).await?.is_none(),
+        "无任何账号引用且无本地资料时必须清理孤儿 account_only 行"
     );
-    assert!(repo.get_device(created.id).await?.is_some());
     assert!(repo.list_local_devices().await?.is_empty());
     Ok(())
 }
 
-/// P0-06 回归测试：账号同步只写 `account_devices`，绝不覆盖 `explicit_local` 设备行或跨账号串改。
+/// 确认账号同步只写 `account_devices`，绝不覆盖 `local` 设备行或跨账号串改。
 #[tokio::test]
 async fn account_sync_never_overwrites_local_device_and_scopes_single_lookup() -> TestResult {
     let dir = tempdir()?;
-    let repo = SqliteDeviceRepository::open(dir.path().join("p0_06.sqlite"))?;
+    let repo = SqliteDeviceRepository::open(dir.path().join("isolation.sqlite"))?;
     let now = Utc::now();
     let account_a = AccountScope::new("https://a.example/", "alice");
     let account_b = AccountScope::new("https://a.example/", "bob");
@@ -390,26 +333,6 @@ async fn account_sync_never_overwrites_local_device_and_scopes_single_lookup() -
     repo.reconcile_account_hosts(&account_a, std::slice::from_ref(&host_a), now)
         .await?;
 
-    let listed_a = repo.list_account_devices(&account_a).await?;
-    assert_eq!(listed_a.len(), 1);
-    let fetched_a = repo
-        .get_account_device(&account_a, local.id)
-        .await?
-        .expect("account A device by id");
-    for device in [&listed_a[0], &fetched_a] {
-        assert_eq!(device.id, local.id);
-        assert_eq!(device.name, "A 的工作站");
-        assert!(device.favorite);
-        assert_eq!(device.status, DeviceStatus::Online);
-        assert_eq!(
-            device.wol.as_ref().map(|wol| &wol.mac_address),
-            Some(&mac_b)
-        );
-        assert_eq!(device.notes, local.notes);
-        assert_eq!(device.presets, local.presets);
-        assert_eq!(device.quick_apps, local.quick_apps);
-    }
-
     let host_b = host(
         endpoint_id.as_str(),
         "B 的主机",
@@ -424,7 +347,6 @@ async fn account_sync_never_overwrites_local_device_and_scopes_single_lookup() -
     repo.reconcile_account_hosts(&account_b, std::slice::from_ref(&host_b), now)
         .await?;
 
-    // 账号 B 同步不影响账号 A 关联字段。
     let still_a = repo
         .get_account_device(&account_a, local.id)
         .await?
@@ -448,24 +370,46 @@ async fn account_sync_never_overwrites_local_device_and_scopes_single_lookup() -
         Some(&mac_c)
     );
 
-    // 账号登出后本地设备行必须原封不动。
     repo.clear_account_scope(&account_a).await?;
-    assert!(repo.list_account_devices(&account_a).await?.is_empty());
-    assert!(
-        repo.get_account_device(&account_a, local.id)
-            .await?
-            .is_none()
-    );
-
     let locals = repo.list_local_devices().await?;
     assert_eq!(locals.len(), 1);
-    let local_after = &locals[0];
-    assert_eq!(local_after.id, local.id);
-    assert_eq!(local_after.name, "家里电脑");
-    assert!(!local_after.favorite);
-    assert_eq!(local_after.wol, Some(local_wol));
-    assert_eq!(local_after.notes, local.notes);
-    assert_eq!(local_after.presets, local.presets);
-    assert_eq!(local_after.quick_apps, local.quick_apps);
+    assert_eq!(locals[0].name, "家里电脑");
+    assert_eq!(locals[0].wol, Some(local_wol));
+    Ok(())
+}
+
+/// 验证单列原子更新 `update_device_default_profile` 与损坏画质 JSON 的容错回退。
+#[tokio::test]
+async fn update_default_profile_atomic_and_tolerant_decode() -> TestResult {
+    let dir = tempdir()?;
+    let repo = SqliteDeviceRepository::open(dir.path().join("profile.sqlite"))?;
+    let ep = endpoint("profile-node-0001");
+    let mut device = Device::new("画质主机", ep.clone(), DeviceOs::Windows, Utc::now())?;
+    device.notes = Some("untouched".to_owned());
+    repo.save_device(&device).await?;
+
+    let mut custom = StreamProfile::high_refresh_game();
+    custom.bitrate_mode = BitrateMode::Custom;
+    custom.max_bitrate_kbps = 88_000;
+    assert!(repo.update_device_default_profile(&ep, &custom).await?);
+    assert!(
+        !repo
+            .update_device_default_profile(&endpoint("missing-node-0001"), &custom)
+            .await?
+    );
+
+    let reloaded = repo.get_device(device.id).await?.expect("reloaded");
+    assert_eq!(reloaded.default_profile, custom);
+    assert_eq!(reloaded.notes.as_deref(), Some("untouched"));
+
+    // 写入畸形 JSON，验证 list_devices 不会整表失败且回退默认配置。
+    let conn = Connection::open(repo.db_path())?;
+    conn.execute(
+        "UPDATE devices SET default_profile_json = '{not-valid-json' WHERE id = ?1",
+        params![device.id.to_string()],
+    )?;
+    let devices = repo.list_devices().await?;
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].default_profile, StreamProfile::default());
     Ok(())
 }

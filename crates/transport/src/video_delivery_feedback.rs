@@ -10,7 +10,7 @@
 
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::AtomicU64,
     time::{Duration, Instant},
 };
 
@@ -416,7 +416,6 @@ struct DisplayRxAccumulator {
 pub struct VideoDeliveryFeedbackTracker {
     displays: HashMap<u16, DisplayRxAccumulator>,
     next_incarnation: u64,
-    legacy_wire_mapping: bool,
 }
 
 impl VideoDeliveryFeedbackTracker {
@@ -425,21 +424,14 @@ impl VideoDeliveryFeedbackTracker {
         Self::default()
     }
 
-    /// 接受旧对端的首个代次 1 前导，同时保持后续回绕与内部代际单调。
+    /// 按规范非零线缆代次半环顺序推进接收代际，拒绝迟到旧流。
     pub(crate) fn accept_prefix(&mut self, limit: &AtomicU64, wire_epoch: u16) -> Option<u64> {
-        if limit.load(Ordering::Acquire) == 0 && wire_epoch == 1 {
-            self.legacy_wire_mapping = true;
-        }
-        crate::video_epoch::advance_received_generation(limit, wire_epoch, self.legacy_wire_mapping)
+        crate::video_epoch::advance_received_generation(limit, wire_epoch)
     }
 
-    /// 反馈沿用对端的线缆映射，避免新旧实现对同一路径使用不同的代次。
+    /// 返回当前内部代际对应的规范非零线缆代次（初始路径为 `1`，首次切换从 `2` 开始）。
     pub(crate) fn wire_epoch(&self, generation: u64) -> u16 {
-        if self.legacy_wire_mapping && generation > 0 {
-            to_wire_epoch(generation - 1)
-        } else {
-            to_wire_epoch(generation)
-        }
+        to_wire_epoch(generation)
     }
 
     /// 为读取中的帧绑定有界显示槽和单调生命期，返回需要同步清理的旧显示槽。
@@ -538,11 +530,7 @@ impl VideoDeliveryFeedbackTracker {
             .get(&display_id)
             .is_none_or(|entry| entry.route_epoch != route_epoch)
         {
-            let generation = if self.legacy_wire_mapping {
-                u64::from(route_epoch)
-            } else {
-                u64::from(route_epoch - 1)
-            };
+            let generation = u64::from(route_epoch - 1);
             self.prepare_display(generation, display_id, now);
         }
         if let Some(entry) = self.displays.get_mut(&display_id) {
