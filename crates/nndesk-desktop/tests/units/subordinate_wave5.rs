@@ -9001,3 +9001,139 @@ async fn b8_8_abr_terminal_settlement_skips_when_runtime_recovery_or_runner_adva
         drop(host_ep);
     }
 }
+
+/// 副屏 `subordinate_media_config` 重建必须继承 `max(old_runner.next_frame_seq(), wire_seq + 1)`。
+#[tokio::test]
+async fn subordinate_media_config_carries_monotonic_frame_seq() {
+    let map = test_map();
+    let hook = install_test_hook(&map);
+    let peers = loopback_peers().await;
+
+    let cold = map.subordinate_media_config(1, 30, &peers.host);
+    assert_eq!(cold.initial_frame_seq, 1, "冷启动副屏起始帧序号应为 1");
+
+    map.wire_seqs
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(1, 50);
+    let from_wire = map.subordinate_media_config(1, 30, &peers.host);
+    assert_eq!(
+        from_wire.initial_frame_seq, 51,
+        "无旧运行器时应至少从 wire_seq + 1 延续"
+    );
+
+    let cancel = CancellationToken::new();
+    let runner = spawn_boxed_runner(
+        Box::new(Wave5Capturer {
+            calls: Arc::new(AtomicUsize::new(0)),
+            dimensions: Arc::new(Mutex::new((64, 64))),
+        }),
+        Wave5Encoder {
+            codec: VideoCodecKind::H264,
+            hardware: false,
+            keyframe_pending: false,
+            keyframe_requests: Arc::new(AtomicUsize::new(0)),
+            configurations: Arc::new(Mutex::new(Vec::new())),
+        },
+        1,
+    );
+    let runner_next = runner.next_frame_seq();
+    let generation = 7_u64;
+    let entry = test_entry(runner, generation, cancel.clone());
+    map.inner
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(1, entry);
+    map.wire_seqs
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(1, 20);
+    let from_both = map.subordinate_media_config(1, 30, &peers.host);
+    assert_eq!(
+        from_both.initial_frame_seq,
+        runner_next.max(21),
+        "有旧运行器时应取旧 runner 与 wire_seq + 1 的较大值"
+    );
+    assert_eq!(hook.media_config_log().len(), 3);
+
+    map.shutdown_all(ShutdownDeadline::from_timeout(Duration::from_secs(2)))
+        .await;
+    peers.close().await;
+}
+
+/// 副屏桥接在 `recv_timeout` 等待期间收到取消后，交付的在途尾帧不得被送入发送回调。
+#[tokio::test]
+async fn subordinate_entry_bridge_discards_inflight_frame_after_cancel() {
+    let map = test_map();
+    let cancel = CancellationToken::new();
+    let _cancel_guard = cancel.clone().drop_guard();
+    let runner = spawn_boxed_runner(
+        Box::new(Wave5Capturer {
+            calls: Arc::new(AtomicUsize::new(0)),
+            dimensions: Arc::new(Mutex::new((64, 64))),
+        }),
+        Wave5Encoder {
+            codec: VideoCodecKind::H264,
+            hardware: false,
+            keyframe_pending: false,
+            keyframe_requests: Arc::new(AtomicUsize::new(0)),
+            configurations: Arc::new(Mutex::new(Vec::new())),
+        },
+        1,
+    );
+    let budget_gate = runner.budget_gate();
+    let generation = 11_u64;
+    let entry = test_entry(runner, generation, cancel.clone());
+    map.inner
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(1, entry);
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let (sent_tx, sent_rx) = std::sync::mpsc::channel();
+    let worker_map = map.clone();
+    let worker_cancel = cancel.clone();
+    let bridge = std::thread::spawn(move || {
+        worker_map.run_entry_bridge_loop(
+            1,
+            generation,
+            |_timeout| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                Ok(nndesk_application::ports::media::EncodedFrame {
+                    header: nndesk_protocol::VideoFrameHeader {
+                        frame_seq: 99,
+                        capture_timestamp_us: 99_000,
+                        display_id: 1,
+                        codec: 1,
+                        flags: 0,
+                        payload_len: 1,
+                        encode_time_us: 100,
+                    },
+                    payload: vec![0x63],
+                })
+            },
+            budget_gate,
+            worker_cancel,
+            |header, _payload| {
+                sent_tx.send(header.frame_seq).unwrap();
+                Ok(())
+            },
+        );
+    });
+
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("副屏桥接线程未进入接收阻塞");
+    cancel.cancel();
+    release_tx.send(()).unwrap();
+
+    bridge.join().expect("副屏桥接线程应在取消后退出");
+    assert!(
+        sent_rx.try_recv().is_err(),
+        "副屏桥接取消后从 recv_timeout 返回的在途尾帧不得继续发送"
+    );
+    map.shutdown_all(ShutdownDeadline::from_timeout(Duration::from_secs(2)))
+        .await;
+}

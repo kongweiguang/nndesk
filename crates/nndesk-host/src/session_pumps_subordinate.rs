@@ -831,7 +831,7 @@ impl SubordinateDisplayMap {
         true
     }
 
-    /// 四类副屏启动/重建的唯一配置构造点，强制绑定当前屏幕的发送背压 token。
+    /// 四类副屏启动/重建的唯一配置构造点，强制绑定当前屏幕的发送背压 token 与单调起始帧序号。
     /// 运行钩子可观察实际配置；回调前已释放钩子锁，避免回调反向访问映射时死锁。
     fn subordinate_media_config(
         &self,
@@ -840,6 +840,23 @@ impl SubordinateDisplayMap {
         peer: &IrohPeerTransport,
     ) -> HostMediaConfig {
         self.cursor.ensure_subordinate_display(display_id);
+        let old_runner_seq = self
+            .inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&display_id)
+            .map_or(0, |entry| entry.runner.next_frame_seq());
+        let current_wire_seq = self
+            .wire_seqs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&display_id)
+            .copied()
+            .unwrap_or(0);
+        // 新运行器起始帧序号必须不低于旧 runner 与会话级 wire_seq+1，保持内部序号与光标代次单调连续。
+        let carry_seq = old_runner_seq
+            .max(current_wire_seq.saturating_add(1))
+            .max(1);
         let config = HostMediaConfig {
             initial_display_id: display_id,
             target_fps,
@@ -848,6 +865,7 @@ impl SubordinateDisplayMap {
             cursor_queue_depth: 4,
             ..HostMediaConfig::default()
         }
+        .with_initial_frame_seq(carry_seq)
         .with_cursor_capture_mode(self.cursor.actual_capture_mode(display_id))
         .with_backpressure_token(peer.video_send_backpressure_token(display_id));
         let hook = {
@@ -858,6 +876,56 @@ impl SubordinateDisplayMap {
             hook.on_media_config(&config);
         }
         config
+    }
+
+    /// 副屏编码队列桥接核心循环；通过接收闭包解耦通道类型，以便确定性验证取消后丢弃在途尾帧。
+    fn run_entry_bridge_loop<R, F>(
+        &self,
+        display_id: u16,
+        generation: u64,
+        mut recv_next: R,
+        budget_gate: nndesk_media::pipeline::host_runner::HostBudgetGate,
+        cancel: CancellationToken,
+        mut send_frame: F,
+    ) where
+        R: FnMut(
+            Duration,
+        ) -> Result<
+            nndesk_application::ports::media::EncodedFrame,
+            std::sync::mpsc::RecvTimeoutError,
+        >,
+        F: FnMut(nndesk_protocol::VideoFrameHeader, Vec<u8>) -> Result<(), AppError>,
+    {
+        let mut budget_cursor =
+            nndesk_media::pipeline::host_runner::HostBudgetGateCursor::new(&budget_gate);
+        while !cancel.is_cancelled() {
+            if !self.owns_generation(display_id, generation) {
+                break;
+            }
+            match recv_next(Duration::from_millis(25)) {
+                Ok(mut frame) => {
+                    // `recv_timeout` 等待期间可能已取消，送出前必须立即复查避免转发在途尾帧。
+                    if cancel.is_cancelled() || !self.owns_generation(display_id, generation) {
+                        break;
+                    }
+                    let is_keyframe =
+                        (frame.header.flags & nndesk_protocol::FrameFlags::KEY_FRAME) != 0;
+                    if !budget_cursor.should_forward(
+                        &budget_gate,
+                        frame.header.frame_seq,
+                        is_keyframe,
+                    ) {
+                        continue;
+                    }
+                    frame.header.display_id = display_id;
+                    if send_frame(frame.header, frame.payload).is_err() {
+                        break;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
     }
 
     /// 为新建或恢复后的副屏运行器挂载独立编码队列桥接任务。
@@ -880,43 +948,24 @@ impl SubordinateDisplayMap {
             if !wait_for_entry_registration(&registered_rx, &c_bridge) {
                 return;
             }
-            let mut budget_cursor =
-                nndesk_media::pipeline::host_runner::HostBudgetGateCursor::new(&budget_gate);
-            while !c_bridge.is_cancelled() {
-                if !seq_sender.owns_generation(display_id, generation) {
-                    break;
-                }
-                match rx.recv_timeout(Duration::from_millis(25)) {
-                    Ok(mut frame) => {
-                        if !seq_sender.owns_generation(display_id, generation) {
-                            break;
+            seq_sender.run_entry_bridge_loop(
+                display_id,
+                generation,
+                |timeout| {
+                    rx.recv_timeout(timeout).map_err(|err| {
+                        if err.is_timeout() {
+                            std::sync::mpsc::RecvTimeoutError::Timeout
+                        } else {
+                            std::sync::mpsc::RecvTimeoutError::Disconnected
                         }
-                        let is_keyframe =
-                            (frame.header.flags & nndesk_protocol::FrameFlags::KEY_FRAME) != 0;
-                        if !budget_cursor.should_forward(
-                            &budget_gate,
-                            frame.header.frame_seq,
-                            is_keyframe,
-                        ) {
-                            continue;
-                        }
-                        frame.header.display_id = display_id;
-                        if seq_sender
-                            .send_sequenced_video_frame_owned(
-                                &peer,
-                                frame.header,
-                                frame.payload,
-                                generation,
-                            )
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(err) if err.is_timeout() => {}
-                    Err(_) => break,
-                }
-            }
+                    })
+                },
+                budget_gate,
+                c_bridge,
+                |header, payload| {
+                    seq_sender.send_sequenced_video_frame_owned(&peer, header, payload, generation)
+                },
+            );
         })
     }
 

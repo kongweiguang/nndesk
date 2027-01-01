@@ -349,6 +349,39 @@ pub(crate) async fn start_host_media_runner_with_request(
     spawn_prepared_host_media_runner(deps, prepared, media_config, pool).await
 }
 
+/// 无头被控端主屏编码帧桥接核心循环；通过接收闭包解耦具体通道类型，
+/// 以便确定性验证 `recv_timeout` 等待期间取消后立即丢弃在途尾帧。
+fn run_headless_primary_video_bridge_loop<R, F>(
+    mut recv_next: R,
+    video_cancel: CancellationToken,
+    mut send_frame: F,
+) where
+    R: FnMut(
+        Duration,
+    ) -> Result<
+        nndesk_application::ports::media::EncodedFrame,
+        std::sync::mpsc::RecvTimeoutError,
+    >,
+    F: FnMut(nndesk_application::ports::media::EncodedFrame) -> Result<(), AppError>,
+{
+    while !video_cancel.is_cancelled() {
+        match recv_next(Duration::from_millis(25)) {
+            Ok(frame) => {
+                // `recv_timeout` 阻塞等待期间可能已触发取消，送出前必须立即复查避免发出陈旧尾帧。
+                if video_cancel.is_cancelled() {
+                    break;
+                }
+                if let Err(err) = send_frame(frame) {
+                    debug!("无头被控端视频发送流结束：{err}");
+                    break;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
 /// 为单个 `HostMediaRunner` 挂载零拷贝直连视频入队任务；光标由共享邮箱泵驱动。
 pub(crate) fn spawn_runner_bridges(
     runner: &HostMediaRunner,
@@ -360,25 +393,32 @@ pub(crate) fn spawn_runner_bridges(
     let encoded_rx = runner.encoded_receiver().clone();
     let video_cancel = bridge_cancel.clone();
     tokio::task::spawn_blocking(move || {
-        while !video_cancel.is_cancelled() {
-            match encoded_rx.recv_timeout(Duration::from_millis(25)) {
-                Ok(frame) => {
-                    if let Err(err) = subordinate_runners.send_sequenced_video_frame_owned(
-                        &peer,
-                        frame.header,
-                        frame.payload,
-                        runner_generation,
-                    ) {
-                        debug!("无头被控端视频发送流结束：{err}");
-                        break;
+        run_headless_primary_video_bridge_loop(
+            |timeout| {
+                encoded_rx.recv_timeout(timeout).map_err(|err| {
+                    if err.is_timeout() {
+                        std::sync::mpsc::RecvTimeoutError::Timeout
+                    } else {
+                        std::sync::mpsc::RecvTimeoutError::Disconnected
                     }
-                }
-                Err(err) if err.is_timeout() => {}
-                Err(_) => break,
-            }
-        }
+                })
+            },
+            video_cancel,
+            |frame| {
+                subordinate_runners.send_sequenced_video_frame_owned(
+                    &peer,
+                    frame.header,
+                    frame.payload,
+                    runner_generation,
+                )
+            },
+        );
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/units/headless_video_bridge.rs"]
+mod headless_video_bridge_tests;
 
 /// 将协议层 `DisplayDescriptor` 还原为注入器所需的 `DisplayInfo` 快照，供多会话同步输入边界。
 fn descriptors_to_display_infos(descriptors: &[DisplayDescriptor]) -> Vec<DisplayInfo> {
