@@ -22,11 +22,13 @@ pub mod host_service;
 pub mod link_diagnostics_bridge;
 #[cfg(target_os = "macos")]
 mod mac_window_ops;
+pub mod peer_credentials;
 pub mod port_forward_runtime;
 pub mod runtime;
 pub mod server_client;
 pub mod service_host_client;
 pub mod session_bridge;
+pub mod session_device_prefs;
 pub mod session_window_bounds;
 pub mod shared_peer;
 pub mod single_instance;

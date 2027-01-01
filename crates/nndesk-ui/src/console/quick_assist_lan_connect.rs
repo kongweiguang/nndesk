@@ -97,7 +97,10 @@ pub(super) fn init_lan_connect_input(
             InputEvent::Change
                 if matches!(
                     &view.active_modal,
-                    Some(ConsoleModal::ConnectLanPeer { .. })
+                    Some(
+                        ConsoleModal::ConnectLanPeer { .. }
+                            | ConsoleModal::PromptPeerPassword { .. }
+                    )
                 ) && view.lan_connect_error.is_some() =>
             {
                 view.lan_connect_error = None;
@@ -106,10 +109,20 @@ pub(super) fn init_lan_connect_input(
             InputEvent::PressEnter { .. }
                 if matches!(
                     &view.active_modal,
-                    Some(ConsoleModal::ConnectLanPeer { .. })
+                    Some(
+                        ConsoleModal::ConnectLanPeer { .. }
+                            | ConsoleModal::PromptPeerPassword { .. }
+                    )
                 ) && !crate::is_ime_composing(input, window, cx) =>
             {
-                submit_lan_connection(view, window, cx);
+                match view.active_modal {
+                    Some(ConsoleModal::PromptPeerPassword { .. }) => {
+                        crate::console::peer_password_modal::submit_peer_password_modal(
+                            view, window, cx,
+                        );
+                    }
+                    _ => submit_lan_connection(view, window, cx),
+                }
             }
             _ => {}
         },
@@ -150,6 +163,7 @@ impl MainConsoleView {
             .value()
             .is_empty();
         self.lan_connect_error = None;
+        self.lan_connect_remember_password = false;
         if has_credential {
             self.lan_connect_credential_input.update(cx, |state, cx| {
                 state.set_value("", window, cx);
@@ -192,7 +206,10 @@ fn submit_lan_connection(
         &credential,
         view.settings_draft.default_profile.clone(),
     );
-    match view.bridge.open_session(request) {
+    match view
+        .bridge
+        .open_session_with_options(request, view.lan_connect_remember_password)
+    {
         Ok(()) => {
             view.record_recent_assist_target(&target_ticket);
             view.close_modal_and_clear_lan_credential(window, cx);
@@ -282,6 +299,17 @@ pub(super) fn render_lan_connect_modal(
                 .child(crate::i18n::t("console.lan_connect.ephemeral_note")),
         )
         .child(Input::new(&view.lan_connect_credential_input).id("lan_connect_credential_input"))
+        .child(
+            div().flex().items_center().child(
+                gpui_kit::component::checkbox::Checkbox::new("lan-connect-remember-password")
+                    .checked(view.lan_connect_remember_password)
+                    .label(crate::i18n::t("console.quick_assist.remember_password"))
+                    .on_click(cx.listener(|view, checked: &bool, _, cx| {
+                        view.lan_connect_remember_password = *checked;
+                        cx.notify();
+                    })),
+            ),
+        )
         .when_some(error_note, |card, err| {
             card.child(
                 div()

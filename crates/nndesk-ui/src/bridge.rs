@@ -171,6 +171,26 @@ pub trait UiAppBridge: Send + Sync {
     }
     /// 启动独立远程桌面会话窗口。
     fn open_session(&self, request: SessionLaunchRequest) -> Result<(), String>;
+    /// 启动独立远程桌面会话窗口并可选在握手 `AuthResult { accepted: true }` 后记住无人值守密码。
+    fn open_session_with_options(
+        &self,
+        request: SessionLaunchRequest,
+        _remember_password: bool,
+    ) -> Result<(), String> {
+        self.open_session(request)
+    }
+    /// 判断指定设备是否为本地显式保存的跨网/外部设备（不属当前云端账号同步范围）。
+    fn is_explicit_local_device(&self, _device_id: &DeviceId) -> bool {
+        false
+    }
+    /// 判断指定设备在加密保险库缓存中是否存有记忆的无人值守访问密码（不含任何明文）。
+    fn has_saved_peer_password(&self, _device_id: &DeviceId) -> bool {
+        false
+    }
+    /// 清除指定设备在加密保险库中保存的无人值守访问密码。
+    fn clear_saved_peer_password(&self, _device_id: DeviceId) -> Result<(), String> {
+        Ok(())
+    }
     /// 向离线设备发送 Wake-on-LAN 局域网唤醒魔术包。
     fn wake_device(&self, device_id: DeviceId) -> Result<(), String>;
     /// 在弹窗打开时捕获的身份上下文约束下重命名指定设备并返回更新后的聚合。

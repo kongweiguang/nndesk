@@ -488,6 +488,17 @@ impl LiveViewerSession {
 
     /// 处理被控端旧版无序号回执：安全动作在会话级单次消费，其余动作继续进入有界窗口队列。
     pub fn push_system_control_ack(&self, ack: SystemControlAck) {
+        if !ack.accepted
+            && matches!(
+                ack.action,
+                nndesk_application::SystemControlKind::VirtualDisplay
+                    | nndesk_application::SystemControlKind::AttachVirtualDisplay
+                    | nndesk_application::SystemControlKind::DetachVirtualDisplay
+            )
+        {
+            let detail = ack.detail.as_deref().unwrap_or("虚拟显示器操作被拒绝或失败");
+            self.record_virtual_display_error(detail);
+        }
         if Self::is_security_control_action(ack.action) {
             let outcome = self
                 .control_ack_tracker
@@ -503,6 +514,17 @@ impl LiveViewerSession {
 
     /// 处理带序号回执：由会话共享状态机按序号单次提交权威状态与恢复责任，再发布不可变反馈。
     pub fn push_tracked_system_control_ack(&self, ack: TrackedSystemControlAck) {
+        if !ack.accepted
+            && matches!(
+                ack.action,
+                nndesk_application::SystemControlKind::VirtualDisplay
+                    | nndesk_application::SystemControlKind::AttachVirtualDisplay
+                    | nndesk_application::SystemControlKind::DetachVirtualDisplay
+            )
+        {
+            let detail = ack.detail.as_deref().unwrap_or("虚拟显示器操作被拒绝或失败");
+            self.record_virtual_display_error(detail);
+        }
         let outcome = self
             .control_ack_tracker
             .lock()
@@ -542,6 +564,10 @@ impl LiveViewerSession {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clear();
+        *self
+            .last_virtual_display_error
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
         self.notify_all_session_windows();
     }
 

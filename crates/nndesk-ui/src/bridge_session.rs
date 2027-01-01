@@ -437,9 +437,13 @@ pub trait SessionCommandBridge: Send + Sync {
         Ok(())
     }
 
-    /// 实时调节控制端播放远端系统声音的音量（`0.0..=1.0`）。
+    /// 实时调节控制端播放远端系统声音的音量（`0.0..=1.0`，仅更新内存增益，严禁拖拽期写盘）。
     fn set_audio_volume(&self, _volume: f32) -> Result<(), String> {
         Ok(())
+    }
+    /// 在滑块松手（`SliderEvent::Release`）或快捷恢复音量时提交并异步持久化本地播放音量。
+    fn commit_audio_volume(&self, volume: f32) -> Result<(), String> {
+        self.set_audio_volume(volume)
     }
 
     /// 读取当前控制端音频播放音量（`0.0..=1.0`）。

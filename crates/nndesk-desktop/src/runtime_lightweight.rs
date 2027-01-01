@@ -476,6 +476,9 @@ impl DesktopRuntime {
                     .await;
             });
         }
+        let _ = self
+            .window_cmd_tx
+            .send(crate::runtime::WindowCommand::RefreshConsoleSnapshots);
 
         let drain_cancel = cancel;
         let drain_transport = Arc::clone(&transport);
@@ -533,6 +536,9 @@ impl DesktopRuntime {
                     .is_some_and(|entry| entry.generation == my_generation)
                 {
                     guard.remove(&ep_for_drain);
+                    let _ = rt
+                        .window_cmd_tx
+                        .send(crate::runtime::WindowCommand::RefreshConsoleSnapshots);
                 }
             }
         });

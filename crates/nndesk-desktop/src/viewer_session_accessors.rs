@@ -121,7 +121,8 @@ impl LiveViewerSession {
         self.lock_on_disconnect.swap(false, Ordering::AcqRel)
     }
 
-    /// 用被控端权威返回的 `StreamNegotiation` 同步本地 `profile` 并解除乐观保护锁。
+    /// 记录最新权威协商结果 `StreamNegotiation` 并解除乐观保护锁；
+    /// 绝不反向覆写 `desired_profile` 或 `request.profile`，防止临时协商降级或 ABR 调速污染用户期望。
     pub fn sync_profile_from_negotiated(&self, negotiated: &StreamNegotiation) {
         *self
             .optimistic_profile
@@ -131,12 +132,6 @@ impl LiveViewerSession {
             .synced_negotiated_profile
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(negotiated.clone());
-        let mut req = self.request.lock().unwrap_or_else(|p| p.into_inner());
-        req.profile.preferred_codec = negotiated.selected_codec;
-        req.profile.chroma = negotiated.chroma;
-        req.profile.color_depth = negotiated.color_depth;
-        req.profile.target_fps = negotiated.target_fps;
-        req.profile.audio_enabled = negotiated.audio_enabled;
     }
 
     /// 应用远端协商结果：同步本地 profile、更新编排器协商参数与活跃主显示器，
@@ -221,6 +216,27 @@ impl LiveViewerSession {
         self.uac_warning.load(Ordering::Relaxed)
     }
 
+    /// 记录当前连接代次最近一次虚拟显示器操作错误摘要，写入前统一脱敏并截断。
+    pub fn record_virtual_display_error(&self, raw: &str) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let redacted = redact_diagnostic_error(trimmed);
+        *self
+            .last_virtual_display_error
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(redacted);
+    }
+
+    /// 读取最近一次虚拟显示器操作失败的脱敏摘要（无错误时返回 `None`）。
+    pub fn last_virtual_display_error(&self) -> Option<String> {
+        self.last_virtual_display_error
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
     /// 返回最近一次握手因会话槽位占用被拒绝时收到的结构化接管冲突详情（新连接开始后自动清空）。
     pub fn last_takeover_conflict(&self) -> Option<nndesk_application::SessionTakeoverConflict> {
         self.orchestrator.last_takeover_conflict()
@@ -242,18 +258,9 @@ impl LiveViewerSession {
             .filter(|(ts, _)| ts.elapsed() < OPTIMISTIC_PROFILE_GUARD_WINDOW);
         if let Some((_, opt_profile)) = optimistic {
             snap.profile = opt_profile;
-        } else if snap.negotiated.is_some()
-            && let Some(neg) = self
-                .synced_negotiated_profile
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
-        {
-            snap.profile.preferred_codec = neg.selected_codec;
-            snap.profile.chroma = neg.chroma;
-            snap.profile.color_depth = neg.color_depth;
-            snap.profile.target_fps = neg.target_fps;
-            snap.profile.audio_enabled = neg.audio_enabled;
+        } else {
+            // `snap.profile` 始终代表用户期望 `desired_profile`；实际生效态独立读 `snap.negotiated`。
+            snap.profile = self.desired_profile();
         }
         if snap.phase == SessionPhase::Closed {
             if self.service_takeover_reconnecting.load(Ordering::Acquire) {
@@ -285,13 +292,17 @@ impl LiveViewerSession {
         })
     }
 
-    /// 读取当前会话本地维护的请求档位配置副本，供控制面在解码能力受阻时构造回退协商请求。
-    pub fn current_profile(&self) -> StreamProfile {
-        self.request
+    /// 读取用户当前期望的 `StreamProfile` 副本（不被协商降级或软解钳制覆写）。
+    pub fn desired_profile(&self) -> StreamProfile {
+        self.desired_profile
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .profile
             .clone()
+    }
+
+    /// 读取当前会话本地维护的期望档位配置副本，供控制面在解码能力受阻时构造回退协商请求。
+    pub fn current_profile(&self) -> StreamProfile {
+        self.desired_profile()
     }
 
     /// 记录用户主动发起的乐观 `StreamProfile` 更新，防止异步发送与远端回包窗口期内被 240ms 快照轮询覆盖。
@@ -347,6 +358,10 @@ impl LiveViewerSession {
         );
         self.clipboard_sync
             .store(profile.clipboard_sync, Ordering::Relaxed);
+        *self
+            .desired_profile
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = profile.clone();
         self.request
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -513,7 +528,11 @@ impl LiveViewerSession {
         // 防止 NegotiateStream 清除乐观锁或守卫过期后快照复活被拒模式。
         self.orchestrator
             .reconcile_confirmed_cursor_mode(host_requested_mode);
-        // 同步更新请求配置中的 cursor_mode。
+        // 同步更新期望配置与请求配置中的 cursor_mode。
+        self.desired_profile
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .cursor_mode = host_requested_mode;
         self.request
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -537,4 +556,67 @@ impl LiveViewerSession {
     pub fn active_transport(&self) -> Option<Arc<dyn PeerTransport>> {
         self.orchestrator.active_transport()
     }
+}
+
+/// 诊断错误摘要脱敏上限（Unicode 字符数），避免超长堆栈或嵌套日志撑爆诊断 JSON。
+const MAX_DIAG_ERROR_CHARS: usize = 300;
+
+/// 对导出诊断 JSON 的错误摘要执行脱敏与安全截断：
+/// 隐去 `nnd1:...` 协助票据、`Bearer ...` 凭据以及常见本机用户目录路径片段，防止泄露敏感信息。
+pub fn redact_diagnostic_error(raw: &str) -> String {
+    let mut sanitized = raw.replace(['\r', '\n'], " ");
+    sanitized = redact_token_prefix(&sanitized, "nnd1:", "<ticket>");
+    sanitized = redact_token_prefix(&sanitized, "Bearer ", "<token>");
+    sanitized = redact_token_prefix(&sanitized, "bearer ", "<token>");
+    sanitized = redact_user_path_segments(&sanitized);
+    let collapsed = sanitized.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= MAX_DIAG_ERROR_CHARS {
+        collapsed
+    } else {
+        let mut out: String = collapsed.chars().take(MAX_DIAG_ERROR_CHARS).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// 将指定前缀起至空白或分隔符结束的令牌片段替换为占位符。
+fn redact_token_prefix(input: &str, prefix: &str, placeholder: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(idx) = rest.find(prefix) {
+        out.push_str(&rest[..idx]);
+        if prefix.ends_with(' ') {
+            out.push_str(prefix);
+        }
+        out.push_str(placeholder);
+        let after = &rest[idx + prefix.len()..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '"' | '\''))
+            .unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 隐藏常见 Windows / macOS / Linux 用户目录名与后续个人子路径，保留诊断错误语义。
+fn redact_user_path_segments(input: &str) -> String {
+    let mut out = input.to_owned();
+    for marker in ["\\Users\\", "/Users/", "/home/"] {
+        let mut rebuilt = String::with_capacity(out.len());
+        let mut rest = out.as_str();
+        while let Some(idx) = rest.find(marker) {
+            rebuilt.push_str(&rest[..idx]);
+            rebuilt.push_str(marker);
+            rebuilt.push_str("<redacted>");
+            let after = &rest[idx + marker.len()..];
+            let end = after
+                .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '"' | '\''))
+                .unwrap_or(after.len());
+            rest = &after[end..];
+        }
+        rebuilt.push_str(rest);
+        out = rebuilt;
+    }
+    out
 }

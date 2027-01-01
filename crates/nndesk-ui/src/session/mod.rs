@@ -354,13 +354,17 @@ impl RemoteSessionView {
             other => other,
         };
 
+        let initial_bitrate_choice = BitrateChoice::from_stream_profile(&snapshot.profile);
+        let initial_custom_bitrate_enabled =
+            matches!(initial_bitrate_choice, BitrateChoice::Custom(_));
+        let initial_custom_bitrate_mbps = initial_bitrate_choice.display_mbps();
         let custom_bitrate_slider = cx.new(|_| {
             SliderState::new()
                 .min(1.0)
                 .max(500.0)
                 .step(1.0)
                 .mapping(ValueMapping::Linear)
-                .default_value(30.0)
+                .default_value(initial_custom_bitrate_mbps as f32)
         });
         let volume_slider = cx.new(|_| {
             SliderState::new()
@@ -389,9 +393,15 @@ impl RemoteSessionView {
             },
         );
         let vol_sub = cx.subscribe(&volume_slider, |view, _, event: &SliderEvent, cx| {
-            if let SliderEvent::Change(val) = event {
-                let volume = (val.start() / 100.0).clamp(0.0, 1.0);
-                view.set_audio_volume(volume, cx);
+            match event {
+                SliderEvent::Change(val) => {
+                    let volume = (val.start() / 100.0).clamp(0.0, 1.0);
+                    view.set_audio_volume(volume, cx);
+                }
+                SliderEvent::Release(val) => {
+                    let volume = (val.start() / 100.0).clamp(0.0, 1.0);
+                    view.commit_audio_volume(volume, cx);
+                }
             }
         });
 
@@ -536,9 +546,9 @@ impl RemoteSessionView {
             display_resolution_modes: HashMap::new(),
             pending_resolution_transition: None,
             display_modes_requested_for: None,
-            bitrate_choice: BitrateChoice::Auto,
-            custom_bitrate_enabled: false,
-            custom_bitrate_preview_mbps: 30,
+            bitrate_choice: initial_bitrate_choice,
+            custom_bitrate_enabled: initial_custom_bitrate_enabled,
+            custom_bitrate_preview_mbps: initial_custom_bitrate_mbps,
             custom_bitrate_slider,
             volume_slider,
             audio_volume: initial_volume,

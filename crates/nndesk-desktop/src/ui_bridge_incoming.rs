@@ -288,9 +288,55 @@ impl DesktopUiBridge {
             Duration::from_secs(8),
             async move {
                 let saved_dev = if let Some(scope) = expected_scope {
-                    rt.account_sync
-                        .toggle_synced_device_favorite_for_scope(&ep, &scope, expected_gen)
-                        .await?
+                    let in_scope = rt
+                        .device_repo
+                        .is_device_in_account_scope(&scope, &ep)
+                        .await
+                        .map_err(|e| format!("核对账号设备归属失败：{e}"))?;
+                    if in_scope {
+                        rt.account_sync
+                            .toggle_synced_device_favorite_for_scope(&ep, &scope, expected_gen)
+                            .await?
+                    } else {
+                        // 登录态允许星标收藏外部非同账号设备，以 `ExplicitLocal` 本地保存，绝不混入云端同账号信任。
+                        let _guards = rt.account_sync.lock_local_device_mutation().await;
+                        rt.account_sync
+                            .ensure_device_mutation_context(Some(&scope), expected_gen)?;
+                        let visible = rt
+                            .device_repo
+                            .list_local_devices()
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .into_iter()
+                            .find(|device| device.endpoint_id == ep);
+                        let updated = if let Some(existing) = visible {
+                            let updated = rt
+                                .directory
+                                .set_favorite(existing.id, !existing.favorite)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            let _ = rt
+                                .device_repo
+                                .set_device_provenance(
+                                    existing.id,
+                                    LocalDeviceProvenance::ExplicitLocal,
+                                )
+                                .await;
+                            updated
+                        } else {
+                            let mut created =
+                                Device::new(preferred_name, ep.clone(), preferred_os, Utc::now())
+                                    .map_err(|e| e.to_string())?;
+                            created.favorite = true;
+                            created.lan_addresses = direct_addrs;
+                            rt.device_repo
+                                .save_explicit_local_device(&created)
+                                .await
+                                .map_err(|e| e.to_string())?
+                        };
+                        rt.bump_devices_data_version();
+                        updated
+                    }
                 } else {
                     let _guards = rt.account_sync.lock_local_device_mutation().await;
                     rt.account_sync

@@ -137,9 +137,14 @@ pub type TransportReadyHook =
 /// 收到远端 `HostInfo.host_name` 真实计算机名后的自愈通知钩子。
 pub type RemoteHostNameHook = Arc<dyn Fn(EndpointIdentity, Option<DeviceOs>, String) + Send + Sync>;
 
+/// 用户显式调整期望串流配置后的异步持久化钩子（已保存设备落 `devices.default_profile_json`，临时会话落全局兜底）。
+pub type DesiredProfilePersistHook =
+    Arc<dyn Fn(Option<DeviceId>, StreamProfile) + Send + Sync>;
+
 /// 重连前按最新云端心跳、mDNS 局域网发现与本地系统服务快照动态刷新目标直连地址与中继提示的回调类型。
 pub type PeerAddressRefresher = Arc<dyn Fn(&PeerAddress) -> PeerAddress + Send + Sync>;
 
+pub use accessors::redact_diagnostic_error;
 pub use mic::{
     RUNTIME_MIC_DISCONNECTED_DETAIL, runtime_mic_disconnect_actions, should_keep_local_mic_capture,
 };
@@ -156,6 +161,9 @@ pub struct LiveViewerSession {
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) orchestrator: Arc<ViewerSessionOrchestrator>,
     pub(crate) request: Mutex<ViewerConnectRequest>,
+    /// 用户显式期望的串流配置（单一真值源：仅在初始水合、用户点击控制中心与宿主权威光标模式回滚时更新，
+    /// 绝不被协商降级或 ABR 调速覆写污染）。
+    pub(crate) desired_profile: Mutex<StreamProfile>,
     pub(crate) file_transfer: Arc<FileTransferService>,
     pub(crate) clipboard: Option<Arc<dyn ClipboardPort>>,
     pub(crate) system_clipboard: Mutex<Option<Arc<SystemClipboardPort>>>,
@@ -194,6 +202,8 @@ pub struct LiveViewerSession {
     pub(crate) clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard,
     pub(crate) offered_remote_files: Mutex<Option<(u64, Vec<OfferedRemoteFile>)>>,
     pub(crate) uac_warning: AtomicBool,
+    /// 最近一次虚拟显示器操作失败的脱敏摘要（仅限当前连接代次，供诊断包导出排障）。
+    pub(crate) last_virtual_display_error: Mutex<Option<String>>,
     pub(crate) actual_width: AtomicU32,
     pub(crate) actual_height: AtomicU32,
     pub(crate) last_interaction_us: AtomicU64,
@@ -219,11 +229,17 @@ pub struct LiveViewerSession {
     pub(crate) launch_app_on_connect: Mutex<Option<QuickLaunchApp>>,
     pub(crate) preferred_display_id: Mutex<Option<u16>>,
     pub(crate) fallback_auth_method: Mutex<Option<AuthMethod>>,
+    pub(crate) peer_credentials: Mutex<Option<Arc<crate::peer_credentials::PeerCredentialStore>>>,
+    pub(crate) window_cmd_tx: Mutex<Option<crossbeam_channel::Sender<crate::runtime::WindowCommand>>>,
+    pub(crate) remember_password_on_auth: AtomicBool,
+    pub(crate) used_saved_password: AtomicBool,
+    pub(crate) pending_remember_password: Mutex<Option<zeroize::Zeroizing<String>>>,
     pub(crate) local_display_spec: Mutex<Option<VirtualDisplaySpec>>,
     pub(crate) mac_key_mapping_reader: Mutex<Option<MacKeyMappingReader>>,
     pub(crate) iroh_transport_slot: Mutex<Option<SharedIrohTransportSlot>>,
     pub(crate) on_transport_ready: Mutex<Option<TransportReadyHook>>,
     pub(crate) on_remote_host_name: Mutex<Option<RemoteHostNameHook>>,
+    pub(crate) on_desired_profile_changed: Mutex<Option<DesiredProfilePersistHook>>,
     pub(crate) peer_address_refresher: Mutex<Option<PeerAddressRefresher>>,
     /// 本机活跃 Home Relay 读取回调：强制中转且目标未携带 `relay_url` 时用于回退寻址。
     pub(crate) home_relay_provider: Mutex<Option<HomeRelayProvider>>,
@@ -303,12 +319,13 @@ impl LiveViewerSession {
         let device_id = init.request.device_id;
         let audio_enabled = init.request.profile.audio_enabled && init.enable_audio_playback;
         let clipboard_sync = init.request.profile.clipboard_sync;
+        let initial_desired_profile = init.request.profile.clone();
         let orchestrator = Arc::new(ViewerSessionOrchestrator::new(
             init.endpoint,
             init.request.target.endpoint_id.clone(),
             init.request.device_id,
             init.request.access_mode,
-            init.request.profile.clone(),
+            initial_desired_profile.clone(),
         )?);
         Ok(Arc::new(Self {
             force_relay_error: Mutex::new(None),
@@ -319,6 +336,7 @@ impl LiveViewerSession {
             runtime: init.runtime,
             orchestrator,
             request: Mutex::new(init.request),
+            desired_profile: Mutex::new(initial_desired_profile),
             file_transfer: init.file_transfer,
             clipboard: init.clipboard,
             system_clipboard: Mutex::new(None),
@@ -352,6 +370,7 @@ impl LiveViewerSession {
             clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard::new(),
             offered_remote_files: Mutex::new(None),
             uac_warning: AtomicBool::new(false),
+            last_virtual_display_error: Mutex::new(None),
             actual_width: AtomicU32::new(0),
             actual_height: AtomicU32::new(0),
             last_interaction_us: AtomicU64::new(0),
@@ -373,11 +392,17 @@ impl LiveViewerSession {
             launch_app_on_connect: Mutex::new(None),
             preferred_display_id: Mutex::new(None),
             fallback_auth_method: Mutex::new(None),
+            peer_credentials: Mutex::new(None),
+            window_cmd_tx: Mutex::new(None),
+            remember_password_on_auth: AtomicBool::new(false),
+            used_saved_password: AtomicBool::new(false),
+            pending_remember_password: Mutex::new(None),
             local_display_spec: Mutex::new(None),
             mac_key_mapping_reader: Mutex::new(None),
             iroh_transport_slot: Mutex::new(None),
             on_transport_ready: Mutex::new(None),
             on_remote_host_name: Mutex::new(None),
+            on_desired_profile_changed: Mutex::new(None),
             peer_address_refresher: Mutex::new(None),
             home_relay_provider: Mutex::new(None),
             latest_slot: Mutex::new(Arc::new(AtomicLatestFrameSlot::new())),
@@ -449,6 +474,70 @@ impl LiveViewerSession {
             .on_transport_ready
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(hook);
+    }
+
+    /// 注入对端无人值守密码 Vault 存储服务（仅在握手收到 `AuthResult { accepted: true }` 后落盘）。
+    pub fn set_peer_credentials(
+        &self,
+        store: Arc<crate::peer_credentials::PeerCredentialStore>,
+    ) {
+        *self
+            .peer_credentials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(store);
+    }
+
+    /// 注入用户显式更新 `desired_profile` 后的异步持久化回调。
+    pub fn set_on_desired_profile_changed(&self, hook: DesiredProfilePersistHook) {
+        *self
+            .on_desired_profile_changed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(hook);
+    }
+
+    /// 触发期望串流配置的异步持久化（仅在用户主动操作控制中心时调用，绝不在协商回包时触发）。
+    pub(crate) fn persist_desired_profile(&self, profile: StreamProfile) {
+        let hook = self
+            .on_desired_profile_changed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(cb) = hook {
+            cb(self.device_id, profile);
+        }
+    }
+
+    /// 注入控制台窗口命令通道，用于在会话进入 `Streaming` 或终态断开时即时刷新侧栏在线状态。
+    pub fn set_window_cmd_tx(&self, tx: crossbeam_channel::Sender<crate::runtime::WindowCommand>) {
+        *self.window_cmd_tx.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx);
+    }
+
+    /// 主动通知主控制台刷新设备快照（消除 30s 轮询空窗）。
+    pub(crate) fn notify_console_refresh(&self) {
+        let tx = self
+            .window_cmd_tx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(tx) = tx {
+            let _ = tx.send(crate::runtime::WindowCommand::RefreshConsoleSnapshots);
+        }
+    }
+
+    /// 配置本次连接是否需要在 `AuthResult { accepted: true }` 后记忆无人值守密码。
+    pub fn configure_remember_password(&self, remember: bool, explicit_password: Option<&str>) {
+        self.remember_password_on_auth
+            .store(remember, std::sync::atomic::Ordering::Release);
+        let pending = remember
+            .then_some(explicit_password)
+            .flatten()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| zeroize::Zeroizing::new(s.to_owned()));
+        *self
+            .pending_remember_password
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = pending;
     }
 
     /// 绑定具象 `SystemClipboardPort`（供 `OleSetClipboard` 虚拟文件挂载无损同步序号及 `Ctrl+V` 无竞态抢同步使用）。

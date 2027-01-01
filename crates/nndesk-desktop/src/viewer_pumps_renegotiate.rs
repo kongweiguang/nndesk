@@ -95,6 +95,9 @@ pub(in crate::viewer_pumps) fn spawn_service_takeover_auto_reconnect(
                 }
                 Err(AppError::AuthFailed(err)) => {
                     warn!("被控端切入系统服务后自动重连需重新鉴权：{err}");
+                    session
+                        .service_takeover_reconnecting
+                        .store(false, Ordering::Release);
                     last_err = Some(format!(
                         "被控端已切入高权限系统服务，请重新验证后重连：{err}"
                     ));

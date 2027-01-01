@@ -45,10 +45,13 @@ pub(super) fn render_device_command_card(
     let device_name = device.name.clone();
     let menu_device_name = device_name.clone();
     let connected = active_sessions > 0;
+    let is_explicit_local = view.bridge.is_explicit_local_device(&device.id);
+    let has_saved_password = view.bridge.has_saved_peer_password(&device.id);
     let has_wol = device.wol.is_some();
     let wake_busy = view.wake_busy == Some(device_id);
     let launching = view.session_launching_for == Some(device_id);
-    let summary_line = format_device_command_summary(device, online, active_sessions);
+    let summary_line =
+        format_device_command_summary(device, online, active_sessions, is_explicit_local);
 
     let cta_cluster = render_command_cta_cluster(
         CommandCtaSpec {
@@ -56,6 +59,8 @@ pub(super) fn render_device_command_card(
             device_name: menu_device_name,
             online,
             connected,
+            is_explicit_local,
+            has_saved_password,
             active_sessions,
             has_wol,
             wake_busy,
@@ -126,6 +131,10 @@ pub(super) fn render_device_command_card(
                                             online || connected,
                                             if online || connected {
                                                 crate::i18n::t("console.device_hero.status_online")
+                                            } else if is_explicit_local {
+                                                crate::i18n::t(
+                                                    "console.device_hero.status_direct_connect",
+                                                )
                                             } else {
                                                 crate::i18n::t("console.device_hero.status_offline")
                                             },
@@ -197,6 +206,8 @@ struct CommandCtaSpec {
     device_name: String,
     online: bool,
     connected: bool,
+    is_explicit_local: bool,
+    has_saved_password: bool,
     active_sessions: usize,
     has_wol: bool,
     wake_busy: bool,
@@ -205,7 +216,7 @@ struct CommandCtaSpec {
     default_profile: StreamProfile,
 }
 
-/// 渲染指挥卡右侧操作簇：根据已连接 / 在线 / 离线含 WoL / 纯离线四态呈现主次操作按钮及 `⋮` 更多菜单。
+/// 渲染指挥卡右侧操作簇：根据已连接 / 在线或本地跨网可直连 / 离线含 WoL / 账号确认离线呈现主次按钮及 `⋮` 菜单。
 fn render_command_cta_cluster(
     spec: CommandCtaSpec,
     theme: ThemeTokens,
@@ -213,7 +224,8 @@ fn render_command_cta_cluster(
 ) -> AnyElement {
     let device_id = spec.device_id;
     let profile_connect = spec.default_profile.clone();
-    let profile_view = spec.default_profile;
+    let profile_view = spec.default_profile.clone();
+    let profile_menu = spec.default_profile;
 
     let mut cluster = div().flex_shrink_0().flex().items_center().gap(px(8.0));
 
@@ -269,7 +281,7 @@ fn render_command_cta_cluster(
                     }))
                     .child(crate::i18n::t("console.device_hero.disconnect")),
             );
-    } else if spec.online {
+    } else if spec.online || spec.is_explicit_local {
         cluster = cluster
             .child(
                 Button::new("device-cmd-connect")
@@ -281,12 +293,13 @@ fn render_command_cta_cluster(
                     } else {
                         crate::i18n::t("console.device_hero.connect_desktop")
                     })
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.launch_device_session(
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.launch_device_session_in(
                             device_id,
                             AccessMode::FullControl,
                             profile_connect.clone(),
                             None,
+                            window,
                             cx,
                         );
                     })),
@@ -297,12 +310,13 @@ fn render_command_cta_cluster(
                     .disabled(spec.launching)
                     .icon(IconName::Eye)
                     .label(crate::i18n::t("console.device_hero.view_only"))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.launch_device_session(
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.launch_device_session_in(
                             device_id,
                             AccessMode::ViewOnly,
                             profile_view.clone(),
                             None,
+                            window,
                             cx,
                         );
                     })),
@@ -389,9 +403,14 @@ fn render_command_cta_cluster(
                                     .anchor(Anchor::TopRight)
                                     .snap_to_window_with_margin(px(8.0))
                                     .child(render_device_context_menu(
-                                        device_id,
-                                        spec.device_name,
-                                        spec.active_sessions,
+                                        crate::console::device_detail::DeviceContextMenuSpec {
+                                            device_id,
+                                            device_name: spec.device_name,
+                                            active_sessions: spec.active_sessions,
+                                            online: spec.online,
+                                            has_saved_password: spec.has_saved_password,
+                                            default_profile: profile_menu,
+                                        },
                                         theme,
                                         cx,
                                     )),
@@ -404,8 +423,14 @@ fn render_command_cta_cluster(
         .into_any_element()
 }
 
-/// 生成设备指挥卡第二行精炼技术摘要：优先突出活跃远控、其次展示系统与链路/编码参数，离线诚实说明 WoL 能力。
-fn format_device_command_summary(device: &Device, online: bool, active_sessions: usize) -> String {
+/// 生成设备指挥卡第二行精炼技术摘要：优先突出活跃远控、其次展示系统与链路/编码参数，
+/// 并明确区分「本地保存跨网可直连设备（未在局域网发现）」与「同账号心跳确认离线」。
+fn format_device_command_summary(
+    device: &Device,
+    online: bool,
+    active_sessions: usize,
+    is_explicit_local: bool,
+) -> String {
     let os_label = match device.os {
         DeviceOs::Windows => "Windows",
         DeviceOs::MacOs => "macOS",
@@ -427,6 +452,12 @@ fn format_device_command_summary(device: &Device, online: bool, active_sessions:
             "{os_label} · {} · {}",
             device_path_badge(device),
             device_codec_badge(device)
+        );
+    }
+    if is_explicit_local {
+        return crate::i18n::tf(
+            "console.device_hero.summary_direct_connect",
+            &[("os", os_label)],
         );
     }
     if device.wol.is_some() {
