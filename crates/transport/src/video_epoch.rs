@@ -8,14 +8,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nndesk_protocol::VIDEO_FRAME_HEADER_SIZE;
+pub(crate) use nndesk_protocol::frame::video_wire_epoch as to_wire_epoch;
 
-const MAGIC: &[u8; 12] = b"NNDeskEpoch1";
 pub(crate) const STREAM_MASK: u64 = 0x0000_ffff_ffff_ffff;
-
-/// 将从零开始的内部单调代际映射到非零线缆代次，首次切换使用不同身份。
-pub(crate) fn to_wire_epoch(generation: u64) -> u16 {
-    (generation % u64::from(u16::MAX) + 1) as u16
-}
 
 /// 以非零 16 位代次的半环顺序恢复内部单调代际，拒绝迟到旧流。
 ///
@@ -25,23 +20,10 @@ pub(crate) fn advance_received_generation(
     wire: u16,
     legacy_mapping: bool,
 ) -> Option<u64> {
-    if wire == 0 {
-        return None;
-    }
     loop {
         let current = limit.load(Ordering::Acquire);
-        let current_wire = if legacy_mapping && current == 0 {
-            u64::from(u16::MAX)
-        } else if legacy_mapping {
-            u64::from(to_wire_epoch(current - 1))
-        } else {
-            u64::from(to_wire_epoch(current))
-        };
-        let distance = (u64::from(wire) + u64::from(u16::MAX) - current_wire) % u64::from(u16::MAX);
-        if distance > u64::from(u16::MAX) / 2 {
-            return None;
-        }
-        let next = current.checked_add(distance)?;
+        let next =
+            nndesk_protocol::frame::video_generation_from_prefix(current, wire, legacy_mapping)?;
         if next == current {
             return Some(current);
         }
@@ -54,19 +36,14 @@ pub(crate) fn advance_received_generation(
 
 /// 非法 codec 位置上的哨兵保证前导块与合法业务帧头互斥；仅编码非零 16 位线缆代次。
 pub(crate) fn prefix(epoch: u64) -> [u8; VIDEO_FRAME_HEADER_SIZE] {
-    let mut bytes = [0xff; VIDEO_FRAME_HEADER_SIZE];
-    bytes[..12].copy_from_slice(MAGIC);
-    bytes[12..14].copy_from_slice(&to_wire_epoch(epoch).to_be_bytes());
-    bytes
+    nndesk_protocol::frame::video_epoch_prefix(
+        std::num::NonZeroU16::new(to_wire_epoch(epoch)).expect("线缆代次从一开始"),
+    )
 }
 
-/// 只接受对齐的完整前导块且拒绝 `0` 代次，解码时不得再次映射已编码的线缆值。
+/// 只接受对齐的完整前导块，直接使用线缆代次，不能再次映射。
 pub(crate) fn decode(bytes: &[u8; VIDEO_FRAME_HEADER_SIZE]) -> Option<u64> {
-    let epoch = u16::from_be_bytes([bytes[12], bytes[13]]) as u64;
-    let mut expected = [0xff; VIDEO_FRAME_HEADER_SIZE];
-    expected[..12].copy_from_slice(MAGIC);
-    expected[12..14].copy_from_slice(&(epoch as u16).to_be_bytes());
-    (epoch > 0 && *bytes == expected).then_some(epoch)
+    nndesk_protocol::frame::decode_video_epoch_prefix(bytes).map(u64::from)
 }
 
 #[cfg(test)]
