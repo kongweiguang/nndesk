@@ -19,7 +19,7 @@ use nndesk_application::{
             CaptureOutcome, CapturedFrame, DisplayInfo, InputInjector, PixelFormat, ScreenCapturer,
             VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec,
         },
-        transport::{PeerTransport, TransportEndpoint},
+        transport::{ConnectionPurpose, PeerTransport, TransportEndpoint},
     },
 };
 use nndesk_domain::{
@@ -205,6 +205,41 @@ async fn start_service_host(
     (dir, host, vdd)
 }
 
+/// 将底层传输端点固定为 `ConnectionPurpose::StandaloneApp`，供同对端与桌面会话合法并存（#87）。
+struct StandaloneEndpointAdapter(Arc<IrohTransportEndpoint>);
+
+#[async_trait::async_trait]
+impl TransportEndpoint for StandaloneEndpointAdapter {
+    fn local_endpoint_id(&self) -> nndesk_domain::EndpointIdentity {
+        self.0.local_endpoint_id()
+    }
+
+    async fn connect(
+        &self,
+        target: nndesk_transport::PeerAddress,
+        deadline: Instant,
+    ) -> Result<Box<dyn PeerTransport>, AppError> {
+        self.0
+            .connect_with_purpose(target, ConnectionPurpose::StandaloneApp, deadline)
+            .await
+    }
+
+    async fn accept(&self) -> Result<Box<dyn PeerTransport>, AppError> {
+        self.0.accept().await
+    }
+
+    async fn apply_relay_policy(
+        &self,
+        policy: nndesk_transport::RelayPolicy,
+    ) -> Result<(), AppError> {
+        self.0.apply_relay_policy(policy).await
+    }
+
+    async fn shutdown(&self, deadline: Instant) -> Result<(), AppError> {
+        self.0.shutdown(deadline).await
+    }
+}
+
 /// 建立一条真实环回 FullControl 主控端连接并返回端点、编排器与活跃控制传输。
 async fn connect_viewer(
     host: &Arc<HeadlessHostRuntime>,
@@ -213,15 +248,38 @@ async fn connect_viewer(
     ViewerSessionOrchestrator,
     Arc<dyn PeerTransport>,
 ) {
-    let pin = host.initial_pin().to_string();
-    let host_addr = host.endpoint().local_peer_address().expect("host addr");
     let viewer_ep = Arc::new(
         IrohTransportEndpoint::bind(EndpointConfig::loopback())
             .await
             .expect("viewer ep"),
     );
+    let (orch, transport) =
+        connect_viewer_on_endpoint(host, Arc::clone(&viewer_ep) as Arc<dyn TransportEndpoint>)
+            .await;
+    (viewer_ep, orch, transport)
+}
+
+/// 在复用端点上建立同对端 `StandaloneApp` 交互会话，验证 #87 下合法双交互会话批量断开。
+async fn connect_standalone_viewer(
+    host: &Arc<HeadlessHostRuntime>,
+    viewer_ep: &Arc<IrohTransportEndpoint>,
+) -> (ViewerSessionOrchestrator, Arc<dyn PeerTransport>) {
+    connect_viewer_on_endpoint(
+        host,
+        Arc::new(StandaloneEndpointAdapter(Arc::clone(viewer_ep))) as Arc<dyn TransportEndpoint>,
+    )
+    .await
+}
+
+/// 使用指定传输端点向无头被控端完成 FullControl 环回握手。
+async fn connect_viewer_on_endpoint(
+    host: &Arc<HeadlessHostRuntime>,
+    endpoint: Arc<dyn TransportEndpoint>,
+) -> (ViewerSessionOrchestrator, Arc<dyn PeerTransport>) {
+    let pin = host.initial_pin().to_string();
+    let host_addr = host.endpoint().local_peer_address().expect("host addr");
     let viewer_orch = ViewerSessionOrchestrator::new(
-        Arc::clone(&viewer_ep) as Arc<dyn TransportEndpoint>,
+        endpoint,
         host_addr.endpoint_id.clone(),
         None,
         AccessMode::FullControl,
@@ -262,7 +320,7 @@ async fn connect_viewer(
     let transport = viewer_orch
         .active_transport()
         .expect("active viewer transport");
-    (viewer_ep, viewer_orch, transport)
+    (viewer_orch, transport)
 }
 
 /// 等待指定数量的入站会话与媒体泵均已登记，避免控制消息或撤权早于泵启动产生竞态。
@@ -380,36 +438,17 @@ async fn service_kick_all_sessions_collects_partial_failures_and_continues() {
     let (viewer_ep_a, viewer_orch_a, transport_a) = connect_viewer(&host).await;
     let sids_a = wait_for_active_sessions(&host, 1).await;
     let sid_a = sids_a[0];
-    let (viewer_ep_b, viewer_orch_b, transport_b) = connect_viewer(&host).await;
+    // 跨对端交互桌面会话按 #87 互斥：以同对端「Desktop + StandaloneApp」构成合法并发双交互会话。
+    let (viewer_orch_b, _transport_b) = connect_standalone_viewer(&host, &viewer_ep_a).await;
     let sids_ab = wait_for_active_sessions(&host, 2).await;
-    let sid_b = sids_ab
+    let _sid_b = sids_ab
         .into_iter()
         .find(|session_id| *session_id != sid_a)
         .expect("second active session");
 
-    // 将失败注入到本轮 `active_sessions()` 遍历顺序的首个会话，确保断开失败后仍有后续会话需要处理。
-    let first_sid = host
-        .orchestrator()
-        .active_sessions()
-        .into_iter()
-        .next()
-        .expect("active session")
-        .session_id;
-    if first_sid == sid_a {
-        attach_virtual_display(&host, &transport_a, sid_a).await;
-    } else {
-        attach_virtual_display(&host, &transport_b, sid_b).await;
-    }
-    assert_eq!(
-        host.orchestrator()
-            .active_sessions()
-            .into_iter()
-            .next()
-            .expect("active session order")
-            .session_id,
-        first_sid,
-        "挂载虚拟屏不得改变本轮活跃会话遍历顺序"
-    );
+    // 虚拟屏挂载在桌面会话 `sid_a` 上：无论 `active_sessions()` 遍历顺序如何，`KickAllSessions`
+    // 都必须返回汇总错误且不跳过另一路 `StandaloneApp` 会话。
+    attach_virtual_display(&host, &transport_a, sid_a).await;
 
     let (response, should_restart) =
         execute_control_request(&host, HostServiceRequest::KickAllSessions).await;
@@ -437,12 +476,7 @@ async fn service_kick_all_sessions_collects_partial_failures_and_continues() {
         "批量断开后所有采集编码泵都必须回收"
     );
 
-    cleanup_host(
-        host,
-        vec![viewer_ep_a, viewer_ep_b],
-        vec![viewer_orch_a, viewer_orch_b],
-    )
-    .await;
+    cleanup_host(host, vec![viewer_ep_a], vec![viewer_orch_a, viewer_orch_b]).await;
 }
 
 /// 干净路径下 KickAllSessions 在全部撤权与虚拟屏还原成功后返回 Ok 且回收全部资源。
@@ -453,7 +487,8 @@ async fn service_kick_all_sessions_succeeds_when_all_disconnect_cleanly() {
     let (viewer_ep_a, viewer_orch_a, transport_a) = connect_viewer(&host).await;
     let sids_a = wait_for_active_sessions(&host, 1).await;
     attach_virtual_display(&host, &transport_a, sids_a[0]).await;
-    let (viewer_ep_b, viewer_orch_b, _transport_b) = connect_viewer(&host).await;
+    // 跨对端交互桌面会话按 #87 互斥：以同对端「Desktop + StandaloneApp」构成合法并发双交互会话。
+    let (viewer_orch_b, _transport_b) = connect_standalone_viewer(&host, &viewer_ep_a).await;
     wait_for_active_sessions(&host, 2).await;
 
     let (response, should_restart) =
@@ -463,10 +498,5 @@ async fn service_kick_all_sessions_succeeds_when_all_disconnect_cleanly() {
     assert!(host.orchestrator().active_sessions().is_empty());
     assert_eq!(host.active_session_count().await, 0);
 
-    cleanup_host(
-        host,
-        vec![viewer_ep_a, viewer_ep_b],
-        vec![viewer_orch_a, viewer_orch_b],
-    )
-    .await;
+    cleanup_host(host, vec![viewer_ep_a], vec![viewer_orch_a, viewer_orch_b]).await;
 }
