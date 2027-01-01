@@ -421,11 +421,11 @@ impl DesktopRuntime {
                 });
             } else {
                 let prefs = Arc::clone(&prefs_for_profile);
-                let _ = runtime_handle_for_profile.spawn_blocking(move || {
+                drop(runtime_handle_for_profile.spawn_blocking(move || {
                     if let Err(err) = prefs.save_last_desired_profile(profile) {
                         warn!("保存临时会话全局期望画质配置失败：{err}");
                     }
-                });
+                }));
             }
         }));
         let relay_endpoint = Arc::clone(&self.endpoint);

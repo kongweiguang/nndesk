@@ -403,12 +403,14 @@ fn render_command_cta_cluster(
                                     .anchor(Anchor::TopRight)
                                     .snap_to_window_with_margin(px(8.0))
                                     .child(render_device_context_menu(
-                                        device_id,
-                                        spec.device_name,
-                                        spec.active_sessions,
-                                        spec.online,
-                                        spec.has_saved_password,
-                                        profile_menu,
+                                        crate::console::device_detail::DeviceContextMenuSpec {
+                                            device_id,
+                                            device_name: spec.device_name,
+                                            active_sessions: spec.active_sessions,
+                                            online: spec.online,
+                                            has_saved_password: spec.has_saved_password,
+                                            default_profile: profile_menu,
+                                        },
                                         theme,
                                         cx,
                                     )),

@@ -112,17 +112,30 @@ pub fn render_device_detail(
         .into_any_element()
 }
 
+/// 设备指挥卡 `⋮` 上下文菜单的只读渲染参数集合。
+pub(crate) struct DeviceContextMenuSpec {
+    pub(crate) device_id: DeviceId,
+    pub(crate) device_name: String,
+    pub(crate) active_sessions: usize,
+    pub(crate) online: bool,
+    pub(crate) has_saved_password: bool,
+    pub(crate) default_profile: nndesk_domain::StreamProfile,
+}
+
 /// 渲染设备指挥卡右上角 `⋮` 按钮的上下文菜单（`刷新状态` / `尝试直连` / `重命名` / `清除已存密码` / `删除设备`）。
 pub(crate) fn render_device_context_menu(
-    device_id: DeviceId,
-    device_name: String,
-    active_sessions: usize,
-    online: bool,
-    has_saved_password: bool,
-    default_profile: nndesk_domain::StreamProfile,
+    spec: DeviceContextMenuSpec,
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
+    let DeviceContextMenuSpec {
+        device_id,
+        device_name,
+        active_sessions,
+        online,
+        has_saved_password,
+        default_profile,
+    } = spec;
     let delete_disabled = active_sessions > 0;
     let rename_name = device_name.clone();
     let show_direct_connect = !online && active_sessions == 0;
