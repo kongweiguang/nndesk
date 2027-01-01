@@ -10,7 +10,6 @@ use nndesk_infrastructure::{
     updater::{
         LAST_UPDATE_ERROR_FILE_NAME, WINDOWS_INNO_UNINSTALL_SUBKEY,
         extract_inno_install_log_failure_detail, render_windows_installer_script,
-        render_windows_installer_script_with_ack,
     },
 };
 
@@ -575,7 +574,9 @@ fn extract_inno_install_log_failure_detail_and_enriches_generic_notice() {
 fn windows_elevation_probe_and_startup_ack_script_lifecycle() {
     use nndesk_infrastructure::{
         platform::win_elevation::current_process_elevation_state,
-        updater::spawn_windows_powershell_apply_script,
+        updater::{
+            render_windows_installer_script_with_ack, spawn_windows_powershell_apply_script,
+        },
     };
 
     let state = current_process_elevation_state().expect("probe current process elevation");
