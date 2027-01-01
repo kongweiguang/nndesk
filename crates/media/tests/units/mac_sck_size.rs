@@ -57,7 +57,7 @@ fn unnegotiated_capture_retains_native_following() {
     assert_eq!(output.source.unwrap_or(frame), next);
 }
 
-/// 重配时偶发旧帧可以丢弃；整队列仍未生效则只重建一次，不能永久报告画面静止。
+/// 重配时偶发旧帧可以丢弃；整队列仍超限时请求重建，只有真实重建成功后仍超限才报告 `Fail`。
 #[test]
 fn oversized_frames_force_bounded_recovery() {
     let source = (3840, 2160);
@@ -70,9 +70,17 @@ fn oversized_frames_force_bounded_recovery() {
         assert_eq!(output.check_frame(source), FrameAction::Discard);
     }
     assert_eq!(output.check_frame(source), FrameAction::Rebuild);
+    assert!(output.needs_rebuild());
+    // 未完成真实重建前（如重建被退避或暂时失败）不得误报 `Fail`，继续要求重建。
     output.refresh_source(source);
+    assert_eq!(output.check_frame(source), FrameAction::Rebuild);
+    // 只有新 `SCStream` 句柄真实建流成功后仍输出超限帧才显式升级为 `Fail`。
+    output.mark_rebuilt();
+    assert!(!output.needs_rebuild());
     assert_eq!(output.check_frame(source), FrameAction::Fail);
+    // 切屏或收到合规帧后必须清零重建状态。
     output.select_display((5120, 2880));
+    assert!(!output.needs_rebuild());
     assert_eq!(output.check_frame(source), FrameAction::Discard);
     assert_eq!(output.check_frame(target), FrameAction::Accept);
 }

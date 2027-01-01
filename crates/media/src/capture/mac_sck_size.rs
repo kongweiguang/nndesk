@@ -29,6 +29,8 @@ pub(super) struct SckOutputSize {
     requested: Option<Size>,
     pub(super) desired: Option<Size>,
     oversized: u8,
+    /// 仅当新 `SCStream` 句柄真实建流成功后置位；未完成重建前不得误报 `Fail`。
+    rebuilt_once: bool,
 }
 
 impl SckOutputSize {
@@ -40,6 +42,7 @@ impl SckOutputSize {
             requested,
             desired: requested,
             oversized: 0,
+            rebuilt_once: false,
         }
     }
 
@@ -58,6 +61,7 @@ impl SckOutputSize {
     pub(super) fn select_display(&mut self, source: Size) {
         self.requested = None;
         self.oversized = 0;
+        self.rebuilt_once = false;
         self.desired = self.fit(source);
         // 未协商时不跟踪屏幕变更，沿用逐帧上报的实际尺寸，避免切屏后锁在旧尺寸。
         self.source = self.limit.map(|_| source);
@@ -67,6 +71,7 @@ impl SckOutputSize {
     pub(super) fn reconfigure(&mut self, source: Size, requested: Option<Size>) {
         self.requested = None;
         self.oversized = 0;
+        self.rebuilt_once = false;
         let (w, h) = self.fit(source).unwrap_or(source);
         self.requested = requested.filter(|&(rw, rh)| rw >= 2 && rh >= 2 && (rw < w || rh < h));
         self.source = Some(source);
@@ -80,6 +85,7 @@ impl SckOutputSize {
         }
         let previous = self.desired;
         self.oversized = 0;
+        self.rebuilt_once = false;
         if self.source.is_none() {
             self.initialize(source);
             return self.desired != previous;
@@ -102,18 +108,31 @@ impl SckOutputSize {
         }
     }
 
-    /// 配置请求被接受不代表系统已应用，以真实输出为准；同一屏幕重建不能重置故障计数。
+    /// 配置请求被接受不代表系统已应用，以真实输出为准；仅在真实完成一次新句柄建流后才允许升级为 `Fail`。
     pub(super) fn check_frame(&mut self, frame: Size) -> FrameAction {
         if self.limit.is_none_or(|(w, h)| frame.0 <= w && frame.1 <= h) {
             self.oversized = 0;
+            self.rebuilt_once = false;
             return FrameAction::Accept;
         }
         self.oversized = self.oversized.saturating_add(1);
-        match self.oversized {
-            1..SCK_QUEUE_DEPTH => FrameAction::Discard,
-            SCK_QUEUE_DEPTH => FrameAction::Rebuild,
-            _ => FrameAction::Fail,
+        if self.rebuilt_once {
+            FrameAction::Fail
+        } else if self.oversized < SCK_QUEUE_DEPTH {
+            FrameAction::Discard
+        } else {
+            FrameAction::Rebuild
         }
+    }
+
+    /// 标记当前尺寸配置已经真实完成一次 `SCStream` 句柄重建；后续若仍超限将触发 `Fail`。
+    pub(super) fn mark_rebuilt(&mut self) {
+        self.rebuilt_once = true;
+    }
+
+    /// 查询当前是否处于已达到超限阈值且尚未确认重建的状态。
+    pub(super) const fn needs_rebuild(&self) -> bool {
+        self.oversized >= SCK_QUEUE_DEPTH && !self.rebuilt_once
     }
 
     /// 未超限时返回原生跟随标志。握手和两种采集后端共用相同的向下偶数对齐规则。

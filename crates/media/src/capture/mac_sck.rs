@@ -389,7 +389,9 @@ impl MacSckScreenCapturer {
     /// 抓取下一帧零拷贝 `IOSurface` `CVPixelBuffer`（含 144Hz 相位抽帧、Metal 面积平均缩小与光标等比缩放）。
     pub fn capture_zero_copy(&mut self, timeout_ms: u32) -> Result<MacZeroCopyOutcome, AppError> {
         if self.handle.is_null() {
-            self.try_recover_stream()?;
+            if self.try_recover_stream_inner(false)? && self.output.needs_rebuild() {
+                self.output.mark_rebuilt();
+            }
             return Ok(MacZeroCopyOutcome::AccessLost);
         }
         self.sync_cursor_config_state();
@@ -472,9 +474,11 @@ impl MacSckScreenCapturer {
                         FrameAction::Accept => {}
                         FrameAction::Discard => return Ok(MacZeroCopyOutcome::Unchanged),
                         FrameAction::Rebuild => {
-                            warn!(out_w, out_h, "SCK 重配后持续超限，重建采集流");
+                            warn!(out_w, out_h, "SCK 重配后持续超限，绕过退避强制重建采集流");
                             drop(pb);
-                            self.try_recover_stream()?;
+                            if self.try_recover_stream_inner(true)? && self.output.needs_rebuild() {
+                                self.output.mark_rebuilt();
+                            }
                             return Ok(MacZeroCopyOutcome::AccessLost);
                         }
                         FrameAction::Fail => {
@@ -660,11 +664,18 @@ impl MacSckScreenCapturer {
 
     /// 收到流中断时按指数退避重建采集流；命中 TCC 权限拒绝（`PermissionDenied`）时立即上报不死循环。
     fn try_recover_stream(&mut self) -> Result<(), AppError> {
+        self.try_recover_stream_inner(false).map(|_| ())
+    }
+
+    /// 执行一次采集流重建，返回 `Ok(true)` 表示已真实启动新的 `SCStream` 句柄。
+    /// `bypass_backoff = true` 仅用于 `FrameAction::Rebuild` 超限强重建路径，杜绝命中退避早退误报 `Fail`。
+    fn try_recover_stream_inner(&mut self, bypass_backoff: bool) -> Result<bool, AppError> {
         let now = Instant::now();
-        if let Some(prev) = self.last_rebuild_attempt
+        if !bypass_backoff
+            && let Some(prev) = self.last_rebuild_attempt
             && now.saturating_duration_since(prev) < Duration::from_millis(self.rebuild_backoff_ms)
         {
-            return Ok(());
+            return Ok(false);
         }
         self.last_rebuild_attempt = Some(now);
         self.stop_stream();
@@ -676,7 +687,7 @@ impl MacSckScreenCapturer {
             self.selected_display_id,
         ) else {
             self.rebuild_backoff_ms = (self.rebuild_backoff_ms * 2).min(SCK_REBUILD_MAX_BACKOFF_MS);
-            return Ok(());
+            return Ok(false);
         };
 
         self.selected_display_id = target.info.id;
@@ -687,7 +698,7 @@ impl MacSckScreenCapturer {
             self.output.refresh_source(source);
         }
         match self.start_stream_for_cg_display(target.cg_display_id) {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(true),
             Err(err @ AppError::PermissionDenied(_)) => Err(err),
             Err(err) => {
                 self.rebuild_backoff_ms =
@@ -696,7 +707,7 @@ impl MacSckScreenCapturer {
                     backoff_ms = self.rebuild_backoff_ms,
                     "SCK 自动重建失败，稍后重试：{err}"
                 );
-                Ok(())
+                Ok(false)
             }
         }
     }
