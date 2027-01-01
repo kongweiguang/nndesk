@@ -265,3 +265,6 @@ async fn desktop_runtime_persists_identity_and_settings_in_isolated_root() {
 
 #[path = "suites/e2e_loopback_pipeline.rs"]
 mod e2e_loopback_pipeline;
+
+#[path = "suites/relay_browser.rs"]
+mod relay_browser;

@@ -238,7 +238,7 @@ fn render_static_desktop(canvas: &mut BgraCanvas<'_>) {
     // 右侧悬浮终端与性能波形卡片
     canvas.draw_window_card(822, 124, 376, 412, [30, 25, 22, 255]);
     canvas.draw_text_5x7(844, 176, 2, "NNDESK LOOPBACK", [248, 232, 216, 255]);
-    canvas.draw_text_5x7(844, 204, 2, "1280X720 60FPS", [170, 226, 134, 255]);
+    canvas.draw_text_5x7(844, 204, 2, &format!("{w}X{h}"), [170, 226, 134, 255]);
 
     // 底部磨砂任务栏
     let taskbar_y = h.saturating_sub(46);
