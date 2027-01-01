@@ -2570,7 +2570,7 @@ impl HostLoopState {
 }
 
 /// 运行通用采集编码主循环；预算暂停时仍排空命令但跳过采集、静帧补编与保活，恢复后强制 IDR。
-/// 暂停保留最后一张真实桌面静帧；只有实际切屏、访问丢失或捕获尺寸变化才清缓存，色彩变化仍重编原像素。
+/// 暂停保留最后一张静帧。普通 Mac 路径先约束编码尺寸，保留物理尺寸供拓扑和未出帧的光标使用。
 pub(crate) fn run_host_loop(ctx: HostLoopContext) {
     #[cfg(windows)]
     let initial_device_name = ctx.capturer.active_display_device_name().map(str::to_owned);
@@ -2710,6 +2710,19 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
             }
             continue;
         }
+        let physical_size = match &capture_result {
+            Ok(CaptureOutcome::Frame(frame)) => Some((frame.width, frame.height)),
+            _ => None,
+        };
+        #[cfg(target_os = "macos")]
+        let capture_result = capture_result.and_then(|mut outcome| {
+            if let Some(limit) = ctx.config.mac_capture_limit
+                && let CaptureOutcome::Frame(frame) = &mut outcome
+            {
+                super::mac_frame_limit::fit_frame(frame, limit, state.recycle_pool.as_ref())?;
+            }
+            Ok(outcome)
+        });
         match capture_result {
             Ok(CaptureOutcome::Unchanged) => {
                 #[cfg(windows)]
@@ -2729,6 +2742,18 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
                             .last_pipeline_shape
                             .map_or((1, 1), |shape| (shape.width, shape.height))
                     });
+                    #[cfg(target_os = "macos")]
+                    let cursor = if ctx.config.mac_capture_limit.is_some()
+                        && let Some((id, src_w, src_h)) = state.counters.captured_dimensions()
+                        && id == state.active_display_id
+                    {
+                        // 与随帧光标共用编码坐标，保证归一化邮箱和旧像素通道同时对齐。
+                        crate::codec::mac_vt_policy::scale_cursor_info_for_frame(
+                            cursor, src_w, src_h, width, height,
+                        )
+                    } else {
+                        cursor
+                    };
                     dispatch_cursor_observation(
                         &state.cursor_mailbox,
                         &mut state.cursor_tracker,
@@ -2805,9 +2830,10 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
                     state.reset_display_switch_state();
                 }
                 state.counters.record_capture_healthy();
+                let (width, height) = physical_size.unwrap_or((frame.width, frame.height));
                 state
                     .counters
-                    .set_captured_dimensions(frame.display_id, frame.width, frame.height);
+                    .set_captured_dimensions(frame.display_id, width, height);
                 if track_captured_dimensions(
                     &mut state.captured_dimensions,
                     &mut state.last_pipeline_shape,

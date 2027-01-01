@@ -149,12 +149,13 @@ impl HostMediaRunner {
                 let raw_requested_dims = (encoder_config.width, encoder_config.height);
                 let desired_size = (encoder_config.width >= 2 && encoder_config.height >= 2)
                     .then_some((encoder_config.width, encoder_config.height));
-                let mut capturer = match MacSckScreenCapturer::new_zero_copy(
+                let mut capturer = match MacSckScreenCapturer::new_zero_copy_with_limit(
                     Some(config.initial_display_id),
                     config.target_fps,
                     encoder_config.chroma,
                     encoder_config.color_depth,
                     desired_size,
+                    config.mac_capture_limit,
                     fallback_pool.clone(),
                 ) {
                     Ok(cap) => cap,
@@ -177,7 +178,10 @@ impl HostMediaRunner {
                 {
                     encoder_config.width = eff_w;
                     encoder_config.height = eff_h;
-                    let _ = encoder.reconfigure(&encoder_config);
+                    if let Err(err) = encoder.reconfigure(&encoder_config) {
+                        let _ = ready_tx.send(Err(err));
+                        return;
+                    }
                 }
 
                 let effective_backpressure = backpressure.or_else(|| {
@@ -635,12 +639,15 @@ fn run_mac_capture_loop(mut ctx: MacCaptureLoopCtx) {
                     } else {
                         ctx.capturer.desired_output_size()
                     };
-                    let _ = ctx.capturer.reconfigure_stream(
+                    if let Err(err) = ctx.capturer.reconfigure_stream(
                         desired,
                         cfg.target_fps,
                         cfg.chroma,
                         cfg.color_depth,
-                    );
+                    ) {
+                        warn!("更新 SCK 配置失败，等待采集恢复：{err}");
+                        continue;
+                    }
                     if let Some((scaled_w, scaled_h)) = ctx.capturer.desired_output_size() {
                         cfg.width = scaled_w;
                         cfg.height = scaled_h;
@@ -828,8 +835,11 @@ fn run_mac_capture_loop(mut ctx: MacCaptureLoopCtx) {
                     st.reset_display_switch_state(&ctx);
                 }
                 ctx.counters.record_capture_healthy();
-                ctx.counters
-                    .set_captured_dimensions(frame.display_id, frame.width, frame.height);
+                let (w, h) = ctx
+                    .capturer
+                    .source_dimensions()
+                    .unwrap_or((frame.width, frame.height));
+                ctx.counters.set_captured_dimensions(frame.display_id, w, h);
                 if track_captured_dimensions(
                     &mut st.captured_dimensions,
                     &mut st.last_shape,
