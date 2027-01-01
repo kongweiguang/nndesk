@@ -522,7 +522,8 @@ async fn await_bridge(bridge: JoinHandle<()>) {
         .expect("bridge 不应 panic");
 }
 
-/// 失败后发布器按间隔重读最新能力快照并重试；取消令牌应立即打断下一次退避。
+/// 失败后重读最新能力。先等成功快照落地再取消，避免把已开始发送误当作已经发布。
+/// 另用一次真实的失败验证取消能打断退避，不能只检查发送函数是否被调用。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capability_publisher_retries_latest_snapshot_and_cancels_backoff() {
     let notify = Arc::new(Notify::new());
@@ -531,10 +532,10 @@ async fn capability_publisher_retries_latest_snapshot_and_cancels_backoff() {
     let cancel = CancellationToken::new();
     let attempts = Arc::new(AtomicUsize::new(0));
     let latest_hw = Arc::new(AtomicBool::new(false));
-    let first_send = Arc::new(Notify::new());
+    let retry_started = Arc::new(Notify::new());
     let attempts_for_send = Arc::clone(&attempts);
     let hw_for_read = Arc::clone(&latest_hw);
-    let first_send_for_task = Arc::clone(&first_send);
+    let retry_for_task = Arc::clone(&retry_started);
     let task = tokio::spawn(crate::session_pumps::run_video_capabilities_publisher(
         Arc::clone(&notify),
         force,
@@ -550,23 +551,27 @@ async fn capability_publisher_retries_latest_snapshot_and_cancels_backoff() {
         move |_, hw_encode, _| {
             let attempt = attempts_for_send.fetch_add(1, Ordering::AcqRel) + 1;
             if attempt == 1 {
-                first_send_for_task.notify_one();
+                assert!(!hw_encode, "首次发送应使用原始能力");
+                latest_hw.store(true, Ordering::Release);
+            } else {
+                retry_for_task.notify_one();
             }
             async move { attempt > 1 && hw_encode }
         },
     ));
     notify.notify_one();
-    tokio::time::timeout(Duration::from_secs(2), first_send.notified())
-        .await
-        .expect("首次失败发布必须执行");
-    latest_hw.store(true, Ordering::Release);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while attempts.load(Ordering::Acquire) < 2 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
+        retry_started.notified().await;
+        while published
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_none()
+        {
+            tokio::task::yield_now().await;
         }
     })
     .await
-    .expect("dirty 能力快照必须自动重试");
+    .expect("失败后必须自动重试并记录成功发布的能力");
     cancel.cancel();
     tokio::time::timeout(Duration::from_secs(2), task)
         .await
@@ -582,11 +587,12 @@ async fn capability_publisher_retries_latest_snapshot_and_cancels_backoff() {
 
     let cancel = CancellationToken::new();
     let cancel_notify = Arc::new(Notify::new());
+    let retry_pending = Arc::new(AtomicBool::new(false));
     let cancel_attempts = Arc::new(AtomicUsize::new(0));
     let attempts_for_cancel = Arc::clone(&cancel_attempts);
     let task = tokio::spawn(crate::session_pumps::run_video_capabilities_publisher(
         Arc::clone(&cancel_notify),
-        Arc::new(AtomicBool::new(false)),
+        Arc::clone(&retry_pending),
         Arc::new(Mutex::new(None)),
         cancel.clone(),
         || (CodecCapabilities::baseline(), false, "test"),
@@ -597,7 +603,7 @@ async fn capability_publisher_retries_latest_snapshot_and_cancels_backoff() {
     ));
     cancel_notify.notify_one();
     tokio::time::timeout(Duration::from_secs(2), async {
-        while cancel_attempts.load(Ordering::Acquire) == 0 {
+        while !retry_pending.load(Ordering::Acquire) {
             tokio::task::yield_now().await;
         }
     })
