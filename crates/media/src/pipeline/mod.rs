@@ -9,6 +9,8 @@ pub mod host_recovery;
 pub mod host_runner;
 #[cfg(target_os = "macos")]
 mod mac_frame_limit;
+#[cfg(any(target_os = "macos", test))]
+mod mac_reconfigure;
 #[cfg(target_os = "macos")]
 pub mod mac_vram_host;
 pub mod still_keepalive;

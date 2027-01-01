@@ -44,11 +44,12 @@ use crate::{
         elevate_current_thread_priority,
         host_runner::{
             EncoderPipelineShape, HostBudgetGate, HostMediaConfig, HostMediaRunner,
-            HostPipelineCommand, capturer_display_confirmed,
-            pin_reconfigure_to_captured_dimensions, sleep_for_frame_pacing, target_frame_interval,
-            track_captured_dimensions,
+            HostPipelineCommand, capturer_display_confirmed, sleep_for_frame_pacing,
+            target_frame_interval, track_captured_dimensions,
         },
-        is_pending_display_switch_expired, register_pending_display_switch,
+        is_pending_display_switch_expired,
+        mac_reconfigure::{MacReconfigurePlan, plan_mac_reconfigure},
+        register_pending_display_switch,
         still_keepalive::{
             SharedHostCounters, StillPacingTracker, UnchangedEncodeAction,
             synthesize_initial_bgra_snapshot,
@@ -630,52 +631,71 @@ fn run_mac_capture_loop(mut ctx: MacCaptureLoopCtx) {
                     st.pending_idr_reencode = true;
                     ctx.mailbox.request_idr();
                 }
-                HostPipelineCommand::Reconfigure(mut cfg) => {
+                HostPipelineCommand::Reconfigure(cfg) => {
                     let req_dims = (cfg.width, cfg.height);
                     let explicit_size_change = req_dims != st.raw_requested_dims;
-                    st.raw_requested_dims = req_dims;
                     let desired = if explicit_size_change {
                         (cfg.width >= 2 && cfg.height >= 2).then_some(req_dims)
                     } else {
                         ctx.capturer.desired_output_size()
                     };
-                    if let Err(err) = ctx.capturer.reconfigure_stream(
+                    let reconfigure_result = ctx.capturer.reconfigure_stream(
                         desired,
                         cfg.target_fps,
                         cfg.chroma,
                         cfg.color_depth,
+                    );
+                    if let Err(ref err) = reconfigure_result
+                        && !matches!(err, AppError::PermissionDenied(_))
+                    {
+                        warn!(
+                            "更新 SCK 采集配置瞬态失败，保留已确认形状并继续应用码率与帧率：{err}"
+                        );
+                    }
+                    let scaled_output = ctx.capturer.desired_output_size();
+                    match plan_mac_reconfigure(
+                        reconfigure_result,
+                        cfg,
+                        st.last_shape,
+                        &st.active_cfg,
+                        scaled_output,
+                        st.captured_dimensions,
                     ) {
-                        warn!("更新 SCK 配置失败，等待采集恢复：{err}");
-                        continue;
-                    }
-                    if let Some((scaled_w, scaled_h)) = ctx.capturer.desired_output_size() {
-                        cfg.width = scaled_w;
-                        cfg.height = scaled_h;
-                    } else {
-                        pin_reconfigure_to_captured_dimensions(&mut cfg, st.captured_dimensions);
-                    }
-                    st.frame_interval = target_frame_interval(cfg.target_fps);
-                    let next_shape = EncoderPipelineShape::from_config(&cfg);
-                    let previous_shape = st.last_shape;
-                    let dimensions_changed = previous_shape.is_some_and(|prev| {
-                        prev.width != next_shape.width || prev.height != next_shape.height
-                    });
-                    let color_format_changed = previous_shape.is_some_and(|prev| {
-                        prev.chroma != next_shape.chroma
-                            || prev.color_depth != next_shape.color_depth
-                    });
-                    st.last_shape = Some(next_shape);
-                    st.active_cfg = cfg.clone();
-                    ctx.mailbox.push_reconfigure(cfg);
-                    if dimensions_changed {
-                        st.still_cache = None;
-                        st.still_pacing.on_reset();
-                        st.pending_idr_reencode = true;
-                        ctx.mailbox.request_idr();
-                    } else if color_format_changed {
-                        st.still_pacing.on_reset();
-                        st.pending_idr_reencode = true;
-                        ctx.mailbox.request_idr();
+                        MacReconfigurePlan::Fatal { message } => {
+                            error!(error = %message, "macOS 零拷贝重配命中权限拒绝，终止媒体线程");
+                            let _ = ctx.fatal_exit.send(Some(message));
+                            return;
+                        }
+                        MacReconfigurePlan::KeepShapeUpdateRate {
+                            encoder_cfg,
+                            frame_interval,
+                        } => {
+                            // 瞬态失败不推进 `raw_requested_dims` 与 `last_shape`，后续相同尺寸变更仍可重试。
+                            st.frame_interval = frame_interval;
+                            st.active_cfg = encoder_cfg.clone();
+                            ctx.mailbox.push_reconfigure(encoder_cfg);
+                        }
+                        MacReconfigurePlan::ApplyFull {
+                            encoder_cfg,
+                            frame_interval,
+                            next_shape,
+                            reset_still_cache,
+                            request_idr,
+                        } => {
+                            st.raw_requested_dims = req_dims;
+                            st.frame_interval = frame_interval;
+                            st.last_shape = Some(next_shape);
+                            st.active_cfg = encoder_cfg.clone();
+                            ctx.mailbox.push_reconfigure(encoder_cfg);
+                            if reset_still_cache {
+                                st.still_cache = None;
+                            }
+                            if request_idr {
+                                st.still_pacing.on_reset();
+                                st.pending_idr_reencode = true;
+                                ctx.mailbox.request_idr();
+                            }
+                        }
                     }
                 }
                 HostPipelineCommand::SetCursorCaptureMode {
