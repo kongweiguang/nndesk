@@ -10,11 +10,12 @@ use std::{
     process::Command,
 };
 
-/// 候选的 macOS Objective-C 平台桥接文件列表（含虚拟屏、防窥幕布及可选剪贴板延迟承诺桥接）。
+/// 候选的 macOS Objective-C 平台桥接文件列表（含虚拟屏、防窥幕布、透明光标抑制及可选剪贴板延迟承诺桥接）。
 const MACOS_OBJC_SOURCES: &[&str] = &[
     "src/platform/mac_virtual_display.m",
     "src/platform/mac_privacy_curtain.m",
     "src/platform/mac_pasteboard_promise.m",
+    "src/platform/mac_cursor.m",
 ];
 
 /// 构建入口：注册 `.m` 源文件变更追踪，并按目标平台条件编译 Objective-C 静态库。

@@ -40,8 +40,10 @@ pub use os_state::{
     hidden_cursor_owner_count, is_gui_thread, is_real_gui_thread,
     last_native_cursor_visibility_result, native_hide_failed, native_hide_supported,
     next_native_cursor_visibility_sequence, query_local_wheel_system_scroll_scale,
-    record_gui_thread, record_native_cursor_visibility_result, run_macos_cursor_depth_op,
-    run_show_cursor_visibility_op, sync_system_cursor_visibility,
+    reassert_hidden_cursor_if_active, record_gui_thread, record_native_cursor_visibility_result,
+    run_macos_cursor_depth_op, run_macos_cursor_visibility_with_transparent_op,
+    run_show_cursor_visibility_op, should_reassert_macos_transparent_cursor,
+    sync_system_cursor_visibility,
 };
 
 pub use hook_policy::HookModifierPolicySnapshot;
@@ -162,6 +164,11 @@ impl NativeCursorRestoreRuntime for ProductionNativeCursorRuntime {
     /// 在当前线程同步执行一次原生可见性同步（内部会分配序号并写入结果槽）。
     fn execute_sync_direct(&self) -> bool {
         os_state::sync_system_cursor_visibility()
+    }
+
+    /// 隐藏态拖拽/移动期间在 macOS GUI 主线程幂等重申透明 `NSCursor`（Windows/Linux 零开销空操作）。
+    fn reassert_hidden_if_active(&self) {
+        os_state::reassert_hidden_cursor_if_active();
     }
 
     /// 向 GUI 线程派发一次异步同步命令；读取进程级登记的窗口命令通道。

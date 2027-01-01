@@ -65,6 +65,8 @@ pub mod linux_power;
 #[cfg(feature = "desktop")]
 pub mod linux_service;
 #[cfg(feature = "desktop")]
+pub mod mac_cursor;
+#[cfg(feature = "desktop")]
 pub mod mac_file_promise_drop;
 #[cfg(feature = "desktop")]
 pub mod mac_pasteboard_promise;
@@ -212,6 +214,8 @@ pub use linux_service::{
     linux_desktop_needs_reconcile, parse_desktop_exec_line, render_systemd_user_unit,
     render_xdg_autostart_desktop, systemd_user_unit_path, xdg_autostart_desktop_path,
 };
+#[cfg(feature = "desktop")]
+pub use mac_cursor::{apply_transparent_nscursor, restore_arrow_and_invalidate_cursor_rects};
 #[cfg(all(feature = "desktop", target_os = "macos"))]
 pub use mac_file_promise_drop::is_ns_file_promise_provider_available;
 #[cfg(feature = "desktop")]

@@ -2276,3 +2276,121 @@ async fn remember_profile_captures_new_binding_identity_atomically_for_delayed_c
         "被拒绝的延迟回调不得消耗完整请求基线"
     );
 }
+
+/// Issue #98 回归测试：macOS 透明 `NSCursor` 仅在 `CGDisplayHideCursor(0) == 0` 确认成功后启用，
+/// 且恢复时仅在 `CGDisplayShowCursor(0)` 配对归零后才恢复 `arrowCursor` 与 cursor-rects。
+#[test]
+fn macos_transparent_cursor_gated_by_cg_hide_confirmation_and_zero_depth_restore() {
+    use nndesk_desktop::session_bridge::{
+        run_macos_cursor_visibility_with_transparent_op, should_reassert_macos_transparent_cursor,
+    };
+    use std::cell::Cell;
+
+    // 隐藏失败（CGError != 0）：严禁启用透明 NSCursor。
+    let transparent_applied = Cell::new(0u32);
+    let arrow_restored = Cell::new(0u32);
+    let (depth, ok) = run_macos_cursor_visibility_with_transparent_op(
+        false,
+        0,
+        || 1001,
+        || 0,
+        || transparent_applied.set(transparent_applied.get() + 1),
+        || arrow_restored.set(arrow_restored.get() + 1),
+    );
+    assert!(!ok);
+    assert_eq!(depth, 0);
+    assert_eq!(
+        transparent_applied.get(),
+        0,
+        "CGDisplayHideCursor 失败严禁启用透明光标"
+    );
+    assert_eq!(arrow_restored.get(), 0);
+    assert!(!should_reassert_macos_transparent_cursor(true, false, true));
+    assert!(!should_reassert_macos_transparent_cursor(true, true, true));
+
+    // 隐藏成功（CGError == 0）：启用透明 NSCursor 且允许隐藏态幂等重申。
+    let (depth2, ok2) = run_macos_cursor_visibility_with_transparent_op(
+        false,
+        depth,
+        || 0,
+        || 0,
+        || transparent_applied.set(transparent_applied.get() + 1),
+        || arrow_restored.set(arrow_restored.get() + 1),
+    );
+    assert!(ok2);
+    assert_eq!(depth2, 1);
+    assert_eq!(transparent_applied.get(), 1);
+    assert!(should_reassert_macos_transparent_cursor(true, true, false));
+    assert!(!should_reassert_macos_transparent_cursor(
+        false, true, false
+    ));
+
+    // 恢复失败（深度未归零）：不得提前恢复 arrowCursor 与 cursor-rects。
+    let (depth3, ok3) = run_macos_cursor_visibility_with_transparent_op(
+        true,
+        depth2,
+        || 0,
+        || 1002,
+        || transparent_applied.set(transparent_applied.get() + 1),
+        || arrow_restored.set(arrow_restored.get() + 1),
+    );
+    assert!(!ok3);
+    assert_eq!(depth3, 1);
+    assert_eq!(
+        arrow_restored.get(),
+        0,
+        "深度未归零前不得提前交还 arrowCursor"
+    );
+
+    // 重试恢复归零：立即恢复 arrowCursor 并刷新 cursor-rects。
+    let (depth4, ok4) = run_macos_cursor_visibility_with_transparent_op(
+        true,
+        depth3,
+        || 0,
+        || 0,
+        || transparent_applied.set(transparent_applied.get() + 1),
+        || arrow_restored.set(arrow_restored.get() + 1),
+    );
+    assert!(ok4);
+    assert_eq!(depth4, 0);
+    assert_eq!(arrow_restored.get(), 1);
+}
+
+/// M2.4 同源回归测试：`ViewerFrameRecoveryGate::on_incoming_frame` 收到迟到乱序或重复非关键帧时
+/// 必须丢弃且绝不回退 `last_seq`，防止旧 P 帧送入解码器及下一正常帧误判缺口；仅真关键帧回退才重锚。
+#[test]
+fn viewer_frame_recovery_gate_rejects_out_of_order_non_keyframe_without_rewinding() {
+    use nndesk_desktop::viewer_pumps::ViewerFrameRecoveryGate;
+    use std::time::Instant;
+
+    let mut gate = ViewerFrameRecoveryGate::new();
+    let now = Instant::now();
+
+    let first = gate.on_incoming_frame(10, true, 20, now);
+    assert!(first.submit_to_decoder && !first.request_idr);
+    let second = gate.on_incoming_frame(11, false, 20, now);
+    assert!(second.submit_to_decoder && !second.request_idr);
+
+    // 迟到旧 P 帧 8 与重复 P 帧 11：必须拒绝送解且不触发 IDR、不回退 last_seq。
+    let late = gate.on_incoming_frame(8, false, 20, now);
+    assert!(!late.submit_to_decoder && !late.request_idr);
+    let dup = gate.on_incoming_frame(11, false, 20, now);
+    assert!(!dup.submit_to_decoder && !dup.request_idr);
+    assert!(!gate.is_awaiting_idr());
+
+    // 下一正常连续帧 12：必须正常送入解码器，不被误判为缺口。
+    let next = gate.on_incoming_frame(12, false, 20, now);
+    assert!(next.submit_to_decoder && !next.request_idr);
+
+    // 真正缺口帧 15：进入等待 IDR 并请求关键帧，且不推进水位；随后迟到旧 P 帧 11 仍不发额外 IDR。
+    let gap = gate.on_incoming_frame(15, false, 20, now);
+    assert!(!gap.submit_to_decoder && gap.request_idr);
+    assert!(gate.is_awaiting_idr());
+
+    // 被控端流重建回 1 的真关键帧：允许重锚 last_seq 并解除 awaiting_idr。
+    let rewind_key = gate.on_incoming_frame(1, true, 20, now);
+    assert!(rewind_key.submit_to_decoder && !rewind_key.request_idr);
+    assert!(!gate.is_awaiting_idr());
+    let after_rewind = gate.on_incoming_frame(2, false, 20, now);
+    assert!(after_rewind.submit_to_decoder && !after_rewind.request_idr);
+}

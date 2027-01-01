@@ -49,6 +49,10 @@ pub trait NativeCursorRestoreRuntime: Send + Sync {
     /// 返回真实成功与否。
     fn execute_sync_direct(&self) -> bool;
 
+    /// 当本地已确认处于隐藏态时，在 GUI 主线程幂等重申原生透明压制（仅 macOS Issue #98 使用；
+    /// 非 macOS 平台与测试默认桩为零开销空操作，绝不修改隐藏深度计数或结果序号）。
+    fn reassert_hidden_if_active(&self) {}
+
     /// 向 GUI 线程派发一次异步 `SyncSystemCursorVisibility` 命令；
     /// 入队成功返回 `true`（不代表 OS 已确认）。
     fn dispatch_gui_sync(&self) -> bool;
@@ -422,7 +426,11 @@ impl NativeCursorVisibilityState {
             self.coordinator.supersede_pending_restore();
             let already_hidden = self.local_cursor_hidden.swap(true, Ordering::AcqRel);
             if already_hidden {
-                return !self.runtime.hide_failed();
+                let confirmed = !self.runtime.hide_failed();
+                if confirmed && self.runtime.is_direct_thread() {
+                    self.runtime.reassert_hidden_if_active();
+                }
+                return confirmed;
             }
             let first_owner = self.runtime.increment_owners() == 0;
             let confirmed = if first_owner {
