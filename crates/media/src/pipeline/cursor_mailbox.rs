@@ -123,6 +123,8 @@ impl CursorBoundaryPublisher {
 
 /// 采集线程与控制面共享的真实模式及单调 `cursor_capture_epoch`。
 pub(crate) struct CursorModeControl {
+    /// 只给等到完整首图才启动的管线记录光标请求，供初次挂载复用。
+    pub(crate) validated_startup_request: Option<CursorCaptureMode>,
     effective_mode: AtomicU8,
     /// 旧宿主迁移用的预编码暂存序号；新边界必须改用 FIFO feed 中的真实投递序号。
     effective_frame_seq: AtomicU64,
@@ -135,6 +137,7 @@ impl CursorModeControl {
     /// 以请求值初始化共享状态；采集器真实值在启动握手完成前再确认一次。
     pub(crate) fn new(initial: CursorCaptureMode) -> Self {
         Self {
+            validated_startup_request: None,
             effective_mode: AtomicU8::new(cursor_capture_mode_to_u8(initial)),
             effective_frame_seq: AtomicU64::new(1),
             revision: AtomicU64::new(0),

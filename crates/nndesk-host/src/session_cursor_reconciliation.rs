@@ -95,6 +95,43 @@ impl CursorModeController for HostMediaRunner {
 }
 
 impl HostCursorRegistry {
+    /// 仅首次启动时接纳已经通过独立首帧验证的无光标回退。
+    pub(crate) fn confirm_initial_fallback(
+        &self,
+        display_id: u16,
+        generation: u64,
+        runner_id: u64,
+        requested: CursorCaptureMode,
+    ) {
+        let mut state = self.lock();
+        if state.primary_display_id != Some(display_id)
+            || state.pending_display_switch.is_some()
+            || state.privacy_active
+            || requested == CursorCaptureMode::Excluded
+        {
+            return;
+        }
+        let policy = state.desired_policy_revision;
+        let Some(stream) = state.primary.as_mut() else {
+            return;
+        };
+        if stream.runner_generation == generation
+            && stream.runner_identity == runner_id
+            && stream.applied_revision == 0
+            && stream.applied_mode == CursorCaptureMode::Excluded
+            && stream.in_flight.is_none()
+            && stream.presented_wire_frame_seq == 0
+            && stream
+                .coordinator
+                .plan_capture_mode(stream.requested_mode, false)
+                .capture_mode
+                == requested
+        {
+            // 保留挂载时的原始边界，仍由正常协调过程发布。策略变更后代次增加，仍会重新下发。
+            stream.reconciled_policy_revision = policy;
+        }
+    }
+
     /// 返回权威物理隐私状态，供监视线程与注册表状态比较而非维护第二份真相。
     pub(crate) fn privacy_active(&self) -> bool {
         self.lock().privacy_active

@@ -344,6 +344,17 @@ pub async fn spawn_session_pumps(
                     .await;
             }
             primary_recovery_rx = Some(started.runner.encoder_recovery_receiver());
+            if let Some(requested) = started.runner.validated_startup_request() {
+                subordinate_runners
+                    .cursor_registry()
+                    .confirm_initial_fallback(
+                        record.negotiated.display_id,
+                        primary_generation,
+                        started.runner.runner_id(),
+                        requested,
+                    );
+            }
+            // 光标回退已确认也不能保证接收端拿到首图，保留原有的启动刷新。
             started.runner.request_idr();
             tasks.push(spawn_host_media_fatal_watcher(
                 started.runner.fatal_exit_receiver(),

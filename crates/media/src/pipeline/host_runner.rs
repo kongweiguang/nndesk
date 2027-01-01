@@ -603,7 +603,10 @@ impl HostMediaRunner {
         let (cursor_tx, cursor_rx) = bounded::<CursorInfo>(config.cursor_queue_depth.max(1));
         let cursor_mailbox = Arc::new(CursorMailbox::new());
         let cursor_mailbox_for_thread = Arc::clone(&cursor_mailbox);
-        let cursor_mode = Arc::new(CursorModeControl::new(config.cursor_capture_mode));
+        let mut initial_cursor = CursorModeControl::new(config.cursor_capture_mode);
+        initial_cursor.validated_startup_request =
+            wait_validated_output.then_some(config.cursor_capture_mode);
+        let cursor_mode = Arc::new(initial_cursor);
         let cursor_mode_for_thread = Arc::clone(&cursor_mode);
         let stop_flag = Arc::new(AtomicBool::new(false));
         let pending_idr = Arc::new(AtomicBool::new(false));
@@ -873,6 +876,14 @@ impl HostMediaRunner {
     /// 恢复此前暂停的采集租约；若底层无法重新获取画面，采集线程会同步上报致命退出。
     pub fn resume_capture_lease(&self, timeout: Duration) -> Result<(), AppError> {
         self.capture_lease_handle().resume_capture_lease(timeout)
+    }
+
+    /// 只在初次挂载使用。标准管线已经检查首张独立解码帧，光标尚未迁移时无需再触发相同启动命令。
+    /// 异步的零拷贝路径及后续切换仍由原有的刷新流程处理。
+    pub fn validated_startup_request(&self) -> Option<CursorCaptureMode> {
+        self.cursor_mode
+            .validated_startup_request
+            .filter(|_| self.cursor_capture_mode_revision() == 0)
     }
 
     /// 非阻塞请求下一帧立即输出带内联参数集的 IDR 关键帧。
