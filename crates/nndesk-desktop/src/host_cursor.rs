@@ -484,14 +484,16 @@ impl HostCursorRegistry {
     /// 更新物理隐私状态；只有实际变化才触发主副屏重新规划。
     pub(crate) fn set_privacy_active(&self, active: bool) -> bool {
         let mut state = self.lock();
-        let changed = state.privacy_active != active;
+        if state.privacy_active == active {
+            return false;
+        }
         state.privacy_active = active;
         state.desired_policy_revision = state.desired_policy_revision.saturating_add(1);
         state.pending_capture_reconcile = true;
         drop(state);
         self.changed.notify_one();
         self.reconcile_notify.notify_one();
-        changed
+        true
     }
 
     /// 绑定会话唯一发布器并唤醒耐久待发表的泵。

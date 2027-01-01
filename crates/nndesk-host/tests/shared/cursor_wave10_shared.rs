@@ -11,6 +11,44 @@ use nndesk_media::CursorMailbox;
 use super::shared_contract::host_cursor::{CursorModeController, HostCursorRegistry};
 use super::shared_contract::{next_generation, registry, snapshot};
 
+/// 同一平台已按请求启动并验证了不带光标的首图时，挂载不能再要求重新初始化。
+/// 旧绑定、不同请求和后续真实模式切换仍必须向平台发命令。
+#[test]
+fn validated_initial_cursor_fallback_is_not_replayed_on_attach() {
+    for (stale, changed) in [(false, false), (true, false), (false, true)] {
+        let registry = registry("SCK", true);
+        registry.set_requested_mode(CursorMode::RemoteRendered);
+        let mode = registry.plan_capture_mode_for(1, CursorMode::RemoteRendered);
+        assert_eq!(mode, CursorCaptureMode::Embedded);
+        let mailbox = Arc::new(CursorMailbox::new());
+        let (initial, _feed) = snapshot(&mailbox, CursorCaptureMode::Excluded, 0, 1);
+        let generation = next_generation();
+        assert!(registry.attach_runner_with_generation(1, generation, initial.clone()));
+        registry.confirm_initial_fallback(
+            1,
+            generation + u64::from(stale),
+            initial.identity,
+            if changed {
+                CursorCaptureMode::Separate
+            } else {
+                mode
+            },
+        );
+        // 两个组合根在挂载后都会再读取一次物理隐私开关，相同状态不能清除刚确认的结果。
+        assert!(!registry.set_privacy_active(false));
+        let runner = ScriptedMode::new(CursorCaptureMode::Excluded);
+        registry.reconcile_primary_capture_with(1, generation, initial.identity, &runner);
+        assert_eq!(runner.commands().len(), usize::from(stale || changed));
+        assert!(!registry.has_pending_capture_reconcile());
+        // 后续策略代次仍应完整执行，绝不缓存先前的回退决定。
+        registry.set_privacy_active(true);
+        registry.reconcile_primary_capture_with(1, generation, initial.identity, &runner);
+        registry.set_privacy_active(false);
+        registry.reconcile_primary_capture_with(1, generation, initial.identity, &runner);
+        assert_eq!(runner.commands().last(), Some(&CursorCaptureMode::Embedded));
+    }
+}
+
 /// 可注入下一次失败并记录已确认应用形态的确定性控制器。
 #[derive(Clone)]
 struct ScriptedMode {
