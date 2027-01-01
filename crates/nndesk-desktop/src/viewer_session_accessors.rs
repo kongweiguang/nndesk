@@ -221,6 +221,27 @@ impl LiveViewerSession {
         self.uac_warning.load(Ordering::Relaxed)
     }
 
+    /// 记录当前连接代次最近一次虚拟显示器操作错误摘要，写入前统一脱敏并截断。
+    pub fn record_virtual_display_error(&self, raw: &str) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let redacted = redact_diagnostic_error(trimmed);
+        *self
+            .last_virtual_display_error
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(redacted);
+    }
+
+    /// 读取最近一次虚拟显示器操作失败的脱敏摘要（无错误时返回 `None`）。
+    pub fn last_virtual_display_error(&self) -> Option<String> {
+        self.last_virtual_display_error
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
     /// 返回最近一次握手因会话槽位占用被拒绝时收到的结构化接管冲突详情（新连接开始后自动清空）。
     pub fn last_takeover_conflict(&self) -> Option<nndesk_application::SessionTakeoverConflict> {
         self.orchestrator.last_takeover_conflict()
@@ -537,4 +558,67 @@ impl LiveViewerSession {
     pub fn active_transport(&self) -> Option<Arc<dyn PeerTransport>> {
         self.orchestrator.active_transport()
     }
+}
+
+/// 诊断错误摘要脱敏上限（Unicode 字符数），避免超长堆栈或嵌套日志撑爆诊断 JSON。
+const MAX_DIAG_ERROR_CHARS: usize = 300;
+
+/// 对导出诊断 JSON 的错误摘要执行脱敏与安全截断：
+/// 隐去 `nnd1:...` 协助票据、`Bearer ...` 凭据以及常见本机用户目录路径片段，防止泄露敏感信息。
+pub fn redact_diagnostic_error(raw: &str) -> String {
+    let mut sanitized = raw.replace(['\r', '\n'], " ");
+    sanitized = redact_token_prefix(&sanitized, "nnd1:", "<ticket>");
+    sanitized = redact_token_prefix(&sanitized, "Bearer ", "<token>");
+    sanitized = redact_token_prefix(&sanitized, "bearer ", "<token>");
+    sanitized = redact_user_path_segments(&sanitized);
+    let collapsed = sanitized.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= MAX_DIAG_ERROR_CHARS {
+        collapsed
+    } else {
+        let mut out: String = collapsed.chars().take(MAX_DIAG_ERROR_CHARS).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// 将指定前缀起至空白或分隔符结束的令牌片段替换为占位符。
+fn redact_token_prefix(input: &str, prefix: &str, placeholder: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(idx) = rest.find(prefix) {
+        out.push_str(&rest[..idx]);
+        if prefix.ends_with(' ') {
+            out.push_str(prefix);
+        }
+        out.push_str(placeholder);
+        let after = &rest[idx + prefix.len()..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '"' | '\''))
+            .unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 隐藏常见 Windows / macOS / Linux 用户目录名与后续个人子路径，保留诊断错误语义。
+fn redact_user_path_segments(input: &str) -> String {
+    let mut out = input.to_owned();
+    for marker in ["\\Users\\", "/Users/", "/home/"] {
+        let mut rebuilt = String::with_capacity(out.len());
+        let mut rest = out.as_str();
+        while let Some(idx) = rest.find(marker) {
+            rebuilt.push_str(&rest[..idx]);
+            rebuilt.push_str(marker);
+            rebuilt.push_str("<redacted>");
+            let after = &rest[idx + marker.len()..];
+            let end = after
+                .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '"' | '\''))
+                .unwrap_or(after.len());
+            rest = &after[end..];
+        }
+        rebuilt.push_str(rest);
+        out = rebuilt;
+    }
+    out
 }

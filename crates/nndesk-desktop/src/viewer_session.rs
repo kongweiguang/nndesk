@@ -140,6 +140,7 @@ pub type RemoteHostNameHook = Arc<dyn Fn(EndpointIdentity, Option<DeviceOs>, Str
 /// 重连前按最新云端心跳、mDNS 局域网发现与本地系统服务快照动态刷新目标直连地址与中继提示的回调类型。
 pub type PeerAddressRefresher = Arc<dyn Fn(&PeerAddress) -> PeerAddress + Send + Sync>;
 
+pub use accessors::redact_diagnostic_error;
 pub use mic::{
     RUNTIME_MIC_DISCONNECTED_DETAIL, runtime_mic_disconnect_actions, should_keep_local_mic_capture,
 };
@@ -194,6 +195,8 @@ pub struct LiveViewerSession {
     pub(crate) clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard,
     pub(crate) offered_remote_files: Mutex<Option<(u64, Vec<OfferedRemoteFile>)>>,
     pub(crate) uac_warning: AtomicBool,
+    /// 最近一次虚拟显示器操作失败的脱敏摘要（仅限当前连接代次，供诊断包导出排障）。
+    pub(crate) last_virtual_display_error: Mutex<Option<String>>,
     pub(crate) actual_width: AtomicU32,
     pub(crate) actual_height: AtomicU32,
     pub(crate) last_interaction_us: AtomicU64,
@@ -352,6 +355,7 @@ impl LiveViewerSession {
             clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard::new(),
             offered_remote_files: Mutex::new(None),
             uac_warning: AtomicBool::new(false),
+            last_virtual_display_error: Mutex::new(None),
             actual_width: AtomicU32::new(0),
             actual_height: AtomicU32::new(0),
             last_interaction_us: AtomicU64::new(0),

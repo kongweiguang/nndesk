@@ -233,6 +233,7 @@ impl DesktopSessionBridge {
             "telemetry": snap.telemetry,
             "displays": snap.displays,
             "last_error": snap.last_error,
+            "last_virtual_display_error": self.session.last_virtual_display_error(),
         });
         let path = dir.join(format!(
             "nndesk-diag-{}.json",
@@ -384,6 +385,7 @@ impl DesktopSessionBridge {
     ) -> Result<(), String> {
         if spec.mode == VirtualDisplayMode::SuperScreenExclusive || spec.make_primary {
             let orch = Arc::clone(&self.session.orchestrator);
+            let sess = Arc::clone(&self.session);
             self.session.runtime.spawn(async move {
                 if let Err(err) = orch
                     .attach_virtual_display(
@@ -395,7 +397,9 @@ impl DesktopSessionBridge {
                     )
                     .await
                 {
-                    warn!("挂载远端独占超级屏失败：{err}");
+                    let detail = err.to_string();
+                    sess.record_virtual_display_error(&detail);
+                    warn!("挂载远端独占超级屏失败：{detail}");
                 }
             });
             return Ok(());
@@ -422,10 +426,12 @@ impl DesktopSessionBridge {
                 .attach_virtual_display(slot, width, height, refresh_hz, VirtualDisplayMode::Extend)
                 .await
             {
+                let detail = err.to_string();
+                sess.record_virtual_display_error(&detail);
                 sess.push_system_control_ack(SystemControlAck {
                     action: SystemControlKind::VirtualDisplay,
                     accepted: false,
-                    detail: Some(err.to_string()),
+                    detail: Some(detail),
                 });
             }
         });
@@ -437,10 +443,12 @@ impl DesktopSessionBridge {
         let sess = Arc::clone(&self.session);
         self.session.runtime.spawn(async move {
             if let Err(err) = orch.detach_virtual_display(display_id).await {
+                let detail = err.to_string();
+                sess.record_virtual_display_error(&detail);
                 sess.push_system_control_ack(SystemControlAck {
                     action: SystemControlKind::VirtualDisplay,
                     accepted: false,
-                    detail: Some(err.to_string()),
+                    detail: Some(detail),
                 });
             }
         });
