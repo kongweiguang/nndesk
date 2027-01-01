@@ -18,6 +18,10 @@ pub const PROTOCOL_VERSION: u16 = 3;
 pub const VIDEO_FRAME_HEADER_SIZE: usize = 28;
 /// 单帧视频编码载荷上限（32 MiB），防止恶意长度字段导致接收端无界分配。
 pub const MAX_VIDEO_PAYLOAD_BYTES: u32 = 32 * 1024 * 1024;
+/// 无损静帧补帧载荷首字节子格式标签：`0x01` 表示 RGB24 Fast PNG。
+pub const LOSSLESS_STILL_SUBFORMAT_RGB24_PNG: u8 = 0x01;
+/// 无损静帧补帧单帧载荷硬上限（1.5 MiB，含 1 字节子格式标签）。
+pub const MAX_LOSSLESS_STILL_BYTES: usize = 3 * 1024 * 1024 / 2;
 /// 单条 QUIC Datagram 安全载荷上限（1200 字节），兼容常规网络 Path MTU。
 pub const MAX_DATAGRAM_BYTES: usize = 1200;
 
@@ -68,7 +72,8 @@ const VALID_FRAME_FLAGS_MASK: u8 = FrameFlags::KEY_FRAME
     | FrameFlags::HDR10
     | FrameFlags::CHROMA_444
     | FrameFlags::END_OF_ACCESS_UNIT
-    | FrameFlags::STILL_KEEPALIVE;
+    | FrameFlags::STILL_KEEPALIVE
+    | FrameFlags::LOSSLESS_STILL;
 
 /// 视频帧标志位位掩码，支持组合关键帧、HDR10、4:4:4、访问单元结束与静态保活脉冲标记。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
@@ -82,6 +87,8 @@ impl FrameFlags {
     pub const END_OF_ACCESS_UNIT: u8 = 1 << 3;
     /// 画面静止期 1~2fps 低体积保活重复 P 帧标记，指示 ABR 保持 `IdleHold` 不盲目推高码率。
     pub const STILL_KEEPALIVE: u8 = 1 << 4;
+    /// 静止 400ms 无损静态补帧标记（绝不同时置位 `KEY_FRAME`；载荷首字节 `0x01` 为 RGB24 Fast PNG）。
+    pub const LOSSLESS_STILL: u8 = 1 << 5;
 
     /// 从原始字节构造标志位集合，严格拒绝包含未定义保留位的坏包。
     pub fn from_bits(bits: u8) -> Result<Self, ProtocolError> {
@@ -129,6 +136,11 @@ impl FrameFlags {
     /// 判断当前帧是否为画面静止期的低体积保活重复帧。
     pub const fn is_still_keepalive(self) -> bool {
         (self.0 & Self::STILL_KEEPALIVE) != 0
+    }
+
+    /// 判断当前帧是否为非参考无损静态补帧（RGB24 Fast PNG）。
+    pub const fn is_lossless_still(self) -> bool {
+        (self.0 & Self::LOSSLESS_STILL) != 0
     }
 }
 
@@ -217,7 +229,16 @@ impl VideoFrameHeader {
     /// 校验帧头内部编码类型、标志位与载荷长度上限，发送与接收两侧共享同一不变量。
     pub fn validate(&self) -> Result<(), ProtocolError> {
         WireVideoCodec::from_byte(self.codec)?;
-        FrameFlags::from_bits(self.flags)?;
+        let flags = FrameFlags::from_bits(self.flags)?;
+        if flags.is_lossless_still() && flags.is_key_frame() {
+            return Err(ProtocolError::InvalidFlags { bits: self.flags });
+        }
+        if flags.is_lossless_still() && (self.payload_len as usize) > MAX_LOSSLESS_STILL_BYTES {
+            return Err(ProtocolError::PayloadTooLarge {
+                max: MAX_LOSSLESS_STILL_BYTES,
+                actual: self.payload_len as usize,
+            });
+        }
         if self.payload_len > MAX_VIDEO_PAYLOAD_BYTES {
             return Err(ProtocolError::PayloadTooLarge {
                 max: MAX_VIDEO_PAYLOAD_BYTES as usize,
