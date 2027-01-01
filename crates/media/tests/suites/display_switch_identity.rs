@@ -241,6 +241,12 @@ fn make_loop_state(
         still_frame: None,
         still_frame_cursor_epoch: 0,
         still_pacing: StillPacingTracker::new(Duration::from_millis(750), Instant::now()),
+        still_refinement_enabled: Arc::new(AtomicBool::new(false)),
+        still_refinement_link_probe: None,
+        still_refinement: crate::pipeline::still_refinement::StillRefinementTracker::new(
+            Duration::ZERO,
+            Instant::now(),
+        ),
         pending_idr_reencode: false,
         idr_reencode_non_keyframe_attempts: 0,
         encoder_recovery: recovery_tx,

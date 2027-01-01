@@ -833,7 +833,15 @@ async fn rebuild_desktop_media_runner_with_request(
     }
     .with_initial_frame_seq(carry_seq)
     .with_cursor_capture_mode(cursor_capture_mode)
-    .with_backpressure_token(ctx.peer_ctrl.video_send_backpressure_token(display_id));
+    .with_backpressure_token(ctx.peer_ctrl.video_send_backpressure_token(display_id))
+    .with_still_refinement_flag(
+        ctx.subordinate_runners.still_refinement_enabled_flag(),
+        crate::host_service::build_still_refinement_link_probe(
+            Arc::clone(&ctx.peer_ctrl),
+            display_id,
+            ctx.subordinate_runners.active_enc_cfg_arc(),
+        ),
+    );
     #[cfg(target_os = "macos")]
     let media_config = media_config.with_mac_capture_capabilities(
         &ctx.orchestrator.host_capabilities(),

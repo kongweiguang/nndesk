@@ -420,6 +420,27 @@ pub(super) async fn dispatch_to_secondary_decoder(
         }
     }
 
+    let is_lossless_still = incoming
+        .header
+        .frame_flags()
+        .is_ok_and(FrameFlags::is_lossless_still);
+    if is_lossless_still {
+        let gate = secondary_gates.entry(display_id).or_default();
+        if !gate.is_awaiting_idr() {
+            let _ = secondary_decoders
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&display_id)
+                .is_some_and(|runner| {
+                    runner.try_submit_encoded(EncodedFrame {
+                        header: incoming.header,
+                        payload: incoming.payload,
+                    })
+                });
+        }
+        return;
+    }
+
     let is_keyframe = (incoming.header.flags & FrameFlags::KEY_FRAME) != 0;
     let gate = secondary_gates.entry(display_id).or_default();
     let decoder_errored = secondary_decoders

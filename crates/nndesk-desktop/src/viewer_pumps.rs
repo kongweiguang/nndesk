@@ -264,27 +264,35 @@ pub(crate) async fn start_viewer_pipelines(
             }
             let pkt_display_id = incoming.header.display_id;
             let is_keyframe = (incoming.header.flags & FrameFlags::KEY_FRAME) != 0;
+            let is_lossless_still = incoming
+                .header
+                .frame_flags()
+                .is_ok_and(FrameFlags::is_lossless_still);
             let primary_id = sess_video
                 .orchestrator
                 .snapshot()
                 .active_display_id
                 .unwrap_or(initial_display_id);
-            if wire_seq
-                .observe_frame(pkt_display_id, incoming.header.frame_seq, is_keyframe)
-                .is_gap()
-            {
-                // 缺口只归属发生缺口的那块屏：拆出副屏只标记自己的门禁，绝不波及主屏 GoP。
-                if sess_video.is_display_detached(pkt_display_id) && pkt_display_id != primary_id {
-                    secondary_gates
-                        .entry(pkt_display_id)
-                        .or_default()
-                        .mark_wire_gap();
-                } else {
-                    primary_gate.mark_wire_gap();
+            if !is_lossless_still {
+                if wire_seq
+                    .observe_frame(pkt_display_id, incoming.header.frame_seq, is_keyframe)
+                    .is_gap()
+                {
+                    // 缺口只归属发生缺口的那块屏：拆出副屏只标记自己的门禁，绝不波及主屏 GoP。
+                    if sess_video.is_display_detached(pkt_display_id)
+                        && pkt_display_id != primary_id
+                    {
+                        secondary_gates
+                            .entry(pkt_display_id)
+                            .or_default()
+                            .mark_wire_gap();
+                    } else {
+                        primary_gate.mark_wire_gap();
+                    }
                 }
+                bytes_video.fetch_add(incoming.payload.len() as u64, Ordering::Relaxed);
+                update_frame_encode_timing(&incoming, &enc_timing_video, &clock_video);
             }
-            bytes_video.fetch_add(incoming.payload.len() as u64, Ordering::Relaxed);
-            update_frame_encode_timing(&incoming, &enc_timing_video, &clock_video);
 
             if sess_video.is_display_detached(pkt_display_id) {
                 if pkt_display_id == primary_id {
@@ -323,6 +331,22 @@ pub(crate) async fn start_viewer_pipelines(
                 }
             }
 
+            if is_lossless_still {
+                // 非参考无损静帧直接旁路参考链门禁送入解码线程（由单调水位拦截迟到旧帧）。
+                if !primary_gate.is_awaiting_idr() {
+                    let _ = r_video
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .as_ref()
+                        .is_some_and(|runner| {
+                            runner.try_submit_encoded(EncodedFrame {
+                                header: incoming.header,
+                                payload: incoming.payload,
+                            })
+                        });
+                }
+                continue;
+            }
             let decoder_errored = r_video
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())

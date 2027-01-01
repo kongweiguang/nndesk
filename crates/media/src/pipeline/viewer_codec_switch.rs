@@ -28,6 +28,7 @@ use crate::{
     frame_pool::{AtomicLatestFrameSlot, FrameBufferPool},
     pipeline::{
         DECODER_REBUILD_ERROR_THRESHOLD, VIEWER_IDR_STALL_RETRY_INTERVAL,
+        still_refinement::decode_lossless_still_to_bgra,
         viewer_recovery::{
             DECODER_SILENT_STALL_IDR_THRESHOLD, DECODER_SILENT_STALL_PACKET_THRESHOLD,
             ORPHAN_NONE_STREAK_THRESHOLD, ViewerIdrRecoveryState, prime_rebuilt_decoder,
@@ -172,6 +173,8 @@ pub(crate) struct ViewerDecodeRuntime {
     pub(crate) consecutive_none_packets: u32,
     pub(crate) consecutive_none_idrs: u32,
     pub(crate) consecutive_hw_rebuilds: u32,
+    /// 每流最近已呈现的帧序号水位（`Flush` / 切屏清零），拦截迟到的 `LOSSLESS_STILL` 倒灌覆盖新画面。
+    pub(crate) last_presented_frame_seq: Option<u64>,
 }
 
 impl ViewerDecodeRuntime {
@@ -185,6 +188,7 @@ impl ViewerDecodeRuntime {
     /// 执行解码器冲刷、重置恢复状态并将最新帧槽中的旧缓冲归还复用池。
     pub(crate) fn handle_flush(&mut self) {
         self.clear_streaks();
+        self.last_presented_frame_seq = None;
         self.switch_tracker.reset(&self.codec_switch_state);
         self.idr_guard.on_flush(Instant::now());
         if let Some(decoder) = self.decoder.as_mut() {
@@ -195,6 +199,66 @@ impl ViewerDecodeRuntime {
         {
             pool.recycle(old.data);
         }
+    }
+
+    /// 更新最近已呈现的常规视频帧序号水位（真 IDR 序号回绕重启时允许合法重锚）。
+    fn record_presented_frame_seq(&mut self, frame_seq: u64, is_idr: bool) {
+        self.last_presented_frame_seq = Some(match self.last_presented_frame_seq {
+            None => frame_seq,
+            Some(prev) if is_idr && frame_seq < prev => frame_seq,
+            Some(prev) => prev.max(frame_seq),
+        });
+    }
+
+    /// 独立分流处理 `LOSSLESS_STILL` 无损静帧补帧：
+    /// - 严格校验单调水位防迟到旧静帧倒灌覆盖更新的运动画面；
+    /// - 仅走带尺寸与内存上限的 Fast PNG 解码，不拆建硬件视频解码器、不改 codec/chroma 遥测、不污染 DPB。
+    pub(crate) fn handle_lossless_still(&mut self, packet: &EncodedFrame) {
+        let frame_seq = packet.header.frame_seq;
+        if self
+            .last_presented_frame_seq
+            .is_some_and(|last| frame_seq <= last)
+        {
+            return;
+        }
+        let decode_start = Instant::now();
+        let (width, height, data) = match decode_lossless_still_to_bgra(&packet.payload) {
+            Ok(decoded) => decoded,
+            Err(err) => {
+                warn!(
+                    frame_seq,
+                    display_id = packet.header.display_id,
+                    "丢弃非法或超限 LOSSLESS_STILL 补帧：{err}"
+                );
+                return;
+            }
+        };
+        // 解码完成后复查水位，防止期间已呈现更新帧被回灌。
+        if self
+            .last_presented_frame_seq
+            .is_some_and(|last| frame_seq <= last)
+        {
+            return;
+        }
+        let decode_time_us = decode_start.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        let decoded = DecodedFrame {
+            frame_seq,
+            width,
+            height,
+            stride: width * 4,
+            pixel_format: nndesk_application::ports::media::PixelFormat::Bgra8,
+            capture_timestamp_us: packet.header.capture_timestamp_us,
+            decode_time_us,
+            data,
+        };
+        publish_decoded_frame(
+            decoded,
+            packet.header.encode_time_us,
+            &self.latest_slot,
+            self.recycle_pool.as_ref(),
+            &self.counters,
+        );
+        self.last_presented_frame_seq = Some(frame_seq);
     }
 
     /// 校验入站包 `pkt_codec` 与当前 `decoder.kind()`：若异构或尚未安装解码器则尝试创建/热切换；
@@ -363,6 +427,7 @@ impl ViewerDecodeRuntime {
                         self.recycle_pool.as_ref(),
                         &self.counters,
                     );
+                    self.record_presented_frame_seq(packet.header.frame_seq, pkt_is_idr);
                 }
             }
             Ok(_) => {
@@ -412,6 +477,7 @@ impl ViewerDecodeRuntime {
                     self.recycle_pool.as_ref(),
                     &self.counters,
                 );
+                self.record_presented_frame_seq(packet.header.frame_seq, pkt_is_idr);
                 None
             }
             Ok(None) => {

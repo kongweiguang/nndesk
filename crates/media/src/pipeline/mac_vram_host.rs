@@ -51,8 +51,13 @@ use crate::{
         mac_reconfigure::{MacReconfigurePlan, plan_mac_reconfigure},
         register_pending_display_switch,
         still_keepalive::{
-            SharedHostCounters, StillPacingTracker, UnchangedEncodeAction,
+            LosslessStillDispatchInput, SharedHostCounters, StillPacingTracker,
+            UnchangedEncodeAction, dispatch_lossless_still_packet,
             synthesize_initial_bgra_snapshot,
+        },
+        still_refinement::{
+            STILL_REFINEMENT_VRAM_COOLDOWN, StillRefinementTracker,
+            encode_frame_to_lossless_still_png, should_bypass_still_refinement,
         },
     },
 };
@@ -192,6 +197,7 @@ impl HostMediaRunner {
                 });
                 let downstream_needs_idr = Arc::new(AtomicBool::new(false));
                 let encode_disconnected = Arc::new(AtomicBool::new(false));
+                let encoded_tx_for_still = encoded_tx.clone();
                 let enc_ctx = MacJitEncodeThreadCtx {
                     encoder_recovery: encoder_recovery_tx,
                     encoder,
@@ -241,6 +247,7 @@ impl HostMediaRunner {
                     fallback_pool,
                     mailbox: Arc::clone(&mailbox),
                     cmd_rx,
+                    encoded_tx: encoded_tx_for_still,
                     cursor_tx,
                     cursor_mailbox: cursor_mailbox_for_cap,
                     cursor_mode: cursor_mode_for_cap,
@@ -303,6 +310,7 @@ struct MacCaptureLoopCtx {
     fallback_pool: FrameBufferPool,
     mailbox: Arc<ZeroCopyEncodeMailbox>,
     cmd_rx: Receiver<HostPipelineCommand>,
+    encoded_tx: Sender<EncodedFrame>,
     cursor_tx: Sender<CursorInfo>,
     cursor_mailbox: Arc<CursorMailbox>,
     cursor_mode: Arc<CursorModeControl>,
@@ -331,6 +339,7 @@ struct MacCaptureLoopState {
     last_shape: Option<EncoderPipelineShape>,
     still_cache: Option<StillZeroCopyCache>,
     still_pacing: StillPacingTracker,
+    still_refinement: StillRefinementTracker,
     pending_idr_reencode: bool,
     init_scratch: Vec<u8>,
 }
@@ -370,6 +379,7 @@ impl MacCaptureLoopState {
         self.awaiting_cursor_epoch_frame = true;
         self.still_cache = None;
         self.still_pacing.on_reset();
+        self.still_refinement.on_reset(Instant::now());
         self.pending_idr_reencode = true;
         ctx.counters.in_keepalive.store(false, Ordering::Release);
         ctx.mailbox.clear_pending_and_reset();
@@ -514,7 +524,9 @@ impl MacCaptureLoopState {
         }
         let encode_budget_gen = ctx.budget_gate.generation();
         match action {
-            UnchangedEncodeAction::IdleNoop => {}
+            UnchangedEncodeAction::IdleNoop => {
+                self.maybe_emit_still_refinement(ctx);
+            }
             UnchangedEncodeAction::BootstrapInitialSnapshotIdr => {
                 let snap = synthesize_initial_bgra_snapshot(
                     &ctx.capturer,
@@ -555,6 +567,7 @@ impl MacCaptureLoopState {
                     self.pending_idr_reencode = false;
                     self.still_pacing
                         .complete_idr_dispatch(true, Instant::now());
+                    self.still_refinement.on_motion_frame(Instant::now());
                 }
                 ctx.fallback_pool.recycle(snap.data);
             }
@@ -590,6 +603,72 @@ impl MacCaptureLoopState {
             .in_keepalive
             .store(self.still_pacing.is_in_keepalive(), Ordering::Release);
     }
+
+    /// macOS VRAM 静止 400ms 无损补帧（带 1.2s 冷却）：按需执行单次 `CGDisplayCreateImage` `32BGRA`。
+    fn maybe_emit_still_refinement(&mut self, ctx: &MacCaptureLoopCtx) {
+        if self.pending_idr_reencode
+            || ctx.pending_idr.load(Ordering::Acquire)
+            || ctx.downstream_needs_idr.load(Ordering::Acquire)
+            || ctx.budget_gate.is_paused()
+            || !ctx.cmd_rx.is_empty()
+        {
+            return;
+        }
+        if should_bypass_still_refinement(
+            ctx.config.is_still_refinement_enabled(),
+            self.active_cfg.chroma,
+            self.active_cfg.color_depth,
+            ctx.config.still_refinement_link_probe.as_ref(),
+        ) {
+            return;
+        }
+        let now = Instant::now();
+        if !self.still_refinement.should_fire(now) {
+            return;
+        }
+        let frame_epoch = self.cursor_capture_epoch;
+        let encode_budget_gen = ctx.budget_gate.generation();
+        let display_id = self.active_display_id;
+        let cg_display_id = ctx.capturer.selected_cg_display_id();
+        let ts = self.still_pacing.fresh_reencode_timestamp_us();
+        let encoded = crate::pipeline::still_refinement_platform::capture_cg_display_bgra(
+            cg_display_id,
+            display_id,
+            ts,
+        )
+        .and_then(|frame| encode_frame_to_lossless_still_png(&frame));
+        self.still_refinement.mark_fired(Instant::now());
+        let Some(payload) = encoded else {
+            return;
+        };
+        if !ctx.cmd_rx.is_empty()
+            || ctx.pending_idr.load(Ordering::Acquire)
+            || ctx.downstream_needs_idr.load(Ordering::Acquire)
+            || self.pending_idr_reencode
+            || self.cursor_capture_epoch != frame_epoch
+            || ctx.budget_gate.is_paused()
+            || should_bypass_still_refinement(
+                ctx.config.is_still_refinement_enabled(),
+                self.active_cfg.chroma,
+                self.active_cfg.color_depth,
+                ctx.config.still_refinement_link_probe.as_ref(),
+            )
+        {
+            return;
+        }
+        let _ = ctx.budget_gate.commit_if_generation(encode_budget_gen, || {
+            dispatch_lossless_still_packet(LosslessStillDispatchInput {
+                codec: ctx.codec,
+                display_id,
+                capture_timestamp_us: ts,
+                payload,
+                cursor_capture_epoch: frame_epoch,
+                cursor_mode: Some(ctx.cursor_mode.as_ref()),
+                encoded_tx: &ctx.encoded_tx,
+                counters: &ctx.counters,
+            })
+        });
+    }
 }
 
 /// 采集与静帧保活循环：预算暂停时仍处理命令并清空待编单槽，恢复后强制 IDR。
@@ -608,6 +687,10 @@ fn run_mac_capture_loop(mut ctx: MacCaptureLoopCtx) {
         last_shape: Some(EncoderPipelineShape::from_config(&ctx.initial_encoder_cfg)),
         still_cache: None,
         still_pacing: StillPacingTracker::new(ctx.config.keepalive_interval, Instant::now()),
+        still_refinement: StillRefinementTracker::new(
+            STILL_REFINEMENT_VRAM_COOLDOWN,
+            Instant::now(),
+        ),
         pending_idr_reencode: true,
         init_scratch: Vec::new(),
     };
@@ -907,7 +990,9 @@ fn run_mac_capture_loop(mut ctx: MacCaptureLoopCtx) {
                         cursor_capture_epoch: frame_epoch,
                     });
                 }
-                st.still_pacing.on_motion_frame(Instant::now());
+                let motion_now = Instant::now();
+                st.still_pacing.on_motion_frame(motion_now);
+                st.still_refinement.on_motion_frame(motion_now);
                 sleep_for_frame_pacing(tick_start, st.frame_interval, &ctx.stop_flag, &ctx.cmd_rx);
             }
             Err(err) => {

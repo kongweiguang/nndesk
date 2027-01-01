@@ -58,6 +58,9 @@ pub const FEAT_VIDEO_DELIVERY_FEEDBACK: u64 = 1 << 21;
 /// 特性位：支持同账号受信任设备显式接管（`SessionTakeoverRequest` / `SessionTakeoverConflict` / `SessionTakenOver`）；
 /// 暂不并入 `KNOWN_FEATURE_BITS`，由已适配的组合根显式宣告，确保旧版或未适配跨仓端保持原有行为。
 pub const FEAT_SAME_ACCOUNT_TAKEOVER: u64 = 1 << 22;
+/// 特性位：支持静止 400ms 后发送无损 RGB24 Fast PNG 静态补帧（`FrameFlags::LOSSLESS_STILL`）；
+/// 严禁并入 `KNOWN_FEATURE_BITS`，仅桌面 Host 与 Desktop Viewer 显式宣告，双向同时置位才启用。
+pub const FEAT_STILL_REFINEMENT: u64 = 1 << 23;
 /// 当前版本已定义的全部特性位（未来新增位只许追加更高位）。
 pub const KNOWN_FEATURE_BITS: u64 = FEAT_DIAG_PROBE
     | FEAT_REMOTE_FILE_OFFER

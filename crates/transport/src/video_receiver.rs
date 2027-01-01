@@ -28,7 +28,7 @@ pub use crate::video_incoming_queue::{
 use crate::{
     video_idr_demand::wait_optional_delay,
     video_queue::VideoFrameBacklog,
-    video_sender::{IdrNeededCallback, VIDEO_RESET_ERROR_CODE},
+    video_sender::{IdrNeededCallback, STILL_REFINEMENT_RESET_ERROR_CODE, VIDEO_RESET_ERROR_CODE},
 };
 
 /// 接收端周期回传 `DatagramPacket::VideoDeliveryFeedback` 的解耦发送回调签名。
@@ -227,10 +227,19 @@ enum HeaderReadResult {
     Complete([u8; VIDEO_FRAME_HEADER_SIZE]),
     CleanEof,
     ConnectionLost,
+    /// `LOSSLESS_STILL` 非参考短命子流在帧头阶段被抢占 Reset：静默丢弃不向上游报错。
+    LosslessStillAborted,
     ResetOrTruncated {
         salvaged_display_id: Option<u16>,
         salvaged_seq: Option<u64>,
     },
+}
+
+/// 判断已读到的帧头前缀是否已明确标识为 `LOSSLESS_STILL` 非参考静帧子流。
+fn is_lossless_still_header_prefix(header_prefix: &[u8]) -> bool {
+    header_prefix.len() >= 20
+        && WireVideoCodec::from_byte(header_prefix[18]).is_ok()
+        && FrameFlags::from_bits(header_prefix[19]).is_ok_and(FrameFlags::is_lossless_still)
 }
 
 /// 分段读取 28 字节视频帧头：保留已到达前缀字节，使流在帧头中途被 `Reset` 时仍能抢救 `display_id` 归因。
@@ -243,6 +252,9 @@ async fn read_header_preserving_prefix(recv: &mut RecvStream) -> HeaderReadResul
                 if filled == 0 {
                     return HeaderReadResult::CleanEof;
                 }
+                if is_lossless_still_header_prefix(&buf[..filled]) {
+                    return HeaderReadResult::LosslessStillAborted;
+                }
                 let (salvaged_display_id, salvaged_seq) =
                     salvage_partial_header_attribution(&buf[..filled]);
                 return HeaderReadResult::ResetOrTruncated {
@@ -254,7 +266,15 @@ async fn read_header_preserving_prefix(recv: &mut RecvStream) -> HeaderReadResul
                 filled = filled.saturating_add(n);
             }
             Err(ReadError::ConnectionLost(_)) => return HeaderReadResult::ConnectionLost,
+            Err(ReadError::Reset(code))
+                if code == VarInt::from_u32(STILL_REFINEMENT_RESET_ERROR_CODE) =>
+            {
+                return HeaderReadResult::LosslessStillAborted;
+            }
             Err(_) => {
+                if is_lossless_still_header_prefix(&buf[..filled]) {
+                    return HeaderReadResult::LosslessStillAborted;
+                }
                 let (salvaged_display_id, salvaged_seq) =
                     salvage_partial_header_attribution(&buf[..filled]);
                 return HeaderReadResult::ResetOrTruncated {
@@ -309,8 +329,10 @@ async fn read_namespaced_stream(
     loop {
         let header_buf = match read_header_preserving_prefix(&mut recv).await {
             HeaderReadResult::Complete(buf) => buf,
-            HeaderReadResult::CleanEof | HeaderReadResult::ConnectionLost => {
-                trace!("入站视频 GoP Uni-Stream 正常结束");
+            HeaderReadResult::CleanEof
+            | HeaderReadResult::ConnectionLost
+            | HeaderReadResult::LosslessStillAborted => {
+                trace!("入站视频 GoP/静帧 Uni-Stream 正常结束或被抢占静默丢弃");
                 return VideoGopStreamOutcome::Completed;
             }
             HeaderReadResult::ResetOrTruncated {
@@ -362,6 +384,27 @@ async fn read_namespaced_stream(
                 return VideoGopStreamOutcome::InvalidHeader;
             }
         };
+        let is_lossless_still = header
+            .frame_flags()
+            .is_ok_and(FrameFlags::is_lossless_still);
+        if is_lossless_still {
+            // 非参考无损静帧独立子流：遇 Reset 静默丢弃半帧，绝不上报 `StreamReset` 误发 `RequestIdr`，
+            // 也不污染 GoP `stream_id` 水位或 `VideoDeliveryFeedback`。
+            let mut payload = vec![0u8; header.payload_len as usize];
+            if header.payload_len > 0 && recv.read_exact(&mut payload).await.is_err() {
+                trace!(
+                    frame_seq = header.frame_seq,
+                    display_id = header.display_id,
+                    "LOSSLESS_STILL 子流载荷被抢占或中断，已静默丢弃"
+                );
+                return VideoGopStreamOutcome::Completed;
+            }
+            if permitted.is_some_and(|limit| limit.load(Ordering::Acquire) != frame_generation) {
+                return VideoGopStreamOutcome::Completed;
+            }
+            incoming_video.push_lossless_still(IncomingVideoFrame { header, payload });
+            return VideoGopStreamOutcome::Completed;
+        }
         last_display_id = Some(header.display_id);
         last_frame_seq = Some(header.frame_seq);
 
@@ -393,6 +436,13 @@ async fn read_namespaced_stream(
         if header.payload_len > 0
             && let Err(err) = recv.read_exact(&mut payload).await
         {
+            if matches!(
+                err,
+                iroh::endpoint::ReadExactError::ReadError(ReadError::Reset(code))
+                    if code == VarInt::from_u32(STILL_REFINEMENT_RESET_ERROR_CODE)
+            ) {
+                return VideoGopStreamOutcome::Completed;
+            }
             if is_read_exact_stream_reset(&err, false) {
                 backlog
                     .lock()

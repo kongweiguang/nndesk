@@ -49,6 +49,8 @@ pub(crate) type FrameKey = (u16, u64);
 #[derive(Default)]
 pub(crate) struct IncomingVideoState {
     pub(crate) frames: BTreeMap<FrameKey, BufferedIncomingFrame>,
+    /// 每块屏幕至多保留 1 帧最新的非参考无损静帧，不占用重排配额也不推进 `last_delivered_seq`。
+    pub(crate) lossless_stills: HashMap<u16, IncomingVideoFrame>,
     pub(crate) next_display: u16,
     pub(crate) slots: HashMap<u16, DisplayRecvSlot>,
     pub(crate) unattributed_awaiting_idr: bool,
@@ -80,6 +82,7 @@ impl IncomingVideoState {
     /// 移除指定屏幕的全部缓冲帧、挂起信号与状态槽（退订或槽位淘汰时调用）。
     pub(crate) fn purge_display(&mut self, display_id: u16) {
         self.frames.retain(|(d, _), _| *d != display_id);
+        self.lossless_stills.remove(&display_id);
         self.slots.remove(&display_id);
         self.pending_resets.retain(|p| *p != Some(display_id));
     }

@@ -309,6 +309,7 @@ impl ViewerMediaRunner {
                 consecutive_none_packets: 0,
                 consecutive_none_idrs: 0,
                 consecutive_hw_rebuilds: 0,
+                last_presented_frame_seq: None,
             },
         };
         let join_handle = thread::Builder::new()
@@ -474,6 +475,15 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
             ViewerCommand::Stop => break,
             ViewerCommand::Flush => runtime.handle_flush(),
             ViewerCommand::Packet(packet) => {
+                // 在解码器匹配/重建与参数集缓存更新之前拦截 `LOSSLESS_STILL`，避免拆建硬件解码器或污染 DPB。
+                if packet
+                    .header
+                    .frame_flags()
+                    .is_ok_and(FrameFlags::is_lossless_still)
+                {
+                    runtime.handle_lossless_still(&packet);
+                    continue;
+                }
                 let pkt_codec = match packet.header.codec_kind() {
                     Ok(kind) => kind,
                     Err(err) => {

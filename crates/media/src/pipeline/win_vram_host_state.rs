@@ -43,8 +43,13 @@ use crate::{
         is_pending_display_switch_expired, register_pending_display_switch,
         should_accept_confirmed_display_frame,
         still_keepalive::{
-            PacketDispatchInput, PacketDispatchOutcome, SharedHostCounters, StillPacingTracker,
-            UnchangedEncodeAction, dispatch_encoded_packet,
+            LosslessStillDispatchInput, PacketDispatchInput, PacketDispatchOutcome,
+            SharedHostCounters, StillPacingTracker, UnchangedEncodeAction, dispatch_encoded_packet,
+            dispatch_lossless_still_packet,
+        },
+        still_refinement::{
+            StillRefinementLinkProbe, StillRefinementTracker, encode_frame_to_lossless_still_png,
+            should_bypass_still_refinement,
         },
     },
 };
@@ -96,6 +101,9 @@ pub(crate) struct VramLoopState {
     pub(crate) last_pipeline_shape: Option<EncoderPipelineShape>,
     pub(crate) still_cache: Option<StillFrameCache>,
     pub(crate) still_pacing: StillPacingTracker,
+    pub(crate) still_refinement_enabled: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) still_refinement_link_probe: Option<StillRefinementLinkProbe>,
+    pub(crate) still_refinement: StillRefinementTracker,
     pub(crate) pending_idr_reencode: bool,
     pub(crate) idr_reencode_non_keyframe_attempts: u8,
     pub(crate) consecutive_encode_errors: u32,
@@ -172,6 +180,7 @@ impl VramLoopState {
     pub(crate) fn clear_still_cache(&mut self) {
         self.still_cache = None;
         self.still_pacing.on_reset();
+        self.still_refinement.on_reset(Instant::now());
         self.counters.in_keepalive.store(false, Ordering::Release);
     }
 
@@ -570,11 +579,13 @@ impl VramLoopState {
         }
     }
 
-    /// 处理桌面无变化（`WAIT_TIMEOUT`）轮询：驱动首帧初始快照、IDR 回补、动转静细化与保活脉冲。
+    /// 处理桌面无变化（`WAIT_TIMEOUT`）轮询：驱动首帧初始快照、IDR 回补、动转静细化、保活脉冲与无损补帧。
     pub(crate) fn handle_unchanged_tick(
         &mut self,
         cursor_tx: &Sender<CursorInfo>,
         backpressured: bool,
+        cmd_rx: &Receiver<HostPipelineCommand>,
+        pending_idr: &std::sync::atomic::AtomicBool,
     ) -> bool {
         if self.awaiting_cursor_epoch_frame {
             return false;
@@ -594,7 +605,13 @@ impl VramLoopState {
             Instant::now(),
         );
         let disconnected = match action {
-            UnchangedEncodeAction::IdleNoop => false,
+            UnchangedEncodeAction::IdleNoop => {
+                if backpressured {
+                    false
+                } else {
+                    self.maybe_emit_still_refinement(cmd_rx, pending_idr)
+                }
+            }
             UnchangedEncodeAction::RefinementPFrame | UnchangedEncodeAction::KeepalivePFrame
                 if backpressured =>
             {
@@ -631,6 +648,7 @@ impl VramLoopState {
                             });
                             self.still_pacing
                                 .complete_idr_dispatch(true, Instant::now());
+                            self.still_refinement.on_motion_frame(Instant::now());
                         }
                         disc
                     }
@@ -648,6 +666,92 @@ impl VramLoopState {
             .in_keepalive
             .store(self.still_pacing.is_in_keepalive(), Ordering::Release);
         disconnected
+    }
+
+    /// Windows VRAM 静止 400ms 无损补帧（带 1.2s 冷却）：按需对编码前真 `BGRA8` 纹理执行单次 Staging 读回。
+    fn maybe_emit_still_refinement(
+        &mut self,
+        cmd_rx: &Receiver<HostPipelineCommand>,
+        pending_idr: &std::sync::atomic::AtomicBool,
+    ) -> bool {
+        if self.pending_idr_reencode
+            || pending_idr.load(Ordering::Acquire)
+            || self.budget_gate.is_paused()
+            || !cmd_rx.is_empty()
+        {
+            return false;
+        }
+        let (chroma, color_depth) = self.last_pipeline_shape.map_or(
+            (
+                nndesk_domain::ChromaSubsampling::Yuv420,
+                nndesk_domain::ColorDepth::Bit8,
+            ),
+            |shape| (shape.chroma, shape.color_depth),
+        );
+        if should_bypass_still_refinement(
+            self.still_refinement_enabled.load(Ordering::Acquire),
+            chroma,
+            color_depth,
+            self.still_refinement_link_probe.as_ref(),
+        ) {
+            return false;
+        }
+        let now = Instant::now();
+        if !self.still_refinement.should_fire(now) {
+            return false;
+        }
+        let Some(cached) = self.still_cache.as_ref() else {
+            return false;
+        };
+        let frame_epoch = cached.cursor_capture_epoch;
+        if frame_epoch != self.cursor_capture_epoch {
+            return false;
+        }
+        let display_id = cached.display_id;
+        let texture = cached.texture.clone();
+        let encode_budget_gen = self.budget_gate.generation();
+        let ts = self.still_pacing.fresh_reencode_timestamp_us();
+        let encoded = crate::pipeline::still_refinement_platform::readback_d3d11_texture_bgra(
+            &texture, display_id, ts,
+        )
+        .and_then(|frame| encode_frame_to_lossless_still_png(&frame));
+        self.still_refinement.mark_fired(Instant::now());
+        let Some(payload) = encoded else {
+            return false;
+        };
+        if !cmd_rx.is_empty()
+            || pending_idr.load(Ordering::Acquire)
+            || self.pending_idr_reencode
+            || self.cursor_capture_epoch != frame_epoch
+            || self.budget_gate.is_paused()
+            || should_bypass_still_refinement(
+                self.still_refinement_enabled.load(Ordering::Acquire),
+                chroma,
+                color_depth,
+                self.still_refinement_link_probe.as_ref(),
+            )
+        {
+            return false;
+        }
+        let codec = self.encoder.kind();
+        let encoded_tx = self.encoded_tx.clone();
+        let counters = Arc::clone(&self.counters);
+        let cursor_mode = Arc::clone(&self.cursor_mode);
+        let outcome = self
+            .budget_gate
+            .commit_if_generation(encode_budget_gen, || {
+                dispatch_lossless_still_packet(LosslessStillDispatchInput {
+                    codec,
+                    display_id,
+                    capture_timestamp_us: ts,
+                    payload,
+                    cursor_capture_epoch: frame_epoch,
+                    cursor_mode: Some(cursor_mode.as_ref()),
+                    encoded_tx: &encoded_tx,
+                    counters: &counters,
+                })
+            });
+        matches!(outcome, Some(PacketDispatchOutcome::Disconnected))
     }
 
     /// 复用最近一帧已采集的显存纹理重新编码（用于静帧 IDR 回补、QP 细化或保活帧）。

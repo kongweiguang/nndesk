@@ -14,6 +14,8 @@ mod mac_reconfigure;
 #[cfg(target_os = "macos")]
 pub mod mac_vram_host;
 pub mod still_keepalive;
+pub mod still_refinement;
+mod still_refinement_platform;
 pub mod stream_budget;
 #[cfg(all(test, windows))]
 #[path = "../../tests/suites/pipeline_thread_exit.rs"]
@@ -57,7 +59,14 @@ pub use host_runner::{
 pub use still_keepalive::{
     DEFAULT_STILL_KEEPALIVE_INTERVAL, STILL_FRAME_REFINEMENT_COUNT,
     STILL_FRAME_REFINEMENT_INTERVAL, STILL_REFINEMENT_CONVERGED_BYTES, StillPacingTracker,
-    UnchangedEncodeAction,
+    UnchangedEncodeAction, frames_visually_identical,
+};
+pub use still_refinement::{
+    STILL_REFINEMENT_IDLE_DELAY, STILL_REFINEMENT_MAX_BYTES, STILL_REFINEMENT_MAX_DECODED_BYTES,
+    STILL_REFINEMENT_MAX_DIMENSION, STILL_REFINEMENT_MAX_LOSS_PCT, STILL_REFINEMENT_MAX_RTT_MS,
+    STILL_REFINEMENT_MIN_BITRATE_KBPS, STILL_REFINEMENT_VRAM_COOLDOWN, StillRefinementLinkHealth,
+    StillRefinementLinkProbe, StillRefinementTracker, decode_lossless_still_to_bgra,
+    encode_frame_to_lossless_still_png, should_bypass_still_refinement,
 };
 pub use viewer_runner::{
     DECODER_REBUILD_ERROR_THRESHOLD, DecoderRebuilder, VIEWER_IDR_STALL_RETRY_INTERVAL,
@@ -211,6 +220,10 @@ pub struct HostMediaConfig {
     pub keepalive_interval: Duration,
     /// 可选下游发送背压抑制钩子（供传输层 `VideoSendBackpressureToken` 或测试注入接入）。
     pub backpressure_hook: Option<HostEncodeBackpressureHook>,
+    /// 双端是否同时协商 `FEAT_STILL_REFINEMENT`（共享原子标志，支持握手后迟到的 `PeerCapabilitiesExt` 即时生效；默认 `false`）。
+    pub still_refinement_enabled: Arc<AtomicBool>,
+    /// 可选实时链路健康探针，决定静止 400ms 时是否允许发送无损 RGB24 Fast PNG 补帧。
+    pub still_refinement_link_probe: Option<StillRefinementLinkProbe>,
 }
 
 impl Default for HostMediaConfig {
@@ -228,6 +241,8 @@ impl Default for HostMediaConfig {
             initial_frame_seq: 1,
             keepalive_interval: DEFAULT_STILL_KEEPALIVE_INTERVAL,
             backpressure_hook: None,
+            still_refinement_enabled: Arc::new(AtomicBool::new(false)),
+            still_refinement_link_probe: None,
         }
     }
 }
@@ -288,6 +303,31 @@ impl HostMediaConfig {
         self.backpressure_hook
             .as_ref()
             .is_some_and(HostEncodeBackpressureHook::is_backpressured)
+    }
+
+    /// 配置 Wave B 静止 400ms 无损 RGB24 Fast PNG 补帧开关与链路健康探针。
+    pub fn with_still_refinement(
+        self,
+        enabled: bool,
+        link_probe: StillRefinementLinkProbe,
+    ) -> Self {
+        self.with_still_refinement_flag(Arc::new(AtomicBool::new(enabled)), link_probe)
+    }
+
+    /// 挂载可动态更新的 `FEAT_STILL_REFINEMENT` 协商原子开关与链路健康探针。
+    pub fn with_still_refinement_flag(
+        mut self,
+        enabled: Arc<AtomicBool>,
+        link_probe: StillRefinementLinkProbe,
+    ) -> Self {
+        self.still_refinement_enabled = enabled;
+        self.still_refinement_link_probe = Some(link_probe);
+        self
+    }
+
+    /// 读取当前时刻 `FEAT_STILL_REFINEMENT` 协商开关是否启用。
+    pub fn is_still_refinement_enabled(&self) -> bool {
+        self.still_refinement_enabled.load(Ordering::Acquire)
     }
 }
 

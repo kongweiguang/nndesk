@@ -56,6 +56,43 @@ pub(super) fn spawn_cursor_publisher(
     CursorPublisher::spawn(transport, 64, cancel)
 }
 
+/// 构造绑定到指定显示槽位的 Wave B 静止无损补帧链路健康探测钩子。
+pub(crate) fn build_still_refinement_link_probe(
+    peer: Arc<IrohPeerTransport>,
+    display_id: u16,
+    active_enc_cfg: Arc<Mutex<EncoderConfig>>,
+) -> nndesk_media::StillRefinementLinkProbe {
+    let bp = peer.video_send_backpressure_token(display_id);
+    let weak_peer = Arc::downgrade(&peer);
+    nndesk_media::StillRefinementLinkProbe::new(move || {
+        use nndesk_application::ports::transport::PeerTransport;
+        let Some(peer) = weak_peer.upgrade() else {
+            return nndesk_media::StillRefinementLinkHealth {
+                is_direct_p2p: false,
+                rtt_ms: u32::MAX,
+                packet_loss_pct: 100.0,
+                backpressured: true,
+                target_bitrate_kbps: 0,
+            };
+        };
+        let stats = peer.stats();
+        let target_bitrate_kbps = active_enc_cfg
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .bitrate_kbps;
+        nndesk_media::StillRefinementLinkHealth {
+            is_direct_p2p: matches!(
+                stats.path_kind,
+                TransportPathKind::DirectLan | TransportPathKind::DirectWan
+            ),
+            rtt_ms: stats.rtt_ms,
+            packet_loss_pct: stats.packet_loss_pct,
+            backpressured: bp.is_backpressured(),
+            target_bitrate_kbps,
+        }
+    })
+}
+
 /// 根据宿主机基础 `StreamProfile` 与真实协商出的 `StreamNegotiation` 合成会话初始有效配置。
 pub fn build_negotiated_stream_profile(
     base: &StreamProfile,

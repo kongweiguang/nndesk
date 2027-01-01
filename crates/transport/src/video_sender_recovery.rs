@@ -249,6 +249,16 @@ impl SenderRecoveryCoordinator {
         shared_skip_flag: &AtomicBool,
         on_idr_needed: &IdrNeededCallback,
     ) -> SenderFrameSelection {
+        if frame.is_lossless_still() {
+            if self.idr_state.is_skipping_deltas() {
+                return SenderFrameSelection::SkippedDelta;
+            }
+            return SenderFrameSelection::Ready {
+                frame,
+                is_keepalive: false,
+                keyframe_repairs_chain: false,
+            };
+        }
         if frame.is_keyframe() {
             let (first_idr_draining, repairs_chain) = {
                 let mut guard = backlog

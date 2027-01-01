@@ -290,6 +290,11 @@ pub async fn spawn_session_pumps(
                     privacy_active: deps.system_control.effective_privacy_mode()
                         != PrivacyScreenMode::Off,
                 });
+            let still_refinement_enabled = deps
+                .orchestrator
+                .peer_capabilities_ext(record.session_id)
+                .is_some_and(|caps| caps.supports(nndesk_protocol::FEAT_STILL_REFINEMENT));
+            subordinate_runners.set_still_refinement_enabled(still_refinement_enabled);
             let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
             let media_config = HostMediaConfig {
                 initial_display_id: record.negotiated.display_id,
@@ -302,6 +307,14 @@ pub async fn spawn_session_pumps(
             .with_cursor_capture_mode(planned_cursor_mode)
             .with_backpressure_token(
                 peer.video_send_backpressure_token(record.negotiated.display_id),
+            )
+            .with_still_refinement_flag(
+                subordinate_runners.still_refinement_enabled_flag(),
+                crate::host_service::build_still_refinement_link_probe(
+                    Arc::clone(&peer),
+                    record.negotiated.display_id,
+                    Arc::clone(&active_enc_cfg),
+                ),
             );
             let started = start_host_media_runner_with_meta(
                 deps,
