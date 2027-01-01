@@ -628,6 +628,11 @@ impl MacSckScreenCapturer {
         Ok(())
     }
 
+    /// 返回当前已选中采集显示器的底层 `CGDirectDisplayID`（未绑定时返回 `0`）。
+    pub(crate) fn selected_cg_display_id(&self) -> u32 {
+        self.selected_cg_display_id
+    }
+
     /// 核对新句柄的原生光标形态与 epoch，再原子切换 Rust 的句柄代次确认空间。
     fn confirm_started_cursor_handle(
         &mut self,

@@ -34,6 +34,7 @@ async-trait.workspace = true
 bytes.workspace = true
 cpal = { workspace = true, optional = true }
 crossbeam-channel = { workspace = true, optional = true }
+image.workspace = true
 openh264 = { workspace = true, optional = true }
 opus1.workspace = true
 serde = { workspace = true, optional = true }

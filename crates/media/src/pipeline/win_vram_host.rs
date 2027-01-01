@@ -442,6 +442,12 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
         last_pipeline_shape: None,
         still_cache: None,
         still_pacing: StillPacingTracker::new(ctx.config.keepalive_interval, Instant::now()),
+        still_refinement_enabled: ctx.config.still_refinement_enabled,
+        still_refinement_link_probe: ctx.config.still_refinement_link_probe.clone(),
+        still_refinement: crate::pipeline::still_refinement::StillRefinementTracker::new(
+            crate::pipeline::still_refinement::STILL_REFINEMENT_VRAM_COOLDOWN,
+            Instant::now(),
+        ),
         pending_idr_reencode: false,
         idr_reencode_non_keyframe_attempts: 0,
         consecutive_encode_errors: 0,
@@ -576,7 +582,12 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                 let pending_cursor = state.capturer.take_pending_cursor();
                 let (width, height) = state.cursor_frame_dimensions();
                 state.emit_cursor(pending_cursor, &ctx.cursor_tx, width, height);
-                if state.handle_unchanged_tick(&ctx.cursor_tx, backpressured) {
+                if state.handle_unchanged_tick(
+                    &ctx.cursor_tx,
+                    backpressured,
+                    &ctx.cmd_rx,
+                    &ctx.pending_idr,
+                ) {
                     break;
                 }
             }
@@ -643,7 +654,9 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                         display_id: frame.display_id,
                         cursor_capture_epoch: frame_epoch,
                     });
-                    state.still_pacing.on_motion_frame(Instant::now());
+                    let motion_now = Instant::now();
+                    state.still_pacing.on_motion_frame(motion_now);
+                    state.still_refinement.on_motion_frame(motion_now);
                     sleep_for_frame_pacing(
                         tick_start,
                         state.frame_interval,
@@ -672,7 +685,9 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                         display_id: frame.display_id,
                         cursor_capture_epoch: frame_epoch,
                     });
-                    state.still_pacing.on_motion_frame(Instant::now());
+                    let motion_now = Instant::now();
+                    state.still_pacing.on_motion_frame(motion_now);
+                    state.still_refinement.on_motion_frame(motion_now);
                 }
                 if disconnected {
                     break;

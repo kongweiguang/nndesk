@@ -264,8 +264,14 @@ use crate::{
         elevate_current_thread_priority, is_pending_display_switch_expired, join_with_deadline,
         register_pending_display_switch, should_accept_confirmed_display_frame,
         still_keepalive::{
-            PacketDispatchInput, PacketDispatchOutcome, SharedHostCounters, StillPacingTracker,
-            UnchangedEncodeAction, dispatch_encoded_packet, synthesize_initial_bgra_snapshot,
+            LosslessStillDispatchInput, PacketDispatchInput, PacketDispatchOutcome,
+            SharedHostCounters, StillPacingTracker, UnchangedEncodeAction, dispatch_encoded_packet,
+            dispatch_lossless_still_packet, frames_visually_identical,
+            synthesize_initial_bgra_snapshot,
+        },
+        still_refinement::{
+            StillRefinementLinkProbe, StillRefinementTracker, encode_frame_to_lossless_still_png,
+            should_bypass_still_refinement,
         },
     },
 };
@@ -1310,6 +1316,9 @@ struct HostLoopState {
     still_frame: Option<CapturedFrame>,
     still_frame_cursor_epoch: u64,
     still_pacing: StillPacingTracker,
+    still_refinement_enabled: bool,
+    still_refinement_link_probe: Option<StillRefinementLinkProbe>,
+    still_refinement: StillRefinementTracker,
     pending_idr_reencode: bool,
     idr_reencode_non_keyframe_attempts: u8,
     encoder_recovery: watch::Sender<Option<HostEncoderFailure>>,
@@ -1360,6 +1369,7 @@ impl HostLoopState {
         }
         self.still_frame_cursor_epoch = 0;
         self.still_pacing.on_reset();
+        self.still_refinement.on_reset(Instant::now());
         self.counters.in_keepalive.store(false, Ordering::Release);
     }
 
@@ -2098,7 +2108,11 @@ impl HostLoopState {
     }
 
     /// 静止轮询在等待新 epoch 真实帧时完全空转，禁止初始快照、缓存补编和保活旁路该门禁。
-    fn handle_unchanged_tick(&mut self) -> bool {
+    fn handle_unchanged_tick(
+        &mut self,
+        cmd_rx: &Receiver<HostPipelineCommand>,
+        pending_idr: &AtomicBool,
+    ) -> bool {
         if self.awaiting_cursor_epoch_frame {
             return false;
         }
@@ -2114,7 +2128,9 @@ impl HostLoopState {
             Instant::now(),
         );
         let disconnected = match action {
-            UnchangedEncodeAction::IdleNoop => false,
+            UnchangedEncodeAction::IdleNoop => {
+                self.maybe_emit_still_refinement(cmd_rx, pending_idr)
+            }
             UnchangedEncodeAction::BootstrapInitialSnapshotIdr => {
                 let (fw, fh) = self
                     .last_pipeline_shape
@@ -2139,6 +2155,7 @@ impl HostLoopState {
                 let disc = self.encode_and_dispatch(&snapshot, false, self.cursor_capture_epoch);
                 self.still_pacing
                     .complete_idr_dispatch(true, Instant::now());
+                self.still_refinement.on_motion_frame(Instant::now());
                 if !disc {
                     self.still_frame_cursor_epoch = self.cursor_capture_epoch;
                     self.still_frame = Some(snapshot);
@@ -2155,6 +2172,90 @@ impl HostLoopState {
             .in_keepalive
             .store(self.still_pacing.is_in_keepalive(), Ordering::Release);
         disconnected
+    }
+
+    /// 静止满 400ms 且满足双端协商与链路健康门控时，对 `still_frame` 编码并发送一次无损 RGB24 Fast PNG 补帧。
+    fn maybe_emit_still_refinement(
+        &mut self,
+        cmd_rx: &Receiver<HostPipelineCommand>,
+        pending_idr: &AtomicBool,
+    ) -> bool {
+        if self.pending_idr_reencode
+            || pending_idr.load(Ordering::Acquire)
+            || self.budget_gate.is_paused()
+            || !cmd_rx.is_empty()
+        {
+            return false;
+        }
+        let (chroma, color_depth) = self.last_pipeline_shape.map_or(
+            (
+                nndesk_domain::ChromaSubsampling::Yuv420,
+                nndesk_domain::ColorDepth::Bit8,
+            ),
+            |shape| (shape.chroma, shape.color_depth),
+        );
+        if should_bypass_still_refinement(
+            self.still_refinement_enabled,
+            chroma,
+            color_depth,
+            self.still_refinement_link_probe.as_ref(),
+        ) {
+            return false;
+        }
+        let now = Instant::now();
+        if !self.still_refinement.should_fire(now) {
+            return false;
+        }
+        let Some(cached) = self.still_frame.as_ref() else {
+            return false;
+        };
+        let frame_epoch = self.still_frame_cursor_epoch;
+        if frame_epoch != self.cursor_capture_epoch {
+            return false;
+        }
+        let display_id = cached.display_id;
+        let encode_budget_gen = self.budget_gate.generation();
+        let encoded = encode_frame_to_lossless_still_png(cached);
+        // 即使编码体积超限也锁存本次尝试，避免静止期每 16ms 重复压缩高噪壁纸。
+        self.still_refinement.mark_fired(Instant::now());
+        let Some(payload) = encoded else {
+            return false;
+        };
+        // 编码完成后双检：期间若有控制指令、IDR 请求、光标代次或链路门控变化则立即放弃发送。
+        if !cmd_rx.is_empty()
+            || pending_idr.load(Ordering::Acquire)
+            || self.pending_idr_reencode
+            || self.cursor_capture_epoch != frame_epoch
+            || self.budget_gate.is_paused()
+            || should_bypass_still_refinement(
+                self.still_refinement_enabled,
+                chroma,
+                color_depth,
+                self.still_refinement_link_probe.as_ref(),
+            )
+        {
+            return false;
+        }
+        let ts = self.still_pacing.fresh_reencode_timestamp_us();
+        let codec = self.encoder.kind();
+        let encoded_tx = self.encoded_tx.clone();
+        let counters = Arc::clone(&self.counters);
+        let cursor_mode = Arc::clone(&self.cursor_mode);
+        let outcome = self
+            .budget_gate
+            .commit_if_generation(encode_budget_gen, || {
+                dispatch_lossless_still_packet(LosslessStillDispatchInput {
+                    codec,
+                    display_id,
+                    capture_timestamp_us: ts,
+                    payload,
+                    cursor_capture_epoch: frame_epoch,
+                    cursor_mode: Some(cursor_mode.as_ref()),
+                    encoded_tx: &encoded_tx,
+                    counters: &counters,
+                })
+            });
+        matches!(outcome, Some(PacketDispatchOutcome::Disconnected))
     }
 
     /// 只重编与当前 epoch 相同的真实静帧；发现旧缓存时回收并重新等待新采集帧。
@@ -2618,6 +2719,9 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
         still_frame: None,
         still_frame_cursor_epoch: 0,
         still_pacing: StillPacingTracker::new(ctx.config.keepalive_interval, Instant::now()),
+        still_refinement_enabled: ctx.config.still_refinement_enabled,
+        still_refinement_link_probe: ctx.config.still_refinement_link_probe.clone(),
+        still_refinement: StillRefinementTracker::new(Duration::ZERO, Instant::now()),
         pending_idr_reencode: false,
         idr_reencode_non_keyframe_attempts: 0,
         encoder_recovery: ctx.encoder_recovery,
@@ -2775,7 +2879,7 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
                         state.cursor_mode.mode(),
                     );
                 }
-                if state.handle_unchanged_tick() {
+                if state.handle_unchanged_tick(&ctx.cmd_rx, &ctx.pending_idr) {
                     break;
                 }
             }
@@ -2804,6 +2908,7 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
                     continue;
                 }
                 // 同一采集线程先处理完迁移命令再进入本次捕获，因此该帧必然属于当前 epoch。
+                let was_awaiting_cursor_epoch = state.awaiting_cursor_epoch_frame;
                 state.awaiting_cursor_epoch_frame = false;
                 let frame_epoch = state.cursor_capture_epoch;
                 let display_changed = state.active_display_id != frame.display_id;
@@ -2845,12 +2950,13 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
                 state
                     .counters
                     .set_captured_dimensions(frame.display_id, width, height);
-                if track_captured_dimensions(
+                let dim_changed = track_captured_dimensions(
                     &mut state.captured_dimensions,
                     &mut state.last_pipeline_shape,
                     frame.width,
                     frame.height,
-                ) {
+                );
+                if dim_changed {
                     state.clear_still_frame();
                     state.arm_idr_reencode();
                 }
@@ -2868,6 +2974,37 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
                         state.cursor_mode.mode(),
                     );
                 }
+                // CPU 内容级静帧去重（根治无 GPU 虚拟机 DXGI 静止 8fps 空转）：
+                // 仅当无待决切屏/IDR/尺寸/光标代次变化且有效像素行逐字节一致时，归还缓冲并转入保活拍。
+                let can_dedup_still = !had_pending_switch
+                    && !display_changed
+                    && !dim_changed
+                    && !was_awaiting_cursor_epoch
+                    && !state.pending_idr_reencode
+                    && state.still_frame_cursor_epoch == frame_epoch
+                    && state
+                        .still_frame
+                        .as_ref()
+                        .is_some_and(|prev| frames_visually_identical(prev, &frame));
+                if can_dedup_still {
+                    if let Some(pool) = &state.recycle_pool {
+                        pool.recycle(frame.data);
+                    }
+                    state
+                        .counters
+                        .unchanged_polls
+                        .fetch_add(1, Ordering::Relaxed);
+                    if state.handle_unchanged_tick(&ctx.cmd_rx, &ctx.pending_idr) {
+                        break;
+                    }
+                    sleep_for_frame_pacing(
+                        tick_start,
+                        state.frame_interval,
+                        &ctx.stop_flag,
+                        &ctx.cmd_rx,
+                    );
+                    continue;
+                }
                 // 先清除静态保活标志再派发运动帧，确保下游收到运动帧的瞬间即可观测到已退出 keepalive。
                 state.counters.in_keepalive.store(false, Ordering::Release);
                 let disconnected = state.encode_and_dispatch(&frame, false, frame_epoch);
@@ -2878,7 +3015,9 @@ pub(crate) fn run_host_loop(ctx: HostLoopContext) {
                     }
                     break;
                 }
-                state.still_pacing.on_motion_frame(Instant::now());
+                let motion_now = Instant::now();
+                state.still_pacing.on_motion_frame(motion_now);
+                state.still_refinement.on_motion_frame(motion_now);
                 state.counters.in_keepalive.store(false, Ordering::Release);
                 state.still_frame_cursor_epoch = frame_epoch;
                 state.still_frame = Some(frame);

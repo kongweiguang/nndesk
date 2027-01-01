@@ -6332,6 +6332,7 @@ dependencies = [
  "cpal",
  "crossbeam-channel",
  "evdev",
+ "image",
  "libc",
  "libloading",
  "nndesk-application",

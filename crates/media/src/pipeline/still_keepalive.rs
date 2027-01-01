@@ -42,6 +42,107 @@ pub const STILL_REFINEMENT_CONVERGED_BYTES: usize = 2_048;
 /// 默认静态保活重复 P 帧发送间隔（750ms ≈ 1.33fps，处于 1~2fps 黄金区间且避开 300ms 细化排空检测窗口）。
 pub const DEFAULT_STILL_KEEPALIVE_INTERVAL: Duration = Duration::from_millis(750);
 
+/// 逐平面按有效像素行宽比对两帧像素字节是否完全一致（忽略 stride 行尾填充字节）。
+///
+/// 设计原因：根治 Windows 无 GPU 虚拟机（Microsoft Basic Display / WARP）静止桌面仍以 ~8Hz
+/// 提交相同合成帧导致 `StillPacingTracker` 反复被重置、无法进入 750ms 保活与 400ms 无损补帧的问题。
+pub fn frames_visually_identical(prev: &CapturedFrame, curr: &CapturedFrame) -> bool {
+    if prev.display_id != curr.display_id
+        || prev.width != curr.width
+        || prev.height != curr.height
+        || prev.pixel_format != curr.pixel_format
+        || prev.width == 0
+        || prev.height == 0
+    {
+        return false;
+    }
+    let w = prev.width as usize;
+    let h = prev.height as usize;
+    let rows_equal = |p_off: usize,
+                      p_stride: usize,
+                      c_off: usize,
+                      c_stride: usize,
+                      row_bytes: usize,
+                      rows: usize| {
+        if rows == 0 {
+            return true;
+        }
+        if p_stride < row_bytes || c_stride < row_bytes {
+            return false;
+        }
+        let Some(p_end) = p_off
+            .checked_add(p_stride.saturating_mul(rows - 1))
+            .and_then(|v| v.checked_add(row_bytes))
+        else {
+            return false;
+        };
+        let Some(c_end) = c_off
+            .checked_add(c_stride.saturating_mul(rows - 1))
+            .and_then(|v| v.checked_add(row_bytes))
+        else {
+            return false;
+        };
+        if prev.data.len() < p_end || curr.data.len() < c_end {
+            return false;
+        }
+        for r in 0..rows {
+            let p_start = p_off + r * p_stride;
+            let c_start = c_off + r * c_stride;
+            if prev.data[p_start..p_start + row_bytes] != curr.data[c_start..c_start + row_bytes] {
+                return false;
+            }
+        }
+        true
+    };
+    match prev.pixel_format {
+        PixelFormat::Bgra8 => {
+            let Some(row_bytes) = w.checked_mul(4) else {
+                return false;
+            };
+            rows_equal(
+                0,
+                prev.stride as usize,
+                0,
+                curr.stride as usize,
+                row_bytes,
+                h,
+            )
+        }
+        PixelFormat::Nv12 => {
+            let uv_h = h.div_ceil(2);
+            let Some(uv_row_bytes) = w.div_ceil(2).checked_mul(2) else {
+                return false;
+            };
+            let (Some(p_uv_off), Some(c_uv_off)) = (
+                (prev.stride as usize).checked_mul(h),
+                (curr.stride as usize).checked_mul(h),
+            ) else {
+                return false;
+            };
+            rows_equal(0, prev.stride as usize, 0, curr.stride as usize, w, h)
+                && rows_equal(
+                    p_uv_off,
+                    prev.stride as usize,
+                    c_uv_off,
+                    curr.stride as usize,
+                    uv_row_bytes,
+                    uv_h,
+                )
+        }
+        PixelFormat::I420 => {
+            let uv_w = w.div_ceil(2);
+            let uv_h = h.div_ceil(2);
+            let (Some(y_len), Some(uv_len)) = (w.checked_mul(h), uv_w.checked_mul(uv_h)) else {
+                return false;
+            };
+            rows_equal(0, w, 0, w, w, h)
+                && rows_equal(y_len, uv_w, y_len, uv_w, uv_w, uv_h)
+                && rows_equal(y_len + uv_len, uv_w, y_len + uv_len, uv_w, uv_w, uv_h)
+        }
+        PixelFormat::P010 | PixelFormat::Yuv444 => false,
+    }
+}
+
 /// 采集返回 `Unchanged` 时媒体循环应执行的动作决策。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnchangedEncodeAction {
@@ -688,6 +789,50 @@ pub(crate) fn dispatch_encoded_packet(
             *non_kf_attempts = 0;
             PacketDispatchOutcome::ChannelFullNeedsIdr
         }
+        Err(TrySendError::Disconnected(_)) => PacketDispatchOutcome::Disconnected,
+    }
+}
+
+/// 无损静帧投递输入上下文（与 `PacketDispatchInput` 对称，避免多参数函数触发 Clippy 告警）。
+pub(crate) struct LosslessStillDispatchInput<'a> {
+    pub(crate) codec: VideoCodecKind,
+    pub(crate) display_id: u16,
+    pub(crate) capture_timestamp_us: u64,
+    pub(crate) payload: Vec<u8>,
+    pub(crate) cursor_capture_epoch: u64,
+    pub(crate) cursor_mode: Option<&'a CursorModeControl>,
+    pub(crate) encoded_tx: &'a Sender<EncodedFrame>,
+    pub(crate) counters: &'a SharedHostCounters,
+}
+
+/// 投递非参考无损静帧补帧（`FrameFlags::LOSSLESS_STILL`，绝不置 `KEY_FRAME`、不推进 `frame_seq`、不发布光标迁移边界）。
+pub(crate) fn dispatch_lossless_still_packet(
+    input: LosslessStillDispatchInput<'_>,
+) -> PacketDispatchOutcome {
+    let _epoch_guard = input
+        .cursor_mode
+        .and_then(|control| control.lock_epoch(input.cursor_capture_epoch));
+    if input.cursor_mode.is_some() && _epoch_guard.is_none() {
+        return PacketDispatchOutcome::StaleEpochNeedsIdr;
+    }
+    let still_seq = input.counters.next_frame_seq.load(Ordering::Acquire).max(1);
+    let flags = FrameFlags::empty()
+        .with(FrameFlags::END_OF_ACCESS_UNIT)
+        .with(FrameFlags::LOSSLESS_STILL);
+    let header = VideoFrameHeader::new(
+        still_seq,
+        input.capture_timestamp_us,
+        input.display_id,
+        WireVideoCodec::from_domain(input.codec),
+        flags,
+        input.payload.len() as u32,
+    );
+    match input.encoded_tx.try_send(EncodedFrame {
+        header,
+        payload: input.payload,
+    }) {
+        Ok(()) => PacketDispatchOutcome::Sent,
+        Err(TrySendError::Full(_)) => PacketDispatchOutcome::ChannelFullNeedsIdr,
         Err(TrySendError::Disconnected(_)) => PacketDispatchOutcome::Disconnected,
     }
 }

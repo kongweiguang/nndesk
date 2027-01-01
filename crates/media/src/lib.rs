@@ -199,9 +199,14 @@ pub use pipeline::{
     HostEncodeBackpressureHook, HostEncoderFailure, HostEncoderRecoveryReceiver,
     HostFatalExitReceiver, HostMediaConfig, HostMediaRunner, HostMediaStats, HostPipelineCommand,
     RuntimeDisplayRecoveryEvent, STILL_FRAME_REFINEMENT_COUNT, STILL_FRAME_REFINEMENT_INTERVAL,
-    STILL_REFINEMENT_CONVERGED_BYTES, StillPacingTracker, UnchangedEncodeAction,
+    STILL_REFINEMENT_CONVERGED_BYTES, STILL_REFINEMENT_IDLE_DELAY, STILL_REFINEMENT_MAX_BYTES,
+    STILL_REFINEMENT_MAX_DECODED_BYTES, STILL_REFINEMENT_MAX_DIMENSION,
+    STILL_REFINEMENT_MAX_LOSS_PCT, STILL_REFINEMENT_MAX_RTT_MS, STILL_REFINEMENT_MIN_BITRATE_KBPS,
+    STILL_REFINEMENT_VRAM_COOLDOWN, StillPacingTracker, StillRefinementLinkHealth,
+    StillRefinementLinkProbe, StillRefinementTracker, UnchangedEncodeAction,
     VIEWER_IDR_STALL_RETRY_INTERVAL, ViewerIdrNeededCallback, ViewerMediaRunner, ViewerMediaStats,
-    cursor_observation_from_info,
+    cursor_observation_from_info, decode_lossless_still_to_bgra,
+    encode_frame_to_lossless_still_png, frames_visually_identical, should_bypass_still_refinement,
 };
 
 /// 返回媒体层默认的推荐串流配置（均衡 60fps HEVC/H.264 模式），便于组合根初始化探针。
