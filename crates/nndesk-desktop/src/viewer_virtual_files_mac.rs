@@ -3,13 +3,13 @@
 //! 设计约束：
 //! - 封装进程级 `MacPasteboardPromiseManager`，将 `VirtualFileDescriptor` 树安全转换为 `MacPasteboardTreeEntry`；
 //! - 挂载成功后回调 `SystemClipboardPort::note_external_clipboard_write` 推进防回环 `changeCount` 游标；
-//! - 会话断开或对端撤回供给时调用 `shutdown_and_cleanup` 幂等清理粘贴板与暂存目录。
+//! - 会话断开时由管理器按所有者令牌原子撤回，旧会话不能清除新会话的供给。
 //!
 //! @author kongweiguang
 
 #[cfg(target_os = "macos")]
 use std::sync::{
-    Arc, Mutex, OnceLock,
+    Arc, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -27,15 +27,7 @@ use super::ClipboardPlacedSeqHook;
 #[cfg(target_os = "macos")]
 static MAC_MANAGER: OnceLock<MacPasteboardPromiseManager> = OnceLock::new();
 #[cfg(target_os = "macos")]
-static ACTIVE_MAC_OWNER: OnceLock<Mutex<Option<u64>>> = OnceLock::new();
-#[cfg(target_os = "macos")]
 static NEXT_MAC_OFFER_ID: AtomicU64 = AtomicU64::new(1);
-
-/// 访问当前持有 macOS 延迟承诺粘贴板所有权的会话令牌槽位。
-#[cfg(target_os = "macos")]
-fn active_owner_slot() -> &'static Mutex<Option<u64>> {
-    ACTIVE_MAC_OWNER.get_or_init(|| Mutex::new(None))
-}
 
 /// 获取进程级 macOS `NSPasteboard` 延迟虚拟文件承诺管理器。
 #[cfg(target_os = "macos")]
@@ -51,16 +43,8 @@ fn manager() -> &'static MacPasteboardPromiseManager {
 /// 仅当当前 macOS 粘贴板延迟承诺仍归属 `owner_token` 时才撤回并清理暂存目录，杜绝跨会话误清。
 #[cfg(target_os = "macos")]
 pub(super) fn clear_mac_clipboard_for_owner(owner_token: u64) {
-    let mut owner_guard = active_owner_slot()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    if *owner_guard != Some(owner_token) {
-        return;
-    }
-    *owner_guard = None;
-    drop(owner_guard);
     if let Some(mgr) = MAC_MANAGER.get() {
-        mgr.shutdown_and_cleanup();
+        mgr.shutdown_for_owner(owner_token);
     }
 }
 
@@ -90,13 +74,9 @@ pub(super) fn submit_to_mac_clipboard_for_owner(
         });
     }
     let offer_id = NEXT_MAC_OFFER_ID.fetch_add(1, Ordering::Relaxed);
-    match manager().offer_virtual_tree(offer_id, top_names, entries, source) {
-        Ok(seq) => {
-            *active_owner_slot()
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = Some(owner_token);
-            on_placed(seq);
-        }
+    match manager().offer_for_owner(owner_token, offer_id, top_names, entries, source) {
+        Ok(Some(seq)) => on_placed(Some(seq)),
+        Ok(None) => {}
         Err(err) => warn!("挂载 macOS NSPasteboard 延迟虚拟文件承诺失败：{err}"),
     }
 }
