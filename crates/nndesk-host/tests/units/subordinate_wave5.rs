@@ -767,7 +767,11 @@ async fn paused_bridge_drains_residual_frames_without_publishing() {
         .encoded_receiver()
         .recv_timeout(Duration::from_secs(2))
         .expect("运行器应先输出启动帧");
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    wait_for_condition(
+        "测试前置条件：paused 前必须积累残留编码帧",
+        || !runner.encoded_receiver().is_empty(),
+    )
+    .await;
     runner.set_budget_paused(true);
     assert!(
         !runner.encoded_receiver().is_empty(),
