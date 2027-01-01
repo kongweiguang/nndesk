@@ -56,3 +56,45 @@ fn stream_reset_clears_only_the_target_display_baseline() {
     tracker.clear();
     assert_eq!(tracker.last_seq(0), None);
 }
+
+#[test]
+fn late_or_duplicate_non_keyframe_never_rewinds_baseline_or_triggers_false_gap() {
+    let mut tracker = DisplayWireSeqTracker::new();
+    assert_eq!(
+        tracker.observe_frame(0, 10, true),
+        WireSeqObservation::Baseline
+    );
+    assert_eq!(
+        tracker.observe_frame(0, 11, false),
+        WireSeqObservation::Contiguous
+    );
+
+    // 迟到旧 P 帧 8 与重复 P 帧 11 均必须判定为 OutOfOrder，且绝不回退 last_seq。
+    let late = tracker.observe_frame(0, 8, false);
+    assert_eq!(late, WireSeqObservation::OutOfOrder);
+    assert!(late.is_out_of_order());
+    assert!(!late.is_gap());
+    assert_eq!(tracker.last_seq(0), Some(11));
+
+    let dup = tracker.observe_frame(0, 11, false);
+    assert_eq!(dup, WireSeqObservation::OutOfOrder);
+    assert_eq!(tracker.last_seq(0), Some(11));
+
+    // 下一正常帧 12 必须依然是 Contiguous，不误报 Gap。
+    assert_eq!(
+        tracker.observe_frame(0, 12, false),
+        WireSeqObservation::Contiguous
+    );
+    assert_eq!(tracker.last_seq(0), Some(12));
+
+    // 仅真关键帧回退（如编码泵重建从 1 起算）才重锚 last_seq。
+    assert_eq!(
+        tracker.observe_frame(0, 1, true),
+        WireSeqObservation::Rewound
+    );
+    assert_eq!(tracker.last_seq(0), Some(1));
+    assert_eq!(
+        tracker.observe_frame(0, 2, false),
+        WireSeqObservation::Contiguous
+    );
+}

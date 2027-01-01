@@ -65,6 +65,11 @@ impl ViewerFrameRecoveryGate {
     }
 
     /// 评估即将进入解码器的帧（序号、是否关键帧、当前 RTT 毫秒、采样时间）。
+    ///
+    /// 设计约束（M2.4 同源修复）：
+    /// - 迟到乱序或重复非关键帧（`frame_seq <= prev && !is_keyframe`）直接丢弃且**绝不覆写 `last_seq`**，
+    ///   杜绝旧 P 帧送入解码器污染 DPB 以及下一正常帧 `prev + 1` 被误判为缺口；
+    /// - 仅真关键帧回退（如编码泵重建回 1）才重锚 `last_seq` 并解除 `awaiting_idr`。
     pub fn on_incoming_frame(
         &mut self,
         frame_seq: u64,
@@ -72,18 +77,28 @@ impl ViewerFrameRecoveryGate {
         rtt_ms: u64,
         now: Instant,
     ) -> FrameRecoveryDecision {
-        let seq_gap = self
-            .last_seq
-            .is_some_and(|prev| frame_seq > prev.saturating_add(1));
-        self.last_seq = Some(frame_seq);
+        if let Some(prev) = self.last_seq
+            && frame_seq <= prev
+            && !is_keyframe
+        {
+            return FrameRecoveryDecision {
+                submit_to_decoder: false,
+                request_idr: false,
+            };
+        }
 
         if is_keyframe {
+            self.last_seq = Some(frame_seq);
             self.awaiting_idr = false;
             return FrameRecoveryDecision {
                 submit_to_decoder: true,
                 request_idr: false,
             };
         }
+
+        let seq_gap = self
+            .last_seq
+            .is_some_and(|prev| frame_seq > prev.saturating_add(1));
         if self.awaiting_idr || seq_gap {
             self.awaiting_idr = true;
             return FrameRecoveryDecision {
@@ -91,6 +106,7 @@ impl ViewerFrameRecoveryGate {
                 request_idr: self.should_send_idr_request(rtt_ms, now),
             };
         }
+        self.last_seq = Some(frame_seq);
         FrameRecoveryDecision {
             submit_to_decoder: true,
             request_idr: false,

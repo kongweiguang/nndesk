@@ -112,6 +112,58 @@ pub fn run_macos_cursor_depth_op(
     }
 }
 
+/// macOS `CGDisplayHideCursor`/`CGDisplayShowCursor` 与 1×1 全透明 `NSCursor` 协同操作（纯函数，生产与测试共用）。
+///
+/// 设计约束（Issue #98）：
+/// - 隐藏时先执行 `CGDisplayHideCursor(0)`，**仅当返回成功（`CGError == 0`）**才启用透明 `NSCursor`，
+///   失败时严禁启用透明光标，确保上层保持 `OS_CURSOR_HIDE_FAILED = true` 诚实回退 `NativeLocal`；
+/// - 恢复时先按深度配对执行 `CGDisplayShowCursor(0)`，**仅当深度归零确认成功**后，
+///   才调用 `restore_arrow_fn` 恢复 `arrowCursor` 并刷新窗口 cursor-rects 交还 GPUI。
+pub fn run_macos_cursor_visibility_with_transparent_op(
+    visible: bool,
+    current_depth: i32,
+    hide_fn: impl FnMut() -> i32,
+    show_fn: impl FnMut() -> i32,
+    apply_transparent_fn: impl FnOnce(),
+    restore_arrow_fn: impl FnOnce(),
+) -> (i32, bool) {
+    let (new_depth, confirmed) =
+        run_macos_cursor_depth_op(visible, current_depth, hide_fn, show_fn);
+    if confirmed {
+        if visible {
+            restore_arrow_fn();
+        } else {
+            apply_transparent_fn();
+        }
+    }
+    (new_depth, confirmed)
+}
+
+/// 纯函数判定是否应在隐藏态幂等重申 macOS 1×1 全透明 `NSCursor`：
+/// 仅当目标隐藏、OS 已确认应用隐藏且不存在失败标记时才允许重申，防止隐藏失败或恢复态误压制原生指针。
+pub const fn should_reassert_macos_transparent_cursor(
+    should_hide: bool,
+    applied: bool,
+    hide_failed: bool,
+) -> bool {
+    should_hide && applied && !hide_failed
+}
+
+/// 在 GUI 主线程且当前已确认隐藏时幂等重申 macOS 1×1 全透明 `NSCursor`；
+/// 非 macOS 平台、隐藏失败或未处于隐藏态时为零开销空操作。
+pub fn reassert_hidden_cursor_if_active() {
+    #[cfg(target_os = "macos")]
+    {
+        let should_hide = HIDDEN_CURSOR_OWNERS.load(Ordering::Acquire) > 0;
+        let applied = OS_CURSOR_HIDDEN_APPLIED.load(Ordering::Acquire);
+        if should_reassert_macos_transparent_cursor(should_hide, applied, native_hide_failed())
+            && is_gui_thread()
+        {
+            nndesk_infrastructure::platform::mac_cursor::apply_transparent_nscursor();
+        }
+    }
+}
+
 /// 进程级当前要求隐藏本地系统光标的会话持有者计数：多会话并行时仅在 `0 <-> 1` 边缘切换系统光标。
 pub(super) static HIDDEN_CURSOR_OWNERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -229,7 +281,12 @@ pub fn sync_system_cursor_visibility() -> bool {
     let should_hide = HIDDEN_CURSOR_OWNERS.load(Ordering::Acquire) > 0;
     let prev_applied = OS_CURSOR_HIDDEN_APPLIED.load(Ordering::Acquire);
     let succeeded = if prev_applied == should_hide {
-        !should_hide || !native_hide_failed()
+        let ok = !should_hide || !native_hide_failed();
+        if should_reassert_macos_transparent_cursor(should_hide, prev_applied, native_hide_failed())
+        {
+            reassert_hidden_cursor_if_active();
+        }
+        ok
     } else {
         let confirmed = set_system_cursor_visible(!should_hide);
         if confirmed {
@@ -362,8 +419,14 @@ fn macos_set_cursor_visible(visible: bool) -> bool {
     let hide_fn = || unsafe { CGDisplayHideCursor(K_CG_NULL_DIRECT_DISPLAY) };
     let show_fn = || unsafe { CGDisplayShowCursor(K_CG_NULL_DIRECT_DISPLAY) };
     let current_depth = MAC_HIDE_DEPTH.load(Ordering::Acquire);
-    let (new_depth, confirmed) =
-        run_macos_cursor_depth_op(visible, current_depth, hide_fn, show_fn);
+    let (new_depth, confirmed) = run_macos_cursor_visibility_with_transparent_op(
+        visible,
+        current_depth,
+        hide_fn,
+        show_fn,
+        nndesk_infrastructure::platform::mac_cursor::apply_transparent_nscursor,
+        nndesk_infrastructure::platform::mac_cursor::restore_arrow_and_invalidate_cursor_rects,
+    );
     MAC_HIDE_DEPTH.store(new_depth, Ordering::Release);
     confirmed
 }

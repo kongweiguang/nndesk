@@ -23,6 +23,7 @@ mod store;
 pub use geometry::{
     ScaleMode, ViewportGeometry, WHEEL_MICRO_STEPS_PER_NOTCH, WHEEL_PIXELS_PER_NOTCH,
     compute_cursor_overlay_bounds, compute_cursor_overlay_bounds_at, map_scroll_delta_to_wheel,
+    snap_origin_to_physical_pixel,
 };
 pub use store::{CursorOverlayStore, VideoFrameStore};
 
@@ -116,8 +117,14 @@ pub fn render(
             if width <= 0.0 || height <= 0.0 {
                 return;
             }
+            // 将画布原点对齐到真实物理像素整数格点，使图像、光标叠加与鼠标命中反算共用完全同一基准。
+            let (origin_x, origin_y) = snap_origin_to_physical_pixel(
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                scale_factor,
+            );
             let image_bounds = Bounds::new(
-                point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                point(px(origin_x + x), px(origin_y + y)),
                 size(px(width), px(height)),
             );
             if window
@@ -150,7 +157,7 @@ pub fn render(
                         compute_cursor_overlay_bounds_at(&geometry, (px_x, px_y), cw, ch, hx, hy)
                 {
                     let cursor_bounds = Bounds::new(
-                        point(bounds.origin.x + px(cx_px), bounds.origin.y + px(cy_px)),
+                        point(px(origin_x + cx_px), px(origin_y + cy_px)),
                         size(px(draw_w), px(draw_h)),
                     );
                     if window
@@ -392,9 +399,14 @@ pub fn map_window_point(
     } else {
         geometry
     };
+    let (origin_x, origin_y) = snap_origin_to_physical_pixel(
+        f32::from(bounds.origin.x),
+        f32::from(bounds.origin.y),
+        view.window_scale_factor,
+    );
     geometry.map_to_normalized(
-        f32::from(position.x - bounds.origin.x),
-        f32::from(position.y - bounds.origin.y),
+        f32::from(position.x) - origin_x,
+        f32::from(position.y) - origin_y,
     )
 }
 

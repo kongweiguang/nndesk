@@ -263,13 +263,14 @@ pub(crate) async fn start_viewer_pipelines(
                 wire_seq.clear();
             }
             let pkt_display_id = incoming.header.display_id;
+            let is_keyframe = (incoming.header.flags & FrameFlags::KEY_FRAME) != 0;
             let primary_id = sess_video
                 .orchestrator
                 .snapshot()
                 .active_display_id
                 .unwrap_or(initial_display_id);
             if wire_seq
-                .observe(pkt_display_id, incoming.header.frame_seq)
+                .observe_frame(pkt_display_id, incoming.header.frame_seq, is_keyframe)
                 .is_gap()
             {
                 // 缺口只归属发生缺口的那块屏：拆出副屏只标记自己的门禁，绝不波及主屏 GoP。
@@ -322,7 +323,6 @@ pub(crate) async fn start_viewer_pipelines(
                 }
             }
 
-            let is_keyframe = (incoming.header.flags & FrameFlags::KEY_FRAME) != 0;
             let decoder_errored = r_video
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())

@@ -21,7 +21,7 @@ use crate::session::{
     input_bridge::{KeyDispatchOutcome, current_local_os},
     paste_and_drag_out::is_remote_paste_keystroke,
     resolve_waiting_overlay_key_action,
-    video_canvas::map_window_point,
+    video_canvas::{map_window_point, snap_origin_to_physical_pixel},
 };
 
 impl RemoteSessionView {
@@ -36,12 +36,25 @@ impl RemoteSessionView {
     /// 处理鼠标移动：同步 0ms 本地硬件光标位置，并按桌面/游戏模式向远端发送坐标或相对位移。
     pub(crate) fn handle_mouse_move(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if let Some(bounds) = self.canvas_bounds {
+            let (origin_x, origin_y) = snap_origin_to_physical_pixel(
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                self.window_scale_factor,
+            );
             self.local_pointer_canvas = Some((
-                f32::from(position.x - bounds.origin.x),
-                f32::from(position.y - bounds.origin.y),
+                f32::from(position.x) - origin_x,
+                f32::from(position.y) - origin_y,
             ));
         }
         self.sync_local_cursor_visibility();
+        #[cfg(target_os = "macos")]
+        if self.local_cursor_hidden_claimed
+            && !self.native_hide_failed
+            && self.last_cursor_decision.hide_native
+        {
+            // macOS 拖拽/移动期间 GPUI 会在每帧事件后重置 cursor-rects，幂等重申已确认隐藏态的透明光标。
+            let _ = self.bridge.set_local_cursor_hidden(true);
+        }
         if self.should_render_custom_cursor() {
             cx.notify();
         }
@@ -92,6 +105,15 @@ impl RemoteSessionView {
         if !self.is_streaming() {
             return;
         }
+        self.sync_local_cursor_visibility();
+        #[cfg(target_os = "macos")]
+        if self.local_cursor_hidden_claimed
+            && !self.native_hide_failed
+            && self.last_cursor_decision.hide_native
+        {
+            // macOS 鼠标按下/拖拽起手同样触发 cursor-rect 重置，幂等重申透明光标。
+            let _ = self.bridge.set_local_cursor_hidden(true);
+        }
         let coord = map_window_point(self, position);
         let display_id = self.snapshot.active_display_id.unwrap_or(0);
         if state == KeyState::Pressed && self.snapshot.access_mode == AccessMode::FullControl {
@@ -121,6 +143,7 @@ impl RemoteSessionView {
         if !self.is_streaming() {
             return;
         }
+        self.sync_local_cursor_visibility();
         let coord = map_window_point(self, position);
         let display_id = self.snapshot.active_display_id.unwrap_or(0);
         if let Some(event) = self.input_bridge.on_mouse_button(
