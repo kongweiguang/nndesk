@@ -82,14 +82,20 @@ fn prefs_store_enforces_256_lru_limit_and_delete_cleanup() {
         let ep = EndpointIdentity::parse(format!("{idx:064x}")).expect("ep");
         store.set_audio_volume(Some(id), Some(&ep), 0.5);
     }
-    assert_eq!(store.by_device_id.len(), MAX_DEVICE_MEDIA_PREFS);
-    assert_eq!(store.by_endpoint_hash.len(), MAX_DEVICE_MEDIA_PREFS);
+    assert_eq!(store.by_endpoint_id.len(), MAX_DEVICE_MEDIA_PREFS);
 
     let target_id = DeviceId::new();
     let target_ep = EndpointIdentity::parse("f".repeat(64)).expect("target ep");
     store.set_audio_volume(Some(target_id), Some(&target_ep), 0.42);
+    let mut custom = StreamProfile::office_true_color();
+    custom.max_bitrate_kbps = 19_000;
+    store.set_desired_profile(Some(&target_ep), custom.clone());
+    assert_eq!(
+        store.resolve_desired_profile(Some(&target_ep)),
+        Some(custom)
+    );
     assert!(store.remove_device(target_id, Some(&target_ep)));
-    assert!(!store.by_device_id.contains_key(&target_id.to_string()));
+    assert!(!store.by_endpoint_id.contains_key(target_ep.as_str()));
 }
 
 #[test]
@@ -122,7 +128,7 @@ fn concurrent_saves_use_unique_temp_files_without_corrupting_json() {
     }
     let raw = std::fs::read_to_string(root.join("session_device_prefs.json")).expect("read file");
     let parsed: SessionDevicePrefsStore = serde_json::from_str(&raw).expect("valid json");
-    assert_eq!(parsed.by_device_id.len(), 1);
+    assert_eq!(parsed.by_endpoint_id.len(), 1);
     let leftovers: Vec<_> = std::fs::read_dir(&root)
         .expect("read dir")
         .filter_map(|e| e.ok())

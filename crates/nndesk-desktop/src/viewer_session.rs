@@ -228,6 +228,7 @@ pub struct LiveViewerSession {
     pub(crate) launch_app_on_connect: Mutex<Option<QuickLaunchApp>>,
     pub(crate) preferred_display_id: Mutex<Option<u16>>,
     pub(crate) fallback_auth_method: Mutex<Option<AuthMethod>>,
+    pub(crate) same_account_synced: AtomicBool,
     pub(crate) peer_credentials: Mutex<Option<Arc<crate::peer_credentials::PeerCredentialStore>>>,
     pub(crate) window_cmd_tx:
         Mutex<Option<crossbeam_channel::Sender<crate::runtime::WindowCommand>>>,
@@ -392,6 +393,7 @@ impl LiveViewerSession {
             launch_app_on_connect: Mutex::new(None),
             preferred_display_id: Mutex::new(None),
             fallback_auth_method: Mutex::new(None),
+            same_account_synced: AtomicBool::new(false),
             peer_credentials: Mutex::new(None),
             window_cmd_tx: Mutex::new(None),
             remember_password_on_auth: AtomicBool::new(false),

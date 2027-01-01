@@ -299,21 +299,35 @@ pub(super) fn refresh_all_transfer_windows(registry: &Rc<RefCell<WindowRegistry>
     }
 }
 
-/// 幂等地在窗口关闭或实体释放时把发生变化的常规窗口尺寸投递至后台阻塞线程池落盘，避免阻塞 GPUI 主线程。
-/// 无设备 ID 的快速协助/局域网会话也会写入全局 `last_window_size`，以便后续新会话继承用户习惯尺寸。
-#[allow(clippy::too_many_arguments)]
-fn persist_session_window_bounds_once(
-    persisted_once: &Cell<bool>,
-    tracker: &RefCell<TrackedSessionWindowSize>,
-    prefs: &Arc<DesktopPrefsManager>,
-    rt_handle: &tokio::runtime::Handle,
+/// 会话窗口尺寸幂等落盘参数包，消除长位置参数列表。
+struct PersistWindowBoundsArgs<'a> {
+    persisted_once: &'a Cell<bool>,
+    tracker: &'a RefCell<TrackedSessionWindowSize>,
+    prefs: &'a Arc<DesktopPrefsManager>,
+    rt_handle: &'a tokio::runtime::Handle,
     device_id: Option<DeviceId>,
     session_id: SessionId,
     secondary_display_id: Option<u16>,
     slot: SessionWindowSlot,
     min_size: Size<Pixels>,
     live_bounds: Option<WindowBounds>,
-) {
+}
+
+/// 幂等地在窗口关闭或实体释放时把发生变化的常规窗口尺寸投递至后台阻塞线程池落盘，避免阻塞 GPUI 主线程。
+/// 无设备 ID 的快速协助/局域网会话也会写入全局 `last_window_size`，以便后续新会话继承用户习惯尺寸。
+fn persist_session_window_bounds_once(args: PersistWindowBoundsArgs<'_>) {
+    let PersistWindowBoundsArgs {
+        persisted_once,
+        tracker,
+        prefs,
+        rt_handle,
+        device_id,
+        session_id,
+        secondary_display_id,
+        slot,
+        min_size,
+        live_bounds,
+    } = args;
     if persisted_once.replace(true) {
         return;
     }
@@ -493,18 +507,18 @@ pub(super) fn open_remote_session_window(
         nndesk_ui::register_window_should_close(window, cx, move |window, _cx| {
             closed_for_should_close.set(true);
             // 必须在窗口销毁与小窗矩形清理前采样最终边界，防止丢失最后一次缩放或误存迷你窗尺寸。
-            persist_session_window_bounds_once(
-                &once_for_close,
-                &tracker_for_close,
-                &prefs_for_close,
-                &rt_handle_for_close,
+            persist_session_window_bounds_once(PersistWindowBoundsArgs {
+                persisted_once: &once_for_close,
+                tracker: &tracker_for_close,
+                prefs: &prefs_for_close,
+                rt_handle: &rt_handle_for_close,
                 device_id,
                 session_id,
                 secondary_display_id,
                 slot,
                 min_size,
-                Some(window.window_bounds()),
-            );
+                live_bounds: Some(window.window_bounds()),
+            });
             // 在窗口 HWND 销毁前主动清回 `PKEY_AppUserModel_ID = VT_EMPTY`，防止 Shell 属性表残留。
             crate::win_taskbar_identity::clear_session_window_taskbar_identity(&win_target);
             true
@@ -533,18 +547,18 @@ pub(super) fn open_remote_session_window(
         let rt_handle_for_release = rt_handle_for_bounds.clone();
         cx.observe_release(&entity, move |_view, _cx| {
             // 兜底覆盖未经过 `register_window_should_close` 的编程式关闭、远端断开与快捷键关闭路径。
-            persist_session_window_bounds_once(
-                &once_for_release,
-                &tracker_for_release,
-                &prefs_for_release,
-                &rt_handle_for_release,
+            persist_session_window_bounds_once(PersistWindowBoundsArgs {
+                persisted_once: &once_for_release,
+                tracker: &tracker_for_release,
+                prefs: &prefs_for_release,
+                rt_handle: &rt_handle_for_release,
                 device_id,
                 session_id,
                 secondary_display_id,
                 slot,
                 min_size,
-                None,
-            );
+                live_bounds: None,
+            });
         })
         .detach();
 

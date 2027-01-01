@@ -27,8 +27,8 @@ use nndesk_ui::{
     compute_cursor_overlay_bounds, console_titlebar_budget, control_center_right_offset_px,
     evaluate_feature_capability, format_shortcut_for_os,
     gpui_kit::{Keystroke, Modifiers, ScrollDelta, point, px},
-    is_modifier_hid, key_name_to_scancode, map_scroll_delta_to_wheel, permission_banner_summary,
-    resolve_key_name_to_hid, resolve_local_display_spec,
+    is_modifier_hid, key_name_to_scancode, permission_banner_summary, resolve_key_name_to_hid,
+    resolve_local_display_spec,
     session::capabilities::{
         CustomCursorGateInput, evaluate_custom_cursor_render, should_refresh_local_display_spec,
         sync_input_bridge_from_snapshot,
@@ -522,9 +522,13 @@ fn platform_adaptive_shortcuts_cover_macbook_and_linux_alternatives() {
 
 #[test]
 fn scroll_wheel_contract_eliminates_120x120_multiplier_bug() {
+    use std::time::{Duration, Instant};
+    let unit = WheelSystemScrollScale::from_factors(1.0, 1.0);
+    let t0 = Instant::now();
     // 离散滚轮 Lines(0, 1) -> 精确 1 格 + high_resolution = false（严禁乘 120！）
+    let mut acc = WheelDeltaAccumulator::new();
     assert_eq!(
-        map_scroll_delta_to_wheel(ScrollDelta::Lines(point(0.0, 1.0))),
+        acc.push_at(ScrollDelta::Lines(point(0.0, 1.0)), unit, t0),
         Some(ReliableInputEvent::MouseWheel {
             delta_x: 0,
             delta_y: 1,
@@ -532,7 +536,11 @@ fn scroll_wheel_contract_eliminates_120x120_multiplier_bug() {
         })
     );
     assert_eq!(
-        map_scroll_delta_to_wheel(ScrollDelta::Lines(point(-2.0, -3.0))),
+        acc.push_at(
+            ScrollDelta::Lines(point(-2.0, -3.0)),
+            unit,
+            t0 + Duration::from_millis(16),
+        ),
         Some(ReliableInputEvent::MouseWheel {
             delta_x: -2,
             delta_y: -3,
@@ -541,8 +549,9 @@ fn scroll_wheel_contract_eliminates_120x120_multiplier_bug() {
     );
 
     // 精细像素滚动 Pixels(0, 40px) -> 1 个标准刻度 = 120 微步 + high_resolution = true
+    let mut px_acc = WheelDeltaAccumulator::new();
     assert_eq!(
-        map_scroll_delta_to_wheel(ScrollDelta::Pixels(point(px(0.0), px(40.0)))),
+        px_acc.push_at(ScrollDelta::Pixels(point(px(0.0), px(40.0))), unit, t0),
         Some(ReliableInputEvent::MouseWheel {
             delta_x: 0,
             delta_y: 120,
@@ -550,24 +559,23 @@ fn scroll_wheel_contract_eliminates_120x120_multiplier_bug() {
         })
     );
     assert_eq!(
-        map_scroll_delta_to_wheel(ScrollDelta::Pixels(point(px(-10.0), px(10.0)))),
+        px_acc.push_at(
+            ScrollDelta::Pixels(point(px(-10.0), px(10.0))),
+            unit,
+            t0 + Duration::from_millis(16),
+        ),
         Some(ReliableInputEvent::MouseWheel {
             delta_x: -30,
             delta_y: 30,
             high_resolution: true,
         })
     );
-    // 极小非零滑动不丢失，零滚动返回 None
     assert_eq!(
-        map_scroll_delta_to_wheel(ScrollDelta::Pixels(point(px(0.0), px(0.1)))),
-        Some(ReliableInputEvent::MouseWheel {
-            delta_x: 0,
-            delta_y: 1,
-            high_resolution: true,
-        })
-    );
-    assert_eq!(
-        map_scroll_delta_to_wheel(ScrollDelta::Lines(point(0.0, 0.0))),
+        acc.push_at(
+            ScrollDelta::Lines(point(0.0, 0.0)),
+            unit,
+            t0 + Duration::from_millis(32),
+        ),
         None
     );
 }

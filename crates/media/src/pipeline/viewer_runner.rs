@@ -310,6 +310,8 @@ impl ViewerMediaRunner {
                 consecutive_none_idrs: 0,
                 consecutive_hw_rebuilds: 0,
                 last_presented_frame_seq: None,
+                lossless_still_active: false,
+                last_lossless_still_dims: None,
             },
         };
         let join_handle = thread::Builder::new()
@@ -503,10 +505,12 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
                         continue;
                     }
                 };
-                let header_is_key = packet
-                    .header
-                    .frame_flags()
-                    .is_ok_and(FrameFlags::is_key_frame);
+                let pkt_flags = packet.header.frame_flags().unwrap_or_default();
+                let header_is_key = pkt_flags.is_key_frame();
+                if !pkt_flags.is_still_keepalive() {
+                    runtime.lossless_still_active = false;
+                    runtime.last_lossless_still_dims = None;
+                }
 
                 if matches!(
                     runtime.ensure_matching_decoder(pkt_codec, header_is_key),

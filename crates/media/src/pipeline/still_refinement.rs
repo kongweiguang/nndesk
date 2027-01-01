@@ -182,7 +182,7 @@ impl Write for BoundedVecWriter {
     }
 }
 
-/// 将 `Bgra8` / `Nv12` / `I420` 采集帧编码为 `[0x01][Fast PNG RGB24]` 载荷；超限或异常返回 `None`。
+/// 将真 4:4:4 `Bgra8` 采集帧编码为 `[0x01][Fast PNG RGB24]` 载荷；4:2:0 源、超限或异常返回 `None`。
 pub fn encode_frame_to_lossless_still_png(frame: &CapturedFrame) -> Option<Vec<u8>> {
     let width = frame.width;
     let height = frame.height;

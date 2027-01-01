@@ -25,7 +25,6 @@ use nndesk_desktop::{
     runtime::WindowCommand,
     session_bridge::DesktopSessionBridge,
     shared_peer::current_device_os,
-    viewer_pumps::should_auto_reconnect_for_service_takeover,
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
 use nndesk_domain::{AccessMode, AccessPolicy, SessionPhase, StreamProfile, VideoCodecKind};
@@ -66,13 +65,6 @@ fn h264_caps() -> CodecCapabilities {
 #[tokio::test]
 async fn finalize_elevation_success_flushes_ack_before_relaunch_and_skips_in_isolated_mode() {
     assert_eq!(AUTO_SWITCH_QUIC_FLUSH_DELAY, Duration::from_millis(300));
-    assert!(should_auto_reconnect_for_service_takeover(Some(
-        AUTO_SWITCH_HOST_SERVICE_ACK_DETAIL
-    )));
-    assert!(!should_auto_reconnect_for_service_takeover(Some(
-        "被控端已运行于系统服务高权限模式"
-    )));
-    assert!(!should_auto_reconnect_for_service_takeover(None));
 
     // 1. 生产模式（can_auto_relaunch = true）：必须先发自动切换回执 -> 等待 flush_delay -> 再调用自重启并投递 QuitApplication
     let events: Arc<Mutex<Vec<(String, Instant)>>> = Arc::new(Mutex::new(Vec::new()));

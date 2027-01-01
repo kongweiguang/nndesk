@@ -202,12 +202,7 @@ async fn adopt_host_seed_into_service_before_takeover(ctx: &ControlRxContext) {
         );
         return;
     };
-    let config = build_pre_takeover_service_config_patch(ctx).await;
-    let wire_config = if snap.config_revision.is_none() {
-        config.into_legacy_clear_compatible()
-    } else {
-        config
-    };
+    let wire_config = build_pre_takeover_service_config_patch(ctx).await;
     if snap.identity_adopted {
         if snap.endpoint_id == expected_ep {
             let _ = send_host_control_request(

@@ -52,14 +52,6 @@ impl DisplayWireSeqTracker {
         Self::default()
     }
 
-    /// 观测指定屏幕的一帧线缆序号（保留向后兼容签名，默认按允许重锚处理）。
-    ///
-    /// 新调用方应优先使用 [`Self::observe_frame`] 并传入真实 `is_keyframe` 标志，
-    /// 以防止迟到乱序非关键帧回写 `last_seq` 引发下一帧假缺口与 IDR 风暴。
-    pub fn observe(&mut self, display_id: u16, frame_seq: u64) -> WireSeqObservation {
-        self.observe_frame(display_id, frame_seq, true)
-    }
-
     /// 观测指定屏幕的一帧线缆序号并结合关键帧标志决定是否允许重锚基线。
     ///
     /// 设计约束（M2.4 同源修复）：

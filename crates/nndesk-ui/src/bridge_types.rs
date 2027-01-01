@@ -321,10 +321,8 @@ pub struct HardwareCodecStatusSnapshot {
     pub source: HardwareCodecSource,
     /// 当前桌面实例是否已进入后台系统服务委派模式。
     pub service_delegated: bool,
-    /// 委派模式下是否已与服务控制面连通（旧版服务已连通但缺失 `hardware_codec` DTO 时也为 `true`）。
+    /// 委派模式下是否已与服务控制面连通。
     pub service_connected: bool,
-    /// 委派服务已在线但快照缺失 `hardware_codec` DTO（旧版服务），区别于「服务未连接」。
-    pub service_legacy_no_codec_dto: bool,
     /// 驱动故障首次落盘记录时间戳（Unix 秒），供主控制台按故障事件去重提示。
     pub fault_recorded_at_unix: Option<u64>,
 }
@@ -342,7 +340,6 @@ impl Default for HardwareCodecStatusSnapshot {
             source: HardwareCodecSource::Local,
             service_delegated: false,
             service_connected: false,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         }
     }

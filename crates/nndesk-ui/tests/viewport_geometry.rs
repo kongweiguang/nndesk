@@ -11,7 +11,8 @@ use nndesk_ui::{ScaleMode, VideoFrameStore, ViewportGeometry};
 #[test]
 fn fit_mode_centers_letterboxed_and_pillarboxed_frames() {
     // 16:9 远端画面放入较窄容器（上下留黑边 letterbox）
-    let letterbox = ViewportGeometry::new(1000.0, 1000.0, 1920, 1080, ScaleMode::Fit);
+    let letterbox =
+        ViewportGeometry::new_with_scale_factor(1000.0, 1000.0, 1920, 1080, ScaleMode::Fit, 1.0);
     let (ox, oy, w, h) = letterbox.image_bounds();
     assert!((ox - 0.0).abs() < 0.01);
     assert!((w - 1000.0).abs() < 0.01);
@@ -22,7 +23,8 @@ fn fit_mode_centers_letterboxed_and_pillarboxed_frames() {
     assert_eq!(letterbox.map_to_normalized(500.0, 100.0), None);
 
     // 16:9 远端画面放入超宽容器（左右留黑边 pillarbox）
-    let pillarbox = ViewportGeometry::new(2560.0, 1080.0, 1920, 1080, ScaleMode::Fit);
+    let pillarbox =
+        ViewportGeometry::new_with_scale_factor(2560.0, 1080.0, 1920, 1080, ScaleMode::Fit, 1.0);
     let (pox, poy, pw, ph) = pillarbox.image_bounds();
     assert!((pox - 320.0).abs() < 0.01);
     assert!((poy - 0.0).abs() < 0.01);
@@ -41,15 +43,35 @@ fn fit_mode_centers_letterboxed_and_pillarboxed_frames() {
 
 #[test]
 fn native_one_to_one_clamps_scroll_and_maps_scrolled_coordinates() {
-    let clamped = ViewportGeometry::clamp_native_scroll(1000.0, 600.0, 1920, 1080, (9999.0, -50.0));
+    let clamped = ViewportGeometry::clamp_native_scroll_with_scale(
+        1000.0,
+        600.0,
+        1920,
+        1080,
+        1.0,
+        (9999.0, -50.0),
+    );
     assert_eq!(clamped, (920.0, 0.0));
 
-    let nan_clamped =
-        ViewportGeometry::clamp_native_scroll(1000.0, 600.0, 1920, 1080, (f32::NAN, f32::INFINITY));
+    let nan_clamped = ViewportGeometry::clamp_native_scroll_with_scale(
+        1000.0,
+        600.0,
+        1920,
+        1080,
+        1.0,
+        (f32::NAN, f32::INFINITY),
+    );
     assert_eq!(nan_clamped, (0.0, 0.0));
 
-    let scrolled = ViewportGeometry::new(1000.0, 600.0, 1920, 1080, ScaleMode::NativeOneToOne)
-        .with_native_scroll((500.0, 200.0));
+    let scrolled = ViewportGeometry::new_with_scale_factor(
+        1000.0,
+        600.0,
+        1920,
+        1080,
+        ScaleMode::NativeOneToOne,
+        1.0,
+    )
+    .with_native_scroll((500.0, 200.0));
     assert_eq!(scrolled.map_to_remote_pixel(10.0, 20.0), Some((510, 220)));
 
     let norm = scrolled.map_to_normalized(10.0, 20.0);
@@ -63,11 +85,13 @@ fn native_one_to_one_clamps_scroll_and_maps_scrolled_coordinates() {
 
 #[test]
 fn invalid_dimensions_and_nan_pointers_are_safely_rejected() {
-    let zero_container = ViewportGeometry::new(0.0, 800.0, 1920, 1080, ScaleMode::Fit);
+    let zero_container =
+        ViewportGeometry::new_with_scale_factor(0.0, 800.0, 1920, 1080, ScaleMode::Fit, 1.0);
     assert_eq!(zero_container.image_bounds(), (0.0, 0.0, 0.0, 0.0));
     assert_eq!(zero_container.map_to_remote_pixel(10.0, 10.0), None);
 
-    let valid = ViewportGeometry::new(1920.0, 1080.0, 1920, 1080, ScaleMode::Fit);
+    let valid =
+        ViewportGeometry::new_with_scale_factor(1920.0, 1080.0, 1920, 1080, ScaleMode::Fit, 1.0);
     assert_eq!(valid.map_to_remote_pixel(f32::NAN, 10.0), None);
     assert_eq!(valid.map_to_remote_pixel(-1.0, 10.0), None);
     assert_eq!(valid.map_to_remote_pixel(1920.0, 10.0), None);
@@ -155,15 +179,35 @@ fn unrendered_background_frames_never_accumulate_in_retired_queue() {
 
 #[test]
 fn fit_mode_snaps_near_integer_multiples_to_exact_physical_pixels() {
-    // 1× 容差 <= 1px：1919.4 × 1079.6 吸附到精确 1920 × 1080，原点锁死 (0, 0) 防止整屏双线性模糊。
-    let one_x =
-        ViewportGeometry::new_with_scale_factor(1919.4, 1079.6, 1920, 1080, ScaleMode::Fit, 1.0);
-    assert_eq!(one_x.image_bounds(), (0.0, 0.0, 1920.0, 1080.0));
+    // 1× 容器略大于源分辨率 <= 1px 时吸附到精确 1920 × 1080；略小时严禁向上越界，保障右/底边缘 100% 命中。
+    let one_x_larger =
+        ViewportGeometry::new_with_scale_factor(1920.6, 1080.4, 1920, 1080, ScaleMode::Fit, 1.0);
+    assert_eq!(one_x_larger.image_bounds(), (0.0, 0.0, 1920.0, 1080.0));
 
-    // 2× Retina/200% DPI 容差 <= 1px：1919.7 × 1079.8 逻辑 (= 3839.4 × 2159.6 物理) 吸附到精确 3840 × 2160 物理。
-    let two_x =
+    let one_x_smaller =
+        ViewportGeometry::new_with_scale_factor(1919.4, 1079.6, 1920, 1080, ScaleMode::Fit, 1.0);
+    let (_, _, sw, sh) = one_x_smaller.image_bounds();
+    assert!(
+        sw <= 1919.4 && sh <= 1079.6,
+        "不得向上吸附越出容器边界: ({sw}, {sh})"
+    );
+    assert_eq!(
+        one_x_smaller.map_to_remote_pixel(sw - 0.1, sh - 0.1),
+        Some((1919, 1079))
+    );
+
+    // 2× Retina/200% DPI 容器略大于 2× 物理像素 <= 1px 时精确吸附到 3840 × 2160 物理像素。
+    let two_x_larger =
+        ViewportGeometry::new_with_scale_factor(1920.3, 1080.2, 1920, 1080, ScaleMode::Fit, 2.0);
+    assert_eq!(two_x_larger.image_bounds(), (0.0, 0.0, 1920.0, 1080.0));
+
+    let two_x_smaller =
         ViewportGeometry::new_with_scale_factor(1919.7, 1079.8, 1920, 1080, ScaleMode::Fit, 2.0);
-    assert_eq!(two_x.image_bounds(), (0.0, 0.0, 1920.0, 1080.0));
+    let (_, _, tw, th) = two_x_smaller.image_bounds();
+    assert!(
+        tw <= 1919.7 && th <= 1079.8,
+        "2× 下同样不得越界: ({tw}, {th})"
+    );
 
     // 150% DPI 恰好对应 1920 × 1080 物理像素（1280 × 720 逻辑）应零偏移满铺。
     let dpi_150 =

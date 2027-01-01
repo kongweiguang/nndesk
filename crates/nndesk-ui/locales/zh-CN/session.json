@@ -501,6 +501,7 @@
   "session.overlays.failed_summary_default": "远端拒绝接入或连接异常中断，请稍后重试。",
   "session.overlays.failed_summary_graphics": "被控端图形环境不支持硬件桌面采集（0x887A0004）。",
   "session.overlays.failed_title": "连接失败",
+  "session.overlays.taken_over_title": "会话已被接管",
   "session.overlays.interrupted_title": "会话已中断",
   "session.overlays.offered_drag_out": "按住拖出",
   "session.overlays.offered_multi_files": "远端已复制 {count} 个文件{size}{hint}",

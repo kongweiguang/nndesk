@@ -173,6 +173,7 @@ unsafe extern "C" {
     pub(super) fn nndesk_sck_set_global_excluded_windows(window_ids: *const u32, count: u32)
     -> u64;
     pub(super) fn nndesk_sck_get_active_filter_epoch(handle: *mut c_void) -> u64;
+    pub(super) fn nndesk_sck_has_excluded_windows() -> bool;
     pub(super) fn nndesk_sck_copy_latest_frame(
         handle: *mut c_void,
         timeout_ms: u32,
@@ -247,6 +248,12 @@ pub(super) fn apply_handle_excluded_windows(
 pub fn global_active_filter_epoch() -> u64 {
     // SAFETY: 传入空句柄时桥接层读取全局互斥保护的生效代数。
     unsafe { nndesk_sck_get_active_filter_epoch(ptr::null_mut()) }
+}
+
+/// 查询全局防窥排除窗口列表是否非空（如 Privacy Curtain 已激活）。
+pub(super) fn has_global_excluded_windows() -> bool {
+    // SAFETY: 纯锁保护只读 bool 查询，无指针解引用。
+    unsafe { nndesk_sck_has_excluded_windows() }
 }
 
 /// 将底层 `nndesk_sck_start` 返回码映射为领域 `AppError`（区分 TCC `-3801` 权限拒绝与媒体流异常）。

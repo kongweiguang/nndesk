@@ -12,10 +12,9 @@ use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 mod model;
 pub use model::{
     BitrateChoice, PendingQualityCodecChange, QualityCodecSettlement, QualityNegotiationFeedback,
-    SOFTWARE_CODEC_LIMIT_NOTE, chroma_444_pill_disabled_reason,
-    collect_applicable_codec_adjustment_reasons, effective_quality_format,
-    guard_software_codec_profile_change, hdr10_switch_disabled, hdr10_switch_disabled_reason,
-    hdr10_switch_toggle_block_reason, hevc_pill_disabled_reason,
+    chroma_444_pill_disabled_reason, collect_applicable_codec_adjustment_reasons,
+    effective_quality_format, guard_software_codec_profile_change, hdr10_switch_disabled,
+    hdr10_switch_disabled_reason, hdr10_switch_toggle_block_reason, hevc_pill_disabled_reason,
     hevc_pill_disabled_reason_for_endpoints, resolve_bitrate_slider_event,
     resolve_chroma_hdr_transition, resolve_quality_negotiation_feedback,
     settle_pending_quality_codec_change, settle_pending_quality_codec_change_with_context,

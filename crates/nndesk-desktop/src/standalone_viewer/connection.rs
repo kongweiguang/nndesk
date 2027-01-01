@@ -126,20 +126,69 @@ pub(crate) async fn connect(
         .map_err(ConnectError::Failure)?;
     let peer = Arc::new(peer);
     let transport: Arc<dyn PeerTransport> = Arc::new(SharedPeerTransport::new(peer.clone()));
-    let (auth_method, _, credential) = crate::runtime::resolve_launch_auth_strategy(None);
-    let request = ViewerConnectRequest {
+    let auth = runtime
+        .resolve_peer_auth_credentials(
+            &device.endpoint_id,
+            None,
+            runtime.is_same_account_synced_endpoint(&device.endpoint_id),
+        )
+        .await;
+    let mut request = ViewerConnectRequest {
         target: address,
         device_id: Some(device_id),
         access_mode: AccessMode::FullControl,
         profile,
-        auth_method,
-        credential,
+        auth_method: auth.primary_method,
+        credential: auth.primary_credential,
         capabilities: runtime.codec_report().viewer_capabilities(),
         client_name: runtime.cached_settings().device_name,
         client_os: current_device_os(),
     };
     let outcome = async {
-        if execute_viewer_auth(&transport, &request, deadline).await? != AccessMode::FullControl {
+        let granted = match execute_viewer_auth(&transport, &request, deadline).await {
+            Ok(granted) => granted,
+            Err(AppError::AuthFailed(first_err)) => {
+                if auth.used_saved_password {
+                    let _ = runtime
+                        .peer_credentials
+                        .delete_unattended_password(&device.endpoint_id)
+                        .await;
+                    let _ = runtime
+                        .window_cmd_tx
+                        .send(crate::runtime::WindowCommand::RefreshConsoleSnapshots);
+                    return Err(AppError::AuthFailed(
+                        "已保存的无人值守密码被拒绝并已自动清除，请重新输入密码连接".to_owned(),
+                    ));
+                }
+                if let (Some(alt_method), Some(alt_cred)) =
+                    (auth.fallback_method, auth.fallback_credential)
+                    && !deadline.is_expired()
+                {
+                    request.auth_method = alt_method;
+                    request.credential = alt_cred;
+                    match execute_viewer_auth(&transport, &request, deadline).await {
+                        Ok(granted) => granted,
+                        Err(AppError::AuthFailed(second_err)) => {
+                            if auth.fallback_uses_saved_password {
+                                let _ = runtime
+                                    .peer_credentials
+                                    .delete_unattended_password(&device.endpoint_id)
+                                    .await;
+                                let _ = runtime
+                                    .window_cmd_tx
+                                    .send(crate::runtime::WindowCommand::RefreshConsoleSnapshots);
+                            }
+                            return Err(AppError::AuthFailed(second_err));
+                        }
+                        Err(err) => return Err(err),
+                    }
+                } else {
+                    return Err(AppError::AuthFailed(first_err));
+                }
+            }
+            Err(err) => return Err(err),
+        };
+        if granted != AccessMode::FullControl {
             return Err(AppError::PermissionDenied(
                 "独立应用需要完全控制权限".into(),
             ));

@@ -21,7 +21,7 @@ fn only_unknown_resets_invalidate_all_displays() {
     let mut secondary = HashMap::from([(2, ViewerFrameRecoveryGate::new())]);
     let mut sequences = DisplayWireSeqTracker::new();
     for display in 0..3 {
-        sequences.observe(display, 42);
+        sequences.observe_frame(display, 42, true);
     }
     let now = Instant::now();
     assert!(recover_stream(

@@ -33,10 +33,7 @@ use nndesk_transport::VideoRecvEvent;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use control::{LatestClipboardWriter, barrier_clipboard_before_paste};
-pub use control::{
-    ViewerAudioCommand, should_activate_uac_warning_for_rejection,
-    should_auto_reconnect_for_service_takeover,
-};
+pub use control::{ViewerAudioCommand, should_activate_uac_warning_for_rejection};
 use control::{ViewerControlRxArgs, spawn_viewer_control_rx};
 pub use telemetry::{
     FIRST_FRAME_IDR_RETRY_CAP, FrameRecoveryDecision, H264FallbackGate, ViewerFrameRecoveryGate,

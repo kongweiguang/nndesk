@@ -525,22 +525,38 @@ pub(super) fn render_modal_header(
         .into_any_element()
 }
 
-/// 渲染通用二次确认弹层（删除设备、危险电源动作、停用服务、清除密码共用统一头部与动作栏）。
-#[allow(clippy::too_many_arguments)]
-fn render_confirm_modal(
+/// 通用二次确认弹层渲染参数包，消除长位置参数列表并保持各危险操作弹层头部与动作栏一致。
+struct ConfirmModalSpec<'a> {
     theme: ThemeTokens,
     width: Pixels,
     icon_color: Hsla,
     title: &'static str,
-    body: impl Into<SharedString>,
+    body: SharedString,
     close_id: &'static str,
     cancel_id: &'static str,
     confirm_id: &'static str,
-    confirm_label: &'static str,
+    confirm_label: &'a str,
     confirm_disabled: bool,
+}
+
+/// 渲染通用二次确认弹层（删除设备、危险电源动作、停用服务、清除密码共用统一头部与动作栏）。
+fn render_confirm_modal(
+    spec: ConfirmModalSpec<'_>,
     on_confirm: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
+    let ConfirmModalSpec {
+        theme,
+        width,
+        icon_color,
+        title,
+        body,
+        close_id,
+        cancel_id,
+        confirm_id,
+        confirm_label,
+        confirm_disabled,
+    } = spec;
     popup_surface(theme, width)
         .p(px(18.0))
         .gap(px(12.0))
@@ -557,7 +573,7 @@ fn render_confirm_modal(
             div()
                 .text_size(theme.text_sm)
                 .text_color(theme.muted)
-                .child(body.into()),
+                .child(body),
         )
         .child(
             div()
@@ -580,7 +596,7 @@ fn render_confirm_modal(
                         .danger()
                         .small()
                         .disabled(confirm_disabled)
-                        .label(confirm_label)
+                        .label(confirm_label.to_owned())
                         .on_click(on_confirm),
                 ),
         )
@@ -751,20 +767,22 @@ pub fn render_console_modal(
                 crate::i18n::t("console.modal.delete_local_body")
             };
             render_confirm_modal(
-                theme,
-                px(384.0),
-                theme.danger,
-                crate::i18n::t("console.modal.delete_title"),
-                confirmation_copy,
-                "modal-del-close",
-                "modal-del-cancel",
-                "modal-del-confirm",
-                if delete_busy {
-                    crate::i18n::t("console.modal.deleting")
-                } else {
-                    crate::i18n::t("console.modal.delete_confirm")
+                ConfirmModalSpec {
+                    theme,
+                    width: px(384.0),
+                    icon_color: theme.danger,
+                    title: crate::i18n::t("console.modal.delete_title"),
+                    body: confirmation_copy.into(),
+                    close_id: "modal-del-close",
+                    cancel_id: "modal-del-cancel",
+                    confirm_id: "modal-del-confirm",
+                    confirm_label: if delete_busy {
+                        crate::i18n::t("console.modal.deleting")
+                    } else {
+                        crate::i18n::t("console.modal.delete_confirm")
+                    },
+                    confirm_disabled: delete_busy,
                 },
-                delete_busy,
                 cx.listener(move |view, _, _, cx| {
                     if view.delete_busy {
                         return;
@@ -878,16 +896,18 @@ pub fn render_console_modal(
                 ),
             };
             render_confirm_modal(
-                theme,
-                px(392.0),
-                theme.danger,
-                title,
-                body,
-                "modal-power-close",
-                "modal-power-cancel",
-                "modal-power-confirm",
-                confirm_label,
-                false,
+                ConfirmModalSpec {
+                    theme,
+                    width: px(392.0),
+                    icon_color: theme.danger,
+                    title,
+                    body: body.into(),
+                    close_id: "modal-power-close",
+                    cancel_id: "modal-power-cancel",
+                    confirm_id: "modal-power-confirm",
+                    confirm_label,
+                    confirm_disabled: false,
+                },
                 cx.listener(move |view, _, _, cx| {
                     view.close_modal(cx);
                     match view.bridge.send_power_action(target_id, power_action) {
@@ -937,16 +957,18 @@ pub fn render_console_modal(
                 crate::i18n::t("console.modal.disable_service_body")
             };
             render_confirm_modal(
-                theme,
-                px(384.0),
-                theme.warning,
-                crate::i18n::t("console.modal.disable_service_title"),
-                body,
-                "modal-disable-service-close",
-                "modal-disable-service-cancel",
-                "modal-disable-service-confirm",
-                crate::i18n::t("console.modal.disable_service_confirm"),
-                view.host_service_busy.is_some(),
+                ConfirmModalSpec {
+                    theme,
+                    width: px(384.0),
+                    icon_color: theme.warning,
+                    title: crate::i18n::t("console.modal.disable_service_title"),
+                    body: body.into(),
+                    close_id: "modal-disable-service-close",
+                    cancel_id: "modal-disable-service-cancel",
+                    confirm_id: "modal-disable-service-confirm",
+                    confirm_label: crate::i18n::t("console.modal.disable_service_confirm"),
+                    confirm_disabled: view.host_service_busy.is_some(),
+                },
                 cx.listener(|view, _, window, cx| {
                     view.close_modal(cx);
                     view.disable_host_service_async(window, cx);
@@ -964,16 +986,18 @@ pub fn render_console_modal(
                 crate::i18n::t("console.modal.clear_unattended_body")
             };
             render_confirm_modal(
-                theme,
-                px(384.0),
-                theme.warning,
-                crate::i18n::t("console.modal.clear_unattended_title"),
-                body,
-                "modal-clear-unattended-close",
-                "modal-clear-unattended-cancel",
-                "modal-clear-unattended-confirm",
-                crate::i18n::t("console.modal.clear_unattended_confirm"),
-                view.unattended_password_pending.is_some(),
+                ConfirmModalSpec {
+                    theme,
+                    width: px(384.0),
+                    icon_color: theme.warning,
+                    title: crate::i18n::t("console.modal.clear_unattended_title"),
+                    body: body.into(),
+                    close_id: "modal-clear-unattended-close",
+                    cancel_id: "modal-clear-unattended-cancel",
+                    confirm_id: "modal-clear-unattended-confirm",
+                    confirm_label: crate::i18n::t("console.modal.clear_unattended_confirm"),
+                    confirm_disabled: view.unattended_password_pending.is_some(),
+                },
                 cx.listener(move |view, _, window, cx| {
                     view.close_modal(cx);
                     view.clear_unattended_password_operation(fallback, window, cx);

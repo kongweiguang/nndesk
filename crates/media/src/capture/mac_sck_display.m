@@ -193,6 +193,15 @@ uint64_t nndesk_global_active_filter_epoch(void) {
   return ep;
 }
 
+/// 查询当前是否注册有需要排除的防窥窗口（如 Privacy Curtain），用于旁路无法排除窗口的 `CGDisplayCreateImage`。
+bool nndesk_sck_has_excluded_windows(void) {
+  nndesk_ensure_global_registry();
+  [g_nndesk_registry_lock lock];
+  bool has_excluded = g_nndesk_global_excluded_windows.count > 0;
+  [g_nndesk_registry_lock unlock];
+  return has_excluded;
+}
+
 /// 检测当前 macOS 版本是否支持 ScreenCaptureKit（macOS 12.3+）。
 bool nndesk_sck_is_available(void) {
   if (@available(macOS 12.3, *)) return true;

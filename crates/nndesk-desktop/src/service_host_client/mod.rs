@@ -55,7 +55,6 @@ pub(super) struct ServiceHostClientInit {
     pub(super) pending_adopt: Option<HostServiceAdoptPayload>,
     pub(super) initial_config: HostServiceConfigPatch,
     pub(super) config_revisioned: bool,
-    pub(super) allow_legacy_fallback: bool,
     pub(super) expected_endpoint_id: EndpointIdentity,
     pub(super) assume_ready: bool,
     pub(super) window_cmd_tx: Sender<WindowCommand>,
@@ -75,7 +74,6 @@ pub struct ServiceHostClient {
     /// 串行化身份移交、配置收敛与强制重测；普通 Host 配置请求本身不持有硬编探测锁。
     pub(super) mutation_lock: Arc<tokio::sync::Mutex<()>>,
     pub(super) expected_endpoint_id: EndpointIdentity,
-    pub(super) allow_legacy_fallback: bool,
     pub(super) window_cmd_tx: Sender<WindowCommand>,
     pub(super) poll_cancel: CancellationToken,
 }
@@ -100,7 +98,6 @@ impl ServiceHostClient {
             pending_adopt: None,
             initial_config: HostServiceConfigPatch::default(),
             config_revisioned: false,
-            allow_legacy_fallback: true,
             expected_endpoint_id,
             assume_ready,
             window_cmd_tx,
@@ -130,7 +127,6 @@ impl ServiceHostClient {
             pending_adopt: Some(pending_adopt),
             initial_config,
             config_revisioned: false,
-            allow_legacy_fallback: true,
             expected_endpoint_id,
             assume_ready: false,
             window_cmd_tx,
@@ -157,34 +153,6 @@ impl ServiceHostClient {
             pending_adopt,
             initial_config,
             config_revisioned: true,
-            allow_legacy_fallback: false,
-            expected_endpoint_id,
-            assume_ready: false,
-            window_cmd_tx,
-        })
-    }
-
-    /// 构造允许旧版降级的显式收敛测试客户端（与生产 `connect_and_adopt` 的降级开关一致），
-    /// 用于验证旧版带修订服务在 Vault `Unchanged` 场景下回退无修订补丁重试而不抹除密钥。
-    pub fn from_test_snapshot_with_legacy_fallback_convergence(
-        pipe_name: String,
-        runtime_handle: tokio::runtime::Handle,
-        initial_snapshot: HostServiceSnapshot,
-        expected_endpoint_id: EndpointIdentity,
-        initial_config: HostServiceConfigPatch,
-        pending_adopt: Option<HostServiceAdoptPayload>,
-        window_cmd_tx: Sender<WindowCommand>,
-    ) -> Arc<Self> {
-        Self::assemble(ServiceHostClientInit {
-            pipe_name,
-            runtime_handle,
-            initial_snapshot,
-            transport_connected: true,
-            connection_failed: false,
-            pending_adopt,
-            initial_config,
-            config_revisioned: true,
-            allow_legacy_fallback: true,
             expected_endpoint_id,
             assume_ready: false,
             window_cmd_tx,
@@ -216,7 +184,6 @@ impl ServiceHostClient {
             disconnecting_ids: Arc::new(Mutex::new(HashSet::new())),
             mutation_lock: Arc::new(tokio::sync::Mutex::new(())),
             expected_endpoint_id: init.expected_endpoint_id,
-            allow_legacy_fallback: init.allow_legacy_fallback,
             window_cmd_tx: init.window_cmd_tx,
             poll_cancel: CancellationToken::new(),
         })

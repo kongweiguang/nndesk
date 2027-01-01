@@ -4,7 +4,9 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{ChromaSubsampling, ColorDepth, QualityPreset, StreamProfile, VideoCodecKind};
+use nndesk_domain::{
+    BitrateMode, ChromaSubsampling, ColorDepth, QualityPreset, StreamProfile, VideoCodecKind,
+};
 
 /// 码率档位显式选择状态：与帧率、色度采样、位深解耦，确保切换其他画质项时不破坏「自动」高亮。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -74,24 +76,25 @@ impl BitrateChoice {
     pub fn apply_to_profile(self, profile: &mut StreamProfile) {
         profile.max_bitrate_kbps = self.max_bitrate_kbps();
         profile.min_bitrate_kbps = self.min_bitrate_kbps();
+        profile.bitrate_mode = match self {
+            Self::Auto => BitrateMode::Auto,
+            Self::Preset(_) => BitrateMode::Preset,
+            Self::Custom(_) => BitrateMode::Custom,
+        };
         profile.quality_preset = match self {
             Self::Auto => QualityPreset::Balanced,
             Self::Preset(_) | Self::Custom(_) => QualityPreset::Custom,
         };
     }
 
-    /// 从 `StreamProfile` 无损还原码率档位高亮状态（区分自动、8/14/30M 预设与自定义 Mbps）。
+    /// 从 `StreamProfile` 按显式 `bitrate_mode` 字段无损还原码率档位高亮状态（零魔法数字猜测）。
     pub fn from_stream_profile(profile: &StreamProfile) -> Self {
         let kbps = profile.max_bitrate_kbps;
-        if profile.quality_preset == QualityPreset::Balanced && kbps == Self::AUTO_MAX_KBPS {
-            return Self::Auto;
-        }
-        match kbps {
-            Self::HD_KBPS => Self::Preset(Self::HD_KBPS),
-            Self::ULTRA_HD_KBPS => Self::Preset(Self::ULTRA_HD_KBPS),
-            Self::ORIGINAL_KBPS => Self::Preset(Self::ORIGINAL_KBPS),
-            other => {
-                let mbps = (other / 1_000).clamp(Self::MIN_CUSTOM_MBPS, Self::MAX_CUSTOM_MBPS);
+        match profile.bitrate_mode {
+            BitrateMode::Auto => Self::Auto,
+            BitrateMode::Preset => Self::Preset(kbps),
+            BitrateMode::Custom => {
+                let mbps = (kbps / 1_000).clamp(Self::MIN_CUSTOM_MBPS, Self::MAX_CUSTOM_MBPS);
                 Self::Custom(mbps * 1_000)
             }
         }
@@ -190,10 +193,6 @@ pub fn resolve_chroma_hdr_transition(
 
     (next, crate::i18n::t("session.quality.applied").to_owned())
 }
-
-/// 关闭「硬件编解码加速」处于软编解码模式时的能力限制统一提示文案。
-pub const SOFTWARE_CODEC_LIMIT_NOTE: &str =
-    "软编解码模式仅支持 H.264 常规 4:2:0 (8-bit)，请先开启「硬件编解码加速」";
 
 /// 校验软编解码模式（`!hardware_codec_enabled`）下对 `HEVC`/`AV1`、`真彩 4:4:4` 或 `HDR` 的请求：
 /// 若当前处于软编解码模式且请求超出 H.264 + YUV420 + 8-bit 能力范围，返回明确引导文案以拦截乐观假切换。

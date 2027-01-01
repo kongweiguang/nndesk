@@ -482,30 +482,41 @@ impl LiveViewerSession {
             req.profile.chroma = ChromaSubsampling::Yuv420;
             req.profile.color_depth = ColorDepth::Bit8;
         }
-        // 凭据解析优先级：显式输入 → Vault 记忆密码 → 同账号 TrustedPeerKey。
+        // 统一凭据解析优先级：显式输入 → 同账号先试 TrustedPeerKey（被拒再回退 Vault）→ Vault 记忆密码 → TrustedPeerKey。
         let cred_store = self
             .peer_credentials
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
+        let mut resolved_fallback_cred: Option<Vec<u8>> = None;
+        let mut fallback_uses_saved_password = false;
+        let mut resolved_fallback_method = *self
+            .fallback_auth_method
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         if req.auth_method == nndesk_application::AuthMethod::TrustedPeerKey
             && req.credential == b"trusted-peer"
-            && let Some(ref store) = cred_store
-            && let Ok(Some(saved)) = store
-                .load_unattended_password(&req.target.endpoint_id)
-                .await
         {
-            req.auth_method = nndesk_application::AuthMethod::UnattendedPassword;
-            req.credential = saved.as_bytes().to_vec();
-            self.used_saved_password.store(true, Ordering::Release);
+            let resolved = crate::peer_credentials::resolve_peer_auth_with_store(
+                cred_store.as_deref(),
+                &req.target.endpoint_id,
+                None,
+                self.same_account_synced.load(Ordering::Acquire),
+            )
+            .await;
+            req.auth_method = resolved.primary_method;
+            req.credential = resolved.primary_credential;
+            self.used_saved_password
+                .store(resolved.used_saved_password, Ordering::Release);
+            if resolved.fallback_method.is_some() {
+                resolved_fallback_method = resolved.fallback_method;
+                resolved_fallback_cred = resolved.fallback_credential;
+                fallback_uses_saved_password = resolved.fallback_uses_saved_password;
+            }
         } else {
             self.used_saved_password.store(false, Ordering::Release);
         }
         let target_endpoint = req.target.endpoint_id.clone();
-        let fallback_method = *self
-            .fallback_auth_method
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
 
         let first = if is_reconnect && !self.orchestrator.snapshot().phase.is_terminal() {
             self.orchestrator
@@ -536,7 +547,8 @@ impl LiveViewerSession {
                         "已保存的无人值守密码被拒绝并已自动清除，请重新输入密码连接".to_owned(),
                     ));
                 }
-                let Some(alt_method) = fallback_method.filter(|m| *m != req.auth_method) else {
+                let Some(alt_method) = resolved_fallback_method.filter(|m| *m != req.auth_method)
+                else {
                     return Err(AppError::AuthFailed(first_err));
                 };
                 if deadline.is_expired() {
@@ -544,6 +556,9 @@ impl LiveViewerSession {
                 }
                 let mut retry_req = req;
                 retry_req.auth_method = alt_method;
+                if let Some(alt_cred) = resolved_fallback_cred {
+                    retry_req.credential = alt_cred;
+                }
                 match self.orchestrator.connect(retry_req, deadline).await {
                     Ok(snapshot) => {
                         self.request
@@ -556,10 +571,22 @@ impl LiveViewerSession {
                             .unwrap_or_else(|p| p.into_inner()) = None;
                         Ok(snapshot)
                     }
-                    Err(AppError::AuthFailed(second_err))
-                        if second_err.contains("未启用所选鉴权方式") =>
-                    {
-                        Err(AppError::AuthFailed(first_err))
+                    Err(AppError::AuthFailed(second_err)) => {
+                        if fallback_uses_saved_password {
+                            if let Some(ref store) = cred_store {
+                                let _ = store.delete_unattended_password(&target_endpoint).await;
+                            }
+                            self.notify_console_refresh();
+                            return Err(AppError::AuthFailed(
+                                "已保存的无人值守密码被拒绝并已自动清除，请重新输入密码连接"
+                                    .to_owned(),
+                            ));
+                        }
+                        if second_err.contains("未启用所选鉴权方式") {
+                            Err(AppError::AuthFailed(first_err))
+                        } else {
+                            Err(AppError::AuthFailed(second_err))
+                        }
                     }
                     Err(err) => Err(err),
                 }

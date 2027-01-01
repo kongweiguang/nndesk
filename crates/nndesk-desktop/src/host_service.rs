@@ -248,6 +248,8 @@ pub struct HostRuntimeService {
     /// 已通过入站接纳但仍处于握手/媒体首帧验证启动阶段的处理任务。
     /// 停机时必须先等待/中止这些任务，防止它们在被控服务关闭后把会话重新插入活跃表。
     pub(super) accepted_tasks: StdMutex<Vec<JoinHandle<()>>>,
+    /// 已派发的会话异步回收任务句柄；停机时与 `accepted_tasks` 一并有界收敛，对齐独立宿主 `headless_host_sessions.rs`。
+    pub(super) reclaim_tasks: StdMutex<Vec<JoinHandle<()>>>,
     pub(super) starting_peers: StdMutex<HashMap<SessionId, Arc<IrohPeerTransport>>>,
     pub(super) disconnecting_ids: StdMutex<HashSet<SessionId>>,
     pub(super) pre_handshake_hook: StdMutex<Option<PreHandshakeHook>>,
@@ -302,6 +304,7 @@ impl HostRuntimeService {
             active_sessions,
             desktop_media_gate: Arc::new(AsyncMutex::new(())),
             accepted_tasks: StdMutex::new(Vec::new()),
+            reclaim_tasks: StdMutex::new(Vec::new()),
             starting_peers: StdMutex::new(HashMap::new()),
             disconnecting_ids: StdMutex::new(HashSet::new()),
             pre_handshake_hook: StdMutex::new(None),
@@ -344,6 +347,7 @@ impl HostRuntimeService {
             active_sessions: Arc::new(AsyncMutex::new(HashMap::new())),
             desktop_media_gate: Arc::new(AsyncMutex::new(())),
             accepted_tasks: StdMutex::new(Vec::new()),
+            reclaim_tasks: StdMutex::new(Vec::new()),
             starting_peers: StdMutex::new(HashMap::new()),
             disconnecting_ids: StdMutex::new(HashSet::new()),
             pre_handshake_hook: StdMutex::new(None),
@@ -592,7 +596,7 @@ impl HostRuntimeService {
                 }
                 let svc_weak = Arc::downgrade(&self);
                 let host_cancel = self.cancel.clone();
-                tokio::spawn(async move {
+                let reclaim_task = tokio::spawn(async move {
                     tokio::select! {
                         _ = host_cancel.cancelled() => return,
                         _ = reclaim_notify.cancelled() => {}
@@ -601,6 +605,10 @@ impl HostRuntimeService {
                         svc_reap.reclaim_session(sid).await;
                     }
                 });
+                let mut reclaim_tasks =
+                    self.reclaim_tasks.lock().unwrap_or_else(|p| p.into_inner());
+                reclaim_tasks.retain(|handle| !handle.is_finished());
+                reclaim_tasks.push(reclaim_task);
             }
             Err(err) => {
                 self.starting_peers
@@ -762,6 +770,24 @@ impl HostRuntimeService {
                 let _ = task.await;
             }
         }
+        let reclaim_tasks: Vec<JoinHandle<()>> = self
+            .reclaim_tasks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain(..)
+            .collect();
+        for mut task in reclaim_tasks {
+            let remaining = deadline.remaining();
+            if remaining.is_zero() {
+                task.abort();
+                let _ = task.await;
+                continue;
+            }
+            if tokio::time::timeout(remaining, &mut task).await.is_err() {
+                task.abort();
+                let _ = task.await;
+            }
+        }
         // 按与 reclaim_session / handle_accepted_peer 相同的锁序等待在途桌面媒体回收完成，
         // 避免 shutdown() 在旧会话刚被摘除但 DXGI 采集线程尚未 join 时提前返回。
         let gate_remaining = deadline.remaining();
@@ -810,6 +836,12 @@ impl Drop for HostRuntimeService {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             for handle in tasks.drain(..) {
+                handle.abort();
+            }
+        }
+        {
+            let mut reclaim_tasks = self.reclaim_tasks.lock().unwrap_or_else(|p| p.into_inner());
+            for handle in reclaim_tasks.drain(..) {
                 handle.abort();
             }
         }

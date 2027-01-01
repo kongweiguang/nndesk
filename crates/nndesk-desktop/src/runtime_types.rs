@@ -968,6 +968,58 @@ impl DesktopRuntime {
         self.refresh_devices_cache_from_source_inner(false).await
     }
 
+    /// 统一解析对端连接鉴权凭据链（供主会话、轻量通道与独立应用通道共用）。
+    pub async fn resolve_peer_auth_credentials(
+        &self,
+        endpoint_id: &EndpointIdentity,
+        explicit_credential: Option<&str>,
+        is_same_account_synced: bool,
+    ) -> crate::peer_credentials::ResolvedPeerAuth {
+        crate::peer_credentials::resolve_peer_auth_with_store(
+            Some(self.peer_credentials.as_ref()),
+            endpoint_id,
+            explicit_credential,
+            is_same_account_synced,
+        )
+        .await
+    }
+
+    /// 零阻塞判断目标节点是否属于当前已确认账号同步集合。
+    pub fn is_same_account_synced_endpoint(&self, endpoint_id: &EndpointIdentity) -> bool {
+        let guard = self
+            .account_sync
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        guard.synced_endpoints.contains(endpoint_id)
+    }
+
+    /// 增量触发新出现设备的 Vault 密码存在性探活，使 `has_saved_peer_password` 无需重启即实时生效。
+    fn schedule_credential_presence_refresh(&self, devices: &[Device]) {
+        let endpoints: Vec<EndpointIdentity> =
+            devices.iter().map(|d| d.endpoint_id.clone()).collect();
+        let missing = self.peer_credentials.missing_cached_endpoints(&endpoints);
+        if missing.is_empty() {
+            return;
+        }
+        let store = Arc::clone(&self.peer_credentials);
+        let tx = self.window_cmd_tx.clone();
+        self.runtime_handle.spawn(async move {
+            let had_any_before: Vec<bool> = missing
+                .iter()
+                .map(|ep| store.has_saved_password_cached(ep))
+                .collect();
+            store.refresh_presence_for_endpoints(&missing).await;
+            let changed = missing
+                .iter()
+                .zip(had_any_before)
+                .any(|(ep, before)| store.has_saved_password_cached(ep) != before);
+            if changed {
+                let _ = tx.send(WindowCommand::RefreshConsoleSnapshots);
+            }
+        });
+    }
+
     /// 仅在账号范围、会话代次与设备数据修订号仍等于期望值时原子替换设备缓存；
     /// 只用于后台读取结果提交，不推进数据修订号，避免并发刷新互相误判。
     pub fn set_cached_devices_if_matches(
@@ -996,6 +1048,7 @@ impl DesktopRuntime {
         {
             return false;
         }
+        let devices_for_presence = filtered.clone();
         *cache = AccountDeviceCacheSnapshot {
             scope: expected_scope,
             generation: expected_gen,
@@ -1006,6 +1059,7 @@ impl DesktopRuntime {
             .devices_refreshed_at
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Instant::now();
+        self.schedule_credential_presence_refresh(&devices_for_presence);
         true
     }
 
@@ -1027,6 +1081,7 @@ impl DesktopRuntime {
         if current_scope != expected_scope || current_gen != expected_gen {
             return false;
         }
+        let devices_for_presence = filtered.clone();
         *cache = AccountDeviceCacheSnapshot {
             scope: expected_scope,
             generation: expected_gen,
@@ -1038,12 +1093,14 @@ impl DesktopRuntime {
             .devices_refreshed_at
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Instant::now();
+        self.schedule_credential_presence_refresh(&devices_for_presence);
         true
     }
 
     /// 用最新合并设备列表原子刷新内存缓存（自动剔除本机自身节点）、写入当前会话戳记并推进数据修订号。
     pub fn set_cached_devices(&self, devices: Vec<Device>) {
         let filtered = self.filter_out_self_devices(devices);
+        let devices_for_presence = filtered.clone();
         let (scope, generation) = self.account_sync.current_scope_and_generation();
         let mut cache = self
             .cached_devices
@@ -1060,6 +1117,7 @@ impl DesktopRuntime {
             .devices_refreshed_at
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Instant::now();
+        self.schedule_credential_presence_refresh(&devices_for_presence);
     }
 
     /// 会话代次推进时同步清空缓存并绑定到新账号戳记，确保旧异步结果不能再写入。

@@ -310,30 +310,6 @@ fn startup_and_first_snapshot_fault_notice_deduplicates_same_fault_event() {
 }
 
 #[test]
-fn legacy_online_service_is_unknown_instead_of_connecting() {
-    let mut legacy = snapshot(HardwareCodecMode::Active, false, true);
-    legacy.service_delegated = true;
-    legacy.service_connected = true;
-    legacy.service_legacy_no_codec_dto = true;
-    let view = describe_hardware_codec_setting(&legacy, true, None);
-    assert_eq!(view.status_label, "状态未知");
-    assert_ne!(view.status_label, "服务连接中");
-    assert_eq!(view.tone, HardwareCodecTone::Muted);
-    assert!(
-        view.subtitle.contains("当前服务版本无法报告硬件编码能力"),
-        "旧版在线服务必须诚实说明无法报告硬件编码能力：{}",
-        view.subtitle
-    );
-    assert!(!view.switch_disabled);
-    assert!(!view.show_reprobe_button);
-
-    let (kind, text) = describe_hardware_codec_outcome_notice(&legacy);
-    assert_eq!(kind, NoticeKind::Info);
-    assert!(text.contains("无法报告硬件编码能力"));
-    assert!(!text.contains("已就绪"));
-}
-
-#[test]
 fn role_aware_outcome_notices_reserve_full_ready_for_both_roles() {
     let full = snapshot(HardwareCodecMode::Active, true, true);
     let (kind, text) = describe_hardware_codec_outcome_notice(&full);

@@ -120,4 +120,34 @@ impl DesktopRuntime {
             .unwrap_or_else(|p| p.into_inner())
             .remove(&rule_id);
     }
+
+    /// 删设备时同步清理归属该设备的全部内存端口映射规则、监听句柄与 owner 映射，返回被清理的规则 ID 列表。
+    pub fn remove_port_forward_rules_for_device(&self, device_id: DeviceId) -> Vec<Uuid> {
+        let owned_ids: Vec<Uuid> = {
+            let mut owners = self
+                .port_forward_owners
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let ids: Vec<Uuid> = owners
+                .iter()
+                .filter_map(|(rule_id, owner)| (*owner == device_id).then_some(*rule_id))
+                .collect();
+            for id in &ids {
+                owners.remove(id);
+            }
+            ids
+        };
+        let mut removed_ids = owned_ids.clone();
+        for rule_id in owned_ids {
+            self.port_forward.remove_rule(rule_id);
+        }
+        // 同步兜底持久化清单中可能尚未登记 owner 的规则（如从未启动监听的历史规则）。
+        for entry in self.prefs.persisted_port_forward_rules() {
+            if entry.device_id == Some(device_id) && !removed_ids.contains(&entry.rule.id) {
+                self.port_forward.remove_rule(entry.rule.id);
+                removed_ids.push(entry.rule.id);
+            }
+        }
+        removed_ids
+    }
 }

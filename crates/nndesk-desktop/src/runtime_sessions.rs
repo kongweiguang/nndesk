@@ -327,9 +327,22 @@ impl DesktopRuntime {
         let initial_audio_volume = self
             .prefs
             .resolve_session_audio_volume(req.device_id, Some(&ticket.address.endpoint_id));
-        let initial_profile = if req.device_id.is_none() {
+        let target_endpoint_id = ticket.address.endpoint_id.clone();
+        let is_same_account_synced = self.is_same_account_synced_endpoint(&target_endpoint_id);
+        let is_unsaved_or_lan = req.device_id.is_none()
+            || self.cached_devices().iter().any(|d| {
+                req.device_id.is_some_and(|id| d.id == id)
+                    && d.discovery_source == nndesk_domain::DeviceDiscoverySource::LanMdns
+            });
+        let initial_profile = if is_unsaved_or_lan {
             self.prefs
-                .resolve_last_desired_profile()
+                .resolve_session_desired_profile(Some(&target_endpoint_id))
+                .or_else(|| {
+                    req.device_id
+                        .is_none()
+                        .then(|| self.prefs.resolve_last_desired_profile())
+                        .flatten()
+                })
                 .unwrap_or(req.profile)
         } else {
             req.profile
@@ -382,6 +395,7 @@ impl DesktopRuntime {
         session.set_system_clipboard(Some(Arc::clone(&self.clipboard)));
         session.set_preferred_display_id(req.preferred_display_id);
         session.set_fallback_auth_method(fallback_auth_method);
+        session.set_same_account_synced(is_same_account_synced);
         session.set_launch_app_on_connect(launch_app);
         session.set_local_display_spec(primary_local_display_spec(&self.displays));
         let prefs_for_mapping = Arc::clone(&self.prefs);
@@ -405,29 +419,73 @@ impl DesktopRuntime {
         let prefs_for_profile = Arc::clone(&self.prefs);
         let repo_for_profile = Arc::clone(&self.device_repo);
         let runtime_handle_for_profile = self.runtime_handle.clone();
+        let endpoint_for_profile = target_endpoint_id;
+        // 按会话合并并串行化画质配置写入，避免快速拖动滑块产生乱序覆写；
+        // 使用单列原子 `update_device_default_profile`，未入库节点（未收藏 LanMdns / 快速协助）落盘至 `session_device_prefs.json`。
+        let pending_profile: Arc<Mutex<Option<nndesk_domain::StreamProfile>>> =
+            Arc::new(Mutex::new(None));
+        let profile_writer_active = Arc::new(AtomicBool::new(false));
         session.set_on_desired_profile_changed(Arc::new(move |device_id, profile| {
-            if let Some(dev_id) = device_id {
-                let repo = Arc::clone(&repo_for_profile);
-                let rt_weak = rt_for_profile.clone();
-                runtime_handle_for_profile.spawn(async move {
-                    if let Ok(Some(mut dev)) = repo.get_device(dev_id).await {
-                        dev.default_profile = profile;
-                        if repo.save_device_details(&dev).await.is_ok()
-                            && let Some(rt) = rt_weak.upgrade()
+            *pending_profile.lock().unwrap_or_else(|p| p.into_inner()) = Some(profile);
+            if profile_writer_active.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            let pending = Arc::clone(&pending_profile);
+            let active = Arc::clone(&profile_writer_active);
+            let repo = Arc::clone(&repo_for_profile);
+            let prefs = Arc::clone(&prefs_for_profile);
+            let rt_weak = rt_for_profile.clone();
+            let endpoint = endpoint_for_profile.clone();
+            runtime_handle_for_profile.spawn(async move {
+                loop {
+                    let next_profile = pending.lock().unwrap_or_else(|p| p.into_inner()).take();
+                    let Some(profile) = next_profile else {
+                        active.store(false, Ordering::Release);
+                        // 二次检查防止并发生产者刚好在置 false 前写入被遗漏。
+                        if pending.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+                            && !active.swap(true, Ordering::AcqRel)
                         {
-                            rt.bump_devices_data_version();
-                            let _ = rt.refresh_devices_cache_from_source().await;
+                            continue;
+                        }
+                        break;
+                    };
+                    match repo
+                        .update_device_default_profile(&endpoint, &profile)
+                        .await
+                    {
+                        Ok(true) => {
+                            if let Some(rt) = rt_weak.upgrade() {
+                                rt.bump_devices_data_version();
+                                let _ = rt.refresh_devices_cache_from_source().await;
+                            }
+                        }
+                        Ok(false) => {
+                            let prefs_for_write = Arc::clone(&prefs);
+                            let ep_for_write = endpoint.clone();
+                            let profile_for_fallback = profile.clone();
+                            let write_last = device_id.is_none();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                if let Err(err) = prefs_for_write.save_session_desired_profile(
+                                    Some(&ep_for_write),
+                                    profile_for_fallback.clone(),
+                                ) {
+                                    warn!("保存未入库节点期望画质配置失败：{err}");
+                                }
+                                if write_last
+                                    && let Err(err) = prefs_for_write
+                                        .save_last_desired_profile(profile_for_fallback)
+                                {
+                                    warn!("保存临时会话全局期望画质配置失败：{err}");
+                                }
+                            })
+                            .await;
+                        }
+                        Err(err) => {
+                            warn!("原子更新设备默认画质配置失败：{err}");
                         }
                     }
-                });
-            } else {
-                let prefs = Arc::clone(&prefs_for_profile);
-                drop(runtime_handle_for_profile.spawn_blocking(move || {
-                    if let Err(err) = prefs.save_last_desired_profile(profile) {
-                        warn!("保存临时会话全局期望画质配置失败：{err}");
-                    }
-                }));
-            }
+                }
+            });
         }));
         let relay_endpoint = Arc::clone(&self.endpoint);
         session.set_home_relay_provider(Arc::new(move || {

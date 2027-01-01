@@ -25,4 +25,19 @@ fn bitrate_choice_roundtrips_all_presets_and_custom_values_losslessly() {
         let restored = BitrateChoice::from_stream_profile(&profile);
         assert_eq!(restored, expected, "profile={profile:?}");
     }
+
+    // 显式验证相同 45 Mbps 码率下 bitrate_mode 精确区分 Auto 与 Custom（零魔法数字猜测）。
+    let mut auto_45m = StreamProfile::balanced();
+    BitrateChoice::Auto.apply_to_profile(&mut auto_45m);
+    let mut custom_45m = StreamProfile::balanced();
+    BitrateChoice::Custom(45_000).apply_to_profile(&mut custom_45m);
+    assert_eq!(auto_45m.max_bitrate_kbps, custom_45m.max_bitrate_kbps);
+    assert_eq!(
+        BitrateChoice::from_stream_profile(&auto_45m),
+        BitrateChoice::Auto
+    );
+    assert_eq!(
+        BitrateChoice::from_stream_profile(&custom_45m),
+        BitrateChoice::Custom(45_000)
+    );
 }

@@ -6,9 +6,9 @@ use gpui_kit::{Bounds, WindowBounds, point, px, size};
 use nndesk_desktop::{
     desktop_prefs::DesktopPrefsManager,
     session_window_bounds::{
-        MAX_REMEMBERED_WINDOW_ENTRIES, PersistedScaleMode, PersistedSessionScaleEntry,
-        PersistedSessionWindowEntry, RememberedWindowSize, SessionWindowBoundsStore,
-        SessionWindowSlot, TrackedSessionWindowSize, resolve_session_window_bounds,
+        MAX_REMEMBERED_WINDOW_ENTRIES, PersistedScaleMode, PersistedSessionWindowEntry,
+        RememberedWindowSize, SessionWindowBoundsStore, SessionWindowSlot,
+        TrackedSessionWindowSize, resolve_session_window_bounds,
     },
     win_window_ops::is_session_window_in_mini_mode,
 };
@@ -272,11 +272,12 @@ fn corrupt_json_and_invalid_dimensions_recover_gracefully() {
     store.entries.push(PersistedSessionWindowEntry {
         device_id: bad_dev,
         slot: SessionWindowSlot::Primary,
-        size: RememberedWindowSize {
+        size: Some(RememberedWindowSize {
             width_px: f32::NAN,
             height_px: 700.0,
             maximized: true,
-        },
+        }),
+        scale_mode: None,
         updated_at_ms: 999,
     });
     assert_eq!(store.get(bad_dev, SessionWindowSlot::Primary), None);
@@ -681,26 +682,26 @@ fn remove_device_clears_scale_entries_and_legacy_json_defaults_safely() {
 
     // dev_a 仅有缩放记录的槽位也应随设备移除，dev_b 完整保留。
     assert!(store.remove_device(dev_a));
-    assert!(store.entries.is_empty());
-    assert_eq!(store.scale_entries.len(), 1);
-    assert_eq!(store.scale_entries[0].device_id, dev_b);
+    assert_eq!(store.entries.len(), 1);
+    assert_eq!(store.entries[0].device_id, dev_b);
 
-    // sanitize 需清理无效 last_window_size 并去重/裁剪 scale_entries。
+    // sanitize 需清理无效 last_window_size 并去重/裁剪合并 entries。
     store.last_window_size = Some(RememberedWindowSize {
         width_px: f32::NAN,
         height_px: 800.0,
         maximized: false,
     });
-    store.scale_entries.push(PersistedSessionScaleEntry {
+    store.entries.push(PersistedSessionWindowEntry {
         device_id: dev_b,
         slot: primary,
-        scale_mode: PersistedScaleMode::Fit,
+        size: None,
+        scale_mode: Some(PersistedScaleMode::Fit),
         updated_at_ms: 99,
     });
     store.sanitize();
     assert_eq!(store.last_window_size, None);
-    assert_eq!(store.scale_entries.len(), 1);
-    assert_eq!(store.scale_entries[0].scale_mode, PersistedScaleMode::Fit);
+    assert_eq!(store.entries.len(), 1);
+    assert_eq!(store.entries[0].scale_mode, Some(PersistedScaleMode::Fit));
 
     // 旧版仅含 entries 的 session_window_bounds.json 与缺新字段的 ui_preferences.json 必须安全反序列化。
     let dir = tempfile::tempdir().expect("tempdir");

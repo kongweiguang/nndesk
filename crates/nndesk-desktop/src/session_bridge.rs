@@ -17,6 +17,10 @@ pub mod mouse_coalescer;
 mod native_cursor;
 #[path = "session_bridge_os.rs"]
 mod os_state;
+#[path = "session_bridge_ports.rs"]
+mod ports;
+#[path = "session_bridge_x11.rs"]
+mod x11_cursor;
 
 use std::{
     collections::VecDeque,
@@ -36,14 +40,16 @@ use tracing::warn;
 pub use mouse_coalescer::{CoalescedMouseEvent, MouseMoveCoalescer};
 use os_state::control_message_to_system_kind;
 pub use os_state::{
-    WHEEL_SCROLL_SCALE_CACHE_TTL, WheelScrollScaleCache, cached_local_wheel_system_scroll_scale,
     hidden_cursor_owner_count, is_gui_thread, is_real_gui_thread,
     last_native_cursor_visibility_result, native_hide_failed, native_hide_supported,
-    next_native_cursor_visibility_sequence, query_local_wheel_system_scroll_scale,
-    reassert_hidden_cursor_if_active, record_gui_thread, record_native_cursor_visibility_result,
-    run_macos_cursor_depth_op, run_macos_cursor_visibility_with_transparent_op,
-    run_show_cursor_visibility_op, should_reassert_macos_transparent_cursor,
-    sync_system_cursor_visibility,
+    next_native_cursor_visibility_sequence, reassert_hidden_cursor_if_active, record_gui_thread,
+    record_native_cursor_visibility_result, run_macos_cursor_depth_op,
+    run_macos_cursor_visibility_with_transparent_op, run_show_cursor_visibility_op,
+    should_reassert_macos_transparent_cursor, sync_system_cursor_visibility,
+};
+pub use ports::{
+    WHEEL_SCROLL_SCALE_CACHE_TTL, WheelScrollScaleCache, cached_local_wheel_system_scroll_scale,
+    query_local_wheel_system_scroll_scale,
 };
 
 pub use hook_policy::HookModifierPolicySnapshot;
@@ -79,6 +85,18 @@ type CursorRuntimeOverride = (
     Arc<dyn NativeCursorRestoreRuntime>,
     Arc<SharedNativeCursorRestoreCoordinator>,
 );
+
+/// `DesktopSessionBridge::build_with_spec` 构造参数包，消除长位置参数列表。
+struct SessionBridgeBuildSpec {
+    session: Arc<LiveViewerSession>,
+    secondary_display_id: Option<u16>,
+    window_cmd_tx: Option<Sender<WindowCommand>>,
+    transfer_manager: Option<Arc<TransferManager>>,
+    port_forward_runtime: Option<Arc<PortForwardRuntime>>,
+    ui_bridge: Option<Arc<dyn UiAppBridge>>,
+    prefs: Option<Arc<DesktopPrefsManager>>,
+    cursor_runtime: Option<CursorRuntimeOverride>,
+}
 
 /// 最近一次由桌面桥接登记的生产窗口命令通道与 tokio 运行时句柄。
 ///
@@ -358,16 +376,16 @@ impl DesktopSessionBridge {
         runtime: Arc<dyn NativeCursorRestoreRuntime>,
         coordinator: Arc<SharedNativeCursorRestoreCoordinator>,
     ) -> Arc<Self> {
-        Self::build_with_cursor_runtime(
+        Self::build_with_spec(SessionBridgeBuildSpec {
             session,
-            None,
-            Some(window_cmd_tx),
-            Some(transfer_manager),
-            None,
-            None,
-            None,
-            Some((runtime, coordinator)),
-        )
+            secondary_display_id: None,
+            window_cmd_tx: Some(window_cmd_tx),
+            transfer_manager: Some(transfer_manager),
+            port_forward_runtime: None,
+            ui_bridge: None,
+            prefs: None,
+            cursor_runtime: Some((runtime, coordinator)),
+        })
     }
 
     /// 绑定主会话窗或单连接拆出副屏窗口（`secondary_display_id`）及端口映射计数引用。
@@ -453,7 +471,7 @@ impl DesktopSessionBridge {
         ui_bridge: Option<Arc<dyn UiAppBridge>>,
         prefs: Option<Arc<DesktopPrefsManager>>,
     ) -> Arc<Self> {
-        Self::build_with_cursor_runtime(
+        Self::build_with_spec(SessionBridgeBuildSpec {
             session,
             secondary_display_id,
             window_cmd_tx,
@@ -461,22 +479,22 @@ impl DesktopSessionBridge {
             port_forward_runtime,
             ui_bridge,
             prefs,
-            None,
-        )
+            cursor_runtime: None,
+        })
     }
 
     /// 装配命令桥接；仅测试覆盖可替换光标运行时，其余输入、窗口和会话逻辑完全共用。
-    #[allow(clippy::too_many_arguments)]
-    fn build_with_cursor_runtime(
-        session: Arc<LiveViewerSession>,
-        secondary_display_id: Option<u16>,
-        window_cmd_tx: Option<Sender<WindowCommand>>,
-        transfer_manager: Option<Arc<TransferManager>>,
-        port_forward_runtime: Option<Arc<PortForwardRuntime>>,
-        ui_bridge: Option<Arc<dyn UiAppBridge>>,
-        prefs: Option<Arc<DesktopPrefsManager>>,
-        cursor_runtime: Option<CursorRuntimeOverride>,
-    ) -> Arc<Self> {
+    fn build_with_spec(spec: SessionBridgeBuildSpec) -> Arc<Self> {
+        let SessionBridgeBuildSpec {
+            session,
+            secondary_display_id,
+            window_cmd_tx,
+            transfer_manager,
+            port_forward_runtime,
+            ui_bridge,
+            prefs,
+            cursor_runtime,
+        } = spec;
         let (tx, mut rx) = mpsc::channel::<ReliableInputQueueItem>(RELIABLE_INPUT_QUEUE_CAPACITY);
         let pending_release_all = Arc::new(AtomicBool::new(false));
         let input_sequence = Arc::new(ReliableInputSequenceGate::new());

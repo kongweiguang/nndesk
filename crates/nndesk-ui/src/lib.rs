@@ -79,7 +79,6 @@ pub use session::{
     video_canvas::{
         CursorOverlayStore, ScaleMode, VideoFrameStore, ViewportGeometry,
         WHEEL_MICRO_STEPS_PER_NOTCH, WHEEL_PIXELS_PER_NOTCH, compute_cursor_overlay_bounds,
-        map_scroll_delta_to_wheel,
     },
 };
 pub use terminal::{

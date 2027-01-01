@@ -10,107 +10,39 @@
 
 use nndesk_application::ports::media::{CapturedFrame, PixelFormat};
 
-/// 将 BT.601 limited-range YUV 三元组转换并夹紧为 RGB24。
-#[inline]
-fn yuv_to_rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
-    let c = i32::from(y) - 16;
-    let d = i32::from(u) - 128;
-    let e = i32::from(v) - 128;
-    let r = (298 * c + 409 * e + 128) >> 8;
-    let g = (298 * c - 100 * d - 208 * e + 128) >> 8;
-    let b = (298 * c + 516 * d + 128) >> 8;
-    [
-        r.clamp(0, 255) as u8,
-        g.clamp(0, 255) as u8,
-        b.clamp(0, 255) as u8,
-    ]
-}
-
-/// 按有效像素行宽转换 `Bgra8` / `Nv12` / `I420` 帧为紧凑 `Rgb8`（严格校验边界并忽略 stride 填充）。
+/// 仅对真 `Bgra8` 4:4:4 采集源转换为紧凑 `Rgb8`（严格校验边界并忽略 stride 填充）。
+///
+/// 设计原因：CPU `Nv12`/`I420` 采集源已完成 4:2:0 色度下采样，强行以 BT.601 伪上采样为 RGB24
+/// 既无法恢复丢失的色度细节，又会与 BT.709 解码链路产生明显色偏跳变，故直接旁路 `LOSSLESS_STILL`。
 pub(crate) fn convert_frame_to_rgb24(frame: &CapturedFrame) -> Option<Vec<u8>> {
+    if frame.pixel_format != PixelFormat::Bgra8 {
+        return None;
+    }
     let w = frame.width as usize;
     let h = frame.height as usize;
     let out_len = w.checked_mul(h)?.checked_mul(3)?;
-    let mut rgb = vec![0u8; out_len];
-
-    match frame.pixel_format {
-        PixelFormat::Bgra8 => {
-            let row_bytes = w.checked_mul(4)?;
-            let stride = frame.stride as usize;
-            let needed = stride
-                .checked_mul(h.saturating_sub(1))?
-                .checked_add(row_bytes)?;
-            if stride < row_bytes || frame.data.len() < needed {
-                return None;
-            }
-            for y in 0..h {
-                let src_row = &frame.data[y * stride..y * stride + row_bytes];
-                let dst_row = &mut rgb[y * w * 3..(y + 1) * w * 3];
-                for (src, dst) in src_row
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .zip(dst_row.as_chunks_mut::<3>().0)
-                {
-                    *dst = [src[2], src[1], src[0]];
-                }
-            }
-            Some(rgb)
-        }
-        PixelFormat::Nv12 => {
-            let stride = frame.stride as usize;
-            let uv_h = h.div_ceil(2);
-            let uv_row_bytes = w.div_ceil(2).checked_mul(2)?;
-            if stride < w || stride < uv_row_bytes {
-                return None;
-            }
-            let y_plane_len = stride.checked_mul(h)?;
-            let needed = y_plane_len
-                .checked_add(stride.checked_mul(uv_h.saturating_sub(1))?)?
-                .checked_add(uv_row_bytes)?;
-            if frame.data.len() < needed {
-                return None;
-            }
-            let y_plane = &frame.data[..y_plane_len];
-            let uv_plane = &frame.data[y_plane_len..];
-            for y in 0..h {
-                let y_row = &y_plane[y * stride..y * stride + w];
-                let uv_row = &uv_plane[(y / 2) * stride..(y / 2) * stride + uv_row_bytes];
-                let dst_row = &mut rgb[y * w * 3..(y + 1) * w * 3];
-                for (x, dst) in dst_row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-                    let uv_idx = (x / 2) * 2;
-                    *dst = yuv_to_rgb(y_row[x], uv_row[uv_idx], uv_row[uv_idx + 1]);
-                }
-            }
-            Some(rgb)
-        }
-        PixelFormat::I420 => {
-            let uv_w = w.div_ceil(2);
-            let uv_h = h.div_ceil(2);
-            let y_len = w.checked_mul(h)?;
-            let u_len = uv_w.checked_mul(uv_h)?;
-            let needed = y_len.checked_add(u_len)?.checked_add(u_len)?;
-            if frame.data.len() < needed {
-                return None;
-            }
-            let y_plane = &frame.data[..y_len];
-            let u_plane = &frame.data[y_len..y_len + u_len];
-            let v_plane = &frame.data[y_len + u_len..y_len + u_len * 2];
-            for y in 0..h {
-                let y_row = &y_plane[y * w..(y + 1) * w];
-                let uv_row = y / 2;
-                let u_row = &u_plane[uv_row * uv_w..(uv_row + 1) * uv_w];
-                let v_row = &v_plane[uv_row * uv_w..(uv_row + 1) * uv_w];
-                let dst_row = &mut rgb[y * w * 3..(y + 1) * w * 3];
-                for (x, dst) in dst_row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-                    let cx = x / 2;
-                    *dst = yuv_to_rgb(y_row[x], u_row[cx], v_row[cx]);
-                }
-            }
-            Some(rgb)
-        }
-        PixelFormat::P010 | PixelFormat::Yuv444 => None,
+    let row_bytes = w.checked_mul(4)?;
+    let stride = frame.stride as usize;
+    let needed = stride
+        .checked_mul(h.saturating_sub(1))?
+        .checked_add(row_bytes)?;
+    if stride < row_bytes || frame.data.len() < needed {
+        return None;
     }
+    let mut rgb = vec![0u8; out_len];
+    for y in 0..h {
+        let src_row = &frame.data[y * stride..y * stride + row_bytes];
+        let dst_row = &mut rgb[y * w * 3..(y + 1) * w * 3];
+        for (src, dst) in src_row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst_row.as_chunks_mut::<3>().0)
+        {
+            *dst = [src[2], src[1], src[0]];
+        }
+    }
+    Some(rgb)
 }
 
 /// Windows VRAM 静止补帧：对已缓存的编码前 `ID3D11Texture2D` 执行单次 Staging 纹理读回。

@@ -518,6 +518,7 @@ impl DesktopUiBridge {
                 }
                 let deleted_id = device.id;
                 let deleted_ep = device.endpoint_id.clone();
+                let deleted_rule_ids = rt.remove_port_forward_rules_for_device(deleted_id);
                 if let Err(err) = rt
                     .peer_credentials
                     .delete_unattended_password(&deleted_ep)
@@ -531,13 +532,15 @@ impl DesktopUiBridge {
                     let bounds_res = prefs.remove_session_window_sizes_for_device(deleted_id);
                     let media_res =
                         prefs.remove_session_device_prefs(deleted_id, Some(&deleted_ep_for_prefs));
-                    bounds_res.and(media_res)
+                    let pf_res =
+                        prefs.remove_port_forward_rules_for_device(deleted_id, &deleted_rule_ids);
+                    bounds_res.and(media_res).and(pf_res)
                 })
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|res| res)
                 {
-                    warn!(%deleted_id, "删除设备后清理记忆窗口尺寸失败：{err}");
+                    warn!(%deleted_id, "删除设备后清理记忆偏好与端口映射规则失败：{err}");
                 }
                 rt.refresh_devices_cache_from_source().await?;
                 Ok(())

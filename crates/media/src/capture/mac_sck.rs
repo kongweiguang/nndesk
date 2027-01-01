@@ -633,6 +633,14 @@ impl MacSckScreenCapturer {
         self.selected_cg_display_id
     }
 
+    /// 判断当前采集会话或全局注册表是否存在防窥排除窗口（如 Privacy Curtain）。
+    pub(crate) fn has_excluded_windows(&self) -> bool {
+        self.excluded_windows
+            .as_ref()
+            .is_some_and(|windows| !windows.is_empty())
+            || ffi::has_global_excluded_windows()
+    }
+
     /// 核对新句柄的原生光标形态与 epoch，再原子切换 Rust 的句柄代次确认空间。
     fn confirm_started_cursor_handle(
         &mut self,

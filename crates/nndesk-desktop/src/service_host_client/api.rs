@@ -92,7 +92,6 @@ impl ServiceHostClient {
             pending_adopt: Some(adopt_payload),
             initial_config: initial_patch,
             config_revisioned: true,
-            allow_legacy_fallback: true,
             expected_endpoint_id: fallback_ep,
             assume_ready: false,
             window_cmd_tx,

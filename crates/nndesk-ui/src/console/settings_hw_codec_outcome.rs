@@ -82,14 +82,6 @@ pub fn describe_hardware_codec_outcome_notice(
             t("settings.hw_codec.outcome_service_disconnected").to_owned(),
         );
     }
-    if status.service_delegated && status.service_legacy_no_codec_dto {
-        let text = if status.hw_decoder {
-            t("settings.hw_codec.outcome_legacy_local_dec")
-        } else {
-            t("settings.hw_codec.outcome_legacy_sw_dec")
-        };
-        return (NoticeKind::Info, text.to_owned());
-    }
     match status.mode {
         HardwareCodecMode::Active => match (status.hw_encoder, status.hw_decoder) {
             (true, true) => (

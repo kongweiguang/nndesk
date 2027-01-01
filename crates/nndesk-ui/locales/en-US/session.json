@@ -501,6 +501,7 @@
   "session.overlays.failed_summary_default": "Remote host refused the connection or disconnected unexpectedly. Please retry.",
   "session.overlays.failed_summary_graphics": "Remote graphics environment does not support hardware desktop capture (0x887A0004).",
   "session.overlays.failed_title": "Connection failed",
+  "session.overlays.taken_over_title": "Session taken over",
   "session.overlays.interrupted_title": "Session interrupted",
   "session.overlays.offered_drag_out": "Drag out",
   "session.overlays.offered_multi_files": "Remote copied {count} files{size}{hint}",

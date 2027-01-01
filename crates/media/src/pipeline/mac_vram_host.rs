@@ -622,6 +622,12 @@ impl MacCaptureLoopState {
         ) {
             return;
         }
+        // `CGDisplayCreateImage` 无法按 SCK 过滤防窥窗也无法按模式剥离光标，命中时直接旁路避免黑屏自锁或双光标。
+        if ctx.capturer.has_excluded_windows()
+            || ctx.cursor_mode.mode() == CursorCaptureMode::Embedded
+        {
+            return;
+        }
         let now = Instant::now();
         if !self.still_refinement.should_fire(now) {
             return;

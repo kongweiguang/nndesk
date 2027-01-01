@@ -257,23 +257,14 @@ fn spawn_serialized_voice_capture_start(
     });
 }
 
-/// 判定一条被拒绝的 `InputElevationRequired` 回执是否代表真实键鼠 `SendInput / UIPI` 注入拦截：
-/// 保留此兼容辅助函数以兼容旧版远端与单测；新版协议已将主动提权与服务托管切换拆分为
-/// `SystemControlKind::EnableHostService` / `HostServiceTakeover`，不再依赖脆弱的中文子串猜测。
+/// 判定一条被拒绝的 `InputElevationRequired` 回执是否代表真实键鼠 `SendInput / UIPI` 注入拦截。
+/// 主动提权与服务托管切换已由结构化 `SystemControlKind::{EnableHostService, HostServiceTakeover}` 表达，
+/// 此处不再匹配中文业务文案子串。
 pub fn should_activate_uac_warning_for_rejection(detail: Option<&str>) -> bool {
     match detail.map(str::trim).filter(|s| !s.is_empty()) {
         None => true,
-        Some(text) => {
-            !text.contains("观看模式")
-                && !text.contains("系统服务")
-                && (text.contains("UIPI") || text.contains("SendInput"))
-        }
+        Some(text) => text.contains("UIPI") || text.contains("SendInput"),
     }
-}
-
-/// 判定一条 `SystemControlAck` 是否代表被控端即将自重启切入 `NNDeskHostService` 服务托管态（兼容旧版文案回退与新版结构化枚举）。
-pub fn should_auto_reconnect_for_service_takeover(detail: Option<&str>) -> bool {
-    detail.is_some_and(|text| text.contains("自动切换至服务托管"))
 }
 
 /// 统一收尾已中断的主控端媒体会话：取消全部管线任务、停止主/副屏解码线程、
@@ -528,17 +519,13 @@ pub(super) fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<(
                     match action {
                         nndesk_application::SystemControlKind::InputElevationRequired => {
                             if accepted {
-                                // 被动 UIPI 恢复探测（detail 为空）绝不自动撤掉横幅，防止用户点击提权途中横幅闪烁；
-                                // 仅带明确非空业务文案的旧版显式提权回执才清除告警。
+                                // 被动 UIPI 恢复探测（detail 为空）绝不自动撤掉横幅，防止用户点击提权途中横幅闪烁。
                                 if detail
                                     .as_deref()
                                     .map(str::trim)
                                     .is_some_and(|s| !s.is_empty())
                                 {
                                     args.session.uac_warning.store(false, Ordering::Relaxed);
-                                }
-                                if should_auto_reconnect_for_service_takeover(detail.as_deref()) {
-                                    args.termination.mark_service_takeover_auto_reconnect();
                                 }
                             } else if should_activate_uac_warning_for_rejection(detail.as_deref()) {
                                 args.session.uac_warning.store(true, Ordering::Relaxed);

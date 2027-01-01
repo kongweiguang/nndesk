@@ -1,4 +1,6 @@
 //! 连接级 ABR 与独立编码器生命周期。
+//!
+//! @author kongweiguang
 
 use super::*;
 

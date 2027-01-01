@@ -3,8 +3,7 @@
 //! 设计原因与约束：
 //! - 委派模式下后台系统服务是「被控端硬件编码器」的唯一事实源，桌面端本地探针仅代表「主控端硬件解码器」；
 //!   必须把两侧能力/故障按角色诚实合并为单一 UI 快照，绝不拿本机探针绿灯覆盖已掉线的服务或服务侧驱动故障；
-//! - 旧版服务已连通但缺失 `hardware_codec` DTO 时必须与「服务未连接」区分：保持 `service_connected = true`、
-//!   `service_legacy_no_codec_dto = true`，仅诚实报告本机解码能力且绝不宣称硬编可用；
+//! - 服务未连接或尚未提供 `hardware_codec` DTO 时仅诚实报告本机解码能力且绝不宣称硬编可用；
 //! - 外部禁用（`DisabledByEnvOrCli`）按角色保留健康一侧能力，服务离线时也保留本机外部禁用态；
 //! - 混合故障优先保留本机 `DriverFaultFallback` 崩溃证据，绝不被服务侧 `ProbeUnavailable` 覆盖；
 //! - 合并函数为纯函数、零 I/O、零锁跨模块调用，供 `DesktopRuntime::hardware_codec_status()` 0ms 内存读取，
@@ -35,27 +34,6 @@ fn disconnected_delegated_snapshot(
         source: local.source,
         service_delegated: true,
         service_connected: false,
-        service_legacy_no_codec_dto: false,
-        fault_recorded_at_unix: local.fault_recorded_at_unix,
-    }
-}
-
-/// 旧版服务已连通但缺失 `hardware_codec` DTO：服务在线为真但编码能力未知，保留本机解码与故障状态。
-fn legacy_online_delegated_snapshot(
-    local: &HardwareCodecStatusSnapshot,
-    local_hw_decoder: bool,
-) -> HardwareCodecStatusSnapshot {
-    HardwareCodecStatusSnapshot {
-        mode: local.mode,
-        hw_encoder: false,
-        hw_decoder: local_hw_decoder,
-        fault_code_hex: local.fault_code_hex.clone(),
-        fault_reason: local.fault_reason.clone(),
-        freshly_tripped_fault: local.freshly_tripped_fault,
-        source: local.source,
-        service_delegated: true,
-        service_connected: true,
-        service_legacy_no_codec_dto: true,
         fault_recorded_at_unix: local.fault_recorded_at_unix,
     }
 }
@@ -72,7 +50,6 @@ fn disabled_by_user_snapshot(source: HardwareCodecSource) -> HardwareCodecStatus
         source,
         service_delegated: true,
         service_connected: true,
-        service_legacy_no_codec_dto: false,
         fault_recorded_at_unix: None,
     }
 }
@@ -81,9 +58,8 @@ fn disabled_by_user_snapshot(source: HardwareCodecSource) -> HardwareCodecStatus
 ///
 /// 合并优先级（从高到低）：
 /// 1. 非委派模式：直接返回本机快照并清空服务标志；
-/// 2. 服务离线：诚实标记 `service_connected = false`，保留本机外部禁用/故障态且不宣称硬编；
-/// 3. 旧版服务在线但缺失 DTO：标记 `service_connected = true` 与 `service_legacy_no_codec_dto = true`；
-/// 4. 外部禁用按角色保留健康侧能力并用 `source` 标明禁用侧（服务离线时仍保留本机外部禁用）；
+/// 2. 服务离线或缺失 DTO：诚实标记 `service_connected = false`，保留本机外部禁用/故障态且不宣称硬编；
+/// 3. 外部禁用按角色保留健康侧能力并用 `source` 标明禁用侧（服务离线时仍保留本机外部禁用）；
 /// 5. 用户关闭收敛到禁用态；
 /// 6. 平台不支持优先于驱动/探测故障，并按角色保留另一侧真实硬件能力；
 /// 7. 驱动崩溃优先于临时探测失败：保留本机 `DriverFaultFallback` 证据与 `freshly_tripped_fault`；
@@ -99,7 +75,6 @@ pub fn merge_hardware_codec_status(
             source: HardwareCodecSource::Local,
             service_delegated: false,
             service_connected: false,
-            service_legacy_no_codec_dto: false,
             ..local.clone()
         };
     }
@@ -110,9 +85,6 @@ pub fn merge_hardware_codec_status(
         None
     };
     let Some(service) = service else {
-        if service_online && service_snapshot.is_some() {
-            return legacy_online_delegated_snapshot(local, local_hw_decoder);
-        }
         return disconnected_delegated_snapshot(local, local_hw_decoder);
     };
 
@@ -153,7 +125,6 @@ pub fn merge_hardware_codec_status(
             source,
             service_delegated: true,
             service_connected: true,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         };
     }
@@ -194,7 +165,6 @@ pub fn merge_hardware_codec_status(
             source,
             service_delegated: true,
             service_connected: true,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         };
     }
@@ -220,7 +190,6 @@ pub fn merge_hardware_codec_status(
             source,
             service_delegated: true,
             service_connected: true,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: service.fault_recorded_at_unix,
         };
     }
@@ -247,7 +216,6 @@ pub fn merge_hardware_codec_status(
             source,
             service_delegated: true,
             service_connected: true,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: local.fault_recorded_at_unix,
         };
     }
@@ -267,7 +235,6 @@ pub fn merge_hardware_codec_status(
             source,
             service_delegated: true,
             service_connected: true,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: service.fault_recorded_at_unix,
         };
     }
@@ -282,7 +249,6 @@ pub fn merge_hardware_codec_status(
             source: HardwareCodecSource::Local,
             service_delegated: true,
             service_connected: true,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: local.fault_recorded_at_unix,
         };
     }
@@ -298,7 +264,6 @@ pub fn merge_hardware_codec_status(
             source: HardwareCodecSource::Local,
             service_delegated: true,
             service_connected: true,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         }
     } else {
@@ -312,7 +277,6 @@ pub fn merge_hardware_codec_status(
             source: HardwareCodecSource::Local,
             service_delegated: true,
             service_connected: true,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         }
     }

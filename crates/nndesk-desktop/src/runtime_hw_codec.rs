@@ -35,7 +35,6 @@ pub(super) fn map_guard_state_to_ui_snapshot(
             source: HardwareCodecSource::Local,
             service_delegated: false,
             service_connected: false,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         },
         HardwareCodecGuardState::SoftwareOnlyNoHardware => HardwareCodecStatusSnapshot {
@@ -48,7 +47,6 @@ pub(super) fn map_guard_state_to_ui_snapshot(
             source: HardwareCodecSource::Local,
             service_delegated: false,
             service_connected: false,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         },
         HardwareCodecGuardState::PlatformUnsupported => HardwareCodecStatusSnapshot {
@@ -61,7 +59,6 @@ pub(super) fn map_guard_state_to_ui_snapshot(
             source: HardwareCodecSource::Local,
             service_delegated: false,
             service_connected: false,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         },
         HardwareCodecGuardState::DisabledByUser => HardwareCodecStatusSnapshot {
@@ -74,7 +71,6 @@ pub(super) fn map_guard_state_to_ui_snapshot(
             source: HardwareCodecSource::Local,
             service_delegated: false,
             service_connected: false,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         },
         HardwareCodecGuardState::DisabledByPolicy => HardwareCodecStatusSnapshot {
@@ -87,7 +83,6 @@ pub(super) fn map_guard_state_to_ui_snapshot(
             source: HardwareCodecSource::Local,
             service_delegated: false,
             service_connected: false,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         },
         HardwareCodecGuardState::DisabledByEnv | HardwareCodecGuardState::DisabledByCli => {
@@ -101,7 +96,6 @@ pub(super) fn map_guard_state_to_ui_snapshot(
                 source: HardwareCodecSource::Local,
                 service_delegated: false,
                 service_connected: false,
-                service_legacy_no_codec_dto: false,
                 fault_recorded_at_unix: None,
             }
         }
@@ -115,7 +109,6 @@ pub(super) fn map_guard_state_to_ui_snapshot(
             source: HardwareCodecSource::Local,
             service_delegated: false,
             service_connected: false,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: Some(fault.recorded_at_unix),
         },
         HardwareCodecGuardState::ProbeUnavailable { reason, .. } => HardwareCodecStatusSnapshot {
@@ -128,7 +121,6 @@ pub(super) fn map_guard_state_to_ui_snapshot(
             source: HardwareCodecSource::Local,
             service_delegated: false,
             service_connected: false,
-            service_legacy_no_codec_dto: false,
             fault_recorded_at_unix: None,
         },
     }

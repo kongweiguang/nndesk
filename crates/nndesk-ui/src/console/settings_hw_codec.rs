@@ -198,21 +198,6 @@ pub fn describe_hardware_codec_setting(
             show_reprobe_button: false,
         };
     }
-    if status.service_delegated && status.service_legacy_no_codec_dto {
-        let subtitle = if status.hw_decoder {
-            t("settings.hw_codec.legacy_service_local_dec")
-        } else {
-            t("settings.hw_codec.legacy_service_no_dto")
-        };
-        return HardwareCodecRowPresentation {
-            subtitle: subtitle.to_owned(),
-            status_label: t("settings.hw_codec.status_unknown"),
-            tone: HardwareCodecTone::Muted,
-            switch_checked: user_enabled,
-            switch_disabled: false,
-            show_reprobe_button: false,
-        };
-    }
     if status.service_delegated && !status.service_connected {
         let subtitle = if status.hw_decoder {
             t("settings.hw_codec.service_connecting_local_dec")

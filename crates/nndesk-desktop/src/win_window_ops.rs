@@ -370,23 +370,6 @@ pub(crate) fn resolve_verified_own_hwnd(
     Ok(hwnd)
 }
 
-/// 兼容旧签名的置顶入口：要求调用方迁移至精确句柄版 `set_session_window_always_on_top`。
-pub fn set_foreground_window_always_on_top(enabled: bool) -> Result<(), String> {
-    let _ = enabled;
-    Err("请通过绑定精确会话窗口句柄的 set_session_window_always_on_top 修改置顶状态".to_owned())
-}
-
-/// 兼容旧签名的透明度入口：要求调用方迁移至精确句柄版 `set_session_window_opacity`。
-pub fn set_foreground_window_opacity(opacity: f32) -> Result<(), String> {
-    let _ = opacity;
-    Err("请通过绑定精确会话窗口句柄的 set_session_window_opacity 修改窗口不透明度".to_owned())
-}
-
-/// 兼容旧签名的小窗入口：要求调用方迁移至精确句柄版 `set_session_window_mini_mode`。
-pub fn set_foreground_window_mini_mode(enabled: bool, session_id: SessionId) -> Result<(), String> {
-    set_session_window_mini_mode(&SessionWindowTarget::headless(session_id), enabled)
-}
-
 /// macOS 原生窗口置顶操作：直接委托 `mac_window_ops` 调整 `NSWindow.level`。
 #[cfg(target_os = "macos")]
 pub fn set_session_window_always_on_top(

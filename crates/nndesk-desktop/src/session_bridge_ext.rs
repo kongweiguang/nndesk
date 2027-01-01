@@ -28,9 +28,8 @@ use super::DesktopSessionBridge;
 use crate::{
     runtime::WindowCommand,
     win_window_ops::{
-        set_foreground_window_always_on_top, set_foreground_window_mini_mode,
-        set_foreground_window_opacity, set_session_window_always_on_top,
-        set_session_window_mini_mode, set_session_window_opacity,
+        SessionWindowTarget, set_session_window_always_on_top, set_session_window_mini_mode,
+        set_session_window_opacity,
     },
 };
 
@@ -148,26 +147,23 @@ impl DesktopSessionBridge {
 
     /// 针对当前精确会话窗口设置置顶状态（绝不误依赖 `GetForegroundWindow()`）。
     pub(super) fn set_always_on_top_impl(&self, enabled: bool) -> Result<(), String> {
-        if let Some(target) = *self.window_target.lock().unwrap_or_else(|p| p.into_inner()) {
-            return set_session_window_always_on_top(&target, enabled);
-        }
-        set_foreground_window_always_on_top(enabled)
+        let target = (*self.window_target.lock().unwrap_or_else(|p| p.into_inner()))
+            .ok_or_else(|| "目标远程会话窗口尚未绑定句柄，无法修改置顶状态".to_owned())?;
+        set_session_window_always_on_top(&target, enabled)
     }
 
     /// 针对当前精确会话窗口设置不透明度（100%/80%/60%/40%）。
     pub(super) fn set_window_opacity_impl(&self, opacity: f32) -> Result<(), String> {
-        if let Some(target) = *self.window_target.lock().unwrap_or_else(|p| p.into_inner()) {
-            return set_session_window_opacity(&target, opacity);
-        }
-        set_foreground_window_opacity(opacity)
+        let target = (*self.window_target.lock().unwrap_or_else(|p| p.into_inner()))
+            .ok_or_else(|| "目标远程会话窗口尚未绑定句柄，无法修改窗口不透明度".to_owned())?;
+        set_session_window_opacity(&target, opacity)
     }
 
     /// 针对当前精确会话窗口切换小窗悬浮监控模式。
     pub(super) fn set_mini_window_mode_impl(&self, enabled: bool) -> Result<(), String> {
-        if let Some(target) = *self.window_target.lock().unwrap_or_else(|p| p.into_inner()) {
-            return set_session_window_mini_mode(&target, enabled);
-        }
-        set_foreground_window_mini_mode(enabled, self.session.session_id())
+        let target = (*self.window_target.lock().unwrap_or_else(|p| p.into_inner()))
+            .unwrap_or_else(|| SessionWindowTarget::headless(self.session.session_id()));
+        set_session_window_mini_mode(&target, enabled)
     }
 
     /// 读取或按需首次探测本机物理主显示器规格。

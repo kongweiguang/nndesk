@@ -533,7 +533,7 @@ impl HeadlessHostRuntime {
                 orchestrator
                     .active_sessions()
                     .into_iter()
-                    .filter(|r| !r.peer_capabilities.supported_codecs.is_empty())
+                    .filter(|r| r.is_desktop_video_session())
                     .count()
             },
             move || orchestrator_keep.keep_virtual_displays_on_disconnect(),

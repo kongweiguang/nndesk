@@ -167,6 +167,11 @@ impl LiveViewerSession {
             .unwrap_or_else(|p| p.into_inner()) = method;
     }
 
+    /// 标记目标节点是否属于当前已确认同账号同步设备（同账号优先 `TrustedPeerKey`，被拒再回退 Vault 密码）。
+    pub fn set_same_account_synced(&self, synced: bool) {
+        self.same_account_synced.store(synced, Ordering::Release);
+    }
+
     /// 注入本机主屏物理分辨率与刷新率。
     pub fn set_local_display_spec(&self, spec: Option<VirtualDisplaySpec>) {
         *self

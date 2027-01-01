@@ -139,7 +139,11 @@ pub(crate) fn render_network_tab(
                                             view.probed_relay_quic_port = probe.relay_quic_port;
                                             let latency = probe.latency_ms.to_string();
                                             let text = match probe.relay_quic_port {
-                                                Some(port) => {
+                                                Some(port)
+                                                    if !probe
+                                                        .relay_status
+                                                        .contains(&format!("UDP {port}")) =>
+                                                {
                                                     let port_str = port.to_string();
                                                     tf(
                                                         "settings.network.probe_ok_with_udp",
@@ -153,7 +157,7 @@ pub(crate) fn render_network_tab(
                                                         ],
                                                     )
                                                 }
-                                                None => tf(
+                                                _ => tf(
                                                     "settings.network.probe_ok",
                                                     &[
                                                         ("latency_ms", latency.as_str()),

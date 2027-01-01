@@ -1,3 +1,5 @@
+//! @author kongweiguang
+
 use super::{
     CONVERT_CHUNK_SAMPLES, MAX_QUEUED_RAW_PCM_CHUNKS, RawPcmCaptureChunk,
     StatefulCaptureAccumulator, push_converted_input,

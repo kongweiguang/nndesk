@@ -21,8 +21,8 @@ use nndesk_ui::{
     encode_terminal_keystroke,
     gpui_kit::{Keystroke, Modifiers},
     session::{
-        ControlCenterTab, SOFTWARE_CODEC_LIMIT_NOTE, control_center::ControlCenterState,
-        guard_software_codec_profile_change, resolve_escape_disconnect_reason,
+        ControlCenterTab, control_center::ControlCenterState, guard_software_codec_profile_change,
+        resolve_escape_disconnect_reason,
     },
     should_consume_terminal_escape,
 };
@@ -91,23 +91,24 @@ fn port_forward_feedback_is_honest_for_disconnected_vs_listening_rules() {
 /// 而请求 `H.264`、`常规色彩 4:2:0`、关闭 `HDR` 以及开启硬件编解码模式下的全部档位均正常放行。
 #[test]
 fn software_codec_guard_blocks_hevc_444_hdr_with_clear_guidance_and_allows_h264() {
+    let expected = nndesk_ui::i18n::t("session.quality.software_codec_limit_note");
     assert_eq!(
         guard_software_codec_profile_change(false, Some(VideoCodecKind::Hevc), None, None),
-        Some(SOFTWARE_CODEC_LIMIT_NOTE)
+        Some(expected)
     );
     assert_eq!(
         guard_software_codec_profile_change(false, Some(VideoCodecKind::Av1), None, None),
-        Some(SOFTWARE_CODEC_LIMIT_NOTE)
+        Some(expected)
     );
     assert_eq!(
         guard_software_codec_profile_change(false, None, Some(ChromaSubsampling::Yuv444), None),
-        Some(SOFTWARE_CODEC_LIMIT_NOTE)
+        Some(expected)
     );
     assert_eq!(
         guard_software_codec_profile_change(false, None, None, Some(true)),
-        Some(SOFTWARE_CODEC_LIMIT_NOTE)
+        Some(expected)
     );
-    assert!(SOFTWARE_CODEC_LIMIT_NOTE.contains("硬件编解码加速"));
+    assert!(expected.contains("硬件编解码加速"));
 
     // 软编解码允许切回 H.264、YUV420 与关闭 HDR
     assert_eq!(

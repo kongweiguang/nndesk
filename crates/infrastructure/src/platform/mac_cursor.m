@@ -19,21 +19,17 @@
 #include <stdint.h>
 #include <string.h>
 
-/// 仅在已启动 AppKit (`NSApp != nil`) 时于主线程执行轻量光标操作；后台线程异步投递避免死锁。
+/// 仅在主线程且已启动 AppKit (`NSApp != nil`) 时同步执行光标操作；
+/// 禁止后台线程读取 `NSApp` 或投递可能晚于 `restore_arrow` 才执行的延迟闭包（Issue #98）。
 static void nndesk_mac_cursor_run_on_main(dispatch_block_t block) {
+  if (![NSThread isMainThread]) {
+    return;
+  }
   if (NSApp == nil) {
     return;
   }
-  if ([NSThread isMainThread]) {
-    @autoreleasepool {
-      block();
-    }
-  } else {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      @autoreleasepool {
-        block();
-      }
-    });
+  @autoreleasepool {
+    block();
   }
 }
 
@@ -51,7 +47,7 @@ static NSCursor *nndesk_mac_transparent_nscursor(void) {
                                            samplesPerPixel:4
                                                   hasAlpha:YES
                                                   isPlanar:NO
-                                            colorSpaceName:NSCalibratedRGBColorSpace
+                                            colorSpaceName:NSDeviceRGBColorSpace
                                                bytesPerRow:4
                                               bitsPerPixel:32];
     if (rep == nil || rep.bitmapData == NULL) {

@@ -91,4 +91,7 @@ uint64_t nndesk_next_filter_epoch(void);
 /// 读取当前全局最新生效的防窥排除窗口代数。
 uint64_t nndesk_global_active_filter_epoch(void);
 
+/// 查询当前全局防窥排除窗口列表是否非空（供静止无损补帧旁路 `CGDisplayCreateImage`）。
+bool nndesk_sck_has_excluded_windows(void);
+
 #endif

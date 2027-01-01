@@ -85,33 +85,25 @@ impl PersistedScaleMode {
     }
 }
 
-/// 单条持久化记录（以 `(device_id, slot)` 为逻辑主键）。
+/// 单条持久化记录（以 `(device_id, slot)` 为逻辑主键，统一承载窗口尺寸与画布缩放模式）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PersistedSessionWindowEntry {
     pub device_id: DeviceId,
     pub slot: SessionWindowSlot,
-    pub size: RememberedWindowSize,
-    pub updated_at_ms: u64,
-}
-
-/// 单条持久化画布缩放模式记录（以 `(device_id, slot)` 为逻辑主键）。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PersistedSessionScaleEntry {
-    pub device_id: DeviceId,
-    pub slot: SessionWindowSlot,
-    pub scale_mode: PersistedScaleMode,
+    #[serde(default)]
+    pub size: Option<RememberedWindowSize>,
+    #[serde(default)]
+    pub scale_mode: Option<PersistedScaleMode>,
     pub updated_at_ms: u64,
 }
 
 /// 磁盘存储载体（对应 `session_window_bounds.json`）。
 ///
-/// 新增字段均带 `#[serde(default)]`，确保升级后可直接读取旧版仅含 `entries` 的配置文件。
+/// 合并尺寸与缩放模式为单一 `entries` 列表（每 `(device_id, slot)` 至多一条记录），避免双表漂移。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionWindowBoundsStore {
     #[serde(default)]
     pub entries: Vec<PersistedSessionWindowEntry>,
-    #[serde(default)]
-    pub scale_entries: Vec<PersistedSessionScaleEntry>,
     #[serde(default)]
     pub last_window_size: Option<RememberedWindowSize>,
     #[serde(default)]
@@ -128,7 +120,7 @@ impl SessionWindowBoundsStore {
         self.entries
             .iter()
             .find(|entry| entry.device_id == device_id && entry.slot == slot)
-            .map(|entry| entry.size)
+            .and_then(|entry| entry.size)
             .filter(|size| size.is_valid())
     }
 
@@ -148,8 +140,7 @@ impl SessionWindowBoundsStore {
 
     /// 写入或更新窗口尺寸；无效尺寸或未发生实质变化时返回 `false` 以便跳过写盘。
     ///
-    /// 设计取舍：当 `device_id = Some(did)` 且对应条目已处于 `0.5px` 容差内等价态时直接视作 no-op，
-    /// 不改写 `last_window_size`，避免多设备并发抖动保存误触发磁盘写入或扰乱全局最近记忆。
+    /// 设计取舍：保留同一 `(device_id, slot)` 下已有的 `scale_mode`，避免修改窗口大小时丢失缩放模式记忆。
     /// 超出 `MAX_REMEMBERED_WINDOW_ENTRIES` 时按 `updated_at_ms` 淘汰最旧记录。
     pub fn upsert_window_size(
         &mut self,
@@ -177,18 +168,22 @@ impl SessionWindowBoundsStore {
             .iter()
             .position(|entry| entry.device_id == did && entry.slot == slot)
         {
-            if self.entries[pos].size.approx_eq(size) {
+            if self.entries[pos]
+                .size
+                .is_some_and(|prev| prev.approx_eq(size))
+            {
                 return false;
             }
             let mut entry = self.entries.remove(pos);
-            entry.size = size;
+            entry.size = Some(size);
             entry.updated_at_ms = updated_at_ms;
             self.entries.push(entry);
         } else {
             self.entries.push(PersistedSessionWindowEntry {
                 device_id: did,
                 slot,
-                size,
+                size: Some(size),
+                scale_mode: None,
                 updated_at_ms,
             });
         }
@@ -216,17 +211,17 @@ impl SessionWindowBoundsStore {
     ) -> Option<PersistedScaleMode> {
         if let Some(did) = device_id
             && let Some(exact) = self
-                .scale_entries
+                .entries
                 .iter()
                 .find(|entry| entry.device_id == did && entry.slot == slot)
-                .map(|entry| entry.scale_mode)
+                .and_then(|entry| entry.scale_mode)
         {
             return Some(exact);
         }
         self.last_scale_mode
     }
 
-    /// 写入或更新画布缩放模式；仅在值实际变化时同步更新全局兜底与 LRU 列表，避免无意义写盘。
+    /// 写入或更新画布缩放模式；仅在值实际变化时同步更新全局兜底与合并记录表，并完整保留既有窗口尺寸。
     pub fn upsert_scale_mode(
         &mut self,
         device_id: Option<DeviceId>,
@@ -243,27 +238,28 @@ impl SessionWindowBoundsStore {
         };
 
         if let Some(pos) = self
-            .scale_entries
+            .entries
             .iter()
             .position(|entry| entry.device_id == did && entry.slot == slot)
         {
-            if self.scale_entries[pos].scale_mode == mode {
+            if self.entries[pos].scale_mode == Some(mode) {
                 return false;
             }
-            let mut entry = self.scale_entries.remove(pos);
-            entry.scale_mode = mode;
+            let mut entry = self.entries.remove(pos);
+            entry.scale_mode = Some(mode);
             entry.updated_at_ms = updated_at_ms;
-            self.scale_entries.push(entry);
+            self.entries.push(entry);
         } else {
-            self.scale_entries.push(PersistedSessionScaleEntry {
+            self.entries.push(PersistedSessionWindowEntry {
                 device_id: did,
                 slot,
-                scale_mode: mode,
+                size: None,
+                scale_mode: Some(mode),
                 updated_at_ms,
             });
         }
         self.last_scale_mode = Some(mode);
-        enforce_entry_cap(&mut self.scale_entries, |entry| entry.updated_at_ms);
+        enforce_entry_cap(&mut self.entries, |entry| entry.updated_at_ms);
         true
     }
 
@@ -271,30 +267,22 @@ impl SessionWindowBoundsStore {
     pub fn remove_device(&mut self, device_id: DeviceId) -> bool {
         let before_entries = self.entries.len();
         self.entries.retain(|entry| entry.device_id != device_id);
-        let removed_entries = self.entries.len() != before_entries;
-
-        let before_scales = self.scale_entries.len();
-        self.scale_entries
-            .retain(|entry| entry.device_id != device_id);
-        let removed_scales = self.scale_entries.len() != before_scales;
-
-        removed_entries || removed_scales
+        self.entries.len() != before_entries
     }
 
-    /// 清洗从磁盘反序列化的记录：清理无效全局尺寸、剔除无效条目、按 `(device_id, slot)` 去重并执行容量上限裁剪。
+    /// 清洗从磁盘反序列化的记录：清理无效全局尺寸与无效字段、按 `(device_id, slot)` 合并去重并执行容量上限裁剪。
     pub fn sanitize(&mut self) {
         if self.last_window_size.is_some_and(|size| !size.is_valid()) {
             self.last_window_size = None;
         }
+        for entry in &mut self.entries {
+            if entry.size.is_some_and(|size| !size.is_valid()) {
+                entry.size = None;
+            }
+        }
         sanitize_keyed_entries(
             &mut self.entries,
-            |entry| entry.size.is_valid(),
-            |entry| (entry.device_id, entry.slot),
-            |entry| entry.updated_at_ms,
-        );
-        sanitize_keyed_entries(
-            &mut self.scale_entries,
-            |_| true,
+            |entry| entry.size.is_some() || entry.scale_mode.is_some(),
             |entry| (entry.device_id, entry.slot),
             |entry| entry.updated_at_ms,
         );

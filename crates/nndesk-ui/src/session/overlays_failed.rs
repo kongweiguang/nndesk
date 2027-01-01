@@ -34,6 +34,12 @@ pub struct FailedCardPresentation {
     pub technical_detail: Option<String>,
 }
 
+/// 判断断开原因是否属于同账号其他设备主动接管（用于切换为中性/琥珀色「会话已被接管」标题）。
+pub fn is_taken_over_reason(reason: &str) -> bool {
+    reason.contains("已被您的另一台设备")
+        || (reason.contains("会话") && reason.contains("已被") && reason.contains("接管"))
+}
+
 /// 根据失败/中断原因区分锁屏安全桌面（`0x80070005`）、图形采集不支持（`0x887A0004`）、
 /// 无活跃显示器、UIPI 高权限窗口与鉴权错误，返回聚焦“下一步怎么做”的简明排障建议（不复述主因）。
 pub fn classify_failed_card_guidance(reason: &str) -> Option<&'static str> {
@@ -61,9 +67,7 @@ pub fn classify_failed_card_guidance(reason: &str) -> Option<&'static str> {
     {
         return Some(crate::i18n::t("session.overlays.failed_guide_uipi"));
     }
-    if reason.contains("已被您的另一台设备")
-        || (reason.contains("会话") && reason.contains("已被") && reason.contains("接管"))
-    {
+    if is_taken_over_reason(reason) {
         return Some(crate::i18n::t("session.overlays.failed_guide_taken_over"));
     }
     if reason.contains("受信任设备免密接入") || reason.contains("TrustedPeerKey") {
@@ -290,8 +294,11 @@ pub(super) fn render_failed_card(
     let allow_takeover = takeover_conflict
         .as_ref()
         .is_some_and(|conflict| conflict.takeover_allowed);
+    let taken_over = takeover_conflict.is_none() && is_taken_over_reason(&raw_reason);
     let card_title = if takeover_conflict.is_some() {
         crate::i18n::t("session.overlays.takeover_conflict_title")
+    } else if taken_over {
+        crate::i18n::t("session.overlays.taken_over_title")
     } else {
         title
     };
@@ -306,7 +313,7 @@ pub(super) fn render_failed_card(
         None => build_failed_card_copy_text(card_title, &view.device_name, &raw_reason),
     };
     let retrying = view.reconnect_in_flight;
-    let accent = if allow_takeover {
+    let accent = if allow_takeover || taken_over {
         theme.warning
     } else {
         theme.danger

@@ -175,6 +175,10 @@ pub(crate) struct ViewerDecodeRuntime {
     pub(crate) consecutive_hw_rebuilds: u32,
     /// 每流最近已呈现的帧序号水位（`Flush` / 切屏清零），拦截迟到的 `LOSSLESS_STILL` 倒灌覆盖新画面。
     pub(crate) last_presented_frame_seq: Option<u64>,
+    /// 当前槽位是否正显示一帧 `LOSSLESS_STILL` 无损静帧（防止后续同分辨率 `STILL_KEEPALIVE` 覆写退化）。
+    pub(crate) lossless_still_active: bool,
+    /// 当前生效 `LOSSLESS_STILL` 无损静帧像素尺寸，用于识别保活帧几何变化并解除保护。
+    pub(crate) last_lossless_still_dims: Option<(u32, u32)>,
 }
 
 impl ViewerDecodeRuntime {
@@ -189,6 +193,8 @@ impl ViewerDecodeRuntime {
     pub(crate) fn handle_flush(&mut self) {
         self.clear_streaks();
         self.last_presented_frame_seq = None;
+        self.lossless_still_active = false;
+        self.last_lossless_still_dims = None;
         self.switch_tracker.reset(&self.codec_switch_state);
         self.idr_guard.on_flush(Instant::now());
         if let Some(decoder) = self.decoder.as_mut() {
@@ -259,6 +265,8 @@ impl ViewerDecodeRuntime {
             &self.counters,
         );
         self.last_presented_frame_seq = Some(frame_seq);
+        self.lossless_still_active = true;
+        self.last_lossless_still_dims = Some((width, height));
     }
 
     /// 校验入站包 `pkt_codec` 与当前 `decoder.kind()`：若异构或尚未安装解码器则尝试创建/热切换；
@@ -317,6 +325,8 @@ impl ViewerDecodeRuntime {
                         "主控端解码器就绪/跨编解码器热切换成功"
                     );
                     self.decoder = Some(switched);
+                    self.lossless_still_active = false;
+                    self.last_lossless_still_dims = None;
                     self.counters.record_installed_codec(Some(pkt_codec));
                     self.param_cache.clear();
                     self.idr_guard.saw_idr_since_reset = false;
@@ -383,6 +393,8 @@ impl ViewerDecodeRuntime {
             Ok(new_dec) if new_dec.kind() == pkt_codec => {
                 let new_is_hw = new_dec.is_hardware();
                 self.decoder = Some(new_dec);
+                self.lossless_still_active = false;
+                self.last_lossless_still_dims = None;
                 self.counters.record_installed_codec(Some(pkt_codec));
                 self.consecutive_hw_rebuilds = if new_is_hw {
                     self.consecutive_hw_rebuilds.saturating_add(1)
@@ -461,8 +473,8 @@ impl ViewerDecodeRuntime {
                 if pkt_is_idr {
                     self.idr_guard.on_idr_decoded(&self.needs_idr);
                 }
+                let flags = packet.header.frame_flags().unwrap_or_default();
                 if let Some(decoder) = self.decoder.as_ref() {
-                    let flags = packet.header.frame_flags().unwrap_or_default();
                     self.counters.record_decoded_format(
                         decoder.kind(),
                         decoder.is_hardware(),
@@ -470,13 +482,33 @@ impl ViewerDecodeRuntime {
                         flags.is_hdr10(),
                     );
                 }
-                publish_decoded_frame(
-                    decoded,
-                    packet.header.encode_time_us,
-                    &self.latest_slot,
-                    self.recycle_pool.as_ref(),
-                    &self.counters,
-                );
+                // 无损静帧展示期间收到的同分辨率 `STILL_KEEPALIVE` 仅用于预热 DPB 与推进水位，
+                // 严禁覆写 `latest_slot` 导致清晰静态文本在 ~450ms 后退化回有损 4:2:0 P 帧。
+                let preserve_lossless_still = flags.is_still_keepalive()
+                    && self.lossless_still_active
+                    && self.last_lossless_still_dims == Some((decoded.width, decoded.height));
+                if preserve_lossless_still {
+                    self.counters
+                        .last_encode_time_us
+                        .store(packet.header.encode_time_us, Ordering::Relaxed);
+                    self.counters
+                        .last_decode_time_us
+                        .store(decoded.decode_time_us, Ordering::Relaxed);
+                    self.counters.decoded_frames.fetch_add(1, Ordering::Relaxed);
+                    if let Some(pool) = &self.recycle_pool {
+                        pool.recycle(decoded.data);
+                    }
+                } else {
+                    self.lossless_still_active = false;
+                    self.last_lossless_still_dims = None;
+                    publish_decoded_frame(
+                        decoded,
+                        packet.header.encode_time_us,
+                        &self.latest_slot,
+                        self.recycle_pool.as_ref(),
+                        &self.counters,
+                    );
+                }
                 self.record_presented_frame_seq(packet.header.frame_seq, pkt_is_idr);
                 None
             }

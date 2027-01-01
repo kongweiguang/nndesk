@@ -153,7 +153,7 @@ impl ServiceHostClient {
 
         // 最多追随数次并发修改；每轮都发送最新完整快照，避免旧增量覆盖新意图。
         for _ in 0..4 {
-            let (revision, synced, mut revisioned, patch, generation, state) = {
+            let (revision, synced, revisioned, patch, generation, state) = {
                 let connection = lock_unpoison(&self.connected_online);
                 (
                     connection.desired.desired_config_revision,
@@ -174,16 +174,12 @@ impl ServiceHostClient {
                         continue;
                     }
                     Some(actual) if actual < revision => {
-                        self.mark_revision_unconfirmed(generation, actual, false);
+                        self.mark_revision_unconfirmed(generation, actual);
                         false
                     }
                     Some(_) => true,
                     None if revision == synced => {
-                        self.mark_revision_unconfirmed(generation, 0, self.allow_legacy_fallback);
-                        if self.allow_legacy_fallback {
-                            current = self.snapshot();
-                            continue;
-                        }
+                        self.mark_revision_unconfirmed(generation, 0);
                         return Err("服务未返回配置修订回执，拒绝恢复 Ready".to_owned());
                     }
                     None => false,
@@ -202,7 +198,7 @@ impl ServiceHostClient {
                     return Err("配置修订已记录但身份或连接尚未进入 Ready".to_owned());
                 }
                 // 同修订号下若服务侧配置已漂移，先撤回已确认标记并向下走重试推送，绝不直接恢复 Ready。
-                self.mark_revision_unconfirmed(generation, revision.saturating_sub(1), false);
+                self.mark_revision_unconfirmed(generation, revision.saturating_sub(1));
             }
 
             // 旧版服务没有整份配置回读时，只有可观察字段明确匹配才允许免写；
@@ -223,28 +219,7 @@ impl ServiceHostClient {
                 return Err("配置同步正在退避，最新 revision 尚未确认".to_owned());
             }
             self.mark_syncing(generation);
-            let wire_patch = if current.config_revision.is_none() && self.allow_legacy_fallback {
-                patch.clone().into_legacy_clear_compatible()
-            } else {
-                patch.clone()
-            };
-            let send_res = match self.send_update_config_once(wire_patch, timeout).await {
-                Err(UpdateConfigSendError::ServiceRejected(message))
-                    if self.allow_legacy_fallback
-                        && (patch.unattended_secret_b64.is_unchanged()
-                            || patch.account_session_json.is_unchanged())
-                        && message.contains("版本化同步必须携带完整配置快照") =>
-                {
-                    // 旧版带 revision 服务在 Vault 异常时拒绝 Unchanged：仅关闭 revisioned 并下发适配补丁重试，
-                    // 绝不把 Unchanged 转为 Clear 抹除服务侧已存密钥或会话。
-                    lock_unpoison(&self.connected_online).desired.revisioned = false;
-                    revisioned = false;
-                    let mut legacy_patch = patch.clone().into_legacy_clear_compatible();
-                    legacy_patch.config_revision = None;
-                    self.send_update_config_once(legacy_patch, timeout).await
-                }
-                other => other,
-            };
+            let send_res = self.send_update_config_once(patch.clone(), timeout).await;
             if let Err(
                 UpdateConfigSendError::ServiceRejected(message)
                 | UpdateConfigSendError::Failed(message),
@@ -271,10 +246,6 @@ impl ServiceHostClient {
                         return Err(format!(
                             "服务确认修订 #{actual} 低于本次期望 #{revision}，配置未收敛"
                         ));
-                    }
-                    None if self.allow_legacy_fallback => {
-                        // 旧服务无法提供revision回执，明确降级为旧版应答确认，不伪造协议能力。
-                        lock_unpoison(&self.connected_online).desired.revisioned = false;
                     }
                     None => {
                         self.record_failure(generation, revision);
@@ -378,17 +349,12 @@ impl ServiceHostClient {
         }
     }
 
-    /// 服务修订回退或回执消失时撤回已确认标记；旧版降级必须重新完成可观察字段对账。
+    /// 服务修订回退或回执消失时撤回已确认标记。
     ///
     /// 设计约束：绝不在此处无条件清空 `retry` 退避状态，否则每次后台轮询都会把连续失败积累的
     /// 指数退避窗口抹零，导致持久拒绝下每秒高频轰击控制管道；仅当 `(connection_gen, revision)` 变化、
     /// 新修改入队或收敛成功时才重置退避。
-    fn mark_revision_unconfirmed(
-        &self,
-        generation: u64,
-        confirmed_floor: u64,
-        legacy_fallback: bool,
-    ) {
+    fn mark_revision_unconfirmed(&self, generation: u64, confirmed_floor: u64) {
         let changed = {
             let mut connection = lock_unpoison(&self.connected_online);
             if connection.connection_gen != generation {
@@ -399,9 +365,6 @@ impl ServiceHostClient {
                     .desired
                     .synced_config_revision
                     .min(confirmed_floor);
-                if legacy_fallback {
-                    connection.desired.revisioned = false;
-                }
                 if connection.state != ConvergenceState::Disconnected && !connection.restart_pending
                 {
                     connection.state = ConvergenceState::IdentityVerified;

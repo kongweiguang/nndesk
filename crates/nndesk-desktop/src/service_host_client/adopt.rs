@@ -62,37 +62,12 @@ impl ServiceHostClient {
             connection.desired.full_patch()
         };
         *lock_unpoison(&self.pending_adopt) = Some(payload.clone());
-        let mut wire_payload = payload.clone();
-        if snapshot.config_revision.is_none() && self.allow_legacy_fallback {
-            wire_payload.config = wire_payload.config.into_legacy_clear_compatible();
-        }
-        let send_res = match ipc::send_request(
+        let send_res = ipc::send_request(
             &self.pipe_name,
-            &HostServiceRequest::AdoptAndSync(wire_payload.clone()),
+            &HostServiceRequest::AdoptAndSync(payload),
             Duration::from_secs(3),
         )
-        .await
-        {
-            Ok(HostServiceResponse::Error { message })
-                if self.allow_legacy_fallback
-                    && (wire_payload.config.unattended_secret_b64.is_unchanged()
-                        || wire_payload.config.account_session_json.is_unchanged())
-                    && message.contains("版本化同步必须携带完整配置快照") =>
-            {
-                // 旧版带 revision 服务在 Vault 异常时拒绝 Unchanged：仅关闭 revisioned 并降级适配补丁重试。
-                lock_unpoison(&self.connected_online).desired.revisioned = false;
-                let mut legacy_payload = payload;
-                legacy_payload.config = legacy_payload.config.into_legacy_clear_compatible();
-                legacy_payload.config.config_revision = None;
-                ipc::send_request(
-                    &self.pipe_name,
-                    &HostServiceRequest::AdoptAndSync(legacy_payload),
-                    Duration::from_secs(3),
-                )
-                .await
-            }
-            other => other,
-        };
+        .await;
         match send_res {
             Ok(HostServiceResponse::AdoptedRestarting) => AdoptFlow::Restarting,
             Ok(HostServiceResponse::Snapshot(updated)) => AdoptFlow::Updated(updated),

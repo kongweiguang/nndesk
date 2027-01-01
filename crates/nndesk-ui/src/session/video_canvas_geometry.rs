@@ -4,8 +4,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::ScrollDelta;
-use nndesk_application::{NormalizedCoord, ReliableInputEvent};
+use nndesk_application::NormalizedCoord;
 
 pub use crate::wheel::{WHEEL_MICRO_STEPS_PER_NOTCH, WHEEL_PIXELS_PER_NOTCH};
 
@@ -29,24 +28,6 @@ pub struct ViewportGeometry {
 }
 
 impl ViewportGeometry {
-    /// 按 1.0 缩放倍率计算画布图像边界（保持既有调用向后兼容）。
-    pub fn new(
-        container_width: f32,
-        container_height: f32,
-        remote_width: u32,
-        remote_height: u32,
-        mode: ScaleMode,
-    ) -> Self {
-        Self::new_with_scale_factor(
-            container_width,
-            container_height,
-            remote_width,
-            remote_height,
-            mode,
-            1.0,
-        )
-    }
-
     /// 结合窗口 `scale_factor` 计算画布图像边界；1:1 模式按物理像素 1:1 换算为逻辑尺寸，杜绝 HiDPI/Retina 放大发糊。
     pub fn new_with_scale_factor(
         container_width: f32,
@@ -75,32 +56,14 @@ impl ViewportGeometry {
         }
     }
 
-    /// 按 1.0 缩放倍率计算画布内远端画面的 `(origin_x, origin_y, width, height)` 逻辑像素边界。
-    pub fn compute_image_bounds(
-        container_width: f32,
-        container_height: f32,
-        remote_width: u32,
-        remote_height: u32,
-        fit: bool,
-    ) -> (f32, f32, f32, f32) {
-        Self::compute_image_bounds_with_scale(
-            container_width,
-            container_height,
-            remote_width,
-            remote_height,
-            fit,
-            1.0,
-        )
-    }
-
     /// 按窗口 `scale_factor` 计算画布内远端画面的 `(origin_x, origin_y, width, height)` 逻辑像素边界，
     /// 并全部对齐到真实物理像素整数格点。
     ///
     /// 设计原因（Issue #85 Wave A）：
     /// - GPUI `0.3.0` 的 `paint_image` 固定使用双线性过滤且 `snap_bounds` 对 `left/right` 独立取整，
     ///   亚像素浮点宽高/起点会导致 ±1px 拉伸与半纹素偏移，使整屏文字边缘发灰；
-    /// - Fit 模式：先在物理像素空间计算等比尺寸，若双轴与源分辨率的 `1×/2×` 整数倍误差均 `<= 1px`
-    ///   则精确吸附整数倍，否则 `round_ties_even` 取整并对称居中（超宽 <=1px 时起点钳制 >=0 锁死像素原点）；
+    /// - Fit 模式：先在物理像素空间计算等比尺寸，仅当不超出容器且双轴与源分辨率的 `1×/2×` 整数倍误差均 `<= 1px`
+    ///   时精确吸附整数倍，否则 `round_ties_even` 取整并钳制在容器物理像素内，确保右/底边缘 100% 可命中。
     /// - 1:1 模式：严格使用远端物理像素宽高 `(remote_width, remote_height)` 并居中对齐到整数物理像素格点。
     pub fn compute_image_bounds_with_scale(
         container_width: f32,
@@ -126,7 +89,14 @@ impl ViewportGeometry {
         let rh = f64::from(remote_height);
         let (width_px, height_px) = if fit {
             let scale = (cw_px / rw).min(ch_px / rh);
-            snap_fit_physical_size(rw * scale, rh * scale, remote_width, remote_height)
+            snap_fit_physical_size(
+                rw * scale,
+                rh * scale,
+                cw_px,
+                ch_px,
+                remote_width,
+                remote_height,
+            )
         } else {
             (rw, rh)
         };
@@ -137,24 +107,6 @@ impl ViewportGeometry {
             (origin_y_px / sf) as f32,
             (width_px / sf) as f32,
             (height_px / sf) as f32,
-        )
-    }
-
-    /// 按 1.0 缩放倍率钳制 1:1 原始像素模式下的滚动偏移。
-    pub fn clamp_native_scroll(
-        container_width: f32,
-        container_height: f32,
-        remote_width: u32,
-        remote_height: u32,
-        scroll: (f32, f32),
-    ) -> (f32, f32) {
-        Self::clamp_native_scroll_with_scale(
-            container_width,
-            container_height,
-            remote_width,
-            remote_height,
-            1.0,
-            scroll,
         )
     }
 
@@ -317,72 +269,35 @@ pub fn snap_origin_to_physical_pixel(
     )
 }
 
-/// 对 Fit 模式物理像素尺寸执行整数对齐：双轴与源分辨率 `1×` 或 `2×` 整数倍差距均 `<= 1px` 时精确吸附，
-/// 避免仅因窗口边框/布局取整差 1px 而诱发整屏双线性插值模糊；其余情形使用 `round_ties_even` 保持居中对称。
+/// 对 Fit 模式物理像素尺寸执行整数对齐：仅在不超出容器物理像素 `(cw_px, ch_px)` 且双轴与源分辨率 `1×/2×` 整数倍差距均 `<= 1px` 时精确吸附，
+/// 其余情形使用 `round_ties_even` 取整并钳制于容器内，杜绝右/底边缘 1px 被裁切而丢失滚动条与热角命中。
 fn snap_fit_physical_size(
     raw_width_px: f64,
     raw_height_px: f64,
+    cw_px: f64,
+    ch_px: f64,
     remote_width: u32,
     remote_height: u32,
 ) -> (f64, f64) {
     let rw = f64::from(remote_width);
     let rh = f64::from(remote_height);
+    let max_w = cw_px.floor().max(1.0);
+    let max_h = ch_px.floor().max(1.0);
     for factor in [1.0_f64, 2.0_f64] {
         let target_w = rw * factor;
         let target_h = rh * factor;
-        if (raw_width_px - target_w).abs() <= 1.0 && (raw_height_px - target_h).abs() <= 1.0 {
+        if target_w <= max_w
+            && target_h <= max_h
+            && (raw_width_px - target_w).abs() <= 1.0
+            && (raw_height_px - target_h).abs() <= 1.0
+        {
             return (target_w, target_h);
         }
     }
     (
-        raw_width_px.round_ties_even().max(1.0),
-        raw_height_px.round_ties_even().max(1.0),
+        raw_width_px.round_ties_even().clamp(1.0, max_w),
+        raw_height_px.round_ties_even().clamp(1.0, max_h),
     )
-}
-
-/// 无状态兼容包装：按单位倍率将 GPUI `ScrollDelta` 转换为 `ReliableInputEvent::MouseWheel`。
-///
-/// 生产画布统一改用 `WheelDeltaAccumulator`（含跨平台系统倍率反归一化与按轴余量累积）；
-/// 本函数仅保留给无状态旧调用方与兼容测试，保留“极小非零滑动保底 `±1`”语义。
-pub fn map_scroll_delta_to_wheel(delta: ScrollDelta) -> Option<ReliableInputEvent> {
-    let (delta_x, delta_y, high_resolution) = match delta {
-        ScrollDelta::Lines(lines) => (
-            round_nonzero_scroll(lines.x),
-            round_nonzero_scroll(lines.y),
-            false,
-        ),
-        ScrollDelta::Pixels(pixels) => {
-            let ratio = WHEEL_MICRO_STEPS_PER_NOTCH / WHEEL_PIXELS_PER_NOTCH;
-            (
-                round_nonzero_scroll(f32::from(pixels.x) * ratio),
-                round_nonzero_scroll(f32::from(pixels.y) * ratio),
-                true,
-            )
-        }
-    };
-    if delta_x == 0 && delta_y == 0 {
-        return None;
-    }
-    Some(ReliableInputEvent::MouseWheel {
-        delta_x,
-        delta_y,
-        high_resolution,
-    })
-}
-
-/// 将非零有限滚动增量舍入为 `i16`：微小非零移动保底 `±1` 不被截断吞掉，`NaN`/零值归零。
-fn round_nonzero_scroll(value: f32) -> i16 {
-    if !value.is_finite() || value == 0.0 {
-        return 0;
-    }
-    let clamped = value
-        .round()
-        .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
-    if clamped == 0 {
-        if value.is_sign_positive() { 1 } else { -1 }
-    } else {
-        clamped
-    }
 }
 
 /// 计算 0ms 远端硬件光标在画布局部坐标系中的绘制矩形 `(x, y, width, height)`。

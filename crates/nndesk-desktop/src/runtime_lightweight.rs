@@ -11,8 +11,7 @@ use std::{
 };
 
 use nndesk_application::{
-    AppError, AuthMethod, ControlMessage, InstalledAppDescriptor, ShutdownDeadline,
-    ViewerConnectRequest,
+    AppError, ControlMessage, InstalledAppDescriptor, ShutdownDeadline, ViewerConnectRequest,
     ports::{
         storage::DeviceRepository,
         system::RemoteAppCatalogEntry,
@@ -386,20 +385,69 @@ impl DesktopRuntime {
         // 关键：清空 `supported_codecs` 显式告知被控端此会话为免视频流纯工具通道（仅启用 Plane 0 控制与 Plane 3 批量流）！
         headless_caps.supported_codecs.clear();
 
-        let connect_req = ViewerConnectRequest {
+        let auth = self
+            .resolve_peer_auth_credentials(
+                &endpoint_id,
+                None,
+                self.is_same_account_synced_endpoint(&endpoint_id),
+            )
+            .await;
+        let mut connect_req = ViewerConnectRequest {
             target: peer_addr,
             device_id: Some(device_id),
             access_mode: AccessMode::FullControl,
             profile: light_profile,
-            auth_method: AuthMethod::TrustedPeerKey,
-            credential: b"trusted-peer".to_vec(),
+            auth_method: auth.primary_method,
+            credential: auth.primary_credential,
             capabilities: headless_caps,
             client_name: settings.device_name,
             client_os: current_device_os(),
         };
 
         let handshake = async {
-            let granted = execute_viewer_auth(&transport, &connect_req, deadline).await?;
+            let granted = match execute_viewer_auth(&transport, &connect_req, deadline).await {
+                Ok(granted) => granted,
+                Err(AppError::AuthFailed(first_err)) => {
+                    if auth.used_saved_password {
+                        let _ = self
+                            .peer_credentials
+                            .delete_unattended_password(&endpoint_id)
+                            .await;
+                        let _ = self
+                            .window_cmd_tx
+                            .send(crate::runtime::WindowCommand::RefreshConsoleSnapshots);
+                        return Err(AppError::AuthFailed(
+                            "已保存的无人值守密码被拒绝并已自动清除，请重新输入密码连接".to_owned(),
+                        ));
+                    }
+                    if let (Some(alt_method), Some(alt_cred)) =
+                        (auth.fallback_method, auth.fallback_credential)
+                        && !deadline.is_expired()
+                    {
+                        connect_req.auth_method = alt_method;
+                        connect_req.credential = alt_cred;
+                        match execute_viewer_auth(&transport, &connect_req, deadline).await {
+                            Ok(granted) => granted,
+                            Err(AppError::AuthFailed(second_err)) => {
+                                if auth.fallback_uses_saved_password {
+                                    let _ = self
+                                        .peer_credentials
+                                        .delete_unattended_password(&endpoint_id)
+                                        .await;
+                                    let _ = self.window_cmd_tx.send(
+                                        crate::runtime::WindowCommand::RefreshConsoleSnapshots,
+                                    );
+                                }
+                                return Err(AppError::AuthFailed(second_err));
+                            }
+                            Err(err) => return Err(err),
+                        }
+                    } else {
+                        return Err(AppError::AuthFailed(first_err));
+                    }
+                }
+                Err(err) => return Err(err),
+            };
             if granted != AccessMode::FullControl {
                 return Err(AppError::PermissionDenied(
                     "对端仅授予观看权限，无法开启文件传输、端口映射或远程终端".to_owned(),

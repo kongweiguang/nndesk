@@ -22,8 +22,7 @@ mod store;
 
 pub use geometry::{
     ScaleMode, ViewportGeometry, WHEEL_MICRO_STEPS_PER_NOTCH, WHEEL_PIXELS_PER_NOTCH,
-    compute_cursor_overlay_bounds, compute_cursor_overlay_bounds_at, map_scroll_delta_to_wheel,
-    snap_origin_to_physical_pixel,
+    compute_cursor_overlay_bounds, compute_cursor_overlay_bounds_at, snap_origin_to_physical_pixel,
 };
 pub use store::{CursorOverlayStore, VideoFrameStore};
 

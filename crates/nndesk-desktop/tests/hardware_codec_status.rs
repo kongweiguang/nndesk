@@ -24,7 +24,6 @@ fn local_snapshot(
         source: HardwareCodecSource::Local,
         service_delegated: false,
         service_connected: false,
-        service_legacy_no_codec_dto: false,
         fault_recorded_at_unix: None,
     }
 }
@@ -198,23 +197,15 @@ fn service_disconnected_never_claims_hardware_encoder_ready() {
 }
 
 #[test]
-fn legacy_online_service_is_distinguished_from_disconnected_service() {
+fn missing_dto_service_is_treated_as_unready_without_claiming_hw_encoder() {
     let local = local_snapshot(HardwareCodecMode::Active, true, true);
     let service = service_snapshot(None);
-    let legacy = merge_hardware_codec_status(&local, true, true, Some(&service));
-    assert!(legacy.service_delegated);
-    assert!(legacy.service_connected);
-    assert!(legacy.service_legacy_no_codec_dto);
-    assert!(!legacy.hw_encoder);
-    assert!(legacy.hw_decoder);
-    assert_eq!(legacy.mode, local.mode);
-
-    let offline = merge_hardware_codec_status(&local, true, false, Some(&service));
-    assert!(!offline.service_connected);
-    assert!(!offline.service_legacy_no_codec_dto);
-    assert!(!offline.hw_encoder);
-    assert!(offline.hw_decoder);
-    assert_ne!(legacy.service_connected, offline.service_connected);
+    let missing_dto = merge_hardware_codec_status(&local, true, true, Some(&service));
+    assert!(missing_dto.service_delegated);
+    assert!(!missing_dto.service_connected);
+    assert!(!missing_dto.hw_encoder);
+    assert!(missing_dto.hw_decoder);
+    assert_eq!(missing_dto.mode, local.mode);
 }
 
 #[test]
@@ -225,7 +216,6 @@ fn local_external_disable_is_preserved_when_service_is_disconnected() {
     assert_eq!(merged.mode, HardwareCodecMode::DisabledByEnvOrCli);
     assert_eq!(merged.source, HardwareCodecSource::Local);
     assert!(!merged.service_connected);
-    assert!(!merged.service_legacy_no_codec_dto);
     assert!(!merged.hw_encoder);
     assert!(!merged.hw_decoder);
 }

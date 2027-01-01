@@ -406,7 +406,7 @@
   "console.quick_assist.remember_password": "记住密码",
   "console.quick_assist.connect_card_title": "连接远端设备",
   "console.quick_assist.connecting_notice": "正在建立 P2P 加密连接…",
-  "console.quick_assist.credential_placeholder": "验证码 / 无人值守密码",
+  "console.quick_assist.credential_placeholder": "验证码 / 密码",
   "console.quick_assist.empty_target_error": "请输入对端 EndpointId、nnd1:... 协助票据或完整分享口令",
   "console.quick_assist.paste_hint": "支持粘贴微信/飞书整段分享口令自动拆填",
   "console.quick_assist.share_auto_detected": "已自动识别分享口令中的票据与验证码",

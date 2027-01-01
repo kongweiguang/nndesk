@@ -671,3 +671,132 @@ fn viewer_bypasses_hw_decoder_for_lossless_still_and_enforces_monotonic_watermar
         .expect("Flush 后水位清零应接收 seq=1 新静帧");
     assert_eq!(&after_flush.data[0..4], &[50, 80, 220, 255]);
 }
+
+#[test]
+fn encode_lossless_still_bypasses_yuv420_sources() {
+    let w = 8u32;
+    let h = 4u32;
+    let nv12 = CapturedFrame {
+        display_id: 0,
+        width: w,
+        height: h,
+        stride: w,
+        pixel_format: PixelFormat::Nv12,
+        capture_timestamp_us: 1,
+        dirty_rects: Vec::new(),
+        data: vec![128u8; (w * h * 3 / 2) as usize],
+        cursor: None,
+    };
+    let i420 = CapturedFrame {
+        pixel_format: PixelFormat::I420,
+        ..nv12.clone()
+    };
+    assert!(
+        encode_frame_to_lossless_still_png(&nv12).is_none(),
+        "NV12 4:2:0 源不得伪上采样为 LOSSLESS_STILL"
+    );
+    assert!(
+        encode_frame_to_lossless_still_png(&i420).is_none(),
+        "I420 4:2:0 源不得伪上采样为 LOSSLESS_STILL"
+    );
+}
+
+#[test]
+fn still_keepalive_does_not_overwrite_active_lossless_still_until_motion_frame() {
+    let decoded_queue = Arc::new(Mutex::new(VecDeque::from([
+        [10, 10, 10, 255],
+        [20, 20, 20, 255],
+        [30, 30, 30, 255],
+    ])));
+    let pool = nndesk_media::FrameBufferPool::new(4, 1024 * 1024);
+    let runner = ViewerMediaRunner::spawn_with_rebuilder(
+        Box::new(StubDecoder {
+            rebuilt: Arc::new(Mutex::new(Vec::new())),
+            queue: decoded_queue,
+        }),
+        8,
+        Some(pool),
+        Box::new(|_codec, _hw| Err(AppError::Media("不得重建解码器".to_owned()))),
+    )
+    .expect("spawn viewer runner");
+    let slot = runner.latest_frame_slot();
+
+    // 1. 呈现初始运动帧 seq = 1。
+    let motion_1 = EncodedFrame {
+        header: VideoFrameHeader::new(
+            1,
+            100,
+            0,
+            WireVideoCodec::H264,
+            FrameFlags::empty()
+                .with(FrameFlags::KEY_FRAME)
+                .with(FrameFlags::END_OF_ACCESS_UNIT),
+            6,
+        ),
+        payload: vec![0, 0, 0, 1, 0x65, 1],
+    };
+    assert!(runner.try_submit_encoded(motion_1));
+    std::thread::sleep(Duration::from_millis(50));
+    let _ = slot.take_latest().expect("初始运动帧应呈现");
+
+    // 2. 呈现无损静帧 seq = 2（绿色 [0, 200, 50, 255]）。
+    let still_png =
+        encode_frame_to_lossless_still_png(&make_bgra_frame(0, 4, 4, 16, [0, 200, 50, 255], 0))
+            .unwrap();
+    let still_2 = EncodedFrame {
+        header: VideoFrameHeader::new(
+            2,
+            200,
+            0,
+            WireVideoCodec::H264,
+            FrameFlags::empty()
+                .with(FrameFlags::LOSSLESS_STILL)
+                .with(FrameFlags::END_OF_ACCESS_UNIT),
+            still_png.len() as u32,
+        ),
+        payload: still_png,
+    };
+    assert!(runner.try_submit_encoded(still_2));
+    std::thread::sleep(Duration::from_millis(50));
+
+    // 3. 紧随其后的同分辨率 STILL_KEEPALIVE seq = 3 必须被解码以维持 DPB 但不得覆盖 slot 中的无损静帧。
+    let before_keepalive = runner.stats().decoded_frames;
+    let keepalive_3 = EncodedFrame {
+        header: VideoFrameHeader::new(
+            3,
+            650,
+            0,
+            WireVideoCodec::H264,
+            FrameFlags::empty()
+                .with(FrameFlags::STILL_KEEPALIVE)
+                .with(FrameFlags::END_OF_ACCESS_UNIT),
+            6,
+        ),
+        payload: vec![0, 0, 0, 1, 0x41, 2],
+    };
+    assert!(runner.try_submit_encoded(keepalive_3));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        runner.stats().decoded_frames > before_keepalive,
+        "STILL_KEEPALIVE 仍应正常解码以保持 DPB 预热"
+    );
+    let retained = slot.take_latest().expect("槽位应保留无损静帧 2");
+    assert_eq!(&retained.data[0..4], &[0, 200, 50, 255]);
+
+    // 4. 随后收到常规非保活运动帧 seq = 4 时必须解除保护并正常呈现新画面。
+    let motion_4 = EncodedFrame {
+        header: VideoFrameHeader::new(
+            4,
+            900,
+            0,
+            WireVideoCodec::H264,
+            FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT),
+            6,
+        ),
+        payload: vec![0, 0, 0, 1, 0x41, 3],
+    };
+    assert!(runner.try_submit_encoded(motion_4));
+    std::thread::sleep(Duration::from_millis(50));
+    let motion_frame = slot.take_latest().expect("常规运动帧 4 应覆盖旧无损静帧");
+    assert_eq!(&motion_frame.data[0..4], &[30, 30, 30, 255]);
+}

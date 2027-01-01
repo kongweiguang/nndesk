@@ -763,6 +763,26 @@ impl DesktopPrefsManager {
         Ok(())
     }
 
+    /// 从持久化清单中移除指定设备的全部端口映射规则（含归属设备 ID 或规则 ID 集合匹配）并单次原子落盘。
+    pub fn remove_port_forward_rules_for_device(
+        &self,
+        device_id: DeviceId,
+        rule_ids: &[uuid::Uuid],
+    ) -> Result<(), String> {
+        let mut guard = self
+            .port_forward_rules
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let mut next = guard.clone();
+        let before = next.len();
+        next.retain(|item| item.device_id != Some(device_id) && !rule_ids.contains(&item.rule.id));
+        if next.len() != before {
+            write_json_atomic(&self.root_dir.join(PORT_FORWARD_RULES_FILE), &next)?;
+            *guard = next;
+        }
+        Ok(())
+    }
+
     /// 读取指定设备与窗口槽位的精确记忆会话窗口尺寸（损坏或非正记录返回 `None`，不做全局兜底）。
     pub fn remembered_session_window_size(
         &self,
@@ -1008,6 +1028,34 @@ impl DesktopPrefsManager {
         snapshot.save(&self.root_dir)
     }
 
+    /// 读取指定端点兜底记忆的期望串流配置（覆盖未收藏 `LanMdns` 设备与快速协助会话）。
+    pub fn resolve_session_desired_profile(
+        &self,
+        endpoint_id: Option<&EndpointIdentity>,
+    ) -> Option<nndesk_domain::StreamProfile> {
+        self.session_device_prefs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .resolve_desired_profile(endpoint_id)
+    }
+
+    /// 保存指定端点兜底记忆的期望串流配置（`update_device_default_profile` 返回 `Ok(false)` 时调用）。
+    pub fn save_session_desired_profile(
+        &self,
+        endpoint_id: Option<&EndpointIdentity>,
+        profile: nndesk_domain::StreamProfile,
+    ) -> Result<(), String> {
+        let snapshot = {
+            let mut store = self
+                .session_device_prefs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.set_desired_profile(endpoint_id, profile);
+            store.clone()
+        };
+        snapshot.save(&self.root_dir)
+    }
+
     /// 读取无 `DeviceId` 临时协助会话的全局期望串流配置兜底。
     pub fn resolve_last_desired_profile(&self) -> Option<nndesk_domain::StreamProfile> {
         self.session_device_prefs
@@ -1133,18 +1181,10 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String>
     write_raw_atomic(path, &bytes)
 }
 
-/// 以同目录临时文件原子替换目标路径，保证写入或替换失败时原文件保持完整。
+/// 委托基础设施层 `atomic_write_file` 原子替换目标路径，保证写入或替换失败时原文件保持完整。
 pub(crate) fn write_raw_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("创建偏好存储目录失败：{err}"))?;
-    }
-    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
-    fs::write(&tmp, bytes).map_err(|err| format!("写入偏好临时文件失败：{err}"))?;
-    if let Err(err) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("替换偏好文件失败：{err}"));
-    }
-    Ok(())
+    nndesk_infrastructure::storage::atomic::atomic_write_file(path, bytes)
+        .map_err(|err| format!("原子写入偏好文件失败：{err}"))
 }
 
 /// 按事务前捕获的原始字节精确恢复偏好文件；此前不存在文件时删除当前文件。
