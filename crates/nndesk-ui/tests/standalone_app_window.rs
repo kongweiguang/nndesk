@@ -475,15 +475,19 @@ fn soft_block_disables_capture_observer_and_releases_once() {
     assert!(recorder.take().is_empty());
 }
 
-/// 自绘标签栏首行必须可点击，黑边和右下开边界不得被夹到图像内。
+/// 自绘标签栏首行必须可点击，黑边和右下开边界不得被夹到图像内（按 #85 物理像素整格对齐）。
 #[test]
 fn fit_preserves_titlebar_and_excludes_padding() {
     let geometry =
         ViewportGeometry::new_with_scale_factor(800.0, 600.0, 1600, 900, ScaleMode::Fit, 1.5);
-    assert_eq!(geometry.image_bounds(), (0.0, 75.0, 800.0, 450.0));
-    assert_eq!(geometry.map_to_normalized(0.0, 75.0).unwrap().y, 0);
-    for (left, top) in [(0.0, 74.9), (0.0, 525.0), (800.0, 100.0)] {
-        assert!(geometry.map_to_normalized(left, top).is_none());
+    // 1.5x 下容器高 900px、等比图像高 675px，上下黑边 (900 - 675) / 2 = 112.5px -> 物理整格对齐为 113px。
+    let top = 113.0_f32 / 1.5;
+    // `map_relative` 在 f64 域比较 `local_y - top >= height`，取严格超出该开边界的首个 f32 值（避免 f32 舍入向下落回图内）。
+    let bottom = ((f64::from(top) + 450.0) as f32).next_up();
+    assert_eq!(geometry.image_bounds(), (0.0, top, 800.0, 450.0));
+    assert_eq!(geometry.map_to_normalized(0.0, top).unwrap().y, 0);
+    for (left, y) in [(0.0, top - 0.1), (0.0, bottom), (800.0, 100.0)] {
+        assert!(geometry.map_to_normalized(left, y).is_none());
     }
 }
 

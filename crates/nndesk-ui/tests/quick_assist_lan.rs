@@ -116,6 +116,7 @@ fn lan_modal_window_flow_submits_and_clears_credentials(cx: &mut gpui_kit::TestA
             let modal_has_focus = |window: &gpui_kit::Window| {
                 [
                     "lan_connect_credential_input",
+                    "lan-connect-remember-password",
                     "modal-lan-connect-close",
                     "modal-lan-connect-cancel",
                     "modal-lan-connect-submit",
