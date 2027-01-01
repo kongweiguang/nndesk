@@ -161,3 +161,58 @@ fn primary_video_bridge_exits_promptly_on_cancel_while_disconnected() {
         started.elapsed()
     );
 }
+
+/// 用零容量通道把旧帧固定在接收中途，换代或取消后再交付，避免依赖线程调度时序。
+fn pending_frame_during_transition(replace: bool) -> Vec<(u64, u64)> {
+    let (old_tx, old_rx) = bounded(0);
+    let (new_tx, new_rx) = bounded(1);
+    let slot = Arc::new(Mutex::new((old_rx, 1)));
+    let cancel = CancellationToken::new();
+    let _cancel_on_exit = cancel.clone().drop_guard();
+    let (observed_tx, observed_rx) = std::sync::mpsc::channel();
+    let worker_slot = Arc::clone(&slot);
+    let worker_cancel = cancel.clone();
+    let bridge = std::thread::spawn(move || {
+        run_primary_video_bridge_loop(worker_slot, worker_cancel.clone(), |frame, gen_id| {
+            observed_tx.send((frame.header.frame_seq, gen_id)).unwrap();
+            if gen_id == 2 {
+                worker_cancel.cancel();
+            }
+            Ok(())
+        });
+    });
+    let mut select = crossbeam_channel::Select::new();
+    select.send(&old_tx);
+    let pending = select
+        .select_timeout(Duration::from_secs(2))
+        .expect("桥接泵未接收");
+    if replace {
+        *slot.lock().unwrap() = (new_rx, 2);
+        new_tx.send(sample_frame(20, 2)).unwrap();
+    } else {
+        cancel.cancel();
+    }
+    pending.send(&old_tx, sample_frame(10, 1)).unwrap();
+    let mut observed = Vec::new();
+    loop {
+        match observed_rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(frame) => observed.push(frame),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("桥接泵未及时退出"),
+        }
+    }
+    bridge.join().unwrap();
+    observed
+}
+
+/// 取消已发生，不能再把等待接收期间排队的旧帧交给发送端。
+#[test]
+fn primary_video_bridge_discards_inflight_frame_after_cancel() {
+    assert!(pending_frame_during_transition(false).is_empty());
+}
+
+/// 新槽接管后才返回的旧帧不能再调用发送函数，新槽的首帧仍要正常传递。
+#[test]
+fn primary_video_bridge_discards_inflight_frame_after_replacement() {
+    assert_eq!(pending_frame_during_transition(true), vec![(20, 2)]);
+}

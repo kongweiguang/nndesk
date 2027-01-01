@@ -95,6 +95,17 @@ fn run_primary_video_bridge_loop<F>(
             .clone();
         match rx.recv_timeout(Duration::from_millis(25)) {
             Ok(frame) => {
+                // recv_timeout 等待时可能已切换运行器。只在锁内核对来源，发送回调不得占用槽位锁。
+                let current = encoded_slot_bridge
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if current.1 != runner_generation || !current.0.same_channel(&rx) {
+                    continue;
+                }
+                drop(current);
+                if video_bridge_cancel.is_cancelled() {
+                    break;
+                }
                 if let Err(err) = send_frame(frame, runner_generation) {
                     debug!("被控端发送视频帧结束：{err}");
                     break;
