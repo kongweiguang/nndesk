@@ -42,13 +42,32 @@ fn prefs_store_roundtrips_volume_hw_codec_and_desired_profile() {
         reloaded.resolve_prefer_hardware_codec(Some(dev_id), Some(&ep)),
         Some(false)
     );
-    // 未知设备走全局兜底。
+    // 坏 GPU 设备 B 关闭硬解绝不污染其他已保存设备 A 或新设备 C（必须返回 None 跟随全局）。
+    let dev_a = DeviceId::new();
+    let ep_a = EndpointIdentity::parse("c".repeat(64)).expect("ep a");
+    assert_eq!(
+        reloaded.resolve_prefer_hardware_codec(Some(dev_a), Some(&ep_a)),
+        None
+    );
+    // 未指定设备主键且无历史条目的临时会话保持音量兜底，但不被已保存设备 B 的软解偏好污染。
     assert!((reloaded.resolve_audio_volume(None, Some(&other_ep)) - 0.35).abs() < 1e-6);
     assert_eq!(
         reloaded.resolve_prefer_hardware_codec(None, Some(&other_ep)),
-        Some(false)
+        None
     );
     assert_eq!(reloaded.resolve_last_desired_profile(), Some(desired));
+
+    // 仅无 DeviceId 的临时会话写入才会更新临时硬解兜底，且仍不污染已保存设备 A。
+    let mut temp_store = reloaded;
+    temp_store.set_prefer_hardware_codec(None, Some(&other_ep), false);
+    assert_eq!(
+        temp_store.resolve_prefer_hardware_codec(None, Some(&other_ep)),
+        Some(false)
+    );
+    assert_eq!(
+        temp_store.resolve_prefer_hardware_codec(Some(dev_a), Some(&ep_a)),
+        None
+    );
 }
 
 #[test]
@@ -80,4 +99,34 @@ fn clamp_audio_volume_sanitizes_bounds_and_nan() {
     assert_eq!(clamp_audio_volume(-0.2), 0.0);
     assert_eq!(clamp_audio_volume(1.8), 1.0);
     assert!((clamp_audio_volume(0.6) - 0.6).abs() < 1e-6);
+}
+
+#[test]
+fn concurrent_saves_use_unique_temp_files_without_corrupting_json() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = dir.path().to_path_buf();
+    let handles: Vec<_> = (0..8)
+        .map(|i| {
+            let root = root.clone();
+            std::thread::spawn(move || {
+                let mut store = SessionDevicePrefsStore::default();
+                let id = DeviceId::new();
+                let ep = EndpointIdentity::parse(format!("{:064x}", i + 100)).expect("ep");
+                store.set_audio_volume(Some(id), Some(&ep), (i as f32) / 10.0);
+                store.save(&root).expect("concurrent save");
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("join thread");
+    }
+    let raw = std::fs::read_to_string(root.join("session_device_prefs.json")).expect("read file");
+    let parsed: SessionDevicePrefsStore = serde_json::from_str(&raw).expect("valid json");
+    assert_eq!(parsed.by_device_id.len(), 1);
+    let leftovers: Vec<_> = std::fs::read_dir(&root)
+        .expect("read dir")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
 }

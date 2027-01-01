@@ -915,7 +915,7 @@ pub fn render_console_modal(
         ),
         ConsoleModal::PromptPeerPassword {
             peer_name, peer_os, ..
-        } => quick_assist_lan_connect::render_peer_password_modal(
+        } => crate::console::peer_password_modal::render_peer_password_modal(
             view,
             peer_name,
             *peer_os,

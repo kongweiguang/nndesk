@@ -11,6 +11,7 @@ use std::{
     collections::HashMap,
     fs,
     path::Path,
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -21,6 +22,8 @@ use serde::{Deserialize, Serialize};
 pub const SESSION_DEVICE_PREFS_FILE: &str = "session_device_prefs.json";
 /// 每个索引表（按 `DeviceId` / 按端点摘要）允许保留的最大 LRU 条目数。
 pub const MAX_DEVICE_MEDIA_PREFS: usize = 256;
+/// 进程内递增临时文件序号，消除并发 `spawn_blocking` 原子写盘踩踏同一 `.tmp` 文件的竞态。
+static TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// 默认本地播放音量（100%）。
 const fn default_audio_volume() -> f32 {
@@ -117,12 +120,13 @@ impl SessionDevicePrefsStore {
         store
     }
 
-    /// 以同目录临时文件原子替换方式落盘 `session_device_prefs.json`。
+    /// 以同目录唯一临时文件原子替换方式落盘 `session_device_prefs.json`（进程内序号防并发踩踏）。
     pub fn save(&self, root_dir: &Path) -> Result<(), String> {
         fs::create_dir_all(root_dir).map_err(|err| format!("创建偏好目录失败：{err}"))?;
         let target = root_dir.join(SESSION_DEVICE_PREFS_FILE);
+        let seq = TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp = root_dir.join(format!(
-            "{SESSION_DEVICE_PREFS_FILE}.{}.tmp",
+            "{SESSION_DEVICE_PREFS_FILE}.{}.{seq}.tmp",
             std::process::id()
         ));
         let json = serde_json::to_string_pretty(self)
@@ -130,13 +134,8 @@ impl SessionDevicePrefsStore {
         fs::write(&tmp, json.as_bytes())
             .map_err(|err| format!("写入按设备媒体偏好临时文件失败：{err}"))?;
         if let Err(rename_err) = fs::rename(&tmp, &target) {
-            if target.exists() {
-                let _ = fs::remove_file(&target);
-            }
-            fs::rename(&tmp, &target).map_err(|err| {
-                let _ = fs::remove_file(&tmp);
-                format!("原子替换按设备媒体偏好失败：{rename_err}; {err}")
-            })?;
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("原子替换按设备媒体偏好失败：{rename_err}"));
         }
         Ok(())
     }
@@ -166,15 +165,20 @@ impl SessionDevicePrefsStore {
             .unwrap_or(1.0)
     }
 
-    /// 按「`DeviceId` 精确 → 端点摘要 → 全局最近」优先级解析单设备硬编解偏好（`None` 表示跟随全局）。
+    /// 按设备精确解析硬编解偏好：已保存设备（`device_id.is_some()`）或已命中条目绝不回退
+    /// `last_prefer_hardware_codec`（返回 `None` 跟随全局），彻底杜绝坏 GPU 设备 B 污染正常设备 A/C。
     pub fn resolve_prefer_hardware_codec(
         &self,
         device_id: Option<DeviceId>,
         endpoint_id: Option<&EndpointIdentity>,
     ) -> Option<bool> {
-        self.lookup(device_id, endpoint_id)
-            .and_then(|entry| entry.prefer_hardware_codec)
-            .or(self.last_prefer_hardware_codec)
+        if let Some(entry) = self.lookup(device_id, endpoint_id) {
+            return entry.prefer_hardware_codec;
+        }
+        if device_id.is_some() {
+            return None;
+        }
+        self.last_prefer_hardware_codec
     }
 
     /// 解析无 `DeviceId` 临时协助会话的全局期望串流配置兜底。
@@ -197,7 +201,8 @@ impl SessionDevicePrefsStore {
         });
     }
 
-    /// 记录指定设备（及可选端点摘要）的硬编解偏好并同步更新全局兜底。
+    /// 记录指定设备（及可选端点摘要）的硬编解偏好；仅无 `DeviceId` 的临时会话更新全局兜底，
+    /// 避免在单一坏 GPU 设备上关闭硬解时污染其他已保存或新建设备。
     pub fn set_prefer_hardware_codec(
         &mut self,
         device_id: Option<DeviceId>,
@@ -205,7 +210,9 @@ impl SessionDevicePrefsStore {
         prefer_hw: bool,
     ) {
         let stamp = now_unix_ms();
-        self.last_prefer_hardware_codec = Some(prefer_hw);
+        if device_id.is_none() {
+            self.last_prefer_hardware_codec = Some(prefer_hw);
+        }
         self.update_entry(device_id, endpoint_id, stamp, |entry| {
             entry.prefer_hardware_codec = Some(prefer_hw);
         });

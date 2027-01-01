@@ -127,6 +127,13 @@ impl LiveViewerSession {
             .orchestrator
             .send_peer_capabilities_ext(viewer_capabilities_ext())
             .await;
+        if !self.prefer_hardware_decoder()
+            && let Some(transport) = self.active_transport()
+        {
+            let _ = transport
+                .send_control(&ControlMessage::SetHardwareCodec { enabled: false })
+                .await;
+        }
         self.start_media_and_rx_loops(&snapshot).await?;
         // 仅在握手收到 `AuthResult { accepted: true }` 后持久化记忆密码，随即清零内存临时副本。
         self.commit_remembered_password_on_auth_success(&snapshot.target_endpoint)
@@ -202,6 +209,13 @@ impl LiveViewerSession {
             .orchestrator
             .send_peer_capabilities_ext(viewer_capabilities_ext())
             .await;
+        if !self.prefer_hardware_decoder()
+            && let Some(transport) = self.active_transport()
+        {
+            let _ = transport
+                .send_control(&ControlMessage::SetHardwareCodec { enabled: false })
+                .await;
+        }
         self.start_media_and_rx_loops(&snapshot).await?;
         // 仅在握手收到 `AuthResult { accepted: true }` 后持久化记忆密码。
         self.commit_remembered_password_on_auth_success(&snapshot.target_endpoint)

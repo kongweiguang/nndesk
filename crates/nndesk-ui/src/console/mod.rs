@@ -50,6 +50,7 @@ pub mod device_info_model;
 pub mod device_info_view;
 pub mod file_drawer;
 mod modals;
+mod peer_password_modal;
 pub mod port_forward_drawer;
 pub mod quick_apps;
 mod quick_apps_actions;
