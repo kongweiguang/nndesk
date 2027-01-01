@@ -93,11 +93,15 @@ impl ViewportGeometry {
         )
     }
 
-    /// 按窗口 `scale_factor` 计算画布内远端画面的 `(origin_x, origin_y, width, height)` 逻辑像素边界。
+    /// 按窗口 `scale_factor` 计算画布内远端画面的 `(origin_x, origin_y, width, height)` 逻辑像素边界，
+    /// 并全部对齐到真实物理像素整数格点。
     ///
-    /// - Fit 模式：保持宽高比并居中显示（左右或上下留黑边）；
-    /// - 1:1 模式：将远端物理像素除以 `scale_factor` 换算为逻辑像素（小图居中、大图从 `(0, 0)` 起平移），
-    ///   确保 150%/200% DPI 与 macOS Retina 2× 下点对点锐利显示。
+    /// 设计原因（Issue #85 Wave A）：
+    /// - GPUI `0.3.0` 的 `paint_image` 固定使用双线性过滤且 `snap_bounds` 对 `left/right` 独立取整，
+    ///   亚像素浮点宽高/起点会导致 ±1px 拉伸与半纹素偏移，使整屏文字边缘发灰；
+    /// - Fit 模式：先在物理像素空间计算等比尺寸，若双轴与源分辨率的 `1×/2×` 整数倍误差均 `<= 1px`
+    ///   则精确吸附整数倍，否则 `round_ties_even` 取整并对称居中（超宽 <=1px 时起点钳制 >=0 锁死像素原点）；
+    /// - 1:1 模式：严格使用远端物理像素宽高 `(remote_width, remote_height)` 并居中对齐到整数物理像素格点。
     pub fn compute_image_bounds_with_scale(
         container_width: f32,
         container_height: f32,
@@ -116,24 +120,23 @@ impl ViewportGeometry {
             return (0.0, 0.0, 0.0, 0.0);
         }
         let sf = f64::from(sanitize_scale_factor(scale_factor));
-        let cw = f64::from(container_width);
-        let ch = f64::from(container_height);
+        let cw_px = f64::from(container_width) * sf;
+        let ch_px = f64::from(container_height) * sf;
         let rw = f64::from(remote_width);
         let rh = f64::from(remote_height);
-        let scale = if fit {
-            (cw / rw).min(ch / rh)
+        let (width_px, height_px) = if fit {
+            let scale = (cw_px / rw).min(ch_px / rh);
+            snap_fit_physical_size(rw * scale, rh * scale, remote_width, remote_height)
         } else {
-            1.0 / sf
+            (rw, rh)
         };
-        let width = rw * scale;
-        let height = rh * scale;
-        let origin_x = (cw - width) / 2.0;
-        let origin_y = (ch - height) / 2.0;
+        let origin_x_px = ((cw_px - width_px).max(0.0) / 2.0).round();
+        let origin_y_px = ((ch_px - height_px).max(0.0) / 2.0).round();
         (
-            (if fit { origin_x } else { origin_x.max(0.0) }) as f32,
-            (if fit { origin_y } else { origin_y.max(0.0) }) as f32,
-            width as f32,
-            height as f32,
+            (origin_x_px / sf) as f32,
+            (origin_y_px / sf) as f32,
+            (width_px / sf) as f32,
+            (height_px / sf) as f32,
         )
     }
 
@@ -155,7 +158,7 @@ impl ViewportGeometry {
         )
     }
 
-    /// 结合窗口 `scale_factor` 钳制 1:1 物理像素模式下的逻辑滚动偏移，非法 NaN 或无溢出时归零。
+    /// 结合窗口 `scale_factor` 钳制并对齐 1:1 物理像素模式下的逻辑滚动偏移，非法 NaN 或无溢出时归零。
     pub fn clamp_native_scroll_with_scale(
         container_width: f32,
         container_height: f32,
@@ -171,23 +174,28 @@ impl ViewportGeometry {
         {
             return (0.0, 0.0);
         }
-        let sf = sanitize_scale_factor(scale_factor);
-        let logical_w = remote_width as f32 / sf;
-        let logical_h = remote_height as f32 / sf;
-        let clamp = |value: f32, max_overflow: f32| {
+        let sf = f64::from(sanitize_scale_factor(scale_factor));
+        let max_overflow_x_px = (f64::from(remote_width) - f64::from(container_width) * sf)
+            .max(0.0)
+            .round();
+        let max_overflow_y_px = (f64::from(remote_height) - f64::from(container_height) * sf)
+            .max(0.0)
+            .round();
+        let clamp_px = |value: f32, max_px: f64| -> f32 {
             if value.is_finite() {
-                value.clamp(0.0, max_overflow.max(0.0))
+                let snapped_px = (f64::from(value) * sf).round().clamp(0.0, max_px);
+                (snapped_px / sf) as f32
             } else {
                 0.0
             }
         };
         (
-            clamp(scroll.0, logical_w - container_width),
-            clamp(scroll.1, logical_h - container_height),
+            clamp_px(scroll.0, max_overflow_x_px),
+            clamp_px(scroll.1, max_overflow_y_px),
         )
     }
 
-    /// 叠加 1:1 原始尺寸下的平移滚动偏移，保证绘制边界、鼠标命中与硬件光标边界严格一致。
+    /// 叠加 1:1 原始尺寸下的物理像素对齐平移滚动偏移，保证绘制边界、鼠标命中与硬件光标边界严格一致。
     pub fn with_native_scroll(mut self, scroll: (f32, f32)) -> Self {
         let clamped = Self::clamp_native_scroll_with_scale(
             self.container_width,
@@ -197,8 +205,15 @@ impl ViewportGeometry {
             self.scale_factor,
             scroll,
         );
-        self.image_bounds.0 -= clamped.0;
-        self.image_bounds.1 -= clamped.1;
+        let sf = f64::from(sanitize_scale_factor(self.scale_factor));
+        self.image_bounds.0 = snap_logical_to_physical_pixel(
+            f64::from(self.image_bounds.0) - f64::from(clamped.0),
+            sf,
+        ) as f32;
+        self.image_bounds.1 = snap_logical_to_physical_pixel(
+            f64::from(self.image_bounds.1) - f64::from(clamped.1),
+            sf,
+        ) as f32;
         self
     }
 
@@ -279,6 +294,50 @@ fn sanitize_scale_factor(scale_factor: f32) -> f32 {
     } else {
         1.0
     }
+}
+
+/// 将单个逻辑坐标对齐到真实 `scale_factor` 对应的物理像素整数格点。
+fn snap_logical_to_physical_pixel(value: f64, scale_factor: f64) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    (value * scale_factor).round() / scale_factor
+}
+
+/// 将画布起点逻辑坐标对齐到物理像素整数格点，保证绘制、光标叠加与鼠标命中反算使用完全同一原点。
+pub fn snap_origin_to_physical_pixel(
+    origin_x: f32,
+    origin_y: f32,
+    scale_factor: f32,
+) -> (f32, f32) {
+    let sf = f64::from(sanitize_scale_factor(scale_factor));
+    (
+        snap_logical_to_physical_pixel(f64::from(origin_x), sf) as f32,
+        snap_logical_to_physical_pixel(f64::from(origin_y), sf) as f32,
+    )
+}
+
+/// 对 Fit 模式物理像素尺寸执行整数对齐：双轴与源分辨率 `1×` 或 `2×` 整数倍差距均 `<= 1px` 时精确吸附，
+/// 避免仅因窗口边框/布局取整差 1px 而诱发整屏双线性插值模糊；其余情形使用 `round_ties_even` 保持居中对称。
+fn snap_fit_physical_size(
+    raw_width_px: f64,
+    raw_height_px: f64,
+    remote_width: u32,
+    remote_height: u32,
+) -> (f64, f64) {
+    let rw = f64::from(remote_width);
+    let rh = f64::from(remote_height);
+    for factor in [1.0_f64, 2.0_f64] {
+        let target_w = rw * factor;
+        let target_h = rh * factor;
+        if (raw_width_px - target_w).abs() <= 1.0 && (raw_height_px - target_h).abs() <= 1.0 {
+            return (target_w, target_h);
+        }
+    }
+    (
+        raw_width_px.round_ties_even().max(1.0),
+        raw_height_px.round_ties_even().max(1.0),
+    )
 }
 
 /// 无状态兼容包装：按单位倍率将 GPUI `ScrollDelta` 转换为 `ReliableInputEvent::MouseWheel`。
@@ -371,9 +430,22 @@ pub fn compute_cursor_overlay_bounds_at(
     if scale_x <= 0.0 || scale_y <= 0.0 {
         return None;
     }
-    let draw_w = f32::from(cursor_width) * scale_x;
-    let draw_h = f32::from(cursor_height) * scale_y;
-    let draw_x = pointer_local.0 - f32::from(hotspot_x) * scale_x;
-    let draw_y = pointer_local.1 - f32::from(hotspot_y) * scale_y;
+    let sf = f64::from(sanitize_scale_factor(geometry.scale_factor()));
+    let draw_w = ((f64::from(cursor_width) * f64::from(scale_x) * sf)
+        .round()
+        .max(1.0)
+        / sf) as f32;
+    let draw_h = ((f64::from(cursor_height) * f64::from(scale_y) * sf)
+        .round()
+        .max(1.0)
+        / sf) as f32;
+    let draw_x = snap_logical_to_physical_pixel(
+        f64::from(pointer_local.0) - f64::from(hotspot_x) * f64::from(scale_x),
+        sf,
+    ) as f32;
+    let draw_y = snap_logical_to_physical_pixel(
+        f64::from(pointer_local.1) - f64::from(hotspot_y) * f64::from(scale_y),
+        sf,
+    ) as f32;
     Some((draw_x, draw_y, draw_w, draw_h))
 }

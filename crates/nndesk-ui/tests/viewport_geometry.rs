@@ -3,6 +3,9 @@
 //! @author kongweiguang
 
 use nndesk_application::ports::media::{DecodedFrame, PixelFormat};
+use nndesk_ui::session::video_canvas::{
+    compute_cursor_overlay_bounds_at, snap_origin_to_physical_pixel,
+};
 use nndesk_ui::{ScaleMode, VideoFrameStore, ViewportGeometry};
 
 #[test]
@@ -12,8 +15,8 @@ fn fit_mode_centers_letterboxed_and_pillarboxed_frames() {
     let (ox, oy, w, h) = letterbox.image_bounds();
     assert!((ox - 0.0).abs() < 0.01);
     assert!((w - 1000.0).abs() < 0.01);
-    assert!((h - 562.5).abs() < 0.1);
-    assert!((oy - 218.75).abs() < 0.1);
+    assert_eq!(h, 562.0);
+    assert_eq!(oy, 219.0);
     // 落在顶部黑边区域必须返回 None
     assert_eq!(letterbox.map_to_remote_pixel(500.0, 100.0), None);
     assert_eq!(letterbox.map_to_normalized(500.0, 100.0), None);
@@ -148,4 +151,73 @@ fn unrendered_background_frames_never_accumulate_in_retired_queue() {
     // 未上传过 GPU 图集的活帧在 drain_all 时无需交给 window.drop_image
     assert!(store.drain_all().is_empty());
     assert!(store.current_image().is_none());
+}
+
+#[test]
+fn fit_mode_snaps_near_integer_multiples_to_exact_physical_pixels() {
+    // 1× 容差 <= 1px：1919.4 × 1079.6 吸附到精确 1920 × 1080，原点锁死 (0, 0) 防止整屏双线性模糊。
+    let one_x =
+        ViewportGeometry::new_with_scale_factor(1919.4, 1079.6, 1920, 1080, ScaleMode::Fit, 1.0);
+    assert_eq!(one_x.image_bounds(), (0.0, 0.0, 1920.0, 1080.0));
+
+    // 2× Retina/200% DPI 容差 <= 1px：1919.7 × 1079.8 逻辑 (= 3839.4 × 2159.6 物理) 吸附到精确 3840 × 2160 物理。
+    let two_x =
+        ViewportGeometry::new_with_scale_factor(1919.7, 1079.8, 1920, 1080, ScaleMode::Fit, 2.0);
+    assert_eq!(two_x.image_bounds(), (0.0, 0.0, 1920.0, 1080.0));
+
+    // 150% DPI 恰好对应 1920 × 1080 物理像素（1280 × 720 逻辑）应零偏移满铺。
+    let dpi_150 =
+        ViewportGeometry::new_with_scale_factor(1280.0, 720.0, 1920, 1080, ScaleMode::Fit, 1.5);
+    assert_eq!(dpi_150.image_bounds(), (0.0, 0.0, 1280.0, 720.0));
+
+    // 非整数倍缩放：起点与宽高乘以 scale_factor 后均为精确整数物理像素。
+    let arbitrary =
+        ViewportGeometry::new_with_scale_factor(1000.3, 700.7, 1920, 1080, ScaleMode::Fit, 1.5);
+    let (ox, oy, w, h) = arbitrary.image_bounds();
+    for val in [ox, oy, w, h] {
+        let phys = val * 1.5;
+        assert!(
+            (phys - phys.round()).abs() < 1e-3,
+            "值 {val} 在 1.5× DPI 下必须对齐物理像素整数格点 (phys={phys})"
+        );
+    }
+}
+
+#[test]
+fn origin_native_scroll_and_cursor_overlay_align_to_physical_pixels() {
+    let sf = 2.0_f32;
+    let (ox, oy) = snap_origin_to_physical_pixel(10.2, 36.3, sf);
+    assert_eq!((ox, oy), (10.0, 36.5));
+
+    // 1:1 模式滚动偏移对齐到物理像素整数格点（2× 下为 0.5 逻辑像素步长）。
+    let scrolled = ViewportGeometry::new_with_scale_factor(
+        600.0,
+        400.0,
+        1920,
+        1080,
+        ScaleMode::NativeOneToOne,
+        sf,
+    )
+    .with_native_scroll((100.3, 50.2));
+    let (ix, iy, iw, ih) = scrolled.image_bounds();
+    assert_eq!((ix, iy, iw, ih), (-100.5, -50.0, 960.0, 540.0));
+
+    // 鼠标归一化坐标反算使用同一份对齐后的矩形，原点偏移为 0。
+    let norm = scrolled
+        .map_to_normalized(0.0, 0.0)
+        .expect("aligned viewport origin must map");
+    let (rx, ry) = norm.to_pixel(1920, 1080);
+    assert!(rx.abs_diff(201) <= 1);
+    assert!(ry.abs_diff(100) <= 1);
+
+    // 光标叠加矩形同样严格落在物理像素整数格点。
+    let (cx, cy, cw, ch) = compute_cursor_overlay_bounds_at(&scrolled, (12.3, 24.7), 32, 32, 3, 5)
+        .expect("cursor overlay bounds");
+    for val in [cx, cy, cw, ch] {
+        let phys = val * sf;
+        assert!(
+            (phys - phys.round()).abs() < 1e-3,
+            "光标边界 {val} 在 {sf}× DPI 下必须对齐物理像素整数格点 (phys={phys})"
+        );
+    }
 }
