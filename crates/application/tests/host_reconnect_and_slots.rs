@@ -1905,10 +1905,11 @@ async fn multi_session_topology_sync_retries_failed_delivery_and_rejects_stale_s
         .rotate_temporary_pin([5, 6, 7, 8, 1, 2, 3, 4], Utc::now(), 600, false)
         .expect("pin");
 
-    // 建立双会话：A（FullControl 桌面会话）与 B（ViewOnly 并发桌面会话）
+    // 建立双会话：A（FullControl 桌面会话）与 B（同对端免视频工具会话；跨对端桌面会话按 #87 互斥）。
+    let peer_sync = endpoint_id("peer_sync_a");
     let (rec_a, _) = handshake(
         &host,
-        endpoint_id("peer_sync_a"),
+        peer_sync.clone(),
         pin.code(),
         ConnectionPurpose::Desktop,
         AccessMode::FullControl,
@@ -1916,16 +1917,20 @@ async fn multi_session_topology_sync_retries_failed_delivery_and_rejects_stale_s
     )
     .await
     .expect("session A connected");
-    let (rec_b, _) = handshake(
+    let mut tool_caps = CodecCapabilities::baseline();
+    tool_caps.supported_codecs.clear();
+    let (v_tool, h_tool) = MemoryPeerTransport::pair(peer_sync.clone(), endpoint_id("host_sync_b"));
+    let (_v_tool_orch, tool_res) = connect_pair_with_host_transport(
         &host,
-        endpoint_id("peer_sync_b"),
+        peer_sync,
+        endpoint_id("host_sync_b"),
+        Box::new(v_tool),
+        Box::new(h_tool),
         pin.code(),
-        ConnectionPurpose::Desktop,
-        AccessMode::ViewOnly,
-        None,
+        tool_caps,
     )
-    .await
-    .expect("session B connected");
+    .await;
+    let rec_b = tool_res.expect("session B connected");
 
     let mut injector = NoopInjector;
     host.handle_control_message(

@@ -87,8 +87,40 @@ impl HeadlessHostRuntime {
             }
         };
         let is_desktop_video_session = record.is_desktop_video_session();
-        if record.owns_interactive_slot() {
+        // 仅桌面视频会话全程持有 desktop_media_gate，确保旧会话 DXGI 句柄完全释放后再启新采集器；
+        // 免视频轻量工具连接不触碰此门，绝不被慢速媒体拆建阻塞。
+        let _desktop_media_guard = if is_desktop_video_session {
+            tokio::select! {
+                _ = self.cancel.cancelled() => return,
+                guard = self.desktop_media_gate.lock() => Some(guard),
+            }
+        } else {
+            None
+        };
+        if is_desktop_video_session {
             self.reap_stale_sessions().await;
+            self.sync_interactive_sleep();
+        } else if record.owns_interactive_slot() {
+            let has_stale_desktop = {
+                let live_ids: HashSet<SessionId> = self
+                    .orchestrator
+                    .active_sessions()
+                    .into_iter()
+                    .map(|r| r.session_id)
+                    .collect();
+                let guard = self.active_sessions.lock().await;
+                guard.iter().any(|(sid, sess)| {
+                    sess.is_desktop_video_session()
+                        && (!live_ids.contains(sid) || sess.is_cancelled())
+                })
+            };
+            if has_stale_desktop {
+                let _gate = tokio::select! {
+                    _ = self.cancel.cancelled() => return,
+                    guard = self.desktop_media_gate.lock() => guard,
+                };
+                self.reap_stale_sessions().await;
+            }
             self.sync_interactive_sleep();
         }
         let mut effective_deps = self.pump_deps.clone();
@@ -214,6 +246,31 @@ impl HeadlessHostRuntime {
             Ok(running) => {
                 let sid = running.session_id();
                 let reclaim_notify = running.reclaim_token();
+                // 写入 active_sessions 前复核 orchestrator 仍保有该会话；若建泵期间已被更新会话顶替，
+                // 在仍持 desktop_media_gate 的状态下立即关闭回收，严防僵尸登记与 DXGI 句柄泄漏。
+                let orchestrator_sessions = self.orchestrator.active_sessions();
+                if !orchestrator_sessions
+                    .iter()
+                    .any(|rec| rec.session_id == sid)
+                {
+                    let same_peer_still_active = orchestrator_sessions.iter().any(|rec| {
+                        rec.is_desktop_video_session() && rec.peer_endpoint == record.peer_endpoint
+                    });
+                    if is_desktop_video_session {
+                        self.release_headless_display_for_session(sid);
+                    }
+                    if record.owns_interactive_slot() {
+                        self.sync_interactive_sleep();
+                    }
+                    let deadline = ShutdownDeadline::from_timeout(SESSION_RECLAIM_TIMEOUT);
+                    if same_peer_still_active {
+                        running.shutdown_for_reconnect(deadline).await;
+                    } else {
+                        running.shutdown(deadline).await;
+                    }
+                    debug!(%sid, "无头宿主建泵期间会话已被顶替，已直接关闭回收而不写入活跃表");
+                    return;
+                }
                 // 闭合 `spawn_session_pumps_with_loopback` 首次发包与插入活跃表之间的能力更新窗口，仍由同一串行发布任务发送。
                 let (previous, catchup_notify) = {
                     let mut guard = self.active_sessions.lock().await;
@@ -286,7 +343,21 @@ impl HeadlessHostRuntime {
     }
 
     /// 仅交互会话影响防休眠，避免工具断开覆盖正在启动的视频会话。
+    ///
+    /// 锁序约束：`desktop_media_gate -> active_sessions`；仅桌面视频会话获取互斥门，
+    /// 保证释放采集线程（join）完成前新桌面会话无法调用 `DuplicateOutput`，且不阻塞免视频工具连接。
     pub(crate) async fn reclaim_session(&self, session_id: SessionId) {
+        let is_desktop_video = {
+            let guard = self.active_sessions.lock().await;
+            guard
+                .get(&session_id)
+                .is_some_and(RunningHostSession::is_desktop_video_session)
+        };
+        let _desktop_media_guard = if is_desktop_video {
+            Some(self.desktop_media_gate.lock().await)
+        } else {
+            None
+        };
         let removed = self.active_sessions.lock().await.remove(&session_id);
         if let Some(session) = removed {
             if session.interactive {

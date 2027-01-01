@@ -49,11 +49,12 @@ fn virtual_display(
     }
 }
 
-/// 构造两路活跃桌面会话，复用真实握手路径以验证多会话重置代际可见性。
-async fn establish_session(
+/// 构造带指定能力集的会话，复用真实握手路径以验证多会话重置代际可见性。
+async fn establish_session_with_caps(
     host: &std::sync::Arc<nndesk_application::HostSessionOrchestrator>,
     pin: &str,
     peer_label: &str,
+    caps: nndesk_application::CodecCapabilities,
 ) -> nndesk_application::HostSessionRecord {
     let (viewer_tx, host_rx) =
         MemoryPeerTransport::pair(endpoint_id(peer_label), endpoint_id("reset_host"));
@@ -64,10 +65,25 @@ async fn establish_session(
         Box::new(viewer_tx),
         Box::new(host_rx),
         pin,
-        nndesk_application::CodecCapabilities::baseline(),
+        caps,
     )
     .await;
-    res.expect("establish desktop session")
+    res.expect("establish session")
+}
+
+/// 构造桌面视频会话，复用真实握手路径。
+async fn establish_session(
+    host: &std::sync::Arc<nndesk_application::HostSessionOrchestrator>,
+    pin: &str,
+    peer_label: &str,
+) -> nndesk_application::HostSessionRecord {
+    establish_session_with_caps(
+        host,
+        pin,
+        peer_label,
+        nndesk_application::CodecCapabilities::baseline(),
+    )
+    .await
 }
 
 /// 验证后台漂移探测（`commit_probe` / `try_commit_drifted_displays`）在虚拟屏存在时绝不触发重置，
@@ -82,7 +98,10 @@ async fn explicit_transitions_set_reset_flag_while_drift_probes_preserve_quarant
         .code()
         .to_owned();
     let rec_a = establish_session(&host, &pin, "reset_viewer_a").await;
-    let rec_b = establish_session(&host, &pin, "reset_viewer_b").await;
+    // 跨对端免视频工具会话可与桌面会话合法并存（跨对端双桌面按 #87 互斥），用于观测多会话代际同步。
+    let mut tool_caps = nndesk_application::CodecCapabilities::baseline();
+    tool_caps.supported_codecs.clear();
+    let rec_b = establish_session_with_caps(&host, &pin, "reset_viewer_b", tool_caps).await;
     let mut injector = NoopInjector;
 
     // 初始状态 reset_gen == 0，startup 同步只刷新而不重置。

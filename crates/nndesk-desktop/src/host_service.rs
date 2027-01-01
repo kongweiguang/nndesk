@@ -242,6 +242,9 @@ pub struct HostRuntimeService {
     pub(super) cancel: CancellationToken,
     accept_task: AsyncMutex<Option<JoinHandle<()>>>,
     pub(super) active_sessions: Arc<AsyncMutex<HashMap<SessionId, RunningHostSession>>>,
+    /// 桌面视频会话媒体拆建互斥门：串行化旧桌面会话回收（含采集线程 join 与 DXGI 释放）
+    /// 与新桌面会话建泵插入，不阻塞免视频轻量工具会话。
+    pub(super) desktop_media_gate: Arc<AsyncMutex<()>>,
     /// 已通过入站接纳但仍处于握手/媒体首帧验证启动阶段的处理任务。
     /// 停机时必须先等待/中止这些任务，防止它们在被控服务关闭后把会话重新插入活跃表。
     pub(super) accepted_tasks: StdMutex<Vec<JoinHandle<()>>>,
@@ -297,6 +300,7 @@ impl HostRuntimeService {
             cancel,
             accept_task: AsyncMutex::new(None),
             active_sessions,
+            desktop_media_gate: Arc::new(AsyncMutex::new(())),
             accepted_tasks: StdMutex::new(Vec::new()),
             starting_peers: StdMutex::new(HashMap::new()),
             disconnecting_ids: StdMutex::new(HashSet::new()),
@@ -338,6 +342,7 @@ impl HostRuntimeService {
             cancel: CancellationToken::new(),
             accept_task: AsyncMutex::new(None),
             active_sessions: Arc::new(AsyncMutex::new(HashMap::new())),
+            desktop_media_gate: Arc::new(AsyncMutex::new(())),
             accepted_tasks: StdMutex::new(Vec::new()),
             starting_peers: StdMutex::new(HashMap::new()),
             disconnecting_ids: StdMutex::new(HashSet::new()),
@@ -421,7 +426,56 @@ impl HostRuntimeService {
             .unwrap_or_else(|p| p.into_inner())
             .insert(record.session_id, Arc::clone(&peer));
 
-        self.reap_stale_sessions().await;
+        let is_video_session = record.is_desktop_video_session();
+        // 仅桌面视频会话全程持有 desktop_media_gate，确保旧会话 DXGI 句柄完全释放后再启新采集器；
+        // 免视频轻量工具连接不触碰此门，绝不被慢速媒体拆建阻塞。
+        let _desktop_media_guard = if is_video_session {
+            tokio::select! {
+                _ = self.cancel.cancelled() => {
+                    self.starting_peers
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remove(&record.session_id);
+                    return;
+                }
+                guard = self.desktop_media_gate.lock() => Some(guard),
+            }
+        } else {
+            None
+        };
+
+        if is_video_session {
+            self.reap_stale_sessions().await;
+        } else if record.owns_interactive_slot() {
+            // 交互式单应用接管桌面会话时仅在确有陈旧桌面会话待回收时借用互斥门。
+            let has_stale_desktop = {
+                let live_ids: HashSet<SessionId> = self
+                    .deps
+                    .orchestrator
+                    .active_sessions()
+                    .into_iter()
+                    .map(|r| r.session_id)
+                    .collect();
+                let guard = self.active_sessions.lock().await;
+                guard.iter().any(|(sid, sess)| {
+                    sess.is_desktop_video_session()
+                        && (!live_ids.contains(sid) || sess.is_cancelled())
+                })
+            };
+            if has_stale_desktop {
+                let _gate = tokio::select! {
+                    _ = self.cancel.cancelled() => {
+                        self.starting_peers
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .remove(&record.session_id);
+                        return;
+                    }
+                    guard = self.desktop_media_gate.lock() => guard,
+                };
+                self.reap_stale_sessions().await;
+            }
+        }
 
         info!(
             session_id = %record.session_id,
@@ -432,7 +486,6 @@ impl HostRuntimeService {
         );
 
         let pump_hooks = self.snapshot_pump_hooks();
-        let is_video_session = record.is_desktop_video_session();
         if is_video_session {
             peer.set_video_backpressure_hub(Arc::clone(&self.video_backpressure_hub));
         }
@@ -477,6 +530,40 @@ impl HostRuntimeService {
                 let sid = running.session_id();
                 let is_video_free = running.is_video_free();
                 let reclaim_notify = running.reclaim_token();
+                // 写入 active_sessions 前复核 orchestrator 仍保有该会话；若建泵期间已被更新会话顶替，
+                // 在仍持 desktop_media_gate 的状态下立即关闭回收，严防僵尸登记与 DXGI 句柄泄漏。
+                let orchestrator_sessions = self.deps.orchestrator.active_sessions();
+                if !orchestrator_sessions
+                    .iter()
+                    .any(|rec| rec.session_id == sid)
+                {
+                    let same_peer_still_active = orchestrator_sessions.iter().any(|rec| {
+                        rec.is_desktop_video_session() && rec.peer_endpoint == record.peer_endpoint
+                    });
+                    self.starting_peers
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remove(&sid);
+                    if is_video_session {
+                        let desktop_count = self
+                            .active_sessions
+                            .lock()
+                            .await
+                            .values()
+                            .filter(|s| !s.is_video_free())
+                            .count();
+                        self.sync_sleep_inhibition(desktop_count);
+                        self.release_headless_display_for_session(sid);
+                    }
+                    let deadline = ShutdownDeadline::from_timeout(SESSION_RECLAIM_TIMEOUT);
+                    if same_peer_still_active {
+                        running.shutdown_for_reconnect(deadline).await;
+                    } else {
+                        running.shutdown(deadline).await;
+                    }
+                    debug!(%sid, "建泵期间会话已被顶替，已直接关闭回收而不写入活跃表");
+                    return;
+                }
                 // 闭合 `spawn_session_pumps` 首次发包与插入活跃表之间的能力更新窗口，仍由同一串行发布任务发送。
                 let (previous, desktop_count, catchup_notify) = {
                     let mut guard = self.active_sessions.lock().await;
@@ -590,7 +677,21 @@ impl HostRuntimeService {
     }
 
     /// 摘除并有界关闭单个已退出入站会话的 `HostMediaRunner` 与全部后台任务（并发幂等），返回是否实际移除。
+    ///
+    /// 锁序约束：`desktop_media_gate -> active_sessions -> starting_peers`；仅桌面视频会话获取互斥门，
+    /// 保证释放采集线程（join）完成前新桌面会话无法调用 `DuplicateOutput`，且不阻塞免视频工具连接。
     pub(super) async fn reclaim_session(&self, session_id: SessionId) -> bool {
+        let is_desktop_video = {
+            let guard = self.active_sessions.lock().await;
+            guard
+                .get(&session_id)
+                .is_some_and(RunningHostSession::is_desktop_video_session)
+        };
+        let _desktop_media_guard = if is_desktop_video {
+            Some(self.desktop_media_gate.lock().await)
+        } else {
+            None
+        };
         let (removed, desktop_count) = {
             let mut guard = self.active_sessions.lock().await;
             self.starting_peers
@@ -661,6 +762,16 @@ impl HostRuntimeService {
                 let _ = task.await;
             }
         }
+        // 按与 reclaim_session / handle_accepted_peer 相同的锁序等待在途桌面媒体回收完成，
+        // 避免 shutdown() 在旧会话刚被摘除但 DXGI 采集线程尚未 join 时提前返回。
+        let gate_remaining = deadline.remaining();
+        let _desktop_media_guard = if gate_remaining.is_zero() {
+            None
+        } else {
+            tokio::time::timeout(gate_remaining, self.desktop_media_gate.lock())
+                .await
+                .ok()
+        };
         let sessions: Vec<RunningHostSession> = {
             let mut guard = self.active_sessions.lock().await;
             self.starting_peers
