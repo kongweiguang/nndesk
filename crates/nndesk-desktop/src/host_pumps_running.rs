@@ -144,6 +144,13 @@ impl RunningHostSession {
         self.video_free
     }
 
+    /// 判断是否为持有桌面采集管线（需串行通过 `desktop_media_gate`）的桌面视频会话。
+    ///
+    /// 设计约束：独立应用泵与免视频轻量工具会话不走桌面 DXGI/SCK 输出复制，不纳入互斥门。
+    pub(crate) fn is_desktop_video_session(&self) -> bool {
+        self.app.is_none() && !self.video_free
+    }
+
     /// 返回底层四平面 Iroh 传输连接引用。
     pub fn peer(&self) -> &Arc<IrohPeerTransport> {
         &self.peer

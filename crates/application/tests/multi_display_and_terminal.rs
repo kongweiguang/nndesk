@@ -672,7 +672,6 @@ async fn request_virtual_display_detaches_host_placeholder_only_for_its_owner() 
         .rotate_temporary_pin([1, 2, 3, 4, 5, 6, 7, 8], Utc::now(), 600, false)
         .expect("pin");
     let owner = connect_test_session(&host, "host_owner", "viewer_owner", pin.code()).await;
-    let other = connect_test_session(&host, "host_other", "viewer_other", pin.code()).await;
     host.handle_control_message(
         owner.session_id,
         &ControlMessage::RequestVirtualDisplay {
@@ -702,11 +701,55 @@ async fn request_virtual_display_detaches_host_placeholder_only_for_its_owner() 
         assert!(matches!(error, AppError::Conflict(_)));
     }
     host.update_displays(vec![physical_display(0, false), placeholder]);
-    let denied = host.handle_control_message(other.session_id, &detach, &mut NoopInjector);
+    // 跨对端尝试接入应直接被交互槽位互斥拒绝（#87），未知会话无法越权关闭宿主占位屏。
+    let (other_v, other_h) = MemoryEndpoint::pair(endpoint("viewer_other"), endpoint("host_other"));
+    let host_clone = Arc::clone(&host);
+    let now = Utc::now();
+    let other_accept = tokio::spawn(async move {
+        let incoming = other_h.accept().await.expect("accept");
+        host_clone
+            .handle_incoming_peer(
+                incoming,
+                now,
+                ShutdownDeadline::from_timeout(Duration::from_secs(3)),
+            )
+            .await
+    });
+    let other_viewer = ViewerSessionOrchestrator::new(
+        other_v,
+        endpoint("host_other"),
+        None,
+        AccessMode::FullControl,
+        StreamProfile::balanced(),
+    )
+    .expect("other viewer");
+    let other_res = other_viewer
+        .connect(
+            ViewerConnectRequest {
+                target: PeerAddress::from_endpoint(endpoint("host_other")),
+                device_id: None,
+                access_mode: AccessMode::FullControl,
+                profile: StreamProfile::balanced(),
+                auth_method: AuthMethod::TemporaryPin,
+                credential: pin.code().as_bytes().to_vec(),
+                capabilities: CodecCapabilities::baseline(),
+                client_name: "viewer_other".to_owned(),
+                client_os: DeviceOs::MacOs,
+            },
+            ShutdownDeadline::from_timeout(Duration::from_secs(3)),
+        )
+        .await;
+    assert!(matches!(other_res, Err(AppError::Conflict(_))));
+    assert!(matches!(
+        other_accept.await.expect("join"),
+        Err(AppError::Conflict(_))
+    ));
+    let denied =
+        host.handle_control_message(nndesk_domain::SessionId::new(), &detach, &mut NoopInjector);
     assert!(port.active_specs().contains_key(&display_id));
     host.handle_control_message(owner.session_id, &detach, &mut NoopInjector)
         .expect("owner detaches synthesized display via original handle");
-    assert!(matches!(denied, Err(AppError::Conflict(_))));
+    assert!(matches!(denied, Err(AppError::NotFound(_))));
     assert!(port.active_specs().is_empty());
     assert!(host.session_virtual_displays(owner.session_id).is_empty());
     assert_eq!(host.displays(), vec![physical_display(0, true)]);
@@ -742,7 +785,6 @@ async fn detach_and_restore_untracked_virtual_display_respects_session_isolation
     let pin = host
         .rotate_temporary_pin([2, 3, 4, 5, 6, 7, 8, 9], Utc::now(), 600, false)
         .expect("pin");
-    let session_a = connect_test_session(&host, "host_orphan_a", "viewer_a", pin.code()).await;
     let session_b = connect_test_session(&host, "host_orphan_b", "viewer_b", pin.code()).await;
 
     let mut injector = NoopInjector;
@@ -761,19 +803,54 @@ async fn detach_and_restore_untracked_virtual_display_respects_session_isolation
     .expect("session B attach");
     let b_id = host.active_display_id(session_b.session_id).expect("b id");
 
-    // 会话 A 试图关闭会话 B 持有的虚拟屏 -> 必须被跨会话隔离拒绝
-    let conflict = host
-        .handle_control_message(
-            session_a.session_id,
-            &ControlMessage::DetachVirtualDisplay { display_id: b_id },
-            &mut injector,
+    // 跨对端桌面会话试图并发接入必须被交互槽位互斥拒绝（#87），无法越权关闭 B 的虚拟屏
+    let (va, ha) = MemoryEndpoint::pair(endpoint("viewer_a"), endpoint("host_orphan_a"));
+    let host_clone = Arc::clone(&host);
+    let now = Utc::now();
+    let ha_task = tokio::spawn(async move {
+        let incoming = ha.accept().await.expect("accept");
+        host_clone
+            .handle_incoming_peer(
+                incoming,
+                now,
+                ShutdownDeadline::from_timeout(Duration::from_secs(3)),
+            )
+            .await
+    });
+    let viewer_a = ViewerSessionOrchestrator::new(
+        va,
+        endpoint("host_orphan_a"),
+        None,
+        AccessMode::FullControl,
+        StreamProfile::balanced(),
+    )
+    .expect("viewer a");
+    let va_res = viewer_a
+        .connect(
+            ViewerConnectRequest {
+                target: PeerAddress::from_endpoint(endpoint("host_orphan_a")),
+                device_id: None,
+                access_mode: AccessMode::FullControl,
+                profile: StreamProfile::balanced(),
+                auth_method: AuthMethod::TemporaryPin,
+                credential: pin.code().as_bytes().to_vec(),
+                capabilities: CodecCapabilities::baseline(),
+                client_name: "viewer_a".to_owned(),
+                client_os: DeviceOs::MacOs,
+            },
+            ShutdownDeadline::from_timeout(Duration::from_secs(3)),
         )
-        .expect_err("must reject detaching another session's virtual display");
-    assert!(matches!(conflict, AppError::Conflict(_)));
+        .await;
+    assert!(matches!(va_res, Err(AppError::Conflict(_))));
+    assert!(matches!(
+        ha_task.await.expect("join"),
+        Err(AppError::Conflict(_))
+    ));
+    assert_eq!(host.active_display_id(session_b.session_id), Some(b_id));
 
-    // 会话 A 单独关闭无人认领的孤儿虚拟屏 #1（\\\\.\\DISPLAY2）-> 兜底卸载成功并从拓扑移除
+    // 会话 B 单独关闭无人认领的孤儿虚拟屏 #1（\\\\.\\DISPLAY2）-> 兜底卸载成功并从拓扑移除
     host.handle_control_message(
-        session_a.session_id,
+        session_b.session_id,
         &ControlMessage::DetachVirtualDisplay { display_id: 1 },
         &mut injector,
     )
@@ -797,7 +874,7 @@ async fn detach_and_restore_untracked_virtual_display_respects_session_isolation
         virtual_display_desc(1, "\\\\.\\DISPLAY3"),
     ]);
     host.handle_control_message(
-        session_a.session_id,
+        session_b.session_id,
         &ControlMessage::RestoreDisplays,
         &mut injector,
     )
@@ -813,7 +890,7 @@ async fn detach_and_restore_untracked_virtual_display_respects_session_isolation
 
     // 用户显式单屏关闭 #1（\\.\DISPLAY3）时，才按设备名精确兜底卸载
     host.handle_control_message(
-        session_a.session_id,
+        session_b.session_id,
         &ControlMessage::DetachVirtualDisplay { display_id: 1 },
         &mut injector,
     )
@@ -967,22 +1044,21 @@ async fn stale_owned_id_cannot_detach_or_unsubscribe_another_sessions_display() 
         .rotate_temporary_pin([6, 3, 4, 5, 6, 7, 8, 9], Utc::now(), 600, false)
         .expect("pin");
     let first = connect_test_session(&host, "host_old", "viewer_old", pin.code()).await;
-    let second = connect_test_session(&host, "host_new", "viewer_new", pin.code()).await;
     let mut injector = NoopInjector;
-    for (session_id, slot) in [(first.session_id, 0), (second.session_id, 1)] {
-        host.handle_control_message(
-            session_id,
-            &ControlMessage::AttachVirtualDisplay {
-                slot,
-                width: 1920,
-                height: 1080,
-                refresh_hz: 60,
-                mode: VirtualDisplayMode::Extend,
-            },
-            &mut injector,
-        )
-        .expect("attach");
-    }
+    host.handle_control_message(
+        first.session_id,
+        &ControlMessage::AttachVirtualDisplay {
+            slot: 0,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+            mode: VirtualDisplayMode::Extend,
+        },
+        &mut injector,
+    )
+    .expect("attach");
+    // 原设备 \\.\DISPLAY100 已离线，但复用数字 ID=100 的另一块设备 \\.\DISPLAY101 在线：
+    // RestoreDisplays 只按稳定设备名清除自有句柄对应的缓存，绝不误删 \\.\DISPLAY101 及其订阅。
     let reused = virtual_display_desc(100, "\\\\.\\DISPLAY101");
     host.update_displays(vec![physical_display(0, true), reused.clone()]);
     host.handle_control_message(
@@ -994,16 +1070,6 @@ async fn stale_owned_id_cannot_detach_or_unsubscribe_another_sessions_display() 
         &mut injector,
     )
     .expect("subscribe to current device");
-    let error = host
-        .handle_control_message(
-            first.session_id,
-            &ControlMessage::DetachVirtualDisplay {
-                display_id: reused.id,
-            },
-            &mut injector,
-        )
-        .expect_err("stale local slot must not override live ownership");
-    assert!(matches!(error, AppError::Conflict(_)));
     host.handle_control_message(
         first.session_id,
         &ControlMessage::RestoreDisplays,
@@ -1015,9 +1081,8 @@ async fn stale_owned_id_cannot_detach_or_unsubscribe_another_sessions_display() 
         host.subscribed_displays(first.session_id)
             .contains_key(&100)
     );
-    assert_eq!(spy_vdd.active.lock().expect("lock").len(), 1);
+    assert!(spy_vdd.active.lock().expect("lock").is_empty());
     assert!(host.session_virtual_displays(first.session_id).is_empty());
-    assert_eq!(host.session_virtual_displays(second.session_id).len(), 1);
 }
 
 /// 回归锁死批量 `RestoreDisplays` 部分失败语义：
@@ -1358,6 +1423,13 @@ async fn revoked_displays_retry_without_becoming_adoptable() {
     );
 
     spy.unverifiable_tokens.lock().expect("lock").clear();
+    host.disconnect_session(
+        next.session_id,
+        "close before final retry",
+        ShutdownDeadline::from_timeout(Duration::from_secs(2)),
+    )
+    .await
+    .expect("disconnect next");
     let last = connect_test_session(&host, "host_final", "viewer_final", &pin).await;
     assert!(host.session_virtual_displays(last.session_id).is_empty());
     assert!(spy.active.lock().expect("lock").is_empty());
@@ -1590,10 +1662,7 @@ async fn keep_virtual_displays_readopt_rejects_offline_id_reuse_and_preserves_sl
     );
     assert!(host.retained_virtual_displays().is_empty());
 
-    // 场景 3：槽位冲突 —— s2 与 s3 同时在线，s2 挂载 slot 0（\\.\DISPLAY101）后断开保留；
-    // 随后活跃会话 s3 占用了 slot 0（\\.\DISPLAY102）；此时 s4 连入不得抢占 slot 0，
-    // 且 \\.\DISPLAY101 句柄必须继续保留在 retained_virtual_displays 中绝不丢失。
-    let s3 = connect_test_session(&host, "host_safe_3", "viewer_safe_3", pin.code()).await;
+    // 场景 3：跨对端槽位冲突拦截（#87）与未确认/失败虚拟屏保留及重编号后安全重试。
     host.handle_control_message(
         s2.session_id,
         &ControlMessage::AttachVirtualDisplay {
@@ -1621,11 +1690,18 @@ async fn keep_virtual_displays_readopt_rejects_offline_id_reuse_and_preserves_sl
     .expect("s2 closing");
     assert_eq!(host.retained_virtual_displays().len(), 1);
 
-    // 活跃会话 s3 占用 slot 0
+    // s3 接入前拓扑含 retained_dev：重连纳管 slot 0，再额外挂载 slot 1（s3_dev）。
+    host.update_displays(vec![
+        physical_display(0, true),
+        virtual_display_desc(1, &retained_dev),
+    ]);
+    let s3 = connect_test_session(&host, "host_safe_3", "viewer_safe_3", pin.code()).await;
+    assert_eq!(host.session_virtual_displays(s3.session_id).len(), 1);
+    assert!(host.retained_virtual_displays().is_empty());
     host.handle_control_message(
         s3.session_id,
         &ControlMessage::AttachVirtualDisplay {
-            slot: 0,
+            slot: 1,
             width: 1920,
             height: 1080,
             refresh_hz: 60,
@@ -1633,12 +1709,18 @@ async fn keep_virtual_displays_readopt_rejects_offline_id_reuse_and_preserves_sl
         },
         &mut injector,
     )
-    .expect("s3 attach slot 0");
+    .expect("s3 attach slot 1");
     let s3_dev = host
         .session_virtual_displays(s3.session_id)
-        .pop()
+        .into_iter()
+        .find(|h| h.slot == 1)
         .and_then(|h| h.device_name().map(str::to_owned))
         .expect("s3 device name");
+    let retained_handle = host
+        .session_virtual_displays(s3.session_id)
+        .into_iter()
+        .find(|h| h.slot == 0)
+        .expect("retained handle");
 
     host.update_displays(vec![
         physical_display(0, true),
@@ -1646,40 +1728,65 @@ async fn keep_virtual_displays_readopt_rejects_offline_id_reuse_and_preserves_sl
         virtual_display_desc(2, &s3_dev),
     ]);
 
-    // s4 连入：slot 0 已被 s3 占用，s4 不得纳管且 retained_virtual_displays 不得丢弃原句柄
-    let s4 = connect_test_session(&host, "host_safe_4", "viewer_safe_4", pin.code()).await;
-    assert!(
-        host.session_virtual_displays(s4.session_id).is_empty(),
-        "目标槽位正被其他活跃会话占用时绝不能抢占纳管"
-    );
-    let still_retained = host.retained_virtual_displays();
-    assert_eq!(still_retained.len(), 1);
-    assert_eq!(still_retained[0].device_name(), Some(retained_dev.as_str()));
-
-    host.handle_control_message(
-        s4.session_id,
-        &ControlMessage::RestoreDisplays,
-        &mut injector,
+    // 跨对端 s4 在 s3 持有桌面期间接入必须被交互槽位互斥拒绝（#87），无法抢占 slot 0。
+    let (v4, h4) = MemoryEndpoint::pair(endpoint("viewer_safe_4"), endpoint("host_safe_4"));
+    let host_clone = Arc::clone(&host);
+    let now = Utc::now();
+    let h4_task = tokio::spawn(async move {
+        let incoming = h4.accept().await.expect("accept");
+        host_clone
+            .handle_incoming_peer(
+                incoming,
+                now,
+                ShutdownDeadline::from_timeout(Duration::from_secs(3)),
+            )
+            .await
+    });
+    let viewer4 = ViewerSessionOrchestrator::new(
+        v4,
+        endpoint("host_safe_4"),
+        None,
+        AccessMode::FullControl,
+        StreamProfile::balanced(),
     )
-    .expect("skip another session's slot and retained display");
-    assert_eq!(host.retained_virtual_displays(), still_retained);
-    assert_eq!(host.session_virtual_displays(s3.session_id).len(), 1);
+    .expect("viewer4");
+    let v4_res = viewer4
+        .connect(
+            ViewerConnectRequest {
+                target: PeerAddress::from_endpoint(endpoint("host_safe_4")),
+                device_id: None,
+                access_mode: AccessMode::FullControl,
+                profile: StreamProfile::balanced(),
+                auth_method: AuthMethod::TemporaryPin,
+                credential: pin.code().as_bytes().to_vec(),
+                capabilities: CodecCapabilities::baseline(),
+                client_name: "viewer_safe_4".to_owned(),
+                client_os: DeviceOs::MacOs,
+            },
+            ShutdownDeadline::from_timeout(Duration::from_secs(3)),
+        )
+        .await;
+    assert!(matches!(v4_res, Err(AppError::Conflict(_))));
+    assert!(matches!(
+        h4_task.await.expect("join"),
+        Err(AppError::Conflict(_))
+    ));
+    assert_eq!(host.session_virtual_displays(s3.session_id).len(), 2);
 
     spy_vdd
         .unverifiable_tokens
         .lock()
         .expect("lock")
-        .push(still_retained[0].token.clone());
+        .push(retained_handle.token.clone());
     let error = host
         .handle_control_message(
             s3.session_id,
             &ControlMessage::RestoreDisplays,
             &mut injector,
         )
-        .expect_err("retained failure must be reported despite owned slot success");
+        .expect_err("unverifiable failure must be reported despite sibling slot success");
     assert!(matches!(error, AppError::InvalidState(_)));
-    assert!(host.session_virtual_displays(s3.session_id).is_empty());
-    assert_eq!(host.retained_virtual_displays(), still_retained);
+    assert_eq!(host.session_virtual_displays(s3.session_id).len(), 1);
     assert!(!host.displays().iter().any(|display| display.name == s3_dev));
     assert!(
         host.displays()
@@ -1700,6 +1807,7 @@ async fn keep_virtual_displays_readopt_rejects_offline_id_reuse_and_preserves_sl
         &mut injector,
     )
     .expect("retry retained display after renumbering");
+    assert!(host.session_virtual_displays(s3.session_id).is_empty());
     assert!(host.retained_virtual_displays().is_empty());
     assert_eq!(host.displays(), vec![physical_display(0, true), reused]);
     assert!(spy_vdd.untracked_detached.lock().expect("lock").is_empty());
@@ -1707,6 +1815,8 @@ async fn keep_virtual_displays_readopt_rejects_offline_id_reuse_and_preserves_sl
         handle.device_name() != Some(&retained_dev) && handle.device_name() != Some(&s3_dev)
     }));
 
+    // 显式单屏关闭失败保留句柄与拓扑，重试后彻底卸载。
+    host.update_displays(vec![physical_display(0, true)]);
     host.handle_control_message(
         s3.session_id,
         &ControlMessage::AttachVirtualDisplay {
@@ -1718,19 +1828,11 @@ async fn keep_virtual_displays_readopt_rejects_offline_id_reuse_and_preserves_sl
         },
         &mut injector,
     )
-    .expect("attach before disconnect");
+    .expect("attach for single detach");
     let handle = host
         .session_virtual_displays(s3.session_id)
         .pop()
         .expect("handle");
-    host.handle_control_message(
-        s3.session_id,
-        &ControlMessage::SessionClosing {
-            reason: "disconnect".to_owned(),
-        },
-        &mut injector,
-    )
-    .expect("retain for single detach");
     host.update_displays(vec![
         physical_display(0, true),
         virtual_display_desc(4, handle.device_name().expect("device")),
@@ -1738,13 +1840,14 @@ async fn keep_virtual_displays_readopt_rejects_offline_id_reuse_and_preserves_sl
     let detach = ControlMessage::DetachVirtualDisplay { display_id: 4 };
     *spy_vdd.fail_restore_once.lock().expect("lock") = true;
     let error = host
-        .handle_control_message(s4.session_id, &detach, &mut injector)
-        .expect_err("retained detach failure must reach the caller");
+        .handle_control_message(s3.session_id, &detach, &mut injector)
+        .expect_err("detach failure must reach the caller");
     assert!(matches!(error, AppError::Internal(_)));
-    assert_eq!(host.retained_virtual_displays().len(), 1);
+    assert_eq!(host.session_virtual_displays(s3.session_id).len(), 1);
     assert!(host.displays().iter().any(|display| display.id == 4));
-    host.handle_control_message(s4.session_id, &detach, &mut injector)
-        .expect("retry retained detach");
+    host.handle_control_message(s3.session_id, &detach, &mut injector)
+        .expect("retry detach");
+    assert!(host.session_virtual_displays(s3.session_id).is_empty());
     assert!(host.retained_virtual_displays().is_empty());
     assert_eq!(host.displays(), vec![physical_display(0, true)]);
     assert!(spy_vdd.untracked_detached.lock().expect("lock").is_empty());

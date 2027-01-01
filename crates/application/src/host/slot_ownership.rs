@@ -573,9 +573,6 @@ impl HostSessionOrchestrator {
         {
             let owner = &entry.record;
             let same_peer = owner.peer_endpoint == *peer_id;
-            let both_desktop_video = owner.is_desktop_video_session()
-                && owner.connection_purpose == ConnectionPurpose::Desktop
-                && purpose == ConnectionPurpose::Desktop;
 
             if same_peer {
                 if owner.connection_purpose != purpose {
@@ -605,31 +602,19 @@ impl HostSessionOrchestrator {
                 });
             }
 
-            let owner_holds_exclusive_vdd = entry.display_slots.is_super_screen_active();
-            let can_coexist_without_takeover = both_desktop_video
-                && !owner_holds_exclusive_vdd
-                && claim.is_none_or(|(id, _)| id != owner.logical_session_id);
-
-            if let Some(force_replace_desktop) = takeover_request {
-                if !can_coexist_without_takeover
-                    || (force_replace_desktop && owner.is_same_account_trusted)
-                {
-                    if owner.is_same_account_trusted {
-                        replaced.push(owner.session_id);
-                        continue;
-                    }
-                    return Err(SlotAdmissionConflict {
-                        holder_name: owner.client_name.clone(),
-                        takeover_allowed: false,
-                        reason: "当前占用交互桌面的会话不属于同账号受信任设备，禁止抢占".into(),
-                        permission_denied: true,
-                    });
+            // 跨对端交互会话统一互斥：Windows 被控端每会话独立调用 IDXGIOutput1::DuplicateOutput，
+            // 普通物理屏与独占虚拟屏均不可免接管并发，统一进入冲突与同账号显式接管裁决。
+            if takeover_request.is_some() {
+                if owner.is_same_account_trusted {
+                    replaced.push(owner.session_id);
+                    continue;
                 }
-                continue;
-            }
-
-            if can_coexist_without_takeover {
-                continue;
+                return Err(SlotAdmissionConflict {
+                    holder_name: owner.client_name.clone(),
+                    takeover_allowed: false,
+                    reason: "当前占用交互桌面的会话不属于同账号受信任设备，禁止抢占".into(),
+                    permission_denied: true,
+                });
             }
 
             let allow_cross_peer_takeover =

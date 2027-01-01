@@ -164,6 +164,13 @@ impl RunningHostSession {
         self.cancel.is_cancelled()
     }
 
+    /// 判断是否为持有桌面采集管线（需串行通过 `desktop_media_gate`）的桌面视频会话。
+    ///
+    /// 设计约束：独立应用泵与免视频轻量工具会话不走桌面 DXGI/SCK 输出复制，不纳入互斥门。
+    pub(crate) fn is_desktop_video_session(&self) -> bool {
+        self.app.is_none() && !self.video_free
+    }
+
     /// 返回活跃桌面视频会话的 `PeerCapabilitiesExt` 串行发布唤醒句柄；免视频、独立应用或已取消会话返回 `None`。
     pub(crate) fn video_caps_notify(&self) -> Option<Arc<Notify>> {
         if self.app.is_some() || self.video_free || self.is_cancelled() {

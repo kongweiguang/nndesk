@@ -1076,25 +1076,137 @@ async fn displays_for_admission_matches_single_same_peer_rule_under_keep_vdd()
     assert_eq!(host.session_virtual_displays(rec_a2.session_id).len(), 1);
     assert_eq!(vdd.active_specs().len(), 1);
 
-    // 3. 设备 B 以非独占桌面并发接入，与 A 共存（活跃会话为 [A, B]）。
-    let (_rec_b, _) =
-        handshake_capture_topology(&host, peer_b, host_id.clone(), "Peer-B", None).await?;
+    // 3. 同一对端 A 并发接入 StandaloneApp（合法并存），活跃交互会话为 [A_desktop, A_app]；
+    //    跨对端 B 在普通物理屏上未携带接管确认必须被拒绝（#87）。
+    let (_rec_b_err, _v_b_err, _) = connect_viewer(
+        &host,
+        peer_b,
+        host_id.clone(),
+        make_connect_request(
+            host_id.clone(),
+            "Peer-B",
+            AuthMethod::TrustedPeerKey,
+            b"trusted-peer".to_vec(),
+        ),
+        ViewerConnectOptions::default(),
+    )
+    .await;
+    assert!(matches!(_v_b_err, Err(AppError::Conflict(_))));
+
+    let (mut app_client, mut app_host) = MemoryPeerTransport::pair(peer_a.clone(), host_id.clone());
+    app_client.purpose = nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp;
+    app_host.purpose = nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp;
+    let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(5));
+    let host_clone = Arc::clone(&host);
+    let app_task = tokio::spawn(async move {
+        host_clone
+            .handle_incoming_peer(Box::new(app_host), Utc::now(), deadline)
+            .await
+    });
+    app_client
+        .send_control(&ControlMessage::Hello(HandshakeHello {
+            protocol_version: PROTOCOL_VERSION,
+            client_name: "Peer-A-App".to_owned(),
+            os: DeviceOs::Windows,
+            requested_mode: AccessMode::FullControl,
+            capabilities: CodecCapabilities::baseline(),
+        }))
+        .await?;
+    let nonce = match app_client.recv_control().await? {
+        Some(ControlMessage::AuthChallenge { nonce, .. }) => nonce,
+        other => panic!("expected AuthChallenge, got {other:?}"),
+    };
+    let client_nonce = *uuid::Uuid::new_v4().as_bytes();
+    app_client
+        .send_control(&ControlMessage::AuthResponse(AuthProof {
+            method: AuthMethod::TrustedPeerKey,
+            proof_bytes: compute_auth_proof_digest(&nonce, &client_nonce, b"trusted-peer"),
+            client_nonce,
+        }))
+        .await?;
+    assert!(matches!(
+        app_client.recv_control().await?,
+        Some(ControlMessage::AuthResult { accepted: true, .. })
+    ));
+    app_client
+        .send_control(&ControlMessage::UpdateProfile(StreamProfile::balanced()))
+        .await?;
+    assert!(matches!(
+        app_client.recv_control().await?,
+        Some(ControlMessage::HostInfo { .. })
+    ));
+    assert!(matches!(
+        app_client.recv_control().await?,
+        Some(ControlMessage::NegotiateStream(_))
+    ));
+    let _rec_a_app = app_task.await.expect("app join")?;
     assert_eq!(host.active_sessions().len(), 2);
 
-    // 4. replaced.len() == 2（A 重连同时替换 [A, B]）：DisplayTopology 必须剔除 A 的虚拟屏，且 commit 实际卸载。
-    let (rec_a3, topo_multi) =
-        handshake_capture_topology(&host, peer_a, host_id, "Peer-A", Some(true)).await?;
-    assert!(
-        !topo_multi
-            .iter()
-            .any(|d| d.is_virtual && d.id == vdd_handle.display_id),
-        "multi-session 替换（replaced.len() > 1）时 DisplayTopology 不得继续广告 A 的虚拟屏，实际：{topo_multi:?}"
-    );
+    // 4. replaced.len() == 2（同对端 A 以 StandaloneApp + force_replace_desktop=true 同时替换 [A_desktop, A_app]）：
+    //    commit_admission 必须卸载全部被替换虚拟屏且拓扑中不再残留 A 的虚拟屏。
+    let (mut app2_client, mut app2_host) = MemoryPeerTransport::pair(peer_a, host_id);
+    app2_client.purpose = nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp;
+    app2_host.purpose = nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp;
+    let host_clone = Arc::clone(&host);
+    let app2_task = tokio::spawn(async move {
+        host_clone
+            .handle_incoming_peer(Box::new(app2_host), Utc::now(), deadline)
+            .await
+    });
+    app2_client
+        .send_control(&ControlMessage::Hello(HandshakeHello {
+            protocol_version: PROTOCOL_VERSION,
+            client_name: "Peer-A-App-2".to_owned(),
+            os: DeviceOs::Windows,
+            requested_mode: AccessMode::FullControl,
+            capabilities: CodecCapabilities::baseline(),
+        }))
+        .await?;
+    let nonce = match app2_client.recv_control().await? {
+        Some(ControlMessage::AuthChallenge { nonce, .. }) => nonce,
+        other => panic!("expected AuthChallenge, got {other:?}"),
+    };
+    let client_nonce = *uuid::Uuid::new_v4().as_bytes();
+    app2_client
+        .send_control(&ControlMessage::AuthResponse(AuthProof {
+            method: AuthMethod::TrustedPeerKey,
+            proof_bytes: compute_auth_proof_digest(&nonce, &client_nonce, b"trusted-peer"),
+            client_nonce,
+        }))
+        .await?;
+    assert!(matches!(
+        app2_client.recv_control().await?,
+        Some(ControlMessage::AuthResult { accepted: true, .. })
+    ));
+    app2_client
+        .send_control(&ControlMessage::SessionTakeoverRequest {
+            force_replace_desktop: true,
+        })
+        .await?;
+    app2_client
+        .send_control(&ControlMessage::UpdateProfile(StreamProfile::balanced()))
+        .await?;
+    assert!(matches!(
+        app2_client.recv_control().await?,
+        Some(ControlMessage::HostInfo { .. })
+    ));
+    assert!(matches!(
+        app2_client.recv_control().await?,
+        Some(ControlMessage::NegotiateStream(_))
+    ));
+    let rec_a3 = app2_task.await.expect("app2 join")?;
     assert_eq!(host.active_sessions().len(), 1);
     assert_eq!(host.active_sessions()[0].session_id, rec_a3.session_id);
     assert!(
         vdd.active_specs().is_empty(),
         "multi-session 替换 commit_admission 必须卸载全部被替换虚拟屏"
+    );
+    assert!(
+        !host
+            .displays()
+            .iter()
+            .any(|d| d.is_virtual && d.id == vdd_handle.display_id),
+        "multi-session 替换完成后拓扑不得再残留 A 的虚拟屏"
     );
     Ok(())
 }
@@ -1272,5 +1384,170 @@ async fn takeover_messages_truncate_long_multibyte_names_on_utf8_boundaries() ->
         other => panic!("expected SessionTakenOver, got {other:?}"),
     }
     encode_control_frame(&notice).expect("wire SessionTakenOver must pass validation");
+    Ok(())
+}
+
+/// 回归验证（Issue #87 准入层）：
+/// 普通物理屏（未开启独占超级屏）的跨对端桌面视频会话同样必须互斥：
+/// 1. 同账号设备 B 未携带接管确认连接物理屏时，必须收到 `SessionTakeoverConflict { takeover_allowed: true }`，A 保持在线；
+/// 2. 临时 PIN 外部设备连接物理屏时，必须收到 `SessionTakeoverConflict { takeover_allowed: false }`，且 `force_takeover` 报 `PermissionDenied`；
+/// 3. 同账号设备 B 确认接管后，优雅顶替 A 并向 A 发送 `SessionTakenOver`。
+#[tokio::test]
+async fn same_account_physical_screen_requires_explicit_takeover_and_blocks_non_same_account()
+-> Result<(), AppError> {
+    let peer_a = endpoint_id("same_account_phys_a");
+    let peer_b = endpoint_id("same_account_phys_b");
+    let peer_pin = endpoint_id("external_phys_pin");
+    let host_id = endpoint_id("home_host_phys");
+
+    let mut policy = AccessPolicy::default();
+    policy.upsert_trust(trusted_record(
+        peer_a.clone(),
+        SAME_ACCOUNT_HOST_TRUST_LABEL,
+    ));
+    policy.upsert_trust(trusted_record(
+        peer_b.clone(),
+        SAME_ACCOUNT_MOBILE_TRUST_LABEL,
+    ));
+
+    let vdd = SpyVirtualDisplayPort::new();
+    let host = build_host_with_policy(policy, Arc::clone(&vdd));
+    let pin = host
+        .rotate_temporary_pin([4, 2, 4, 2, 4, 2, 4, 2], Utc::now(), 600, false)
+        .expect("pin");
+
+    // 1. 同账号设备 A 连接普通物理屏（不挂载任何虚拟屏）并宣告 FEAT_SAME_ACCOUNT_TAKEOVER。
+    let (viewer_a, v_a_res, h_a_res) = connect_viewer(
+        &host,
+        peer_a,
+        host_id.clone(),
+        make_connect_request(
+            host_id.clone(),
+            "Phys-PC-A",
+            AuthMethod::TrustedPeerKey,
+            b"trusted-peer".to_vec(),
+        ),
+        ViewerConnectOptions::default(),
+    )
+    .await;
+    v_a_res?;
+    let rec_a = h_a_res?;
+    let mut injector = NoopInjector;
+    host.handle_control_message(
+        rec_a.session_id,
+        &ControlMessage::PeerCapabilitiesExt {
+            feature_bits: nndesk_protocol::KNOWN_FEATURE_BITS | FEAT_SAME_ACCOUNT_TAKEOVER,
+            hw_encode: false,
+            capture_backend: String::new(),
+        },
+        &mut injector,
+    )?;
+    assert!(vdd.active_specs().is_empty(), "必须为普通物理屏场景");
+
+    // 2. 同账号设备 B 未携带接管确认：必须返回 takeover_allowed = true 的冲突拒绝。
+    let (viewer_b_probe, v_b_probe_res, h_b_probe_res) = connect_viewer(
+        &host,
+        peer_b.clone(),
+        host_id.clone(),
+        make_connect_request(
+            host_id.clone(),
+            "Phys-Phone-B",
+            AuthMethod::TrustedPeerKey,
+            b"trusted-peer".to_vec(),
+        ),
+        ViewerConnectOptions::default(),
+    )
+    .await;
+    assert!(
+        matches!(v_b_probe_res, Err(AppError::Conflict(_))),
+        "跨设备连接普通物理屏必须返回 Conflict，实际：{v_b_probe_res:?}"
+    );
+    assert!(matches!(h_b_probe_res, Err(AppError::Conflict(_))));
+    let conflict = viewer_b_probe
+        .last_takeover_conflict()
+        .expect("viewer_b_probe must receive SessionTakeoverConflict");
+    assert_eq!(conflict.holder_name, "Phys-PC-A");
+    assert!(conflict.takeover_allowed);
+    assert_eq!(host.active_sessions().len(), 1);
+
+    // 3. 非同账号临时 PIN 外部设备连接物理屏：冲突且不允许接管。
+    let (viewer_pin, v_pin_res, h_pin_res) = connect_viewer(
+        &host,
+        peer_pin.clone(),
+        host_id.clone(),
+        make_connect_request(
+            host_id.clone(),
+            "Guest-PIN",
+            AuthMethod::TemporaryPin,
+            pin.code().as_bytes().to_vec(),
+        ),
+        ViewerConnectOptions::default(),
+    )
+    .await;
+    assert!(matches!(v_pin_res, Err(AppError::Conflict(_))));
+    assert!(matches!(h_pin_res, Err(AppError::Conflict(_))));
+    assert!(
+        !viewer_pin
+            .last_takeover_conflict()
+            .expect("pin conflict")
+            .takeover_allowed
+    );
+
+    let (_viewer_pin_force, v_pin_force_res, h_pin_force_res) = connect_viewer(
+        &host,
+        peer_pin,
+        host_id.clone(),
+        make_connect_request(
+            host_id.clone(),
+            "Guest-PIN",
+            AuthMethod::TemporaryPin,
+            pin.code().as_bytes().to_vec(),
+        ),
+        ViewerConnectOptions {
+            force_takeover: true,
+        },
+    )
+    .await;
+    assert!(matches!(
+        v_pin_force_res,
+        Err(AppError::PermissionDenied(_))
+    ));
+    assert!(matches!(
+        h_pin_force_res,
+        Err(AppError::PermissionDenied(_))
+    ));
+    assert_eq!(host.active_sessions().len(), 1);
+
+    // 4. 同账号设备 B 显式接管物理屏会话：顶替 A 并向 A 发送 SessionTakenOver。
+    let (_viewer_b, v_b_res, h_b_res) = connect_viewer(
+        &host,
+        peer_b.clone(),
+        host_id.clone(),
+        make_connect_request(
+            host_id,
+            "Phys-Phone-B",
+            AuthMethod::TrustedPeerKey,
+            b"trusted-peer".to_vec(),
+        ),
+        ViewerConnectOptions {
+            force_takeover: true,
+        },
+    )
+    .await;
+    v_b_res?;
+    let rec_b = h_b_res?;
+    assert_eq!(rec_b.peer_endpoint, peer_b);
+    assert_eq!(host.active_sessions().len(), 1);
+    assert_eq!(host.active_sessions()[0].session_id, rec_b.session_id);
+
+    let transport_a = viewer_a.active_transport().expect("viewer_a transport");
+    let notice = tokio::time::timeout(Duration::from_secs(2), transport_a.recv_control())
+        .await
+        .expect("timeout waiting SessionTakenOver")?
+        .expect("expected SessionTakenOver");
+    assert!(matches!(
+        notice,
+        ControlMessage::SessionTakenOver { ref by_client_name, .. } if by_client_name == "Phys-Phone-B"
+    ));
     Ok(())
 }

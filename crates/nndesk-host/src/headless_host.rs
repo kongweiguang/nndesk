@@ -157,6 +157,9 @@ pub struct HeadlessHostRuntime {
     pub(super) cancel: CancellationToken,
     accept_task: AsyncMutex<Option<JoinHandle<()>>>,
     pub(crate) active_sessions: Arc<AsyncMutex<HashMap<SessionId, RunningHostSession>>>,
+    /// 桌面视频会话媒体拆建互斥门：串行化旧桌面会话回收（含采集线程 join 与 DXGI 释放）
+    /// 与新桌面会话建泵插入，不阻塞免视频轻量工具会话。
+    pub(super) desktop_media_gate: Arc<AsyncMutex<()>>,
     /// 已接纳但仍在握手或首帧验证启动阶段的连接处理任务队列；停机时先收束再清空会话。
     pub(super) accepted_tasks: std::sync::Mutex<Vec<JoinHandle<()>>>,
     /// 已派发的异步会话回收任务队列；停机时在清空会话后、`shutdown_all` 前有界等待收束。
@@ -609,6 +612,7 @@ impl HeadlessHostRuntime {
             cancel: CancellationToken::new(),
             accept_task: AsyncMutex::new(None),
             active_sessions: Arc::new(AsyncMutex::new(HashMap::new())),
+            desktop_media_gate: Arc::new(AsyncMutex::new(())),
             accepted_tasks: std::sync::Mutex::new(Vec::new()),
             reclaim_tasks: std::sync::Mutex::new(Vec::new()),
             shutdown_completed: AtomicBool::new(false),
