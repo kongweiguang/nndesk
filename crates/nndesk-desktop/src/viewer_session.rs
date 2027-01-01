@@ -222,6 +222,11 @@ pub struct LiveViewerSession {
     pub(crate) launch_app_on_connect: Mutex<Option<QuickLaunchApp>>,
     pub(crate) preferred_display_id: Mutex<Option<u16>>,
     pub(crate) fallback_auth_method: Mutex<Option<AuthMethod>>,
+    pub(crate) peer_credentials: Mutex<Option<Arc<crate::peer_credentials::PeerCredentialStore>>>,
+    pub(crate) window_cmd_tx: Mutex<Option<crossbeam_channel::Sender<crate::runtime::WindowCommand>>>,
+    pub(crate) remember_password_on_auth: AtomicBool,
+    pub(crate) used_saved_password: AtomicBool,
+    pub(crate) pending_remember_password: Mutex<Option<zeroize::Zeroizing<String>>>,
     pub(crate) local_display_spec: Mutex<Option<VirtualDisplaySpec>>,
     pub(crate) mac_key_mapping_reader: Mutex<Option<MacKeyMappingReader>>,
     pub(crate) iroh_transport_slot: Mutex<Option<SharedIrohTransportSlot>>,
@@ -377,6 +382,11 @@ impl LiveViewerSession {
             launch_app_on_connect: Mutex::new(None),
             preferred_display_id: Mutex::new(None),
             fallback_auth_method: Mutex::new(None),
+            peer_credentials: Mutex::new(None),
+            window_cmd_tx: Mutex::new(None),
+            remember_password_on_auth: AtomicBool::new(false),
+            used_saved_password: AtomicBool::new(false),
+            pending_remember_password: Mutex::new(None),
             local_display_spec: Mutex::new(None),
             mac_key_mapping_reader: Mutex::new(None),
             iroh_transport_slot: Mutex::new(None),
@@ -453,6 +463,50 @@ impl LiveViewerSession {
             .on_transport_ready
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(hook);
+    }
+
+    /// 注入对端无人值守密码 Vault 存储服务（仅在握手收到 `AuthResult { accepted: true }` 后落盘）。
+    pub fn set_peer_credentials(
+        &self,
+        store: Arc<crate::peer_credentials::PeerCredentialStore>,
+    ) {
+        *self
+            .peer_credentials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(store);
+    }
+
+    /// 注入控制台窗口命令通道，用于在会话进入 `Streaming` 或终态断开时即时刷新侧栏在线状态。
+    pub fn set_window_cmd_tx(&self, tx: crossbeam_channel::Sender<crate::runtime::WindowCommand>) {
+        *self.window_cmd_tx.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx);
+    }
+
+    /// 主动通知主控制台刷新设备快照（消除 30s 轮询空窗）。
+    pub(crate) fn notify_console_refresh(&self) {
+        let tx = self
+            .window_cmd_tx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(tx) = tx {
+            let _ = tx.send(crate::runtime::WindowCommand::RefreshConsoleSnapshots);
+        }
+    }
+
+    /// 配置本次连接是否需要在 `AuthResult { accepted: true }` 后记忆无人值守密码。
+    pub fn configure_remember_password(&self, remember: bool, explicit_password: Option<&str>) {
+        self.remember_password_on_auth
+            .store(remember, std::sync::atomic::Ordering::Release);
+        let pending = remember
+            .then_some(explicit_password)
+            .flatten()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| zeroize::Zeroizing::new(s.to_owned()));
+        *self
+            .pending_remember_password
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = pending;
     }
 
     /// 绑定具象 `SystemClipboardPort`（供 `OleSetClipboard` 虚拟文件挂载无损同步序号及 `Ctrl+V` 无竞态抢同步使用）。

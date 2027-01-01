@@ -77,6 +77,16 @@ pub(crate) enum ConsoleModal {
         peer_os: DeviceOs,
         target_ticket: String,
     },
+    /// 已保存设备（或最近连接）缺少记忆密码时弹出的简洁密码输入模态，支持勾选「记住密码」。
+    PromptPeerPassword {
+        device_id: DeviceId,
+        peer_name: String,
+        peer_os: DeviceOs,
+        target_input: String,
+        access_mode: nndesk_domain::AccessMode,
+        profile: nndesk_domain::StreamProfile,
+        preferred_display_id: Option<u16>,
+    },
     /// 停用并卸载 Windows 后台系统服务二次确认弹层。
     ConfirmDisableHostService,
     /// 清除固定无人值守密码二次确认弹层（处于仅无人值守密码模式时提示将自动回退临时验证码）。
@@ -140,7 +150,9 @@ pub(crate) fn modal_input_scope(modal: &ConsoleModal) -> ModalInputScope {
             ModalInputScope::Rename
         }
         ConsoleModal::PortForward { .. } => ModalInputScope::PortForward,
-        ConsoleModal::ConnectLanPeer { .. } => ModalInputScope::LanConnect,
+        ConsoleModal::ConnectLanPeer { .. } | ConsoleModal::PromptPeerPassword { .. } => {
+            ModalInputScope::LanConnect
+        }
         ConsoleModal::ConfigureWol { .. } => ModalInputScope::Wol,
         ConsoleModal::ConfirmDeleteDevice { .. }
         | ConsoleModal::ConfirmPowerAction { .. }
@@ -233,6 +245,7 @@ fn modal_kind(modal: &ConsoleModal) -> &'static str {
         ConsoleModal::QuickAppManager { .. } => "QuickAppManager",
         ConsoleModal::PortForward { .. } => "PortForward",
         ConsoleModal::ConnectLanPeer { .. } => "ConnectLanPeer",
+        ConsoleModal::PromptPeerPassword { .. } => "PromptPeerPassword",
         ConsoleModal::ConfirmDisableHostService => "ConfirmDisableHostService",
         ConsoleModal::ConfirmClearUnattendedPassword { .. } => "ConfirmClearUnattendedPassword",
     }
@@ -310,6 +323,15 @@ impl MainConsoleView {
                 peer_address_label: "192.168.1.20".to_owned(),
                 peer_os: DeviceOs::Windows,
                 target_ticket: "nnd1:test-peer".to_owned(),
+            },
+            ConsoleModal::PromptPeerPassword {
+                device_id,
+                peer_name: "测试设备".to_owned(),
+                peer_os: DeviceOs::Windows,
+                target_input: "a".repeat(64),
+                access_mode: nndesk_domain::AccessMode::FullControl,
+                profile: nndesk_domain::StreamProfile::balanced(),
+                preferred_display_id: None,
             },
             ConsoleModal::ConfirmDisableHostService,
             ConsoleModal::ConfirmClearUnattendedPassword {
@@ -887,6 +909,15 @@ pub fn render_console_modal(
             view,
             peer_name,
             peer_address_label,
+            *peer_os,
+            theme,
+            cx,
+        ),
+        ConsoleModal::PromptPeerPassword {
+            peer_name, peer_os, ..
+        } => quick_assist_lan_connect::render_peer_password_modal(
+            view,
+            peer_name,
             *peer_os,
             theme,
             cx,

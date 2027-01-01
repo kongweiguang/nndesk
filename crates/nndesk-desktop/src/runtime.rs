@@ -127,6 +127,7 @@ pub struct DesktopRuntime {
     pub device_repo: Arc<SqliteDeviceRepository>,
     pub settings_store: Arc<TomlSettingsStore>,
     pub vault: Arc<EncryptedSecretVault>,
+    pub peer_credentials: Arc<crate::peer_credentials::PeerCredentialStore>,
     pub identity_store: NodeIdentityStore,
     pub password_store: UnattendedPasswordStore,
     pub prefs: Arc<DesktopPrefsManager>,
@@ -561,6 +562,7 @@ impl DesktopRuntime {
             crate::ui_bridge::probe_host_service_snapshot(service_host.is_some())
         };
 
+        let vault_for_creds = Arc::clone(&vault);
         let rt = Arc::new(Self {
             layout,
             runtime_handle,
@@ -572,6 +574,9 @@ impl DesktopRuntime {
             device_repo,
             settings_store,
             vault,
+            peer_credentials: Arc::new(crate::peer_credentials::PeerCredentialStore::new(
+                vault_for_creds as Arc<dyn nndesk_application::ports::storage::SecretVault>,
+            )),
             identity_store,
             password_store,
             prefs,
@@ -622,6 +627,19 @@ impl DesktopRuntime {
         });
         rt.account_sync.attach_desktop_runtime(&rt);
         rt.set_cached_devices(raw_initial_devices);
+        let cred_store = Arc::clone(&rt.peer_credentials);
+        let initial_eps: Vec<EndpointIdentity> = rt
+            .cached_devices()
+            .into_iter()
+            .map(|d| d.endpoint_id)
+            .collect();
+        if !initial_eps.is_empty() {
+            rt.runtime_handle.spawn(async move {
+                cred_store
+                    .refresh_presence_for_endpoints(&initial_eps)
+                    .await;
+            });
+        }
         Ok(rt)
     }
 }

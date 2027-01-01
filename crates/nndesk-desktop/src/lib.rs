@@ -22,6 +22,7 @@ pub mod host_service;
 pub mod link_diagnostics_bridge;
 #[cfg(target_os = "macos")]
 mod mac_window_ops;
+pub mod peer_credentials;
 pub mod port_forward_runtime;
 pub mod runtime;
 pub mod server_client;

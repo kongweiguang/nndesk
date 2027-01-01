@@ -153,6 +153,29 @@ impl UiAppBridge for DesktopUiBridge {
             .map_err(|err| err.to_string())
     }
 
+    fn open_session_with_options(
+        &self,
+        request: SessionLaunchRequest,
+        remember_password: bool,
+    ) -> Result<(), String> {
+        self.runtime
+            .launch_viewer_session_with_options(request, None, remember_password)
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
+
+    fn is_explicit_local_device(&self, device_id: &DeviceId) -> bool {
+        self.is_explicit_local_device_impl(device_id)
+    }
+
+    fn has_saved_peer_password(&self, device_id: &DeviceId) -> bool {
+        self.has_saved_peer_password_impl(device_id)
+    }
+
+    fn clear_saved_peer_password(&self, device_id: DeviceId) -> Result<(), String> {
+        self.clear_saved_peer_password_impl(device_id)
+    }
+
     fn wake_device(&self, device_id: DeviceId) -> Result<(), String> {
         self.wake_device_impl(device_id)
     }

@@ -279,9 +279,13 @@ pub struct MainConsoleView {
     pub(crate) port_forward_error: Option<String>,
     pub(crate) assist_target_input: Entity<InputState>,
     pub(crate) assist_credential_input: Entity<InputState>,
+    /// 「快速连接」可选记住无人值守密码勾选态（默认 `false`，仅握手 `AuthResult { accepted: true }` 后落盘 Vault）。
+    pub(crate) assist_remember_password: bool,
     pub(crate) assist_error: Option<String>,
     /// 仅在 LAN 连接模态存活期间保存临时凭据，关闭后立即清空且不持久化。
     pub(crate) lan_connect_credential_input: Entity<InputState>,
+    /// 局域网/设备密码模态中的「记住密码」勾选态（默认 `false`，关闭即清零）。
+    pub(crate) lan_connect_remember_password: bool,
     pub(crate) lan_connect_error: Option<String>,
     pub(crate) custom_relay_input: Entity<InputState>,
     pub(crate) editing_custom_relay: bool,
@@ -699,8 +703,10 @@ impl MainConsoleView {
             port_forward_error: None,
             assist_target_input,
             assist_credential_input,
+            assist_remember_password: false,
             assist_error: None,
             lan_connect_credential_input,
+            lan_connect_remember_password: false,
             lan_connect_error: None,
             custom_relay_input,
             editing_custom_relay,

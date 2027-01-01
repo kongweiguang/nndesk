@@ -1484,7 +1484,7 @@ fn recent_quick_assist_favorite_toggle_uses_account_scope_value() {
         "本地行收藏状态不应被账号切换污染"
     );
 
-    // 账号已登录时，不在当前账号范围内的端点必须明确报错而不是回退修改全局本地行。
+    // Issue #88：账号已登录时允许星标保存外部非同账号设备为 ExplicitLocal，但严禁向服务端发起跨账号 PATCH 或混入账号信任。
     let outside_ep = EndpointIdentity::parse("9".repeat(64)).expect("outside ep");
     let outside_row = Device::new(
         "Outside-Local",
@@ -1494,18 +1494,43 @@ fn recent_quick_assist_favorite_toggle_uses_account_scope_value() {
     )
     .expect("outside row");
     let outside_id = outside_row.id;
+    let patch_count_before = server
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .patch_requests
+        .len();
     rt_handle
         .block_on(desktop.device_repo.save_device(&outside_row))
         .expect("save outside local row");
-    let err = bridge
+    let outside_saved = bridge
         .toggle_recent_target_favorite(outside_ep.as_str())
-        .expect_err("outside account scope must fail");
-    assert!(err.contains("不在当前账号"), "err={err}");
+        .expect("signed-in explicit local star must succeed")
+        .expect("device returned");
+    assert!(outside_saved.favorite);
+    assert_eq!(
+        server
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .patch_requests
+            .len(),
+        patch_count_before,
+        "收藏外部非同账号设备不得向云端发送跨账号 PATCH"
+    );
+    assert!(
+        !rt_handle
+            .block_on(
+                desktop
+                    .device_repo
+                    .is_device_in_account_scope(&scope, &outside_ep)
+            )
+            .expect("check account scope"),
+        "外部收藏设备不得混入云端同账号信任范围"
+    );
     let outside_after = rt_handle
         .block_on(desktop.device_repo.get_device(outside_id))
         .expect("query outside row")
         .expect("outside row retained");
-    assert!(!outside_after.favorite);
+    assert!(outside_after.favorite);
 
     rt_handle
         .block_on(desktop.shutdown(ShutdownDeadline::from_timeout(Duration::from_secs(3))))

@@ -196,7 +196,10 @@ pub(crate) fn submit_assist_connection(
         profile: view.settings_draft.default_profile.clone(),
         preferred_display_id: None,
     };
-    match view.bridge.open_session(req) {
+    match view
+        .bridge
+        .open_session_with_options(req, view.assist_remember_password)
+    {
         Ok(()) => {
             view.record_recent_assist_target(&parsed_target);
             view.assist_error = None;
@@ -290,6 +293,17 @@ fn render_focus_connect_card(
                         .w(px(140.0))
                         .flex_shrink_0()
                         .child(Input::new(&view.assist_credential_input)),
+                )
+                .child(
+                    div().flex_shrink_0().child(
+                        gpui_kit::component::checkbox::Checkbox::new("assist-remember-password")
+                            .checked(view.assist_remember_password)
+                            .label(crate::i18n::t("console.quick_assist.remember_password"))
+                            .on_click(cx.listener(|view, checked: &bool, _, cx| {
+                                view.assist_remember_password = *checked;
+                                cx.notify();
+                            })),
+                    ),
                 )
                 .child(
                     div().flex_shrink_0().child(

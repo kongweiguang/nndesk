@@ -516,8 +516,16 @@ impl DesktopUiBridge {
                         .map_err(|e| e.to_string())?;
                     rt.bump_devices_data_version();
                 }
-                let prefs = Arc::clone(&rt.prefs);
                 let deleted_id = device.id;
+                let deleted_ep = device.endpoint_id.clone();
+                if let Err(err) = rt
+                    .peer_credentials
+                    .delete_unattended_password(&deleted_ep)
+                    .await
+                {
+                    warn!(%deleted_id, "删除设备后清理已存无人值守密码失败：{err}");
+                }
+                let prefs = Arc::clone(&rt.prefs);
                 if let Err(err) = tokio::task::spawn_blocking(move || {
                     prefs.remove_session_window_sizes_for_device(deleted_id)
                 })
@@ -706,5 +714,67 @@ impl DesktopUiBridge {
             });
         }
         Ok(())
+    }
+
+    /// 零阻塞判断指定设备是否为本地显式保存的跨网/外部设备（不属当前账号同步范围）。
+    pub(super) fn is_explicit_local_device_impl(&self, device_id: &DeviceId) -> bool {
+        let Some(dev) = self.runtime.resolve_device_record(*device_id) else {
+            return false;
+        };
+        if dev.discovery_source == nndesk_domain::DeviceDiscoverySource::LanMdns {
+            return false;
+        }
+        let account_state = self.runtime.account_sync.account_identity_state();
+        match account_state {
+            crate::account_sync::AccountIdentityState::SignedOut { .. } => true,
+            crate::account_sync::AccountIdentityState::PendingIdentity { .. } => false,
+            crate::account_sync::AccountIdentityState::Confirmed { .. } => {
+                let guard = self
+                    .runtime
+                    .account_sync
+                    .state
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                !guard.synced_endpoints.contains(&dev.endpoint_id)
+            }
+        }
+    }
+
+    /// 零阻塞查询指定设备是否在 `SecretVault` 内存存在性缓存中存有记忆密码。
+    pub(super) fn has_saved_peer_password_impl(&self, device_id: &DeviceId) -> bool {
+        let Some(dev) = self.runtime.resolve_device_record(*device_id) else {
+            return false;
+        };
+        self.runtime
+            .peer_credentials
+            .has_saved_password_cached(&dev.endpoint_id)
+    }
+
+    /// 清除指定设备在 `SecretVault` 中保存的无人值守访问密码并即时刷新控制台快照。
+    pub(super) fn clear_saved_peer_password_impl(
+        &self,
+        device_id: DeviceId,
+    ) -> Result<(), String> {
+        if is_real_gui_thread() {
+            return Err(t("desktop.device.delete_requires_background").to_owned());
+        }
+        let rt = Arc::clone(&self.runtime);
+        await_off_gui(
+            &self.runtime.runtime_handle,
+            Duration::from_secs(6),
+            async move {
+                let dev = rt
+                    .resolve_device_record(device_id)
+                    .ok_or_else(|| t("desktop.device.not_found").to_owned())?;
+                rt.peer_credentials
+                    .delete_unattended_password(&dev.endpoint_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let _ = rt
+                    .window_cmd_tx
+                    .send(WindowCommand::RefreshConsoleSnapshots);
+                Ok(())
+            },
+        )
     }
 }

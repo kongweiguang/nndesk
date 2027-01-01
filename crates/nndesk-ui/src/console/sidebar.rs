@@ -58,7 +58,10 @@ pub fn render(
         .collect();
     let remote_online = remote_devices
         .iter()
-        .filter(|device| device.status == DeviceStatus::Online)
+        .filter(|device| {
+            device.status == DeviceStatus::Online
+                || view.bridge.active_session_count(&device.id) > 0
+        })
         .count();
 
     let primary_nav = div()
@@ -355,7 +358,7 @@ fn device_nav_item(
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
     let device_id = device.id;
-    let online = device.status == DeviceStatus::Online;
+    let online = device.status == DeviceStatus::Online || active_sessions > 0;
     let label = SharedString::from(device.name.clone());
     let stable_id = SharedString::from(format!("sidebar-device-{}", device.id));
 

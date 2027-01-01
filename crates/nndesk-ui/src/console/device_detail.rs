@@ -57,8 +57,8 @@ pub fn render_device_detail(
             .into_any_element();
     };
 
-    let online = device.status == DeviceStatus::Online;
     let active_sessions = view.bridge.active_session_count(&device.id);
+    let online = device.status == DeviceStatus::Online || active_sessions > 0;
     let default_profile = device.default_profile.clone();
     let any_popover_open = view.device_menu_open || view.more_actions_open;
 
@@ -112,16 +112,20 @@ pub fn render_device_detail(
         .into_any_element()
 }
 
-/// 渲染设备指挥卡右上角 `⋮` 按钮的干净三项上下文菜单（`刷新状态` / `重命名` / `删除设备`）。
+/// 渲染设备指挥卡右上角 `⋮` 按钮的上下文菜单（`刷新状态` / `尝试直连` / `重命名` / `清除已存密码` / `删除设备`）。
 pub(crate) fn render_device_context_menu(
     device_id: DeviceId,
     device_name: String,
     active_sessions: usize,
+    online: bool,
+    has_saved_password: bool,
+    default_profile: nndesk_domain::StreamProfile,
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
     let delete_disabled = active_sessions > 0;
     let rename_name = device_name.clone();
+    let show_direct_connect = !online && active_sessions == 0;
 
     div()
         .id("device-context-menu-popover")
@@ -151,6 +155,32 @@ pub(crate) fn render_device_context_menu(
                         );
                     })),
                 )
+                .when(show_direct_connect, |menu| {
+                    let profile = default_profile.clone();
+                    menu.child(
+                        menu_item_row(
+                            "dev-menu-try-connect",
+                            theme,
+                            IconName::Monitor,
+                            crate::i18n::t("console.device_detail.menu_try_direct_connect"),
+                            None,
+                            false,
+                            false,
+                        )
+                        .test_support()
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.device_menu_open = false;
+                            view.launch_device_session_in(
+                                device_id,
+                                nndesk_domain::AccessMode::FullControl,
+                                profile.clone(),
+                                None,
+                                window,
+                                cx,
+                            );
+                        })),
+                    )
+                })
                 .child(
                     menu_item_row(
                         "dev-menu-rename",
@@ -167,6 +197,46 @@ pub(crate) fn render_device_context_menu(
                         view.open_rename_modal(device_id, &rename_name, window, cx);
                     })),
                 )
+                .when(has_saved_password, |menu| {
+                    menu.child(
+                        menu_item_row(
+                            "dev-menu-clear-password",
+                            theme,
+                            IconName::KeyRound,
+                            crate::i18n::t("console.device_detail.menu_clear_saved_password"),
+                            None,
+                            false,
+                            false,
+                        )
+                        .test_support()
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.device_menu_open = false;
+                            let bridge = std::sync::Arc::clone(&view.bridge);
+                            cx.spawn(async move |this, cx| {
+                                let res = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        bridge.clear_saved_peer_password(device_id)
+                                    })
+                                    .await;
+                                let _ = this.update(cx, |view, cx| match res {
+                                    Ok(()) => {
+                                        view.refresh_snapshots(cx);
+                                        view.show_notice(
+                                            NoticeKind::Info,
+                                            crate::i18n::t(
+                                                "console.device_detail.saved_password_cleared",
+                                            ),
+                                            cx,
+                                        );
+                                    }
+                                    Err(err) => view.show_notice(NoticeKind::Error, err, cx),
+                                });
+                            })
+                            .detach();
+                        })),
+                    )
+                })
                 .child(popup_divider(theme))
                 .child(
                     menu_item_row(

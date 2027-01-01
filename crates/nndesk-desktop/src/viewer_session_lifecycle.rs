@@ -128,8 +128,12 @@ impl LiveViewerSession {
             .send_peer_capabilities_ext(viewer_capabilities_ext())
             .await;
         self.start_media_and_rx_loops(&snapshot).await?;
-        // 媒体与接收泵就绪后立即唤醒所有会话窗口，让 UI 快照在首帧前同步切换到最新阶段/代次。
+        // 仅在握手收到 `AuthResult { accepted: true }` 后持久化记忆密码，随即清零内存临时副本。
+        self.commit_remembered_password_on_auth_success(&snapshot.target_endpoint)
+            .await;
+        // 媒体与接收泵就绪后立即唤醒所有会话窗口并刷新主控台在线状态（消除 30s 轮询空窗）。
         self.notify_all_session_windows();
+        self.notify_console_refresh();
         self.notify_transport_ready();
         let final_snapshot = self.apply_preferred_display_if_needed(snapshot).await;
         self.resubscribe_detached_displays().await;
@@ -199,8 +203,12 @@ impl LiveViewerSession {
             .send_peer_capabilities_ext(viewer_capabilities_ext())
             .await;
         self.start_media_and_rx_loops(&snapshot).await?;
-        // 重连成功后立即唤醒全部会话窗口，避免 UI 滞后到下一次 240ms 轮询才离开等待/断线态。
+        // 仅在握手收到 `AuthResult { accepted: true }` 后持久化记忆密码。
+        self.commit_remembered_password_on_auth_success(&snapshot.target_endpoint)
+            .await;
+        // 重连成功后立即唤醒全部会话窗口并刷新主控台在线状态。
         self.notify_all_session_windows();
+        self.notify_console_refresh();
         self.notify_transport_ready();
         let final_snapshot = self.apply_preferred_display_if_needed(snapshot).await;
         self.resubscribe_detached_displays().await;
@@ -346,7 +354,13 @@ impl LiveViewerSession {
             .offered_remote_files
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = None;
-        self.orchestrator.disconnect(reason, deadline).await
+        *self
+            .pending_remember_password
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
+        let res = self.orchestrator.disconnect(reason, deadline).await;
+        self.notify_console_refresh();
+        res
     }
 
     /// 重连成功后自动向被控端重新订阅所有仍处于打开状态的独立副屏窗口。
@@ -467,6 +481,26 @@ impl LiveViewerSession {
             req.profile.chroma = ChromaSubsampling::Yuv420;
             req.profile.color_depth = ColorDepth::Bit8;
         }
+        // 凭据解析优先级：显式输入 → Vault 记忆密码 → 同账号 TrustedPeerKey。
+        let cred_store = self
+            .peer_credentials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if req.auth_method == nndesk_application::AuthMethod::TrustedPeerKey
+            && req.credential == b"trusted-peer"
+            && let Some(ref store) = cred_store
+            && let Ok(Some(saved)) = store
+                .load_unattended_password(&req.target.endpoint_id)
+                .await
+        {
+            req.auth_method = nndesk_application::AuthMethod::UnattendedPassword;
+            req.credential = saved.as_bytes().to_vec();
+            self.used_saved_password.store(true, Ordering::Release);
+        } else {
+            self.used_saved_password.store(false, Ordering::Release);
+        }
+        let target_endpoint = req.target.endpoint_id.clone();
         let fallback_method = *self
             .fallback_auth_method
             .lock()
@@ -485,6 +519,22 @@ impl LiveViewerSession {
         let snapshot = match first {
             Ok(snapshot) => Ok(snapshot),
             Err(AppError::AuthFailed(first_err)) => {
+                // 鉴权失败绝不保存错误密码；若使用的是 Vault 记忆密码则立即删除密文防死循环爆破。
+                *self
+                    .pending_remember_password
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = None;
+                self.remember_password_on_auth
+                    .store(false, Ordering::Release);
+                if self.used_saved_password.swap(false, Ordering::AcqRel) {
+                    if let Some(ref store) = cred_store {
+                        let _ = store.delete_unattended_password(&target_endpoint).await;
+                    }
+                    self.notify_console_refresh();
+                    return Err(AppError::AuthFailed(
+                        "已保存的无人值守密码被拒绝并已自动清除，请重新输入密码连接".to_owned(),
+                    ));
+                }
                 let Some(alt_method) = fallback_method.filter(|m| *m != req.auth_method) else {
                     return Err(AppError::AuthFailed(first_err));
                 };
@@ -564,6 +614,47 @@ impl LiveViewerSession {
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = None;
         self.uac_warning.store(false, Ordering::Relaxed);
+    }
+
+    /// 仅在握手收到 `AuthResult { accepted: true }` 后将待记忆密码写入加密 `SecretVault` 并立即清零内存缓冲。
+    async fn commit_remembered_password_on_auth_success(
+        &self,
+        endpoint_id: &nndesk_domain::EndpointIdentity,
+    ) {
+        let should_remember = self
+            .remember_password_on_auth
+            .swap(false, Ordering::AcqRel);
+        let pending = self
+            .pending_remember_password
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        if !should_remember {
+            return;
+        }
+        let Some(password) = pending else {
+            return;
+        };
+        let accepted_method = self
+            .request
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .auth_method;
+        if accepted_method != nndesk_application::AuthMethod::UnattendedPassword {
+            return;
+        }
+        let store = self
+            .peer_credentials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(store) = store
+            && let Err(err) = store
+                .store_unattended_password(endpoint_id, password.as_str())
+                .await
+        {
+            warn!("握手成功后保存对端无人值守密码失败：{err}");
+        }
     }
 
     /// 启动并注册当前活跃解码线程与异步接收泵。

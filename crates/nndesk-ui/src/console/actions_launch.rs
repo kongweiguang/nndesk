@@ -15,6 +15,56 @@ use crate::{
 };
 
 impl MainConsoleView {
+    /// 按设备与指定模式/画质发起远程桌面连接；对非同账号且尚无 Vault 记忆密码的本地设备弹出简洁密码输入模态。
+    pub(crate) fn launch_device_session_in(
+        &mut self,
+        device_id: DeviceId,
+        access_mode: AccessMode,
+        profile: StreamProfile,
+        preferred_display_id: Option<u16>,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session_launching_for == Some(device_id) {
+            return;
+        }
+        let Some(device) = self
+            .devices
+            .iter()
+            .find(|item| item.id == device_id)
+            .cloned()
+        else {
+            self.show_notice(
+                NoticeKind::Error,
+                crate::i18n::t("console.actions.device_not_found"),
+                cx,
+            );
+            return;
+        };
+        if self.bridge.is_explicit_local_device(&device.id)
+            && !self.bridge.has_saved_peer_password(&device.id)
+        {
+            self.clear_lan_connect_credential(window, cx);
+            self.active_modal = Some(crate::console::modals::ConsoleModal::PromptPeerPassword {
+                device_id: device.id,
+                peer_name: device.name,
+                peer_os: device.os,
+                target_input: device.endpoint_id.as_str().to_owned(),
+                access_mode,
+                profile,
+                preferred_display_id,
+            });
+            let input_focus = gpui_kit::Focusable::focus_handle(
+                self.lan_connect_credential_input.read(cx),
+                cx,
+            );
+            self.begin_modal_focus(&input_focus, window, cx);
+            cx.notify();
+            return;
+        }
+        self.launch_device_session(device_id, access_mode, profile, preferred_display_id, cx);
+    }
+
     /// 按设备与指定模式/画质发起远程桌面连接，内置短冷却防双击重入避免重复拉起双会话窗。
     pub(crate) fn launch_device_session(
         &mut self,

@@ -244,7 +244,7 @@ impl DesktopRuntime {
         self: &Arc<Self>,
         req: SessionLaunchRequest,
     ) -> Result<Arc<LiveViewerSession>, AppError> {
-        self.launch_viewer_session_with_app(req, None)
+        self.launch_viewer_session_with_options(req, None, false)
     }
 
     /// 启动一条主控端实时会话，绑定 `PortForwardRuntime` 断线重连热替换钩子与 `IrohPeerTransport` 捕获槽。
@@ -252,6 +252,16 @@ impl DesktopRuntime {
         self: &Arc<Self>,
         req: SessionLaunchRequest,
         launch_app: Option<QuickLaunchApp>,
+    ) -> Result<Arc<LiveViewerSession>, AppError> {
+        self.launch_viewer_session_with_options(req, launch_app, false)
+    }
+
+    /// 启动一条主控端实时会话并按需在 `AuthResult { accepted: true }` 后记住无人值守密码。
+    pub fn launch_viewer_session_with_options(
+        self: &Arc<Self>,
+        req: SessionLaunchRequest,
+        launch_app: Option<QuickLaunchApp>,
+        remember_password: bool,
     ) -> Result<Arc<LiveViewerSession>, AppError> {
         let mut ticket = self.directory.parse_connect_target(&req.target_input)?;
         if let Some(ref svc) = self.service_host
@@ -295,6 +305,11 @@ impl DesktopRuntime {
         );
         let (auth_method, fallback_auth_method, credential_bytes) =
             resolve_launch_auth_strategy(req.credential.as_deref());
+        let explicit_password_for_vault = if remember_password {
+            req.credential.as_deref()
+        } else {
+            None
+        };
 
         let settings = self.cached_settings();
         let codec_report = self.codec_report();
@@ -338,6 +353,12 @@ impl DesktopRuntime {
             active_transport_forced_relay,
         )?;
         session.set_iroh_transport_slot(captured_peer);
+        session.set_peer_credentials(Arc::clone(&self.peer_credentials));
+        session.set_window_cmd_tx(self.window_cmd_tx.clone());
+        session.configure_remember_password(
+            explicit_password_for_vault.is_some(),
+            explicit_password_for_vault,
+        );
         session.set_system_clipboard(Some(Arc::clone(&self.clipboard)));
         session.set_preferred_display_id(req.preferred_display_id);
         session.set_fallback_auth_method(fallback_auth_method);
