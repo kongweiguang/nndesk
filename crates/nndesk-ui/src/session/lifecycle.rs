@@ -559,7 +559,11 @@ impl RemoteSessionView {
             cx.notify();
         }
         if let Some(error) = reconnect_error {
-            self.show_error_banner(error, cx);
+            // 若已存在结构化占用冲突（页面正展示琥珀色「会话已被其他设备占用」确认卡片），
+            // 仅结束加载态而不叠加底部冗余红色「重新连接失败：资源冲突」toast。
+            if self.bridge.last_takeover_conflict().is_none() {
+                self.show_error_banner(error, cx);
+            }
         } else if let Some(error) = relay_error {
             self.show_error_banner(error, cx);
         } else if let Some(note) = path_banner {
