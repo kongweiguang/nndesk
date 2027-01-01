@@ -19,7 +19,7 @@ use nndesk_application::{
             CaptureOutcome, CapturedFrame, DisplayInfo, InputInjector, PixelFormat, ScreenCapturer,
             VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec,
         },
-        transport::{ConnectionPurpose, PeerTransport, TransportEndpoint},
+        transport::{PeerTransport, TransportEndpoint},
     },
 };
 use nndesk_domain::{
@@ -206,8 +206,11 @@ async fn start_service_host(
 }
 
 /// 将底层传输端点固定为 `ConnectionPurpose::StandaloneApp`，供同对端与桌面会话合法并存（#87）。
+/// `HeadlessHostRuntime` 仅在 Windows 交互式桌面会话上宣告 `APP_PROTOCOL_ALPN`，故仅在 Windows 启用。
+#[cfg(windows)]
 struct StandaloneEndpointAdapter(Arc<IrohTransportEndpoint>);
 
+#[cfg(windows)]
 #[async_trait::async_trait]
 impl TransportEndpoint for StandaloneEndpointAdapter {
     fn local_endpoint_id(&self) -> nndesk_domain::EndpointIdentity {
@@ -220,7 +223,11 @@ impl TransportEndpoint for StandaloneEndpointAdapter {
         deadline: Instant,
     ) -> Result<Box<dyn PeerTransport>, AppError> {
         self.0
-            .connect_with_purpose(target, ConnectionPurpose::StandaloneApp, deadline)
+            .connect_with_purpose(
+                target,
+                nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp,
+                deadline,
+            )
             .await
     }
 
@@ -260,6 +267,7 @@ async fn connect_viewer(
 }
 
 /// 在复用端点上建立同对端 `StandaloneApp` 交互会话，验证 #87 下合法双交互会话批量断开。
+#[cfg(windows)]
 async fn connect_standalone_viewer(
     host: &Arc<HeadlessHostRuntime>,
     viewer_ep: &Arc<IrohTransportEndpoint>,
@@ -431,6 +439,8 @@ async fn service_kick_session_propagates_revoke_failure_and_reclaims() {
 }
 
 /// KickAllSessions 在首路失败后必须继续断开其余会话、回收全部泵并返回汇总错误。
+/// 依赖同对端 `Desktop + StandaloneApp` 合法并存（#87），仅 Windows 交互式宿主开启 `APP_PROTOCOL_ALPN`。
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn service_kick_all_sessions_collects_partial_failures_and_continues() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
@@ -480,6 +490,8 @@ async fn service_kick_all_sessions_collects_partial_failures_and_continues() {
 }
 
 /// 干净路径下 KickAllSessions 在全部撤权与虚拟屏还原成功后返回 Ok 且回收全部资源。
+/// 依赖同对端 `Desktop + StandaloneApp` 合法并存（#87），仅 Windows 交互式宿主开启 `APP_PROTOCOL_ALPN`。
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn service_kick_all_sessions_succeeds_when_all_disconnect_cleanly() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;

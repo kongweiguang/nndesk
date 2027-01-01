@@ -163,7 +163,7 @@ pub(crate) fn capture_cg_display_bgra(
     unsafe extern "C" {
         fn CFDataGetBytePtr(data: *mut c_void) -> *const u8;
         fn CFDataGetLength(data: *mut c_void) -> isize;
-        fn CFRelease(cf: *mut c_void);
+        fn CFRelease(cf: *const c_void);
     }
 
     // SAFETY: CoreGraphics/CoreFoundation 返回的 Create/Copy 对象均在本函数内配对 Release，无跨线程泄漏。
@@ -229,7 +229,7 @@ pub(crate) fn capture_cg_display_bgra(
             } else {
                 None
             };
-            CFRelease(cf_data);
+            CFRelease(cf_data.cast_const());
             out
         })();
         CGImageRelease(image);
