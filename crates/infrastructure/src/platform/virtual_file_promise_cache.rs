@@ -4,7 +4,7 @@
 //! - 首次触发访达粘贴（`Cmd+V`）时，将当前 `offer_id` 的目录树（含空文件夹与多级子文件）按 64 KiB 流式写入
 //!   会话隔离暂存目录 `<stage_root>/offer-<offer_id>/`（先写 `.part` 再原子重命名）；
 //! - 同一 `offer_id` 再次粘贴时，核验暂存顶层路径仍存活后 **0ms 直接命中缓存返回**，不重复消耗网络流量；
-//! - 携带 `org.nspasteboard.TransientType` 与 `NNDeskVirtualClipboardOrigin` 双标记并登记自有 `changeCount`，
+//! - 携带 `org.nspasteboard.TransientType` 与 nnDesk 来源标记并登记自有 `changeCount`，
 //!   既阻止第三方剪贴板历史工具提前触发下载，也彻底阻断本机轮询自回环；
 //! - 会话断开或对端撤回供给时，幂等取消在途拉流并递归清理全部暂存目录。
 //!
@@ -24,16 +24,16 @@ use uuid::Uuid;
 
 use crate::platform::virtual_file_source::{
     DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, SequentialVirtualFileStream, VirtualFileChunkSource,
-    VirtualFileDescriptor, VirtualFileError, WIN_VIRTUAL_CLIPBOARD_ORIGIN_FORMAT,
-    record_virtual_clipboard_sequence, sanitize_virtual_relative_descriptor_path,
+    VirtualFileDescriptor, VirtualFileError, record_virtual_clipboard_sequence,
+    sanitize_virtual_relative_descriptor_path,
 };
 
 /// macOS `NSPasteboardTypeFileURL` 标准 UTI（`public.file-url`）。
 pub const MAC_PASTEBOARD_FILE_URL_UTI: &str = "public.file-url";
 /// nspasteboard.org 瞬态类型标记：禁止第三方剪贴板管理器后台预读导致提前拉流。
 pub const MAC_PASTEBOARD_TRANSIENT_UTI: &str = "org.nspasteboard.TransientType";
-/// NNDesk 自有虚拟剪贴板来源标记类型。
-pub const MAC_PASTEBOARD_ORIGIN_UTI: &str = WIN_VIRTUAL_CLIPBOARD_ORIGIN_FORMAT;
+/// 与 AppKit 桥接层的 `kNNDeskOriginType` 对应。Windows 自定义格式名不是有效的 UTI。
+pub const MAC_PASTEBOARD_ORIGIN_UTI: &str = "com.kongweiguang.nndesk.virtual-clipboard-origin";
 
 /// 单个待挂载至 macOS `NSPasteboard` 延迟承诺的目录树节点描述。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,11 +155,23 @@ impl PasteboardPromiseStageCache {
 
     /// 按需兑现指定 `offer_id` 的完整顶层路径列表：若同 `offer_id` 已落盘且文件仍在，0ms 直接返回缓存实现二次秒贴。
     pub fn fulfill_offer(&self, offer_id: u64) -> Result<Vec<PathBuf>, VirtualFileError> {
+        self.fulfill_if_current(offer_id, || true)
+    }
+
+    /// 在持有缓存锁后校验调用者身份，防止等待锁期间同号新供给取代旧供给。回调只能读原子状态。
+    pub(crate) fn fulfill_if_current(
+        &self,
+        offer_id: u64,
+        is_current: impl FnOnce() -> bool,
+    ) -> Result<Vec<PathBuf>, VirtualFileError> {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(VirtualFileError::Cancelled { file_index: 0 });
         }
 
         let mut guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
+        if !is_current() {
+            return Err(VirtualFileError::Cancelled { file_index: 0 });
+        }
         let state = guard
             .as_mut()
             .ok_or_else(|| VirtualFileError::Disconnected {
@@ -268,6 +280,10 @@ impl Drop for PasteboardPromiseStageCache {
         self.cleanup_session_all();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/promise_cache.rs"]
+mod tests;
 
 /// 将净化后的 `/` 分隔相对路径安全拼接在 `base` 暂存目录下，二次拦截任何越界成分。
 fn join_relative_under(base: &Path, clean_rel: &str) -> Result<PathBuf, VirtualFileError> {
