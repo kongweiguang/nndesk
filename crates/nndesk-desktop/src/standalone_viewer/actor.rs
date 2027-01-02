@@ -58,7 +58,7 @@ impl Actor {
                     if !self.has_active_shells() {
                         break None;
                     }
-                    let hub_notified = input_hub.notified();
+                    let hub_notified = input_hub.urgent_notified();
                     tokio::pin!(hub_notified);
                     hub_notified.as_mut().enable();
                     tokio::select! {
@@ -195,27 +195,21 @@ impl Actor {
                     .pending_activation
                     .as_ref()
                     .map(|pending| pending.deadline);
-                let hub_notified = input_hub.notified();
-                tokio::pin!(hub_notified);
-                hub_notified.as_mut().enable();
+                let urgent_notified = input_hub.urgent_notified();
+                let coalesced_notified = input_hub.coalesced_notified();
+                tokio::pin!(urgent_notified);
+                tokio::pin!(coalesced_notified);
+                urgent_notified.as_mut().enable();
+                coalesced_notified.as_mut().enable();
                 tokio::select! {
                     biased;
                     _ = self.cancel.cancelled() => break,
-                    _ = &mut hub_notified => {
+                    _ = &mut urgent_notified => {
                         for urgent in input_hub.drain_urgent() {
                             if !self.intent(urgent, &transport, &mut clipboard, &mut video).await {
                                 retry = self.has_active_shells();
                                 failure = true;
                                 break;
-                            }
-                        }
-                        if !failure {
-                            for coalesced in input_hub.drain_coalesced() {
-                                if !self.intent(coalesced, &transport, &mut clipboard, &mut video).await {
-                                    retry = self.has_active_shells();
-                                    failure = true;
-                                    break;
-                                }
                             }
                         }
                     },
@@ -333,7 +327,17 @@ impl Actor {
                         }
                         Err(error @ (nndesk_session_core::AppError::AuthFailed(_) | nndesk_session_core::AppError::PermissionDenied(_))) => { self.end_revoked(error.to_string()); revoked = true; break; },
                         Ok(None) | Err(_) => { retry = self.has_active_shells(); break; }
-                    }
+                    },
+                    // 最低优先级排空高频合并 Pointer/Wheel，防止持续鼠标输入饿死可靠按键与远端控制消息。
+                    _ = &mut coalesced_notified => {
+                        for coalesced in input_hub.drain_coalesced() {
+                            if !self.intent(coalesced, &transport, &mut clipboard, &mut video).await {
+                                retry = self.has_active_shells();
+                                failure = true;
+                                break;
+                            }
+                        }
+                    },
                 }
             }
             self.revoke_bindings();

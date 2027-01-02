@@ -396,7 +396,7 @@ impl Actor {
                     _ => {}
                 }
             }
-            let hub_notified = input_hub.notified();
+            let hub_notified = input_hub.urgent_notified();
             tokio::pin!(hub_notified);
             hub_notified.as_mut().enable();
             tokio::select! {

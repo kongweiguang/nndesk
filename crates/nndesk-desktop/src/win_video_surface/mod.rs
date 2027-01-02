@@ -62,6 +62,7 @@ pub struct WinVideoSurfacePresenter {
     swap_chain: IDXGISwapChain3,
     shared_cache: SharedTextureCache,
     viewport: PhysicalVideoViewport,
+    last_clip: (f32, f32, f32, f32),
     is_hdr10: bool,
     visible: bool,
     vp_state: Option<VideoProcessorState>,
@@ -167,6 +168,7 @@ impl WinVideoSurfacePresenter {
             (comp_device, comp_target, comp_visual)
         };
 
+        let initial_clip = (0.0, 0.0, viewport.width as f32, viewport.height as f32);
         Ok(Self {
             hwnd,
             device,
@@ -180,6 +182,7 @@ impl WinVideoSurfacePresenter {
             swap_chain,
             shared_cache: SharedTextureCache::default(),
             viewport,
+            last_clip: initial_clip,
             is_hdr10,
             visible: true,
             vp_state: None,
@@ -200,12 +203,13 @@ impl WinVideoSurfacePresenter {
         viewport: PhysicalVideoViewport,
         image_bounds: (f32, f32, f32, f32),
     ) -> Result<(), String> {
-        if self.viewport == viewport {
+        if self.viewport == viewport && self.last_clip == image_bounds {
             return Ok(());
         }
         let size_changed =
             self.viewport.width != viewport.width || self.viewport.height != viewport.height;
         self.viewport = viewport;
+        self.last_clip = image_bounds;
         if size_changed && viewport.is_non_empty() {
             self.vp_state = None;
             let (format, _) = select_swapchain_format_and_colorspace(self.is_hdr10);

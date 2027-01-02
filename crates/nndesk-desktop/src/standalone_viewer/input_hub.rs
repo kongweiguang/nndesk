@@ -83,13 +83,21 @@ impl Default for ShellInputSlot {
 pub(crate) struct StandaloneInputHub {
     slots: Mutex<HashMap<SessionId, Arc<ShellInputSlot>>>,
     lifecycle: Mutex<BTreeMap<SessionId, PendingLifecycle>>,
-    notify: Notify,
+    /// 仅由关闭/取消/释放锁存/生命周期兜底触发（高优先级，永不被高频移动淹没）。
+    urgent_notify: Notify,
+    /// 仅由高频 `Pointer`/`Wheel` 触发（最低优先级，杜绝 `biased;` 饥饿可靠控制与按键）。
+    coalesced_notify: Notify,
 }
 
 impl StandaloneInputHub {
-    /// 获取供 `tokio::select!` 等待的唤醒通知句柄。
-    pub(crate) fn notified(&self) -> tokio::sync::futures::Notified<'_> {
-        self.notify.notified()
+    /// 获取高优先级紧急/生命周期唤醒通知句柄。
+    pub(crate) fn urgent_notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.urgent_notify.notified()
+    }
+
+    /// 获取低优先级合并鼠标/滚轮唤醒通知句柄。
+    pub(crate) fn coalesced_notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.coalesced_notify.notified()
     }
 
     /// 取得或初始化指定壳的高频输入槽；若该壳已被标记待关闭则返回 `None`。
@@ -123,7 +131,7 @@ impl StandaloneInputHub {
             continuity,
             pos,
         });
-        self.notify.notify_one();
+        self.coalesced_notify.notify_one();
     }
 
     /// 饱和累加同绑定滚轮增量（永不阻塞主队列）。
@@ -149,7 +157,7 @@ impl StandaloneInputHub {
                 _ => Some(incoming),
             };
         }
-        self.notify.notify_one();
+        self.coalesced_notify.notify_one();
     }
 
     /// 当按键/按钮释放或全释放屏障遭遇队满时，原子锁存 `release_all_needed` 防止远端卡键。
@@ -167,7 +175,7 @@ impl StandaloneInputHub {
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some((ticket, continuity));
         slot.release_all_needed.store(true, Ordering::Release);
-        self.notify.notify_one();
+        self.urgent_notify.notify_one();
     }
 
     /// 兜底登记窗口关闭/取消意图：立即压制同壳其它待发生命周期与高频输入，防止复活或泄漏。
@@ -185,7 +193,7 @@ impl StandaloneInputHub {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&shell);
-        self.notify.notify_one();
+        self.urgent_notify.notify_one();
     }
 
     /// 兜底登记显式重连意图（若该壳已标记关闭则忽略）。
@@ -195,7 +203,7 @@ impl StandaloneInputHub {
         if entry.close.is_none() {
             entry.reconnect = true;
             drop(lifecycle);
-            self.notify.notify_one();
+            self.urgent_notify.notify_one();
         }
     }
 
@@ -206,7 +214,7 @@ impl StandaloneInputHub {
         if entry.close.is_none() {
             entry.relaunch = true;
             drop(lifecycle);
-            self.notify.notify_one();
+            self.urgent_notify.notify_one();
         }
     }
 
@@ -222,7 +230,7 @@ impl StandaloneInputHub {
         if entry.close.is_none() {
             entry.select = Some((candidate_request, window_id));
             drop(lifecycle);
-            self.notify.notify_one();
+            self.urgent_notify.notify_one();
         }
     }
 
@@ -239,7 +247,7 @@ impl StandaloneInputHub {
         if entry.close.is_none() {
             entry.committed_resize = Some((ticket, width, height));
             drop(lifecycle);
-            self.notify.notify_one();
+            self.urgent_notify.notify_one();
         }
     }
 

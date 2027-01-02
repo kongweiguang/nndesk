@@ -24,6 +24,14 @@ pub(crate) fn take_latest_surface(
     LiveViewerSession::take_latest_surface(session_id, secondary_display_id)
 }
 
+/// 清空指定 `(session_id, secondary_display_id)` 表面槽内的旧帧但保留槽位注册（主窗切屏防断流）。
+pub(crate) fn clear_surface_slot(
+    session_id: nndesk_proto::SessionId,
+    secondary_display_id: Option<u16>,
+) {
+    LiveViewerSession::clear_surface_slot(session_id, secondary_display_id);
+}
+
 /// 在窗口关闭或流退订时注销对应帧槽，防止跨会话句柄或显存表面泄漏。
 pub(crate) fn remove_surface_slot(
     session_id: nndesk_proto::SessionId,
@@ -309,5 +317,38 @@ mod tests {
         assert_eq!(state.consecutive_skipped_native, 0);
         assert!(state.hide_native());
         assert!(!state.is_native_active());
+        // 主窗切屏调用 `clear_surface_slot` 仅清旧帧但保留槽位注册，确保后续帧仍可正常拉取。
+        let sid = SessionId::new();
+        let slot = Arc::new(AtomicLatestFrameSlot::new());
+        LiveViewerSession::bind_surface_slot(sid, None, Arc::clone(&slot));
+        let _ = slot.push(DecodedSurface::CpuBgra(DecodedFrame {
+            frame_seq: 11,
+            capture_timestamp_us: 1,
+            decode_time_us: 1,
+            width: 2,
+            height: 2,
+            stride: 8,
+            pixel_format: PixelFormat::Bgra8,
+            data: vec![0; 16],
+        }));
+        clear_surface_slot(sid, None);
+        assert!(take_latest_surface(sid, None).is_none());
+        let _ = slot.push(DecodedSurface::CpuBgra(DecodedFrame {
+            frame_seq: 12,
+            capture_timestamp_us: 1,
+            decode_time_us: 1,
+            width: 2,
+            height: 2,
+            stride: 8,
+            pixel_format: PixelFormat::Bgra8,
+            data: vec![0; 16],
+        }));
+        assert_eq!(
+            take_latest_surface(sid, None)
+                .expect("still registered")
+                .frame_seq(),
+            12
+        );
+        remove_surface_slot(sid, None);
     }
 }

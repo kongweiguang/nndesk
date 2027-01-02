@@ -255,16 +255,23 @@ fn copy_bgra_texture_to_vec(
     let row_bytes = (width as usize).saturating_mul(4);
     let mut out = vec![0u8; row_bytes.saturating_mul(height as usize)];
     let pitch = mapped.RowPitch as usize;
-    if !mapped.pData.is_null() && pitch >= row_bytes {
-        for y in 0..height as usize {
-            // SAFETY: `mapped.pData` 在 `Map`/`Unmap` 期间有效且每行长度 `pitch >= row_bytes`。
-            unsafe {
-                ptr::copy_nonoverlapping(
-                    (mapped.pData as *const u8).add(y * pitch),
-                    out.as_mut_ptr().add(y * row_bytes),
-                    row_bytes,
-                );
-            }
+    if mapped.pData.is_null() || pitch < row_bytes {
+        unsafe {
+            context.Unmap(&staging, 0);
+        }
+        return Err(format!(
+            "截屏 staging 纹理映射无效（null={} pitch={pitch} row_bytes={row_bytes}）",
+            mapped.pData.is_null()
+        ));
+    }
+    for y in 0..height as usize {
+        // SAFETY: 已校验 `mapped.pData` 非空且 `pitch >= row_bytes`，`Map`/`Unmap` 期间可读。
+        unsafe {
+            ptr::copy_nonoverlapping(
+                (mapped.pData as *const u8).add(y * pitch),
+                out.as_mut_ptr().add(y * row_bytes),
+                row_bytes,
+            );
         }
     }
     unsafe {

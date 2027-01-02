@@ -147,19 +147,16 @@ fn readback_mac_pixel_buffer_bgra(
     surface: &nndesk_media::frame_pool::MacPixelBufferSurface,
 ) -> Option<DecodedFrame> {
     use core::ffi::c_void;
-    const K_CV_PIXEL_BUFFER_LOCK_READ_ONLY: u64 = 1;
-    const K_CV_PIXEL_FORMAT_TYPE_32_BGRA: u32 = 0x4247_5241;
+    use nndesk_media::codec::mac_vt_ffi::{
+        K_CV_PIXEL_BUFFER_LOCK_READ_ONLY, VtDecodeScratchBuffers,
+        convert_decoded_pixel_buffer_to_bgra,
+    };
     #[link(name = "CoreVideo", kind = "framework")]
     unsafe extern "C" {
-        fn CVPixelBufferLockBaseAddress(pb: *const c_void, lock_flags: u64) -> i32;
-        fn CVPixelBufferUnlockBaseAddress(pb: *const c_void, unlock_flags: u64) -> i32;
-        fn CVPixelBufferGetBaseAddress(pb: *const c_void) -> *const u8;
-        fn CVPixelBufferGetBytesPerRow(pb: *const c_void) -> usize;
-        fn CVPixelBufferGetWidth(pb: *const c_void) -> usize;
-        fn CVPixelBufferGetHeight(pb: *const c_void) -> usize;
-        fn CVPixelBufferGetPixelFormatType(pb: *const c_void) -> u32;
+        fn CVPixelBufferLockBaseAddress(pb: *mut c_void, lock_flags: u64) -> i32;
+        fn CVPixelBufferUnlockBaseAddress(pb: *mut c_void, unlock_flags: u64) -> i32;
     }
-    struct UnlockGuard(*const c_void);
+    struct UnlockGuard(*mut c_void);
     impl Drop for UnlockGuard {
         fn drop(&mut self) {
             unsafe {
@@ -167,13 +164,10 @@ fn readback_mac_pixel_buffer_bgra(
             }
         }
     }
-    // SAFETY: `objc2_core_foundation::CFRetained<T>` 为 `NonNull<T>` 的透明包装。
-    let pb_ptr = unsafe { *(&raw const surface.pixel_buffer).cast::<*const c_void>() };
+    // SAFETY: `objc2-core-foundation 0.3.2` 中 `CFRetained<T>` 为 `NonNull<T>` 的 `#[repr(transparent)]` 包装；
+    // `nndesk-desktop` 未直接依赖 `objc2-core-foundation`，且 `Cargo.toml` 处于 Wave 4A 禁改区。
+    let pb_ptr = unsafe { *(&raw const surface.pixel_buffer).cast::<*mut c_void>() };
     if pb_ptr.is_null() {
-        return None;
-    }
-    let fmt = unsafe { CVPixelBufferGetPixelFormatType(pb_ptr) };
-    if fmt != K_CV_PIXEL_FORMAT_TYPE_32_BGRA {
         return None;
     }
     let rc = unsafe { CVPixelBufferLockBaseAddress(pb_ptr, K_CV_PIXEL_BUFFER_LOCK_READ_ONLY) };
@@ -181,31 +175,22 @@ fn readback_mac_pixel_buffer_bgra(
         return None;
     }
     let _guard = UnlockGuard(pb_ptr);
-    let base = unsafe { CVPixelBufferGetBaseAddress(pb_ptr) };
-    let bpr = unsafe { CVPixelBufferGetBytesPerRow(pb_ptr) };
-    let width = unsafe { CVPixelBufferGetWidth(pb_ptr) };
-    let height = unsafe { CVPixelBufferGetHeight(pb_ptr) };
-    let row_bytes = width.checked_mul(4)?;
-    if base.is_null() || width == 0 || height == 0 || bpr < row_bytes {
+    let mut scratch = VtDecodeScratchBuffers::default();
+    let mut data = Vec::new();
+    // 复用 `nndesk_media` 解码转换管线，完整支持 `420v`/`420f`/`444v`/`444f`/`P010` 与 `32BGRA`。
+    let (width, height) =
+        unsafe { convert_decoded_pixel_buffer_to_bgra(pb_ptr, &mut scratch, &mut data).ok()? };
+    if width == 0 || height == 0 {
         return None;
     }
-    let mut data = vec![0u8; row_bytes.checked_mul(height)?];
-    for row in 0..height {
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                base.add(row * bpr),
-                data.as_mut_ptr().add(row * row_bytes),
-                row_bytes,
-            );
-        }
-    }
+    let stride = width.checked_mul(4)?;
     Some(DecodedFrame {
         frame_seq: surface.frame_seq,
         capture_timestamp_us: surface.capture_timestamp_us,
         decode_time_us: surface.decode_time_us,
-        width: u32::try_from(width).ok()?,
-        height: u32::try_from(height).ok()?,
-        stride: u32::try_from(row_bytes).ok()?,
+        width,
+        height,
+        stride,
         pixel_format: nndesk_session_core::ports::media::PixelFormat::Bgra8,
         data,
     })
@@ -279,6 +264,19 @@ impl LiveViewerSession {
             && let Some(cb) = entry.disable_cb
         {
             cb();
+        }
+    }
+
+    /// 清空指定 `(session_id, secondary_display_id)` 表面槽中的陈旧帧，但**保留槽位注册**
+    /// 以免主窗切屏时断开仍在运行的同一 `ViewerMediaRunner` 帧路由（仅在关窗/停机时注销）。
+    pub(crate) fn clear_surface_slot(session_id: SessionId, secondary_display_id: Option<u16>) {
+        let slot = Self::surface_slot_registry()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&(session_id, secondary_display_id))
+            .map(|e| Arc::clone(&e.slot));
+        if let Some(slot) = slot {
+            let _ = slot.clear();
         }
     }
 

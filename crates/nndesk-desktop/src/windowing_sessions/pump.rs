@@ -81,12 +81,13 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
             let surface_display_id = secondary_display_id
                 .or_else(|| session_for_pump.orchestrator.snapshot().active_display_id)
                 .unwrap_or(0);
-            // P1-G：主窗口切换显示器时立即清空旧显示器表面槽与保留帧，避免跨屏串帧或旧截屏。
+            // P1-G：主窗口切换显示器时清空旧显示器残留帧与保留表面，但保留表面槽注册，
+            // 确保仍在运行的同一 `ViewerMediaRunner` 可继续向主窗口投递新显示器画面。
             if secondary_display_id.is_none() {
                 if let Some(prev) = last_primary_surface_display_id
                     && prev != surface_display_id
                 {
-                    crate::windowing::surface::remove_surface_slot(session_id, None);
+                    crate::windowing::surface::clear_surface_slot(session_id, None);
                     session_for_pump.clear_retained_surface(None);
                     let _ = native_surface.hide_native();
                 }
