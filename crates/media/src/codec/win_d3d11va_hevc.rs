@@ -104,19 +104,9 @@ impl WinD3d11vaHevcDecoder {
         let (device, context, video_device, video_context) = create_protected_video_device()?;
         let ayuv_converter = D3d11AyuvToBgraConverter::new(device.clone(), context.clone())?;
         Ok(Self {
-            device,
-            context,
-            video_device,
-            video_context,
-            ayuv_converter,
-            nv12_staging: None,
-            uv_scratch: Vec::new(),
-            params,
-            dpb: HevcDpb::new(),
-            pool: None,
-            feedback_seq: 0,
-            stand_in_count: 0,
-            pending_idr_request: false,
+            device, context, video_device, video_context, ayuv_converter,
+            nv12_staging: None, uv_scratch: Vec::new(), params, dpb: HevcDpb::new(),
+            pool: None, feedback_seq: 0, stand_in_count: 0, pending_idr_request: false,
         })
     }
 
@@ -153,20 +143,15 @@ impl WinD3d11vaHevcDecoder {
         self.pending_idr_request = true;
         let (device, context, video_device, video_context) = create_protected_video_device()?;
         self.ayuv_converter = D3d11AyuvToBgraConverter::new(device.clone(), context.clone())?;
-        self.device = device;
-        self.context = context;
-        self.video_device = video_device;
-        self.video_context = video_context;
+        (self.device, self.context, self.video_device, self.video_context) = (device, context, video_device, video_context);
         Ok(true)
     }
 
-    /// 解析整包 Annex-B HEVC 接入单元，依次更新参数集、提交 DXVA 硬件解码并回读最终 `BGRA8` 图像。
-    fn decode_access_unit(
+    /// 解析整包 Annex-B HEVC 接入单元并解码至 DXVA 显存表面切片（供零拷贝直出与 CPU 回读共用）。
+    fn decode_access_unit_surface(
         &mut self,
         packet: &EncodedFrame,
-        started: Instant,
-        dst_bgra: &mut Vec<u8>,
-    ) -> D3dResult<Option<DecodedFrame>> {
+    ) -> D3dResult<Option<(usize, u32, u32, u8)>> {
         let mut last_surface: Option<(usize, u32, u32, u8)> = None;
         let mut pending: Option<PendingPicture<'_>> = None;
         for nal in split_hevc_annex_b_nals(&packet.payload) {
@@ -207,21 +192,58 @@ impl WinD3d11vaHevcDecoder {
         if let Some(pic) = pending.take() {
             last_surface = self.decode_one_picture(pic)?.or(last_surface);
         }
-        let Some((surface_idx, width, height, chroma_idc)) = last_surface else {
+        Ok(last_surface)
+    }
+
+    /// 统一驱动 HEVC 解码与设备丢失自动重建 + IDR 原地恢复（消除零拷贝与回读路径重复状态机）。
+    fn decode_surface_with_recovery(
+        &mut self,
+        packet: &EncodedFrame,
+    ) -> Result<Option<(usize, u32, u32, u8)>, AppError> {
+        match self.decode_access_unit_surface(packet) {
+            Ok(info) => Ok(info),
+            Err((err, maybe_hr)) => {
+                let dev_hr = maybe_hr.unwrap_or_else(|| self.device_removed_hresult());
+                if self.handle_device_lost_hresult(dev_hr)? {
+                    let has_idr = split_hevc_annex_b_nals(&packet.payload)
+                        .into_iter().filter_map(hevc_nal_type).any(is_hevc_idr);
+                    if has_idr && let Ok(info) = self.decode_access_unit_surface(packet) {
+                        self.pending_idr_request = false;
+                        return Ok(info);
+                    }
+                    return Ok(None);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// 零拷贝硬件解码 HEVC（4:2:0 `NV12` / 4:4:4 `AYUV`），直接返回 DXVA `ID3D11Texture2D` 数组切片。
+    pub fn decode_surface(
+        &mut self,
+        packet: &EncodedFrame,
+    ) -> Result<Option<crate::frame_pool::DecodedSurface>, AppError> {
+        use crate::frame_pool::{D3d11SharedVideoSurface, DecodedSurface};
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_AYUV, DXGI_FORMAT_NV12};
+
+        if packet.payload.is_empty() { return Ok(None); }
+        let started = Instant::now();
+        let Some((surface_idx, width, height, chroma_idc)) = self.decode_surface_with_recovery(packet)? else {
             return Ok(None);
         };
-        self.readback_decoded_surface(surface_idx, width, height, chroma_idc, dst_bgra)?;
-        Ok(Some(DecodedFrame {
+        let pool = self.pool.as_ref().ok_or_else(|| AppError::Media("D3D11VA 表面池未就绪".to_owned()))?;
+        Ok(Some(DecodedSurface::GpuWin(D3d11SharedVideoSurface {
+            texture: pool.texture.clone(),
+            array_slice: surface_idx as u32,
+            dxgi_format: if chroma_idc == 3 { DXGI_FORMAT_AYUV } else { DXGI_FORMAT_NV12 },
             frame_seq: packet.header.frame_seq,
             capture_timestamp_us: packet.header.capture_timestamp_us,
             decode_time_us: started.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
-            width,
-            height,
-            stride: width * 4,
-            pixel_format: PixelFormat::Bgra8,
-            data: std::mem::take(dst_bgra),
-        }))
+            width, height, is_hdr10: false, is_chroma_444: chroma_idc == 3,
+        })))
     }
+
+    /// 零拷贝硬解成功后如需回读 BGRA8 由 `decode_into` 复用 `readback_decoded_surface`。
 
     /// 对单个已完成分片聚合的 HEVC 图像执行 DPB 参考求解、DXVA 缓冲提交与 DPB 提交。
     fn decode_one_picture(
@@ -241,7 +263,12 @@ impl WinD3d11vaHevcDecoder {
             return Err((AppError::Media(msg), None));
         }
         self.ensure_pool(&sps)?;
-        let pool_len = self.pool.as_ref().expect("pool ensured").views.len();
+        let pool_len = self
+            .pool
+            .as_ref()
+            .ok_or_else(|| (AppError::Media("D3D11VA 表面池未就绪".to_owned()), None))?
+            .views
+            .len();
         let mut alloc_stand_in = |refs: &[HevcRefSlot]| {
             (0..pool_len).find(|&idx| !refs.iter().any(|r| r.surface_idx == idx))
         };
@@ -258,20 +285,12 @@ impl WinD3d11vaHevcDecoder {
         }
         let surface_idx = self.acquire_free_surface().map_err(|e| (e, None))?;
         self.feedback_seq = self.feedback_seq.wrapping_add(1).max(1);
-        let base_pp = build_dxva_pic_params_main(
-            &sps,
-            &pps,
-            &pic.sh,
-            self.dpb.refs(),
-            &pic_refs,
-            surface_idx,
-            self.feedback_seq,
-        );
+        let base_pp = build_dxva_pic_params_main(&sps, &pps, &pic.sh, self.dpb.refs(), &pic_refs, surface_idx, self.feedback_seq);
         let qm = sps.scaling_list_enabled().then(|| {
             let sl = pps.scaling_list.as_ref().or(sps.scaling_list.as_ref());
             build_dxva_qmatrix(&sl.cloned().unwrap_or_else(HevcScalingList::defaults))
         });
-        let pool_ref = self.pool.as_ref().expect("pool ensured");
+        let pool_ref = self.pool.as_ref().ok_or_else(|| (AppError::Media("D3D11VA 表面池未就绪".to_owned()), None))?;
         let rext_storage;
         let pp_bytes = if sps.chroma_format_idc == 3 {
             rext_storage = build_dxva_pic_params_rext(base_pp, &sps, &pps);
@@ -279,14 +298,7 @@ impl WinD3d11vaHevcDecoder {
         } else {
             dxva_struct_bytes(&base_pp)
         };
-        submit_dxva_frame_buffers(
-            &self.video_context,
-            pool_ref,
-            surface_idx,
-            pp_bytes,
-            qm.as_ref(),
-            &pic.slices,
-        )?;
+        submit_dxva_frame_buffers(&self.video_context, pool_ref, surface_idx, pp_bytes, qm.as_ref(), &pic.slices)?;
         self.dpb
             .commit_decoded_picture(surface_idx, pic_refs.poc)
             .map_err(|e| (e, None))?;
@@ -375,9 +387,18 @@ impl WinD3d11vaHevcDecoder {
         dst_bgra: &mut Vec<u8>,
     ) -> D3dResult<()> {
         let (tex, aligned_w, aligned_h) = {
-            let p = self.pool.as_ref().expect("pool ensured");
+            let p = self
+                .pool
+                .as_ref()
+                .ok_or_else(|| (AppError::Media("D3D11VA 表面池未就绪".to_owned()), None))?;
             (p.texture.clone(), p.aligned_width, p.aligned_height)
         };
+        if width < 2 || height < 2 {
+            return Err((
+                AppError::Media(format!("D3D11VA 输出尺寸非法（须 >= 2）：{width}x{height}")),
+                None,
+            ));
+        }
         if chroma_idc == 3 {
             return self
                 .ayuv_converter
@@ -387,7 +408,7 @@ impl WinD3d11vaHevcDecoder {
                     (e, is_dxgi_device_lost_hresult(hr).then_some(hr))
                 });
         }
-        let (even_w, even_h, bgra_stride) = ((width & !1).max(2), (height & !1).max(2), width * 4);
+        let (even_w, even_h, bgra_stride) = (width & !1, height & !1, width * 4);
         dst_bgra.resize((bgra_stride as usize) * (height as usize), 0);
         let staging =
             ensure_nv12_staging(&self.device, &mut self.nv12_staging, aligned_w, aligned_h)?;
@@ -395,41 +416,20 @@ impl WinD3d11vaHevcDecoder {
         unsafe {
             let src_res: ID3D11Resource = tex.cast().map_err(|e| d3d_err("tex cast", e))?;
             let dst_res: ID3D11Resource = staging.cast().map_err(|e| d3d_err("stg cast", e))?;
-            self.context.CopySubresourceRegion(
-                &dst_res,
-                0,
-                0,
-                0,
-                0,
-                &src_res,
-                surface_idx as u32,
-                None,
-            );
+            self.context.CopySubresourceRegion(&dst_res, 0, 0, 0, 0, &src_res, surface_idx as u32, None);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context
-                .Map(&dst_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+            self.context.Map(&dst_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .map_err(|e| d3d_err("Map(NV12 Staging)", e))?;
             let pitch = mapped.RowPitch as usize;
             let res = if mapped.pData.is_null() || pitch < even_w as usize {
                 Err(AppError::Media("NV12 Staging 映射无效".to_owned()))
             } else {
-                Nv12Layout::with_strides(even_w, even_h, mapped.RowPitch, mapped.RowPitch).and_then(
-                    |l| {
-                        let base = mapped.pData.cast::<u8>();
-                        let y = std::slice::from_raw_parts(base, l.y_len);
-                        let uv_ptr = base.add((aligned_h as usize) * pitch);
-                        let uv = std::slice::from_raw_parts(uv_ptr, l.uv_len);
-                        nv12_planes_to_bgra_into_with_scratch(
-                            y,
-                            uv,
-                            l,
-                            ColorSpace::Bt709Limited,
-                            bgra_stride,
-                            &mut self.uv_scratch,
-                            dst_bgra,
-                        )
-                    },
-                )
+                Nv12Layout::with_strides(even_w, even_h, mapped.RowPitch, mapped.RowPitch).and_then(|l| {
+                    let base = mapped.pData.cast::<u8>();
+                    let y = std::slice::from_raw_parts(base, l.y_len);
+                    let uv = std::slice::from_raw_parts(base.add((aligned_h as usize) * pitch), l.uv_len);
+                    nv12_planes_to_bgra_into_with_scratch(y, uv, l, ColorSpace::Bt709Limited, bgra_stride, &mut self.uv_scratch, dst_bgra)
+                })
             };
             self.context.Unmap(&dst_res, 0);
             res.map_err(|e| (e, None))
@@ -460,29 +460,23 @@ impl VideoDecoder for WinD3d11vaHevcDecoder {
         packet: &EncodedFrame,
         dst_bgra: &mut Vec<u8>,
     ) -> Result<Option<DecodedFrame>, AppError> {
-        if packet.payload.is_empty() {
-            return Ok(None);
-        }
+        if packet.payload.is_empty() { return Ok(None); }
         let started = Instant::now();
-        match self.decode_access_unit(packet, started, dst_bgra) {
-            Ok(frame) => Ok(frame),
-            Err((err, maybe_hr)) => {
-                let dev_hr = maybe_hr.unwrap_or_else(|| self.device_removed_hresult());
-                if self.handle_device_lost_hresult(dev_hr)? {
-                    let has_idr = split_hevc_annex_b_nals(&packet.payload)
-                        .into_iter()
-                        .filter_map(hevc_nal_type)
-                        .any(is_hevc_idr);
-                    if has_idr
-                        && let Ok(recovered) = self.decode_access_unit(packet, started, dst_bgra)
-                    {
-                        self.pending_idr_request = false;
-                        return Ok(recovered);
-                    }
-                }
-                Err(err)
-            }
+        let Some((surface_idx, width, height, chroma_idc)) = self.decode_surface_with_recovery(packet)? else {
+            return Ok(None);
+        };
+        if let Err((err, maybe_hr)) = self.readback_decoded_surface(surface_idx, width, height, chroma_idc, dst_bgra) {
+            let dev_hr = maybe_hr.unwrap_or_else(|| self.device_removed_hresult());
+            let _ = self.handle_device_lost_hresult(dev_hr)?;
+            return Err(err);
         }
+        Ok(Some(DecodedFrame {
+            frame_seq: packet.header.frame_seq,
+            capture_timestamp_us: packet.header.capture_timestamp_us,
+            decode_time_us: started.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
+            width, height, stride: width * 4, pixel_format: PixelFormat::Bgra8,
+            data: std::mem::take(dst_bgra),
+        }))
     }
 
     /// 清空 HEVC DPB 参考帧表并等待下一个 IRAP 关键帧重新锚定。

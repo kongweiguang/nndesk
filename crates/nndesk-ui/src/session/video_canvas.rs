@@ -53,6 +53,9 @@ pub fn render(
     // 渲染前同步桥接最新光标快照，确保裁决读到协调器最新确认状态。
     view.sync_cursor_snapshot_from_bridge(cx);
     let current_frame = view.frame_store.current_image_with_flag();
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let current_mac_surface = view.frame_store.current_mac_surface_with_flag();
+    let native_surface_active = view.frame_store.is_native_surface_active();
     let decision = view.resolve_cursor_render_decision();
     view.last_cursor_decision = decision;
     let cursor_overlay = if decision.overlay.is_some() {
@@ -91,9 +94,6 @@ pub fn render(
             }
         },
         move |bounds, (), window, _app| {
-            let Some((image, painted_flag)) = current_frame else {
-                return;
-            };
             let scale_factor = if current_scale_factor.is_finite() && current_scale_factor > 0.0 {
                 current_scale_factor
             } else {
@@ -113,24 +113,49 @@ pub fn render(
                 geometry
             };
             let (x, y, width, height) = geometry.image_bounds();
-            if width <= 0.0 || height <= 0.0 {
-                return;
-            }
-            // 将画布原点对齐到真实物理像素整数格点，使图像、光标叠加与鼠标命中反算共用完全同一基准。
             let (origin_x, origin_y) = snap_origin_to_physical_pixel(
                 f32::from(bounds.origin.x),
                 f32::from(bounds.origin.y),
                 scale_factor,
             );
-            let image_bounds = Bounds::new(
-                point(px(origin_x + x), px(origin_y + y)),
-                size(px(width), px(height)),
-            );
-            if window
-                .paint_image(bounds, image_bounds, Corners::default(), image, 0, false)
-                .is_ok()
+
+            // 优先级 1：macOS 零拷贝 `CVPixelBuffer` 直通 GPUI `0.3.0` 原生 `paint_surface`（Metal `CVMetalTextureCache`）。
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            let painted_zero_copy = if let Some((pixel_buffer, painted_flag)) = current_mac_surface {
+                if width > 0.0 && height > 0.0 {
+                    let image_bounds = Bounds::new(
+                        point(px(origin_x + x), px(origin_y + y)),
+                        size(px(width), px(height)),
+                    );
+                    window.paint_surface(image_bounds, pixel_buffer);
+                    painted_flag.store(true, Ordering::Release);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            let painted_zero_copy = false;
+
+            // 优先级 2：Windows DirectComposition 独立硬件翻转层已激活时执行透明镂空，
+            // 仅跳过 GPUI 视频图集绘制，下方 0ms 硬件光标与 HUD/浮层仍正常叠加合成。
+            if !painted_zero_copy && !native_surface_active
+                && let Some((image, painted_flag)) = current_frame
+                && width > 0.0
+                && height > 0.0
             {
-                painted_flag.store(true, Ordering::Release);
+                let image_bounds = Bounds::new(
+                    point(px(origin_x + x), px(origin_y + y)),
+                    size(px(width), px(height)),
+                );
+                if window
+                    .paint_image(bounds, image_bounds, Corners::default(), image, 0, false)
+                    .is_ok()
+                {
+                    painted_flag.store(true, Ordering::Release);
+                }
             }
 
             if let Some((cursor_image, cursor_painted, (cw, ch, hx, hy))) = cursor_overlay {
@@ -189,7 +214,7 @@ pub fn render(
         .min_w_0()
         .min_h_0()
         .overflow_hidden()
-        .bg(theme.hero_canvas_bg)
+        .when(!native_surface_active, |el| el.bg(theme.hero_canvas_bg))
         .track_focus(&view.focus_handle)
         .when(passthrough, |el| {
             el.key_context(if view.input_bridge.is_capturing() {

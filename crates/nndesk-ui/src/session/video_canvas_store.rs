@@ -69,23 +69,9 @@ impl CursorOverlayStore {
             return Ok(());
         }
 
-        // GPUI RenderImage 内存格式为 BGRA8，而协议载荷为 RGBA32，此处显式交换 R/B 通道。
-        let mut bgra = update.rgba_pixels.clone();
-        for pixel in bgra.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-        }
-        let buffer =
-            image::RgbaImage::from_raw(u32::from(update.width), u32::from(update.height), bgra)
-                .ok_or_else(|| {
-                    crate::i18n::t("session.video.cursor_rgba_buffer_error").to_owned()
-                })?;
-        let next = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-        let painted_flag = Arc::new(AtomicBool::new(false));
-        if let Some((previous, was_painted)) = self.current.replace((next, painted_flag))
-            && was_painted.load(Ordering::Acquire)
-        {
-            self.retired.push(previous);
-        }
+        // GPUI RenderImage 内存格式为 BGRA8，而协议载荷为 RGBA32，此处复用统一安装辅助交换 R/B 并管理退休队列。
+        let next = build_cursor_render_image(update.width, update.height, &update.rgba_pixels)?;
+        self.replace_current_image(next);
         self.shape_id = update.shape_id;
         self.visible = true;
         self.width = update.width;
@@ -108,19 +94,13 @@ impl CursorOverlayStore {
     }
 
     /// 返回当前光标最新 `shape_id`。
-    pub const fn shape_id(&self) -> u64 {
-        self.shape_id
-    }
+    pub const fn shape_id(&self) -> u64 { self.shape_id }
 
     /// 返回当前位图的协议副本引用，供快照同步按内容去重。
-    pub fn current_bitmap(&self) -> Option<Arc<CursorBitmap>> {
-        self.current_bitmap.clone()
-    }
+    pub fn current_bitmap(&self) -> Option<Arc<CursorBitmap>> { self.current_bitmap.clone() }
 
     /// 返回累计重建 `RenderImage` 的次数，供回归测试验证纹理复用。
-    pub const fn rebuild_count(&self) -> u64 {
-        self.rebuild_count
-    }
+    pub const fn rebuild_count(&self) -> u64 { self.rebuild_count }
 
     /// 应用协调器下发的光标位图，直接持有调用方的 `Arc<CursorBitmap>`（零拷贝）。
     ///
@@ -163,23 +143,8 @@ impl CursorOverlayStore {
             return Ok(());
         }
 
-        // GPUI RenderImage 内存格式为 BGRA8，而协议载荷为 RGBA32，此处显式交换 R/B 通道。
-        let mut bgra = bitmap.rgba_pixels.clone();
-        for pixel in bgra.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-        }
-        let buffer =
-            image::RgbaImage::from_raw(u32::from(bitmap.width), u32::from(bitmap.height), bgra)
-                .ok_or_else(|| {
-                    crate::i18n::t("session.video.cursor_rgba_buffer_error").to_owned()
-                })?;
-        let next = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-        let painted_flag = Arc::new(AtomicBool::new(false));
-        if let Some((previous, was_painted)) = self.current.replace((next, painted_flag))
-            && was_painted.load(Ordering::Acquire)
-        {
-            self.retired.push(previous);
-        }
+        let next = build_cursor_render_image(bitmap.width, bitmap.height, &bitmap.rgba_pixels)?;
+        self.replace_current_image(next);
         self.rebuild_count = self.rebuild_count.wrapping_add(1);
         self.binding_generation = binding_generation;
         self.shape_id = shape_id;
@@ -190,6 +155,16 @@ impl CursorOverlayStore {
         self.hotspot_y = bitmap.hotspot_y;
         self.current_bitmap = Some(bitmap);
         Ok(())
+    }
+
+    /// 替换当前活光标纹理并将真实上传过的旧纹理推入退休队列。
+    fn replace_current_image(&mut self, next: Arc<RenderImage>) {
+        let painted_flag = Arc::new(AtomicBool::new(false));
+        if let Some((previous, was_painted)) = self.current.replace((next, painted_flag))
+            && was_painted.load(Ordering::Acquire)
+        {
+            self.retired.push(previous);
+        }
     }
 
     /// 清空当前光标叠加状态：已上传纹理进入退休队列等待回收，未上传纹理直接释放。
@@ -234,9 +209,7 @@ impl CursorOverlayStore {
 
     /// 在窗口 `render` 前回收所有已上传过的旧光标纹理。
     pub fn flush_retired(&mut self, window: &mut Window) {
-        for image in self.retired.drain(..) {
-            let _ = window.drop_image(image);
-        }
+        for image in self.retired.drain(..) { let _ = window.drop_image(image); }
     }
 
     /// 抽出所有已上传至 GPU 图集的光标纹理，供视图释放时统一交由窗口回收。
@@ -253,10 +226,20 @@ impl CursorOverlayStore {
     }
 }
 
-/// 池化/单活帧 `RenderImage` 管理器：仅回收真正上传过 GPU 图集的旧帧，杜绝后台推帧 OOM。
+/// 池化/单活帧 `RenderImage` 与零拷贝 GPU 表面状态管理器：
+/// - macOS 硬解直出 `CFRetained<CVPixelBuffer>`，交由 GPUI `0.3.0` 原生 `window.paint_surface` 经 Metal 零拷贝合成；
+/// - Windows DirectComposition 硬件视频层激活时置位 `native_surface_active`，画布自动透明镂空并跳过 BGRA 上传；
+/// - 软解（OpenH264）、无头测试、截屏与 `LOSSLESS_STILL` 无缝回退至下方池化 `RenderImage` 路径。
 #[derive(Default)]
 pub struct VideoFrameStore {
     current: Option<(Arc<RenderImage>, Arc<AtomicBool>)>,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    current_mac_surface: Option<(
+        objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+        Arc<AtomicBool>,
+    )>,
+    /// Windows DirectComposition 独立翻转交换链是否正在呈现最新帧（为 `true` 时画布执行透明镂空）。
+    native_surface_active: bool,
     retired: Vec<Arc<RenderImage>>,
     resolution: (u32, u32),
     last_frame_seq: u64,
@@ -290,20 +273,16 @@ impl VideoFrameStore {
     }
 
     /// 接收一帧借用解码后的 BGRA8 画面（保留供无所有权调用方与历史测试使用）。
-    ///
-    /// 当窗口最小化或被遮挡、`render` 暂停时，未曾进入 `paint_image` 上传到 GPU 图集的中间帧会被
-    /// 直接释放而不进入 `retired`，从而彻底杜绝高帧率后台推帧导致的内存无界堆积。
     pub fn push_decoded_frame(&mut self, frame: &DecodedFrame) -> Result<(), String> {
         let (row_bytes, stride, compact_len) = validate_bgra_frame_layout(frame)?;
         let packed = if stride == row_bytes {
             frame.data[..compact_len].to_vec()
         } else {
-            let mut buf = Vec::with_capacity(compact_len);
-            for row in 0..frame.height as usize {
+            (0..frame.height as usize).fold(Vec::with_capacity(compact_len), |mut buf, row| {
                 let start = row * stride;
                 buf.extend_from_slice(&frame.data[start..start + row_bytes]);
-            }
-            buf
+                buf
+            })
         };
         let _ = self.install_packed_bgra(frame.width, frame.height, frame.frame_seq, packed)?;
         Ok(())
@@ -327,19 +306,84 @@ impl VideoFrameStore {
         {
             self.retired.push(previous);
         }
+        self.native_surface_active = false;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            self.current_mac_surface = None;
+        }
         self.resolution = (width, height);
         self.last_frame_seq = frame_seq;
         Ok(next)
     }
 
-    /// 流代次切换时清空上一代画面：已上传纹理进入退休队列等待下一帧回收，未上传纹理直接释放，
-    /// 防止新连接首帧尚未到达时继续展示旧会话残帧并误判首帧已就绪。
-    pub fn clear(&mut self) {
+    /// macOS 零拷贝硬件解码帧入口：直接替换当前 `CFRetained<CVPixelBuffer>` 并退休旧 BGRA 图集纹理。
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn push_mac_pixel_buffer(
+        &mut self,
+        pixel_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+        width: u32,
+        height: u32,
+        frame_seq: u64,
+    ) {
         if let Some((previous, was_painted)) = self.current.take()
             && was_painted.load(Ordering::Acquire)
         {
             self.retired.push(previous);
         }
+        self.current_mac_surface = Some((pixel_buffer, Arc::new(AtomicBool::new(false))));
+        self.native_surface_active = false;
+        self.resolution = (width, height);
+        self.last_frame_seq = frame_seq;
+    }
+
+    /// 退回或清空当前活帧并按上传标记进入退休队列。
+    fn retire_active_image(&mut self) {
+        if let Some((previous, was_painted)) = self.current.take()
+            && was_painted.load(Ordering::Acquire)
+        {
+            self.retired.push(previous);
+        }
+    }
+
+    /// 切换 Windows DirectComposition 硬件翻转层透明镂空态，并同步远端权威分辨率与帧序号。
+    pub fn set_native_surface_active(
+        &mut self,
+        active: bool,
+        resolution: (u32, u32),
+        frame_seq: u64,
+    ) {
+        self.native_surface_active = active;
+        if active {
+            self.retire_active_image();
+            self.resolution = resolution;
+            self.last_frame_seq = frame_seq;
+        }
+    }
+
+    /// 查询当前是否处于原生 DirectComposition 硬件视频透明镂空态。
+    pub const fn is_native_surface_active(&self) -> bool {
+        self.native_surface_active
+    }
+
+    /// 返回 macOS 当前零拷贝 `CVPixelBuffer` 引用及其绘制完成标记。
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn current_mac_surface_with_flag(
+        &self,
+    ) -> Option<(
+        objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+        Arc<AtomicBool>,
+    )> {
+        self.current_mac_surface.as_ref().map(|(buf, flag)| (buf.clone(), Arc::clone(flag)))
+    }
+
+    /// 流代次切换时清空上一代画面：已上传纹理进入退休队列等待回收，防止残留旧帧。
+    pub fn clear(&mut self) {
+        self.retire_active_image();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            self.current_mac_surface = None;
+        }
+        self.native_surface_active = false;
         self.resolution = (0, 0);
         self.last_frame_seq = 0;
     }
@@ -395,6 +439,21 @@ impl VideoFrameStore {
     pub const fn last_frame_seq(&self) -> u64 {
         self.last_frame_seq
     }
+}
+
+/// 将协议层 RGBA32 光标像素交换为 BGRA8 并构造 GPUI `RenderImage`。
+fn build_cursor_render_image(
+    width: u16,
+    height: u16,
+    rgba_pixels: &[u8],
+) -> Result<Arc<RenderImage>, String> {
+    let mut bgra = rgba_pixels.to_vec();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = image::RgbaImage::from_raw(u32::from(width), u32::from(height), bgra)
+        .ok_or_else(|| crate::i18n::t("session.video.cursor_rgba_buffer_error").to_owned())?;
+    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
 /// 校验解码后 BGRA8 帧的像素格式、尺寸、行步长与缓冲区边界，返回 `(row_bytes, stride, compact_len)`。

@@ -49,6 +49,8 @@ pub mod win_cursor_lock;
 pub mod win_key_hook;
 pub mod win_key_message;
 pub mod win_taskbar_identity;
+#[cfg(target_os = "windows")]
+pub mod win_video_surface;
 pub mod win_window_icon;
 pub mod win_window_ops;
 pub mod windowing;

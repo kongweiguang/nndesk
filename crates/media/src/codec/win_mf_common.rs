@@ -2,9 +2,16 @@
 //!
 //! @author kongweiguang
 
+#[path = "win_mf_sample.rs"]
+mod sample;
+
+pub use sample::{
+    build_video_media_type, get_attr_struct, get_attr_u32, get_attr_u64,
+    read_encoded_sample_into_vec,
+};
+
 use std::{
     cell::RefCell,
-    mem::size_of,
     ptr,
     sync::OnceLock,
     time::{Duration, Instant},
@@ -16,19 +23,16 @@ use windows::{
     Win32::{
         Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK},
         Media::MediaFoundation::{
-            IMFActivate, IMFAttributes, IMFMediaBuffer, IMFMediaEventGenerator, IMFMediaType,
-            IMFSample, IMFTransform, METransformHaveOutput, METransformNeedInput,
-            MF_E_NO_EVENTS_AVAILABLE, MF_EVENT_FLAG_NO_WAIT, MF_LOW_LATENCY, MF_MT_AVG_BITRATE,
-            MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-            MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
-            MF_VERSION, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
-            MFSTARTUP_NOSOCKET, MFSampleExtension_CleanPoint, MFStartup,
+            IMFActivate, IMFMediaBuffer, IMFMediaEventGenerator, IMFSample,
+            IMFTransform, METransformHaveOutput, METransformNeedInput, MF_E_NO_EVENTS_AVAILABLE,
+            MF_EVENT_FLAG_NO_WAIT, MF_LOW_LATENCY, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
+            MF_VERSION, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFSTARTUP_NOSOCKET,
+            MFStartup,
             MFT_CATEGORY_VIDEO_DECODER, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
             MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
             MFT_ENUM_FLAG_SYNCMFT, MFT_FRIENDLY_NAME_Attribute,
             MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
             MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_HEVC,
-            MFVideoInterlace_Progressive,
         },
         System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
     },
@@ -124,10 +128,11 @@ impl ActivatedMftGuard {
     }
 
     /// 初始化完全成功后解除失败回滚保护并移交 `IMFActivate` 所有权。
-    pub fn into_inner(mut self) -> IMFActivate {
+    /// 约束：采用返回 `Option` 内部转 `Result` 的无 panic 设计，避免生产代码触发 `.expect()`。
+    pub fn into_inner(mut self) -> Result<IMFActivate, AppError> {
         self.activate
             .take()
-            .expect("ActivatedMftGuard::into_inner called once")
+            .ok_or_else(|| AppError::Media("ActivatedMftGuard 所有权已被提前移交".to_owned()))
     }
 }
 
@@ -470,89 +475,3 @@ impl AsyncMftEvents {
     }
 }
 
-/// 辅助读取 `IMFAttributes` 中的 `UINT32` 键值，缺失时返回 `None`。
-pub fn get_attr_u32(attrs: &IMFAttributes, key: &GUID) -> Option<u32> {
-    // SAFETY: 只读属性查询。
-    unsafe { attrs.GetUINT32(key).ok() }
-}
-
-/// 辅助读取 `IMFAttributes` 中的 `UINT64` 键值，缺失时返回 `None`。
-pub fn get_attr_u64(attrs: &IMFAttributes, key: &GUID) -> Option<u64> {
-    // SAFETY: 只读属性查询。
-    unsafe { attrs.GetUINT64(key).ok() }
-}
-
-/// 辅助安全读取固定大小结构体属性（如 `MFVideoArea`）。
-pub fn get_attr_struct<T: Default>(attrs: &IMFAttributes, key: &GUID) -> Option<T> {
-    let mut val = T::default();
-    let len = size_of::<T>();
-    // SAFETY: 将 `T` 按字节切片写入后返回。
-    let bytes = unsafe { std::slice::from_raw_parts_mut((&mut val as *mut T).cast::<u8>(), len) };
-    let mut written = 0u32;
-    let res = unsafe { attrs.GetBlob(key, bytes, Some(&mut written)) };
-    if res.is_ok() && written as usize == len {
-        Some(val)
-    } else {
-        None
-    }
-}
-
-/// 构造标准视频 `IMFMediaType`（公共几何/帧率/逐行属性，按需附加平均码率）。
-pub fn build_video_media_type(
-    subtype: &GUID,
-    width: u32,
-    height: u32,
-    fps: u32,
-    bitrate_bps: Option<u32>,
-) -> Result<IMFMediaType, AppError> {
-    // SAFETY: 构造并填充标准 `IMFMediaType` 字段。
-    unsafe {
-        let mt: IMFMediaType = MFCreateMediaType()
-            .map_err(|err| AppError::Media(format!("MFCreateMediaType 失败：{err}")))?;
-        mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
-            .map_err(|err| AppError::Media(format!("设置主媒体类型失败：{err}")))?;
-        mt.SetGUID(&MF_MT_SUBTYPE, subtype)
-            .map_err(|err| AppError::Media(format!("设置子媒体类型失败：{err}")))?;
-        if let Some(bps) = bitrate_bps {
-            mt.SetUINT32(&MF_MT_AVG_BITRATE, bps)
-                .map_err(|err| AppError::Media(format!("设置目标码率失败：{err}")))?;
-        }
-        mt.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
-            .map_err(|err| AppError::Media(format!("设置逐行扫描失败：{err}")))?;
-        mt.SetUINT64(&MF_MT_FRAME_SIZE, pack_u64(width, height))
-            .map_err(|err| AppError::Media(format!("设置帧尺寸失败：{err}")))?;
-        mt.SetUINT64(&MF_MT_FRAME_RATE, pack_u64(fps, 1))
-            .map_err(|err| AppError::Media(format!("设置帧率失败：{err}")))?;
-        mt.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u64(1, 1))
-            .map_err(|err| AppError::Media(format!("设置像素纵横比失败：{err}")))?;
-        Ok(mt)
-    }
-}
-
-/// 将编码产出的 `IMFSample` 拷贝进调用方复用的 `out` 缓冲，并返回其 `CleanPoint` 标记。
-pub fn read_encoded_sample_into_vec(
-    sample: &IMFSample,
-    out: &mut Vec<u8>,
-) -> Result<bool, AppError> {
-    // SAFETY: 转换为连续缓冲后读取当前有效字节并配对解锁。
-    unsafe {
-        let clean_point = sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0;
-        let buffer = sample
-            .ConvertToContiguousBuffer()
-            .map_err(|err| AppError::Media(format!("ConvertToContiguousBuffer 失败：{err}")))?;
-        let mut src_ptr = ptr::null_mut();
-        let mut cur_len = 0u32;
-        buffer
-            .Lock(&mut src_ptr, None, Some(&mut cur_len))
-            .map_err(|err| AppError::Media(format!("锁定编码输出缓冲失败：{err}")))?;
-        out.clear();
-        if !src_ptr.is_null() && cur_len > 0 {
-            let slice = std::slice::from_raw_parts(src_ptr, cur_len as usize);
-            out.extend_from_slice(slice);
-        }
-        buffer
-            .Unlock()
-            .map_err(|err| AppError::Media(format!("解锁编码输出缓冲失败：{err}")))?;
-        Ok(clean_point)
-    }
-}

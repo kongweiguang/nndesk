@@ -13,7 +13,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, bounded};
-use nndesk_application::ports::media::PixelFormat;
+use nndesk_application::ports::media::{DecodedFrame, PixelFormat};
 
 /// 默认单块缓冲区回收池允许保留的最大容量上限（64 MiB），防止极端分辨率切换后常驻内存膨胀。
 const DEFAULT_MAX_RETAINED_BYTES: usize = 64 * 1024 * 1024;
@@ -82,71 +82,51 @@ impl FrameBufferPool {
         pool
     }
 
-    /// 获取一块长度恰好为 `len` 的可写缓冲区；优先复用池中既有内存，不足时仅扩展容量。
-    pub fn acquire_sized(&self, len: usize) -> PooledBuffer {
+    /// 内部统一获取缓冲槽：优先复用池中既有容量，`clear` 与 `resize_to` 分别控制清空与长度调整。
+    fn acquire_internal(
+        &self,
+        min_capacity: usize,
+        clear: bool,
+        resize_to: Option<usize>,
+    ) -> PooledBuffer {
         let mut data = match self.inner.rx.try_recv() {
             Ok(mut reused) => {
                 self.inner.reuses.fetch_add(1, Ordering::Relaxed);
-                reused.clear();
-                if reused.capacity() < len {
-                    reused.reserve(len - reused.capacity());
+                if clear {
+                    reused.clear();
+                }
+                if reused.capacity() < min_capacity {
+                    reused.reserve(min_capacity - reused.capacity());
                 }
                 reused
             }
             Err(_) => {
                 self.inner.allocations.fetch_add(1, Ordering::Relaxed);
-                Vec::with_capacity(len)
+                Vec::with_capacity(min_capacity)
             }
         };
-        data.resize(len, 0);
+        if let Some(len) = resize_to {
+            data.resize(len, 0);
+        }
         PooledBuffer {
             data: Some(data),
             pool: Arc::clone(&self.inner),
         }
+    }
+
+    /// 获取一块长度恰好为 `len` 的可写缓冲区；优先复用池中既有内存，不足时仅扩展容量。
+    pub fn acquire_sized(&self, len: usize) -> PooledBuffer {
+        self.acquire_internal(len, true, Some(len))
     }
 
     /// 获取一块已清空但至少具备 `min_capacity` 容量的可写缓冲区，适合编码器复用输出切片。
     pub fn acquire_with_capacity(&self, min_capacity: usize) -> PooledBuffer {
-        let data = match self.inner.rx.try_recv() {
-            Ok(mut reused) => {
-                self.inner.reuses.fetch_add(1, Ordering::Relaxed);
-                reused.clear();
-                if reused.capacity() < min_capacity {
-                    reused.reserve(min_capacity - reused.capacity());
-                }
-                reused
-            }
-            Err(_) => {
-                self.inner.allocations.fetch_add(1, Ordering::Relaxed);
-                Vec::with_capacity(min_capacity)
-            }
-        };
-        PooledBuffer {
-            data: Some(data),
-            pool: Arc::clone(&self.inner),
-        }
+        self.acquire_internal(min_capacity, true, None)
     }
 
-    /// 获取一块保留既已初始化长度的可覆写缓冲区（不清空旧 `len`），供色彩转换与解码器整帧覆写路径复用：
-    /// 当目标帧尺寸不变时，`dst.len() == target_len` 使得后续 `resize` 成为 O(1) 无操作，免除每帧 8~33 MiB 清零写穿。
+    /// 获取一块保留既已初始化长度的可覆写缓冲区，供色彩转换与解码器整帧覆写路径零清零复用。
     pub fn acquire_reusable_len(&self, min_capacity: usize) -> PooledBuffer {
-        let data = match self.inner.rx.try_recv() {
-            Ok(mut reused) => {
-                self.inner.reuses.fetch_add(1, Ordering::Relaxed);
-                if reused.capacity() < min_capacity {
-                    reused.reserve(min_capacity - reused.capacity());
-                }
-                reused
-            }
-            Err(_) => {
-                self.inner.allocations.fetch_add(1, Ordering::Relaxed);
-                Vec::with_capacity(min_capacity)
-            }
-        };
-        PooledBuffer {
-            data: Some(data),
-            pool: Arc::clone(&self.inner),
-        }
+        self.acquire_internal(min_capacity, false, None)
     }
 
     /// 显式归还一块外部所有权 `Vec<u8>` 到缓冲池，供桥接 `CapturedFrame`/`DecodedFrame` 复用内存。
@@ -226,58 +206,121 @@ impl Drop for PooledBuffer {
     }
 }
 
-/// 跨平台 GPU 表面后端标识，为 M3 D3D11/CVPixelBuffer/DMA-BUF 零拷贝管线预留稳定契约。
+/// 跨平台 GPU 表面后端标识，为零拷贝管线预留稳定契约。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum GpuSurfaceBackend {
-    D3D11Texture2D,
-    CvPixelBuffer,
-    DmaBuf,
-}
+pub enum GpuSurfaceBackend { D3D11Texture2D, CvPixelBuffer, DmaBuf }
 
-/// 跨平台视频帧表面抽象：当前阶段承载池化 CPU BGRA/NV12/I420 帧，并保留未来 GPU 零拷贝句柄分支。
+/// 跨平台视频帧表面抽象：当前阶段承载池化 CPU 帧，并保留 GPU 零拷贝句柄分支。
 #[derive(Debug)]
 pub enum FrameSurface {
-    Cpu {
-        width: u32,
-        height: u32,
-        stride: u32,
-        pixel_format: PixelFormat,
-        buffer: PooledBuffer,
-    },
-    GpuHandle {
-        backend: GpuSurfaceBackend,
-        width: u32,
-        height: u32,
-        pixel_format: PixelFormat,
-        shared_handle: u64,
-    },
+    Cpu { width: u32, height: u32, stride: u32, pixel_format: PixelFormat, buffer: PooledBuffer },
+    GpuHandle { backend: GpuSurfaceBackend, width: u32, height: u32, pixel_format: PixelFormat, shared_handle: u64 },
 }
 
 impl FrameSurface {
     /// 返回表面像素宽度。
-    pub fn width(&self) -> u32 {
-        match self {
-            Self::Cpu { width, .. } | Self::GpuHandle { width, .. } => *width,
-        }
-    }
-
+    pub fn width(&self) -> u32 { match self { Self::Cpu { width, .. } | Self::GpuHandle { width, .. } => *width } }
     /// 返回表面像素高度。
-    pub fn height(&self) -> u32 {
-        match self {
-            Self::Cpu { height, .. } | Self::GpuHandle { height, .. } => *height,
-        }
-    }
-
+    pub fn height(&self) -> u32 { match self { Self::Cpu { height, .. } | Self::GpuHandle { height, .. } => *height } }
     /// 返回表面像素格式。
     pub fn pixel_format(&self) -> PixelFormat {
-        match self {
-            Self::Cpu { pixel_format, .. } | Self::GpuHandle { pixel_format, .. } => *pixel_format,
-        }
+        match self { Self::Cpu { pixel_format, .. } | Self::GpuHandle { pixel_format, .. } => *pixel_format }
     }
-
     /// 判断当前表面是否位于 GPU 显存零拷贝路径。
-    pub fn is_gpu_surface(&self) -> bool {
-        matches!(self, Self::GpuHandle { .. })
+    pub fn is_gpu_surface(&self) -> bool { matches!(self, Self::GpuHandle { .. }) }
+}
+
+/// macOS 零拷贝硬件解码视频表面：直接持有 `IOSurface`-backed `CFRetained<CVPixelBuffer>`，
+/// 供 GPUI `0.3.0` 原生 `window.paint_surface` 经 `CVMetalTextureCache` 直通 Metal 渲染（0 CPU 读回、0 堆分配）。
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug)]
+pub struct MacPixelBufferSurface {
+    pub pixel_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+    pub frame_seq: u64,
+    pub capture_timestamp_us: u64,
+    pub decode_time_us: u32,
+    pub width: u32,
+    pub height: u32,
+    pub is_hdr10: bool,
+    pub is_chroma_444: bool,
+}
+
+// SAFETY: CoreVideo `CVPixelBuffer`（IOSurface-backed）底层引用计数线程安全，且解码完成后仅作只读采样。
+#[cfg(target_os = "macos")]
+unsafe impl Send for MacPixelBufferSurface {}
+#[cfg(target_os = "macos")]
+unsafe impl Sync for MacPixelBufferSurface {}
+
+/// Windows 零拷贝硬件解码视频表面：直接持有 DXGI/D3D11 解码输出 `ID3D11Texture2D` 与子资源切片，
+/// 供 `WinVideoSurfacePresenter`（DirectComposition `FLIP_DISCARD` 交换链）经 GPU `VideoProcessorBlt` 直出。
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+pub struct D3d11SharedVideoSurface {
+    pub texture: windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    pub array_slice: u32,
+    pub dxgi_format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+    pub frame_seq: u64,
+    pub capture_timestamp_us: u64,
+    pub decode_time_us: u32,
+    pub width: u32,
+    pub height: u32,
+    pub is_hdr10: bool,
+    pub is_chroma_444: bool,
+}
+
+#[cfg(windows)]
+impl D3d11SharedVideoSurface {
+    /// 尝试导出底层纹理的共享 DXGI 句柄（仅当纹理以 `SHARED` 标志创建时可用）。
+    pub fn try_shared_handle(&self) -> Option<u64> {
+        use windows::{
+            Win32::Graphics::Dxgi::IDXGIResource,
+            core::Interface,
+        };
+        let dxgi: IDXGIResource = self.texture.cast().ok()?;
+        // SAFETY: `IDXGIResource::GetSharedHandle` 仅查询只读句柄值，非共享纹理返回错误并安全转为 `None`。
+        let handle = unsafe { dxgi.GetSharedHandle().ok()? };
+        (!handle.is_invalid()).then_some(handle.0 as usize as u64)
+    }
+}
+
+// SAFETY: D3D11 设备已启用 `ID3D11Multithread` 保护，COM 引用计数本身原子线程安全。
+#[cfg(windows)]
+unsafe impl Send for D3d11SharedVideoSurface {}
+#[cfg(windows)]
+unsafe impl Sync for D3d11SharedVideoSurface {}
+
+/// 主控端零拷贝解码输出统一抽象：硬解路径直出平台原生 GPU 表面，软解/无头/`LOSSLESS_STILL` 无缝回退池化 CPU BGRA8。
+#[derive(Debug)]
+pub enum DecodedSurface {
+    #[cfg(target_os = "macos")]
+    GpuMac(MacPixelBufferSurface),
+    #[cfg(windows)]
+    GpuWin(D3d11SharedVideoSurface),
+    CpuBgra(DecodedFrame),
+}
+
+impl DecodedSurface {
+    /// 返回表面对应的协议帧序号。
+    pub fn frame_seq(&self) -> u64 {
+        match self { #[cfg(target_os = "macos")] Self::GpuMac(s) => s.frame_seq, #[cfg(windows)] Self::GpuWin(s) => s.frame_seq, Self::CpuBgra(f) => f.frame_seq }
+    }
+    /// 返回表面像素宽度。
+    pub fn width(&self) -> u32 {
+        match self { #[cfg(target_os = "macos")] Self::GpuMac(s) => s.width, #[cfg(windows)] Self::GpuWin(s) => s.width, Self::CpuBgra(f) => f.width }
+    }
+    /// 返回表面像素高度。
+    pub fn height(&self) -> u32 {
+        match self { #[cfg(target_os = "macos")] Self::GpuMac(s) => s.height, #[cfg(windows)] Self::GpuWin(s) => s.height, Self::CpuBgra(f) => f.height }
+    }
+    /// 返回单帧解码微秒耗时。
+    pub fn decode_time_us(&self) -> u32 {
+        match self { #[cfg(target_os = "macos")] Self::GpuMac(s) => s.decode_time_us, #[cfg(windows)] Self::GpuWin(s) => s.decode_time_us, Self::CpuBgra(f) => f.decode_time_us }
+    }
+    /// 判断当前帧是否走 GPU 零拷贝表面（无 CPU 回读与每帧 `Vec<u8>` 分配）。
+    pub fn is_gpu_surface(&self) -> bool { !matches!(self, Self::CpuBgra(_)) }
+    /// 若为 CPU BGRA8 帧且需要回收内存，则取出其底层 `Vec<u8>` 交还缓冲池。
+    pub fn into_recyclable_cpu_buf(self) -> Option<Vec<u8>> {
+        match self { Self::CpuBgra(frame) => Some(frame.data), #[cfg(target_os = "macos")] Self::GpuMac(_) => None, #[cfg(windows)] Self::GpuWin(_) => None }
     }
 }
 
@@ -319,14 +362,16 @@ pub struct LatestSlotStats {
     pub closed: bool,
 }
 
+/// 无中毒语义地获取 `std::sync::Mutex`（热路径不因偶发展开级联 panic）。
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl<T> AtomicLatestFrameSlot<T> {
     /// 创建空的深度=1 最新帧槽。
     pub fn new() -> Self {
         Self {
-            state: Mutex::new(LatestSlotState {
-                frame: None,
-                closed: false,
-            }),
+            state: Mutex::new(LatestSlotState { frame: None, closed: false }),
             ready: Condvar::new(),
             wakeup: Mutex::new(None),
             pushed: AtomicU64::new(0),
@@ -334,25 +379,14 @@ impl<T> AtomicLatestFrameSlot<T> {
         }
     }
 
-    /// 注册/替换事件驱动唤醒回调：每次 `push()` 写入新帧或 `close()` 关闭槽后在释放状态锁后调用，
-    /// 供 GPUI 异步渲染泵零轮询即时响应（回调实现必须非阻塞且极快）。
+    /// 注册/替换事件驱动唤醒回调（回调实现必须非阻塞且极快）。
     pub fn set_wakeup_callback(&self, callback: Option<WakeupCallback>) {
-        let mut guard = match self.wakeup.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        *guard = callback;
+        *lock_unpoisoned(&self.wakeup) = callback;
     }
 
     /// 触发已注册的非阻塞外部事件唤醒回调。
     fn fire_wakeup(&self) {
-        let cb = {
-            let guard = match self.wakeup.lock() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            guard.clone()
-        };
+        let cb = lock_unpoisoned(&self.wakeup).clone();
         if let Some(callback) = cb {
             callback();
         }
@@ -397,10 +431,8 @@ impl<T> AtomicLatestFrameSlot<T> {
                 return None;
             }
             let wait_for = deadline.saturating_duration_since(now);
-            let (next_guard, wait_res) = match self.ready.wait_timeout(guard, wait_for) {
-                Ok(pair) => pair,
-                Err(poisoned) => poisoned.into_inner(),
-            };
+            let (next_guard, wait_res) = self.ready.wait_timeout(guard, wait_for)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             guard = next_guard;
             if wait_res.timed_out() {
                 return guard.frame.take();
@@ -440,15 +472,10 @@ impl<T> AtomicLatestFrameSlot<T> {
 
     /// 获取内部状态互斥锁，遇到毒化时安全恢复避免热路径 panic。
     fn lock_state(&self) -> std::sync::MutexGuard<'_, LatestSlotState<T>> {
-        match self.state.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
+        lock_unpoisoned(&self.state)
     }
 }
 
 impl<T> Default for AtomicLatestFrameSlot<T> {
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }

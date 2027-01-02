@@ -158,10 +158,36 @@ impl AsyncZeroCopyInner {
 pub(super) struct AsyncZeroCopyShared {
     pub clock_origin: Instant,
     pub mutex: Mutex<AsyncZeroCopyInner>,
+    /// 回调复用字节缓冲池（避免每帧在 VideoToolbox 回调线程分配 `Vec::with_capacity(64 KiB)`）。
+    pub payload_pool: Mutex<Vec<Vec<u8>>>,
     pub waker: Option<ZeroCopyEncoderWakeFn>,
 }
 
 impl AsyncZeroCopyShared {
+    /// 从回调复用池取回一块预清空缓冲，池空时才按 64 KiB 初始容量分配。
+    pub(super) fn take_payload_buf(&self) -> Vec<u8> {
+        let mut guard = self.payload_pool.lock().unwrap_or_else(|p| p.into_inner());
+        guard
+            .pop()
+            .map(|mut b| {
+                b.clear();
+                b
+            })
+            .unwrap_or_else(|| Vec::with_capacity(64 * 1024))
+    }
+
+    /// 将已消费完或提取失败的缓冲归还复用池（限制最大保留 4 块防极端突发常驻内存膨胀）。
+    pub(super) fn recycle_payload_buf(&self, mut buf: Vec<u8>) {
+        if buf.capacity() == 0 || buf.capacity() > 4 * 1024 * 1024 {
+            return;
+        }
+        buf.clear();
+        let mut guard = self.payload_pool.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.len() < 4 {
+            guard.push(buf);
+        }
+    }
+
     /// 返回相对编码器启动基准的单调递增微秒时间戳。
     pub(super) fn now_mono_us(&self) -> u64 {
         self.clock_origin.elapsed().as_micros() as u64
@@ -210,14 +236,23 @@ pub(super) unsafe extern "C" fn vt_zero_copy_output_callback(
         return;
     }
 
-    let mut payload = Vec::with_capacity(64 * 1024);
+    let mut payload = shared.take_payload_buf();
     let extract_res =
         decode_vt_encoded_sample_to_annex_b(status, info_flags, sample_buffer, &mut payload);
-    shared
-        .mutex
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .commit_extracted_sample(record, vt_done_us, payload, extract_res);
+    if extract_res.is_err() {
+        shared.recycle_payload_buf(payload);
+        shared
+            .mutex
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .commit_extracted_sample(record, vt_done_us, Vec::new(), extract_res);
+    } else {
+        shared
+            .mutex
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .commit_extracted_sample(record, vt_done_us, payload, extract_res);
+    }
 
     if let Some(waker) = &shared.waker {
         waker();

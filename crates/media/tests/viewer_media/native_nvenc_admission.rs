@@ -4,7 +4,6 @@
 #![cfg(feature = "desktop")]
 
 use std::sync::{
-    Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -17,7 +16,7 @@ use nndesk_media::{
     try_native_nvenc_if_admitted, update_admitted_native_nvenc_codecs_from_report,
 };
 
-static ADMISSION_TEST_LOCK: Mutex<()> = Mutex::new(());
+use crate::GLOBAL_CODEC_STATE_LOCK as ADMISSION_TEST_LOCK;
 
 /// 测试结束自动恢复原生 NVENC 准入默认态，避免跨用例污染。
 struct AdmissionResetOnDrop;

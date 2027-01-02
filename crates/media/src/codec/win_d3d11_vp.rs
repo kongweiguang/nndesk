@@ -1,65 +1,81 @@
-//! 基于 `ID3D11VideoDevice` + `ID3D11VideoContext` + `ID3D11VideoProcessor` 的纯显存（VRAM）
-//! BGRA8 → NV12 / P010 色彩空间转换器，以及 `MFCreateDXGISurfaceBuffer` 零 CPU 拷贝样本构造器。
+//! 基于 `ID3D11VideoDevice` + `ID3D11VideoContext` + `ID3D11VideoProcessor` 的统一显存色彩转换与缩放器
+//! （合并原 `D3d11VideoColorConverter` 与重复的 `D3d11VideoScalingConverter`），
+//! 并附带 `_SRGB` 输入视图驱动拒收时的自动非 sRGB 纹理回退与 `MFCreateDXGISurfaceBuffer` 零拷贝样本构造。
 //!
 //! @author kongweiguang
 
+#[path = "win_d3d11_readback.rs"]
+mod readback;
+
 use std::{mem::ManuallyDrop, ptr};
 
-use nndesk_application::{
-    AppError,
-    ports::media::{CapturedFrame, PixelFormat},
-};
+use nndesk_application::AppError;
 use windows::{
-    Win32::Graphics::{
-        Direct3D11::{
-            D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ,
-            D3D11_MAPPED_SUBRESOURCE, D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV, D3D11_TEXTURE2D_DESC,
-            D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-            D3D11_VIDEO_PROCESSOR_COLOR_SPACE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
-            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
-            D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
-            D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
-            D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device,
-            ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D, ID3D11VideoContext,
-            ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
-            ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView,
+    Win32::{
+        Foundation::RECT,
+        Graphics::{
+            Direct3D11::{
+                D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEX2D_VPIV,
+                D3D11_TEX2D_VPOV, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+                D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_COLOR_SPACE,
+                D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
+                D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
+                D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
+                D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
+                D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device, ID3D11DeviceContext, ID3D11Resource,
+                ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor,
+                ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
+                ID3D11VideoProcessorOutputView,
+            },
+            Dxgi::Common::{
+                DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+                DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+            },
         },
-        Dxgi::Common::{
-            DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
-            DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_FORMAT_UNKNOWN, DXGI_RATIONAL,
-            DXGI_SAMPLE_DESC,
+        Media::MediaFoundation::{
+            IMF2DBuffer, IMFSample, MFCreateDXGISurfaceBuffer, MFCreateSample,
         },
-    },
-    Win32::Media::MediaFoundation::{
-        IMF2DBuffer, IMFSample, MFCreateDXGISurfaceBuffer, MFCreateSample,
     },
     core::Interface,
 };
 
-use crate::frame_pool::FrameBufferPool;
+pub use readback::{
+    ReadbackStagingCache, readback_texture_to_captured_frame,
+    readback_texture_to_captured_frame_cached,
+};
 
-/// VRAM 输出纹理轮转环深度：避免异步硬件编码器（NVENC/AMF）仍在读取上一帧纹理时被下一帧覆写。
+/// VRAM 输出纹理轮转环深度：避免异步硬件编码器仍在读取上一帧纹理时被下一帧覆写。
 const OUTPUT_SURFACE_RING_LEN: usize = 3;
-
-/// 输入 RGB 全范围（0..255）+ BT.709 色彩空间位图（RGB_Range=0, YCbCr_Matrix=BT.709, Nominal=0..255）。
+/// 输入 RGB 全范围 + BT.709 色彩空间位图。
 const VP_COLOR_SPACE_RGB_FULL_709: u32 = (1 << 2) | (2 << 4);
-/// 输出 YUV 有限范围（16..235）+ BT.709 色彩空间位图（YCbCr_Matrix=BT.709, Nominal=16..235）。
+/// 输出 YUV 有限范围 + BT.709 色彩空间位图。
 const VP_COLOR_SPACE_YUV_LIMITED_709: u32 = (1 << 2) | (1 << 4);
 
-/// 单个池化 GPU 输出槽位（纹理本体 + 预创建的 VideoProcessorOutputView）。
 struct OutputSurfaceSlot {
     texture: ID3D11Texture2D,
     output_view: ID3D11VideoProcessorOutputView,
 }
 
-/// 缓存的上一次输入纹理视图（同时持有源纹理强引用，彻底消除 COM 地址复用的 ABA 隐患）。
 struct CachedInputView {
     source_raw: usize,
     _source_texture: ID3D11Texture2D,
     view: ID3D11VideoProcessorInputView,
+    /// 若驱动拒绝 `_SRGB` 直接创建输入视图，则缓存同设备非 sRGB 副本纹理用于每次拷贝转换。
+    srgb_fallback_copy: Option<ID3D11Texture2D>,
 }
 
-/// D3D11 VideoProcessor 纯显存色彩转换器：在 GPU 显存内零 CPU 参与完成 BGRA8 → NV12 / P010 转换。
+/// GPU 缩放与色彩转换规格参数（同分辨率转换与跨分辨率缩放共用单一实现）。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct VideoScaleSpec {
+    pub(crate) input_width: u32,
+    pub(crate) input_height: u32,
+    pub(crate) input_is_rgb: bool,
+    pub(crate) output_width: u32,
+    pub(crate) output_height: u32,
+    pub(crate) output_format: DXGI_FORMAT,
+}
+
+/// D3D11 VideoProcessor 纯显存色彩转换与缩放器（统一原色彩转换与缩放两份重复实现）。
 pub struct D3d11VideoColorConverter {
     device: ID3D11Device,
     device_context: ID3D11DeviceContext,
@@ -67,19 +83,17 @@ pub struct D3d11VideoColorConverter {
     video_context: ID3D11VideoContext,
     enumerator: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
-    width: u32,
-    height: u32,
-    output_format: DXGI_FORMAT,
+    spec: VideoScaleSpec,
     ring: Vec<OutputSurfaceSlot>,
     ring_cursor: usize,
     cached_input: Option<CachedInputView>,
 }
 
-// SAFETY: `D3d11VideoColorConverter` 仅由单一编码线程独占访问，且所属 `ID3D11Device` 已开启多线程保护。
+// SAFETY: 仅由单一编码线程独占访问，且所属 `ID3D11Device` 已开启多线程保护。
 unsafe impl Send for D3d11VideoColorConverter {}
 
 impl D3d11VideoColorConverter {
-    /// 在给定 `ID3D11Device` 上创建指定分辨率与目标格式（`DXGI_FORMAT_NV12` / `DXGI_FORMAT_P010`）的 GPU 色彩转换器。
+    /// 创建同分辨率 BGRA8 → NV12/P010 显存色彩转换器。
     pub fn new(
         device: ID3D11Device,
         context: &ID3D11DeviceContext,
@@ -92,68 +106,77 @@ impl D3d11VideoColorConverter {
                 "D3D11VideoProcessor 要求正偶数分辨率，实际 {width}x{height}"
             )));
         }
-        if output_format != DXGI_FORMAT_NV12 && output_format != DXGI_FORMAT_P010 {
+        Self::new_with_spec(
+            device,
+            context,
+            VideoScaleSpec {
+                input_width: width,
+                input_height: height,
+                input_is_rgb: true,
+                output_width: width,
+                output_height: height,
+                output_format,
+            },
+        )
+    }
+
+    /// 按完整 `VideoScaleSpec` 创建显存色彩转换与缩放器。
+    pub(crate) fn new_with_spec(
+        device: ID3D11Device,
+        context: &ID3D11DeviceContext,
+        spec: VideoScaleSpec,
+    ) -> Result<Self, AppError> {
+        if spec.output_format != DXGI_FORMAT_NV12 && spec.output_format != DXGI_FORMAT_P010 {
             return Err(AppError::Media(format!(
-                "D3D11VideoProcessor 仅支持 NV12 / P010 输出，实际 {output_format:?}"
+                "D3D11VideoProcessor 仅支持 NV12 / P010 输出，实际 {:?}",
+                spec.output_format
             )));
         }
-
         let video_device: ID3D11VideoDevice = device
             .cast()
             .map_err(|err| AppError::Media(format!("D3D11 设备不支持 ID3D11VideoDevice：{err}")))?;
         let video_context: ID3D11VideoContext = context.cast().map_err(|err| {
             AppError::Media(format!("D3D11 上下文不支持 ID3D11VideoContext：{err}"))
         })?;
-
         let content_desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
             InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             InputFrameRate: DXGI_RATIONAL {
                 Numerator: 60,
                 Denominator: 1,
             },
-            InputWidth: width,
-            InputHeight: height,
+            InputWidth: spec.input_width,
+            InputHeight: spec.input_height,
             OutputFrameRate: DXGI_RATIONAL {
                 Numerator: 60,
                 Denominator: 1,
             },
-            OutputWidth: width,
-            OutputHeight: height,
+            OutputWidth: spec.output_width,
+            OutputHeight: spec.output_height,
             Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
         };
 
-        // SAFETY: 创建 VideoProcessor 枚举器、处理器与 3 槽位 GPU 输出环，全部返回值严格校验。
         let (enumerator, processor, ring) = unsafe {
-            let enumerator = video_device
-                .CreateVideoProcessorEnumerator(&content_desc)
-                .map_err(|err| {
-                    AppError::Media(format!("CreateVideoProcessorEnumerator 失败：{err}"))
-                })?;
-            let processor = video_device
-                .CreateVideoProcessor(&enumerator, 0)
+            let enumerator = video_device.CreateVideoProcessorEnumerator(&content_desc)
+                .map_err(|err| AppError::Media(format!("CreateVideoProcessorEnumerator 失败：{err}")))?;
+            let processor = video_device.CreateVideoProcessor(&enumerator, 0)
                 .map_err(|err| AppError::Media(format!("CreateVideoProcessor 失败：{err}")))?;
-
             let in_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
-                _bitfield: VP_COLOR_SPACE_RGB_FULL_709,
+                _bitfield: if spec.input_is_rgb { VP_COLOR_SPACE_RGB_FULL_709 } else { VP_COLOR_SPACE_YUV_LIMITED_709 },
             };
-            let out_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
-                _bitfield: VP_COLOR_SPACE_YUV_LIMITED_709,
-            };
+            let out_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: VP_COLOR_SPACE_YUV_LIMITED_709 };
             video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &in_cs);
             video_context.VideoProcessorSetOutputColorSpace(&processor, &out_cs);
-            // 显式关闭显卡驱动自动视频增强（降噪/锐化/自动对比度），防止桌面 1px 细字在编码前被滤镜涂糊。
             video_context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
-
+            if spec.input_width != spec.output_width || spec.input_height != spec.output_height {
+                let src_rect = RECT { left: 0, top: 0, right: spec.input_width as i32, bottom: spec.input_height as i32 };
+                let dst_rect = RECT { left: 0, top: 0, right: spec.output_width as i32, bottom: spec.output_height as i32 };
+                video_context.VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&src_rect));
+                video_context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&dst_rect));
+                video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&dst_rect));
+            }
             let mut ring = Vec::with_capacity(OUTPUT_SURFACE_RING_LEN);
             for _ in 0..OUTPUT_SURFACE_RING_LEN {
-                ring.push(create_output_slot(
-                    &device,
-                    &video_device,
-                    &enumerator,
-                    width,
-                    height,
-                    output_format,
-                )?);
+                ring.push(create_output_slot(&device, &video_device, &enumerator, spec.output_width, spec.output_height, spec.output_format)?);
             }
             (enumerator, processor, ring)
         };
@@ -165,50 +188,85 @@ impl D3d11VideoColorConverter {
             video_context,
             enumerator,
             processor,
-            width,
-            height,
-            output_format,
+            spec,
             ring,
             ring_cursor: 0,
             cached_input: None,
         })
     }
 
-    /// 判断当前转换器是否匹配给定尺寸与目标格式。
+    /// 判断当前转换器是否匹配给定同分辨率输出格式。
     pub fn matches(&self, width: u32, height: u32, output_format: DXGI_FORMAT) -> bool {
-        self.width == width && self.height == height && self.output_format == output_format
+        self.spec.input_width == width
+            && self.spec.input_height == height
+            && self.spec.output_width == width
+            && self.spec.output_height == height
+            && self.spec.output_format == output_format
     }
 
-    /// 在 VRAM 显存内将同设备 `ID3D11Texture2D`（BGRA8）转换为 NV12/P010 纹理并返回轮转环中的 GPU 纹理句柄。
+    /// 判断当前转换器是否完全匹配给定 `VideoScaleSpec`。
+    pub(crate) fn matches_spec(&self, spec: VideoScaleSpec) -> bool {
+        self.spec == spec
+    }
+
+    /// 同分辨率 BGRA8 → NV12/P010 显存转换入口。
     pub fn convert_bgra_to_yuv(
         &mut self,
         src_bgra: &ID3D11Texture2D,
     ) -> Result<ID3D11Texture2D, AppError> {
-        if !texture_belongs_to_device(src_bgra, &self.device) {
+        self.execute_blt(src_bgra, true)
+    }
+
+    /// 跨分辨率/同分辨率显存缩放与色彩转换统一入口。
+    pub(crate) fn scale_and_convert(
+        &mut self,
+        src_tex: &ID3D11Texture2D,
+    ) -> Result<ID3D11Texture2D, AppError> {
+        self.execute_blt(src_tex, false)
+    }
+
+    /// 执行核心 GPU `VideoProcessorBlt` 转换，并在遇到 `_SRGB` 回退副本时先做同设备显存复制。
+    fn execute_blt(
+        &mut self,
+        src_tex: &ID3D11Texture2D,
+        strict_bgra_size: bool,
+    ) -> Result<ID3D11Texture2D, AppError> {
+        if !texture_belongs_to_device(src_tex, &self.device) {
             return Err(AppError::Media(
                 "输入纹理不属于当前 D3D11VideoProcessor 所在 GPU 设备".to_owned(),
             ));
         }
-
         let mut desc = D3D11_TEXTURE2D_DESC::default();
-        // SAFETY: `src_bgra` 为有效 COM 纹理。
-        unsafe { src_bgra.GetDesc(&mut desc) };
-        if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
-            && desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
-        {
+        // SAFETY: `src_tex` 为有效 COM 纹理。
+        unsafe { src_tex.GetDesc(&mut desc) };
+        let valid_fmt = if strict_bgra_size {
+            desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM
+                || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+        } else {
+            matches!(
+                desc.Format,
+                DXGI_FORMAT_B8G8R8A8_UNORM
+                    | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+                    | DXGI_FORMAT_NV12
+                    | DXGI_FORMAT_P010
+            )
+        };
+        if !valid_fmt {
             return Err(AppError::Media(format!(
-                "D3D11VideoProcessor 输入格式 {:?} 非 BGRA8",
+                "D3D11VideoProcessor 不支持输入格式 {:?}",
                 desc.Format
             )));
         }
-        if desc.Width != self.width || desc.Height != self.height {
+        if strict_bgra_size
+            && (desc.Width != self.spec.input_width || desc.Height != self.spec.input_height)
+        {
             return Err(AppError::Media(format!(
                 "D3D11VideoProcessor 输入尺寸 ({}x{}) 与配置 ({}x{}) 不一致",
-                desc.Width, desc.Height, self.width, self.height
+                desc.Width, desc.Height, self.spec.input_width, self.spec.input_height
             )));
         }
 
-        let input_view = self.get_or_create_input_view(src_bgra)?;
+        let input_view = self.get_or_create_input_view(src_tex, &desc)?;
         let slot_idx = self.ring_cursor;
         self.ring_cursor = (self.ring_cursor + 1) % self.ring.len();
         let slot = &self.ring[slot_idx];
@@ -226,36 +284,41 @@ impl D3d11VideoColorConverter {
             pInputSurfaceRight: ManuallyDrop::new(None),
             ppFutureSurfacesRight: ptr::null_mut(),
         };
-
-        // SAFETY: `VideoProcessorBlt` 后立即释放 `ManuallyDrop` 持有的 COM 视图引用，绝不泄漏。
         let blt_res = unsafe {
-            let res = self.video_context.VideoProcessorBlt(
-                &self.processor,
-                &slot.output_view,
-                0,
-                std::slice::from_ref(&stream),
-            );
+            let res = self.video_context.VideoProcessorBlt(&self.processor, &slot.output_view, 0, std::slice::from_ref(&stream));
             let _ = ManuallyDrop::take(&mut stream.pInputSurface);
             let _ = ManuallyDrop::take(&mut stream.pInputSurfaceRight);
             res
         };
         blt_res.map_err(|err| AppError::Media(format!("VideoProcessorBlt 执行失败：{err}")))?;
-        // SAFETY: 立即提交 GPU 命令队列，确保异步硬件编码引擎（NVENC/AMF）在跨引擎读取该纹理前可见最新像素。
         unsafe { self.device_context.Flush() };
         Ok(slot.texture.clone())
     }
 
-    /// 获取或复用输入纹理对应的 `ID3D11VideoProcessorInputView`。
+    /// 获取或复用输入纹理对应的视图；若驱动拒绝 `_SRGB` 纹理则自动回退到同设备非 sRGB 副本纹理。
     fn get_or_create_input_view(
         &mut self,
-        src_bgra: &ID3D11Texture2D,
+        src_tex: &ID3D11Texture2D,
+        desc: &D3D11_TEXTURE2D_DESC,
     ) -> Result<ID3D11VideoProcessorInputView, AppError> {
-        let raw_ptr = src_bgra.as_raw() as usize;
+        let raw_ptr = src_tex.as_raw() as usize;
         if let Some(cached) = &self.cached_input
             && cached.source_raw == raw_ptr
         {
+            if let Some(fallback_copy) = &cached.srgb_fallback_copy {
+                // SAFETY: 同尺寸 BGRA8 同设备显存直拷以绕过驱动对 `_SRGB` VPIV 的拒收。
+                unsafe {
+                    if let (Ok(dst), Ok(src)) = (
+                        fallback_copy.cast::<ID3D11Resource>(),
+                        src_tex.cast::<ID3D11Resource>(),
+                    ) {
+                        self.device_context.CopyResource(&dst, &src);
+                    }
+                }
+            }
             return Ok(cached.view.clone());
         }
+
         let view_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
             FourCC: 0,
             ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
@@ -267,37 +330,78 @@ impl D3d11VideoColorConverter {
             },
         };
         let mut created = None;
-        // SAFETY: `src_bgra` 与 `self.video_device` 已核验同属同一 D3D11 设备。
-        unsafe {
-            let src_res: ID3D11Resource = src_bgra.cast().map_err(|err| {
-                AppError::Media(format!("输入纹理转换 ID3D11Resource 失败：{err}"))
-            })?;
-            self.video_device
-                .CreateVideoProcessorInputView(
-                    &src_res,
-                    &self.enumerator,
-                    &view_desc,
-                    Some(&mut created),
-                )
-                .map_err(|err| {
-                    AppError::Media(format!("CreateVideoProcessorInputView 失败：{err}"))
-                })?;
-        }
-        let view = created.ok_or_else(|| {
-            AppError::Media("CreateVideoProcessorInputView 返回空句柄".to_owned())
-        })?;
+        let direct_res = unsafe {
+            let src_res: ID3D11Resource = src_tex.cast().map_err(|e| AppError::Media(format!("输入纹理转换 ID3D11Resource 失败：{e}")))?;
+            self.video_device.CreateVideoProcessorInputView(&src_res, &self.enumerator, &view_desc, Some(&mut created))
+        };
+        let (view, srgb_fallback_copy) = match (direct_res, created) {
+            (Ok(()), Some(v)) => (v, None),
+            (Err(err), _) if desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => {
+                let mut copy_desc = *desc;
+                copy_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                copy_desc.Usage = D3D11_USAGE_DEFAULT;
+                copy_desc.BindFlags = (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32;
+                copy_desc.CPUAccessFlags = 0;
+                copy_desc.MiscFlags = 0;
+                let mut copy_tex = None;
+                // SAFETY: 创建同尺寸非 sRGB `BGRA8_UNORM` 副本并拷贝首帧以兼容拒收 `_SRGB` 的驱动。
+                unsafe {
+                    self.device.CreateTexture2D(&copy_desc, None, Some(&mut copy_tex))
+                        .map_err(|e| AppError::Media(format!("CreateVideoProcessorInputView(_SRGB) 失败且创建回退纹理失败：{err} / {e}")))?;
+                    let copy_tex = copy_tex.ok_or_else(|| AppError::Media("创建非 sRGB 回退纹理返回空句柄".to_owned()))?;
+                    let dst_res: ID3D11Resource = copy_tex.cast().map_err(|e| AppError::Media(format!("非 sRGB 副本转 ID3D11Resource 失败：{e}")))?;
+                    let src_res: ID3D11Resource = src_tex.cast().map_err(|e| AppError::Media(format!("源纹理转 ID3D11Resource 失败：{e}")))?;
+                    self.device_context.CopyResource(&dst_res, &src_res);
+                    let mut fb_view = None;
+                    self.video_device.CreateVideoProcessorInputView(&dst_res, &self.enumerator, &view_desc, Some(&mut fb_view))
+                        .map_err(|e| AppError::Media(format!("非 sRGB 回退 CreateVideoProcessorInputView 失败：{e}")))?;
+                    (fb_view.ok_or_else(|| AppError::Media("非 sRGB 回退 VPIV 返回空句柄".to_owned()))?, Some(copy_tex))
+                }
+            }
+            (Err(err), _) => return Err(AppError::Media(format!("CreateVideoProcessorInputView 失败：{err}"))),
+            (Ok(()), None) => return Err(AppError::Media("CreateVideoProcessorInputView 返回空句柄".to_owned())),
+        };
+
         self.cached_input = Some(CachedInputView {
             source_raw: raw_ptr,
-            _source_texture: src_bgra.clone(),
+            _source_texture: src_tex.clone(),
             view: view.clone(),
+            srgb_fallback_copy,
         });
         Ok(view)
     }
 }
 
-/// 校验给定的 `ID3D11Texture2D` 是否创建在指定 `ID3D11Device` 上（同适配器零拷贝前置条件）。
+/// 兼容既有 `D3d11VideoScalingConverter` 调用方的零开销复用封装（底层共享 `D3d11VideoColorConverter`）。
+pub(crate) struct D3d11VideoScalingConverter(D3d11VideoColorConverter);
+
+impl D3d11VideoScalingConverter {
+    /// 创建按 `spec` 执行 GPU 硬件缩放并输出 `NV12/P010` 的显存转换器。
+    pub(crate) fn new(
+        device: ID3D11Device,
+        context: &ID3D11DeviceContext,
+        spec: VideoScaleSpec,
+    ) -> Result<Self, AppError> {
+        D3d11VideoColorConverter::new_with_spec(device, context, spec).map(Self)
+    }
+
+    /// 判断当前 GPU 缩放器配置是否完全匹配本次输入/输出规格。
+    pub(crate) fn matches(&self, spec: VideoScaleSpec) -> bool {
+        self.0.matches_spec(spec)
+    }
+
+    /// 在显存内将同设备输入纹理缩放并转换为目标格式。
+    pub(crate) fn scale_and_convert(
+        &mut self,
+        src_tex: &ID3D11Texture2D,
+    ) -> Result<ID3D11Texture2D, AppError> {
+        self.0.scale_and_convert(src_tex)
+    }
+}
+
+/// 校验给定的 `ID3D11Texture2D` 是否创建在指定 `ID3D11Device` 上。
 pub fn texture_belongs_to_device(texture: &ID3D11Texture2D, expected: &ID3D11Device) -> bool {
-    // SAFETY: `GetDevice` 返回纹理所属 D3D11 设备句柄，比较 COM `IUnknown` 指针即可判定同设备。
+    // SAFETY: 比较 `GetDevice` 返回的 COM `IUnknown` 指针即可判定是否同设备。
     unsafe {
         texture
             .GetDevice()
@@ -305,14 +409,13 @@ pub fn texture_belongs_to_device(texture: &ID3D11Texture2D, expected: &ID3D11Dev
     }
 }
 
-/// 通过 `MFCreateDXGISurfaceBuffer` 将 GPU `ID3D11Texture2D` 零拷贝封装为 `IMFSample`，
-/// 供支持 `MF_SA_D3D11_AWARE` 的硬件编码器（NVENC/AMF/QSV）直接从显存读取编码。
+/// 将同设备 GPU `ID3D11Texture2D` 零拷贝封装为 Media Foundation `IMFSample`。
 pub fn create_dxgi_surface_sample(
     texture: &ID3D11Texture2D,
     timestamp_100ns: i64,
     duration_100ns: i64,
 ) -> Result<IMFSample, AppError> {
-    // SAFETY: 将有效 D3D11 纹理绑定到 `IMFMediaBuffer` 并通过 `IMF2DBuffer::GetContiguousLength` 设置有效长度。
+    // SAFETY: `MFCreateDXGISurfaceBuffer` 直接引用底层显存纹理，无任何 CPU 像素拷贝。
     unsafe {
         let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)
             .map_err(|err| AppError::Media(format!("MFCreateDXGISurfaceBuffer 失败：{err}")))?;
@@ -332,178 +435,6 @@ pub fn create_dxgi_surface_sample(
     }
 }
 
-/// 跨适配器/降级回读路径复用的 `D3D11_USAGE_STAGING` 纹理缓存：
-/// - 仅在源纹理所属 `ID3D11Device`、宽度、高度或 `DXGI_FORMAT` 发生变化时重建 staging 纹理；
-/// - 持有 `_owner_device` 强引用杜绝旧设备释放后新设备复用同一 COM 地址的 ABA 隐患，
-///   消除每帧调用 `CreateTexture2D` 带来的内核显存页表分配抖动。
-pub struct ReadbackStagingCache {
-    device_raw: usize,
-    _owner_device: Option<ID3D11Device>,
-    texture: Option<ID3D11Texture2D>,
-    width: u32,
-    height: u32,
-    format: DXGI_FORMAT,
-}
-
-impl ReadbackStagingCache {
-    /// 构造空白回读 staging 纹理缓存。
-    pub fn new() -> Self {
-        Self {
-            device_raw: 0,
-            _owner_device: None,
-            texture: None,
-            width: 0,
-            height: 0,
-            format: DXGI_FORMAT_UNKNOWN,
-        }
-    }
-
-    /// 按需返回或重建匹配目标设备与几何格式的 CPU 可读 `D3D11_USAGE_STAGING` 纹理。
-    fn ensure_staging(
-        &mut self,
-        owner_device: &ID3D11Device,
-        desc: &D3D11_TEXTURE2D_DESC,
-    ) -> Result<&ID3D11Texture2D, AppError> {
-        let dev_raw = owner_device.as_raw() as usize;
-        let matches = self.texture.is_some()
-            && self.device_raw == dev_raw
-            && self.width == desc.Width
-            && self.height == desc.Height
-            && self.format == desc.Format;
-        if !matches {
-            let mut stg_desc = *desc;
-            stg_desc.Usage = D3D11_USAGE_STAGING;
-            stg_desc.BindFlags = 0;
-            stg_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-            stg_desc.MiscFlags = 0;
-            stg_desc.MipLevels = 1;
-            stg_desc.ArraySize = 1;
-            let mut staging = None;
-            // SAFETY: 在纹理自身所属设备上创建单层 CPU 可读 staging 纹理。
-            unsafe {
-                owner_device
-                    .CreateTexture2D(&stg_desc, None, Some(&mut staging))
-                    .map_err(|err| AppError::Media(format!("创建回退 staging 纹理失败：{err}")))?;
-            }
-            let staging = staging
-                .ok_or_else(|| AppError::Media("创建回退 staging 纹理返回空句柄".to_owned()))?;
-            self.device_raw = dev_raw;
-            self._owner_device = Some(owner_device.clone());
-            self.texture = Some(staging);
-            self.width = desc.Width;
-            self.height = desc.Height;
-            self.format = desc.Format;
-        }
-        self.texture
-            .as_ref()
-            .ok_or_else(|| AppError::Media("回退 staging 纹理缓存为空".to_owned()))
-    }
-}
-
-impl Default for ReadbackStagingCache {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// 跨适配器/降级安全回读（复用 `ReadbackStagingCache`）：仅在尺寸/格式/设备变更时重建 `D3D11_USAGE_STAGING`，
-/// 避免降级路径每帧调用 `CreateTexture2D`。
-pub fn readback_texture_to_captured_frame_cached(
-    texture: &ID3D11Texture2D,
-    display_id: u16,
-    capture_timestamp_us: u64,
-    pool: &FrameBufferPool,
-    staging_cache: &mut ReadbackStagingCache,
-) -> Result<CapturedFrame, AppError> {
-    let mut desc = D3D11_TEXTURE2D_DESC::default();
-    // SAFETY: 在纹理自身所属设备上复用/创建 staging 纹理并回读，完全支持跨 GPU 适配器回退。
-    unsafe {
-        texture.GetDesc(&mut desc);
-        if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
-            && desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
-        {
-            return Err(AppError::Media(format!(
-                "跨设备回退读回仅支持 BGRA8 纹理，实际为 {:?}",
-                desc.Format
-            )));
-        }
-        let owner_device = texture
-            .GetDevice()
-            .map_err(|err| AppError::Media(format!("获取纹理所属 D3D11 设备失败：{err}")))?;
-        let owner_ctx = owner_device
-            .GetImmediateContext()
-            .map_err(|err| AppError::Media(format!("获取纹理设备上下文失败：{err}")))?;
-
-        let staging = staging_cache.ensure_staging(&owner_device, &desc)?;
-
-        let dst_res: ID3D11Resource = staging
-            .cast()
-            .map_err(|err| AppError::Media(format!("staging 转 ID3D11Resource 失败：{err}")))?;
-        let src_res: ID3D11Resource = texture
-            .cast()
-            .map_err(|err| AppError::Media(format!("texture 转 ID3D11Resource 失败：{err}")))?;
-        owner_ctx.CopyResource(&dst_res, &src_res);
-
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        owner_ctx
-            .Map(&dst_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-            .map_err(|err| AppError::Media(format!("映射回退 staging 纹理失败：{err}")))?;
-
-        let row_bytes = (desc.Width as usize) * 4;
-        let total_bytes = row_bytes * (desc.Height as usize);
-        let src_pitch = mapped.RowPitch as usize;
-        let src_base = mapped.pData.cast::<u8>();
-        if src_base.is_null() || src_pitch < row_bytes {
-            owner_ctx.Unmap(&dst_res, 0);
-            return Err(AppError::Media(
-                "回退 staging 纹理映射指针或步长无效".to_owned(),
-            ));
-        }
-        let mut pooled = pool.acquire_reusable_len(total_bytes);
-        let dst_slice = pooled.as_vec_mut();
-        if dst_slice.len() != total_bytes {
-            dst_slice.resize(total_bytes, 0);
-        }
-        for row in 0..desc.Height as usize {
-            ptr::copy_nonoverlapping(
-                src_base.add(row * src_pitch),
-                dst_slice.as_mut_ptr().add(row * row_bytes),
-                row_bytes,
-            );
-        }
-        owner_ctx.Unmap(&dst_res, 0);
-
-        Ok(CapturedFrame {
-            display_id,
-            width: desc.Width,
-            height: desc.Height,
-            stride: row_bytes as u32,
-            pixel_format: PixelFormat::Bgra8,
-            capture_timestamp_us,
-            dirty_rects: Vec::new(),
-            data: pooled.into_vec(),
-            cursor: None,
-        })
-    }
-}
-
-/// 跨适配器/降级安全回读（单次便捷入口，内部委托 `readback_texture_to_captured_frame_cached`）。
-pub fn readback_texture_to_captured_frame(
-    texture: &ID3D11Texture2D,
-    display_id: u16,
-    capture_timestamp_us: u64,
-    pool: &FrameBufferPool,
-) -> Result<CapturedFrame, AppError> {
-    let mut cache = ReadbackStagingCache::new();
-    readback_texture_to_captured_frame_cached(
-        texture,
-        display_id,
-        capture_timestamp_us,
-        pool,
-        &mut cache,
-    )
-}
-
 /// 创建单个 NV12/P010 GPU 输出纹理及其 `ID3D11VideoProcessorOutputView`。
 unsafe fn create_output_slot(
     device: &ID3D11Device,
@@ -514,54 +445,27 @@ unsafe fn create_output_slot(
     format: DXGI_FORMAT,
 ) -> Result<OutputSurfaceSlot, AppError> {
     let tex_desc = D3D11_TEXTURE2D_DESC {
-        Width: width,
-        Height: height,
-        MipLevels: 1,
-        ArraySize: 1,
-        Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Usage: D3D11_USAGE_DEFAULT,
-        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
-        CPUAccessFlags: 0,
-        MiscFlags: 0,
+        Width: width, Height: height, MipLevels: 1, ArraySize: 1, Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        CPUAccessFlags: 0, MiscFlags: 0,
     };
     let mut texture = None;
-    // SAFETY: 遵循调用方提供的有效 COM 设备指针创建默认显存纹理及输出视图。
+    // SAFETY: 在有效 D3D11 设备上创建默认显存纹理与输出视图。
     unsafe {
-        device
-            .CreateTexture2D(&tex_desc, None, Some(&mut texture))
+        device.CreateTexture2D(&tex_desc, None, Some(&mut texture))
             .map_err(|err| AppError::Media(format!("创建 VRAM {format:?} 输出纹理失败：{err}")))?;
-        let texture =
-            texture.ok_or_else(|| AppError::Media("创建 VRAM 输出纹理返回空".to_owned()))?;
-        let out_res: ID3D11Resource = texture
-            .cast()
+        let texture = texture.ok_or_else(|| AppError::Media("创建 VRAM 输出纹理返回空".to_owned()))?;
+        let out_res: ID3D11Resource = texture.cast()
             .map_err(|err| AppError::Media(format!("输出纹理转 ID3D11Resource 失败：{err}")))?;
         let view_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
             ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
-            },
+            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
         };
         let mut output_view = None;
-        video_device
-            .CreateVideoProcessorOutputView(
-                &out_res,
-                enumerator,
-                &view_desc,
-                Some(&mut output_view),
-            )
-            .map_err(|err| {
-                AppError::Media(format!("CreateVideoProcessorOutputView 失败：{err}"))
-            })?;
-        let output_view = output_view.ok_or_else(|| {
-            AppError::Media("CreateVideoProcessorOutputView 返回空句柄".to_owned())
-        })?;
-        Ok(OutputSurfaceSlot {
-            texture,
-            output_view,
-        })
+        video_device.CreateVideoProcessorOutputView(&out_res, enumerator, &view_desc, Some(&mut output_view))
+            .map_err(|err| AppError::Media(format!("CreateVideoProcessorOutputView 失败：{err}")))?;
+        let output_view = output_view.ok_or_else(|| AppError::Media("CreateVideoProcessorOutputView 返回空句柄".to_owned()))?;
+        Ok(OutputSurfaceSlot { texture, output_view })
     }
 }
