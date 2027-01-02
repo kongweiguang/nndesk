@@ -1,7 +1,7 @@
 //! 双宿主共享的单应用目录响应。@author kongweiguang
 
 #[path = "host_standalone_catalog_permission.rs"]
-mod permission;
+pub mod permission;
 
 use std::{sync::Arc, time::Duration};
 
@@ -13,7 +13,7 @@ use tracing::warn;
 use crate::host_ext_handlers::WebRtcSessionSlot;
 
 /// 共用授权和超时处理，确保两个宿主都区分权限拒绝、枚举失败与空目录。
-pub(crate) fn spawn_list_standalone_apps_op(
+pub fn spawn_list_standalone_apps_op(
     peer: Arc<IrohPeerTransport>,
     webrtc_slot: WebRtcSessionSlot,
     system_control: Arc<dyn HostPowerControlPort>,

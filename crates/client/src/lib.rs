@@ -4,20 +4,24 @@
 //! - 严格保持 **零 GPUI / 零 UI 框架依赖**，供 `nndesk-desktop` 与 `nndesk-mobile-core` 共同复用同一套
 //!   主控会话协议状态机、鉴权回退/失效密文清理、期望画质与协商态解耦、帧序号保护、零跳鼠标直发合并器、
 //!   有界命令通道、按设备媒体偏好与窗口几何持久化能力；
-//! - 全库启用 `#![deny(clippy::unwrap_used, clippy::expect_used)]`，杜绝生产路径 panic；
+//! - 全库启用 `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]`，杜绝生产路径 panic；
 //! - 禁止 `#[async_trait]`、`unbounded_channel` 与跨目录 `#[path]`。
 //!
 //! @author kongweiguang
 
-#![deny(clippy::unwrap_used, clippy::expect_used)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod app_catalog;
 pub mod auth_policy;
 pub mod channels;
 pub mod clock_sync;
+pub mod device_hygiene;
 pub mod device_prefs;
 pub mod direct_endpoint;
 pub mod force_relay;
 pub mod mouse_coalescer;
+pub mod peer_credentials;
+pub mod port_forward;
 pub mod prefs;
 pub mod profile_state;
 pub mod standalone_routing;

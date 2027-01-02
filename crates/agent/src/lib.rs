@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod acceptance_capturer;
 pub mod bulk_handler;
 pub mod cloud_sync;
 pub mod control_ipc;
@@ -20,6 +21,8 @@ pub mod host_ext_handlers;
 pub mod host_file_security;
 pub mod host_net_diag;
 pub mod host_prefs;
+pub mod host_standalone_catalog;
+pub mod host_terminal_stream;
 pub mod loopback_peer;
 pub mod proactive_push;
 #[path = "session_profile_commit.rs"]
