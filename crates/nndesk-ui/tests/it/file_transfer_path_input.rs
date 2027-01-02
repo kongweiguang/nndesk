@@ -6,8 +6,9 @@ use crate::support::InMemoryUiBridge;
 use chrono::Utc;
 use nndesk_application::ports::storage::AppSettings;
 use nndesk_domain::{Device, DeviceOs, EndpointIdentity};
+use nndesk_ui::UiAppBridgeTools;
 use nndesk_ui::{
-    bridge::{FsDirectoryListing, RemoteFsEntry, RemoteFsEntryKind, UiAppBridge},
+    bridge::{FsDirectoryListing, RemoteFsEntry, RemoteFsEntryKind},
     file_transfer::state::{
         FilePaneSide, FilePaneState, is_restricted_service_root_listing,
         normalize_manual_path_input,

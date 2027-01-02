@@ -15,7 +15,7 @@ use nndesk_domain::{
 };
 use nndesk_ui::{
     BannerTone, InputBridge, SessionFeature, SystemControlAck, SystemControlAckTracker,
-    TrackedSystemControlAck, evaluate_feature_capability,
+    evaluate_feature_capability,
     session::{
         BitrateChoice,
         capabilities::{SYSTEM_CONTROL_ACK_TIMEOUT, compute_adaptive_resolution_target},
@@ -108,11 +108,11 @@ fn ack_tracker_commits_all_extended_control_kinds_and_prevents_in_flight_inversi
 
     // 2. 切换至 MonitorPowerOff 失败时原状态保持不变
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::MonitorPowerOff, t0);
-    let fail_power = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        accepted: false,
-        detail: Some("显示器不支持 DDC/CI 关闭".to_owned()),
-    });
+    let fail_power = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        false,
+        Some("显示器不支持 DDC/CI 关闭"),
+    ));
     assert_eq!(fail_power.tone, BannerTone::Error);
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::BlackoutCurtain);
     assert!(tracker.pending_privacy_screen.is_none());
@@ -138,20 +138,20 @@ fn ack_tracker_commits_all_extended_control_kinds_and_prevents_in_flight_inversi
     assert!(!tracker.hardware_codec_enabled);
 
     tracker.begin_display_mode_at(t0);
-    let ok_mode = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::DisplayMode,
-        accepted: true,
-        detail: Some("已切换至 1920×1080 @ 60Hz".to_owned()),
-    });
+    let ok_mode = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::DisplayMode,
+        true,
+        Some("已切换至 1920×1080 @ 60Hz"),
+    ));
     assert_eq!(ok_mode.tone, BannerTone::Success);
     assert!(tracker.pending_display_mode.is_none());
 
     tracker.begin_display_scale_at(t0);
-    let err_scale = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::DisplayScale,
-        accepted: false,
-        detail: Some("Wayland 暂不支持动态缩放".to_owned()),
-    });
+    let err_scale = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::DisplayScale,
+        false,
+        Some("Wayland 暂不支持动态缩放"),
+    ));
     assert_eq!(err_scale.tone, BannerTone::Error);
     assert!(tracker.pending_display_scale.is_none());
 
@@ -486,11 +486,11 @@ fn detach_virtual_display_ack_formats_destroy_message_without_affecting_attach_a
     let t0 = Instant::now();
 
     tracker.begin_virtual_display_at(t0);
-    let detach_err = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::DetachVirtualDisplay,
-        accepted: false,
-        detail: Some("未找到已激活的虚拟显示器 #1".to_owned()),
-    });
+    let detach_err = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::DetachVirtualDisplay,
+        false,
+        Some("未找到已激活的虚拟显示器 #1"),
+    ));
     assert_eq!(detach_err.tone, BannerTone::Error);
     assert!(detach_err.message.contains("销毁虚拟显示器失败"));
     assert!(!detach_err.message.contains("启用虚拟屏失败"));
@@ -599,11 +599,11 @@ fn rejected_privacy_off_preserves_active_committed_mode() {
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::BlackoutCurtain);
 
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::Off, t0);
-    let rejected = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        accepted: false,
-        detail: Some("恢复失败".to_owned()),
-    });
+    let rejected = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        false,
+        Some("恢复失败"),
+    ));
     assert_eq!(rejected.tone, BannerTone::Error);
     assert!(rejected.message.contains("恢复失败"));
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::BlackoutCurtain);
@@ -699,40 +699,40 @@ fn tracked_ack_matches_request_sequence_and_commits_actual_effective_mode() {
     assert!(tracker.pending_privacy_screen.is_some_and(|op| op.tracked));
 
     // 旧版无序号 ACK 不得提交已按新协议发出的请求。
-    let legacy = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        accepted: true,
-        detail: Some("旧端迟到回执".to_owned()),
-    });
+    let legacy = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        true,
+        Some("旧端迟到回执"),
+    ));
     assert_eq!(legacy.tone, BannerTone::Info);
     assert!(legacy.message.is_empty());
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::Off);
     assert!(tracker.pending_privacy_screen.is_some());
 
     // 序号不匹配的迟到回执不得清除或提交当前请求。
-    let wrong = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: seq + 99,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::MonitorPowerOff,
-        input_locked: false,
-        recovery_pending: false,
-        detail: None,
-    });
+    let wrong = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        seq + 99,
+        true,
+        PrivacyScreenMode::MonitorPowerOff,
+        false,
+        false,
+        None,
+    ));
     assert!(wrong.message.is_empty());
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::Off);
     assert!(tracker.pending_privacy_screen.is_some());
 
     // 请求目标为关物理屏，但被控端降级为黑幕：必须展示实际生效模式而非请求目标。
-    let applied = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: seq,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::BlackoutCurtain,
-        input_locked: false,
-        recovery_pending: false,
-        detail: None,
-    });
+    let applied = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        seq,
+        true,
+        PrivacyScreenMode::BlackoutCurtain,
+        false,
+        false,
+        None,
+    ));
     assert_eq!(applied.tone, BannerTone::Success);
     assert!(
         applied.message.contains("隐私黑屏"),
@@ -749,15 +749,15 @@ fn tracked_ack_matches_request_sequence_and_commits_actual_effective_mode() {
     let off_seq = tracker
         .pending_privacy_request_seq()
         .expect("Off 必须分配序号");
-    let pending_recovery = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: off_seq,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::BlackoutCurtain,
-        input_locked: false,
-        recovery_pending: true,
-        detail: None,
-    });
+    let pending_recovery = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        off_seq,
+        true,
+        PrivacyScreenMode::BlackoutCurtain,
+        false,
+        true,
+        None,
+    ));
     assert_eq!(pending_recovery.tone, BannerTone::Error);
     assert!(pending_recovery.message.contains("恢复责任"));
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::BlackoutCurtain);
@@ -775,28 +775,28 @@ fn tracked_input_lock_ack_reports_actual_lock_and_recovery_state() {
         .pending_input_lock_request_seq()
         .expect("必须分配序号");
 
-    let mismatch = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::LockRemoteInput,
-        request_seq: seq + 1,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::Off,
-        input_locked: true,
-        recovery_pending: false,
-        detail: None,
-    });
+    let mismatch = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::LockRemoteInput,
+        seq + 1,
+        true,
+        PrivacyScreenMode::Off,
+        true,
+        false,
+        None,
+    ));
     assert!(mismatch.message.is_empty());
     assert!(!tracker.remote_input_locked);
     assert!(tracker.pending_remote_input_lock.is_some());
 
-    let ack = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::LockRemoteInput,
-        request_seq: seq,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::Off,
-        input_locked: false,
-        recovery_pending: true,
-        detail: Some("解锁失败已保留责任".to_owned()),
-    });
+    let ack = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::LockRemoteInput,
+        seq,
+        true,
+        PrivacyScreenMode::Off,
+        false,
+        true,
+        Some("解锁失败已保留责任"),
+    ));
     assert_eq!(ack.tone, BannerTone::Error);
     assert!(!tracker.remote_input_locked, "必须提交回传的真实锁定状态");
     assert!(tracker.input_lock_recovery_pending);
@@ -818,11 +818,11 @@ fn legacy_peer_timeout_marks_uncertain_and_late_ack_never_commits_new_request() 
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::Off);
 
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::BlackoutCurtain, t0);
-    let late = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        accepted: true,
-        detail: Some("迟到旧回执".to_owned()),
-    });
+    let late = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        true,
+        Some("迟到旧回执"),
+    ));
     assert_eq!(late.tone, BannerTone::Error);
     assert!(
         late.message.contains("不确定"),
@@ -856,15 +856,15 @@ fn tracked_timeout_allows_explicit_safe_recovery_and_late_ack_reconciles() {
     assert!(tracker.should_send_privacy_mode(PrivacyScreenMode::Off));
 
     // 迟到但匹配超时序号的权威回执可完成对账并清除未知态。
-    let late = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: stale_seq,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::MonitorPowerOff,
-        input_locked: false,
-        recovery_pending: false,
-        detail: None,
-    });
+    let late = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        stale_seq,
+        true,
+        PrivacyScreenMode::MonitorPowerOff,
+        false,
+        false,
+        None,
+    ));
     assert_eq!(late.tone, BannerTone::Info);
     assert!(late.message.contains("对账"));
     assert!(!tracker.privacy_outcome_unknown);
@@ -885,15 +885,15 @@ fn tracked_timeout_allows_explicit_safe_recovery_and_late_ack_reconciles() {
         .pending_input_lock_request_seq()
         .expect("显式解锁必须分配新序号");
     assert_ne!(unlock_seq, lock_seq);
-    let unlock = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::LockRemoteInput,
-        request_seq: unlock_seq,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::MonitorPowerOff,
-        input_locked: false,
-        recovery_pending: false,
-        detail: None,
-    });
+    let unlock = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::LockRemoteInput,
+        unlock_seq,
+        true,
+        PrivacyScreenMode::MonitorPowerOff,
+        false,
+        false,
+        None,
+    ));
     assert_eq!(unlock.tone, BannerTone::Success);
     assert!(!tracker.input_lock_outcome_unknown);
     assert!(!tracker.input_lock_reconcile_required());
@@ -913,15 +913,15 @@ fn proactive_authoritative_status_does_not_consume_pending_requests() {
         .pending_input_lock_request_seq()
         .expect("输入锁请求序号");
 
-    let proactive = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: 0,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::Off,
-        input_locked: false,
-        recovery_pending: true,
-        detail: Some("被控端紧急退出防窥".to_owned()),
-    });
+    let proactive = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        0,
+        true,
+        PrivacyScreenMode::Off,
+        false,
+        true,
+        Some("被控端紧急退出防窥"),
+    ));
     assert_eq!(proactive.tone, BannerTone::Info);
     assert!(proactive.message.contains("紧急退出"));
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::Off);
@@ -933,30 +933,30 @@ fn proactive_authoritative_status_does_not_consume_pending_requests() {
     );
     assert_eq!(tracker.pending_input_lock_request_seq(), Some(lock_seq));
 
-    let proactive_lock = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::LockRemoteInput,
-        request_seq: 0,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::Off,
-        input_locked: false,
-        recovery_pending: false,
-        detail: Some("被控端键鼠锁已恢复".to_owned()),
-    });
+    let proactive_lock = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::LockRemoteInput,
+        0,
+        true,
+        PrivacyScreenMode::Off,
+        false,
+        false,
+        Some("被控端键鼠锁已恢复"),
+    ));
     assert_eq!(proactive_lock.tone, BannerTone::Info);
     assert!(!tracker.remote_input_locked);
     assert!(!tracker.input_lock_recovery_pending);
     assert_eq!(tracker.pending_input_lock_request_seq(), Some(lock_seq));
 
     // 原序号回执仍可正常完成并覆盖主动推送的临时状态。
-    let confirmed = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: privacy_seq,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::BlackoutCurtain,
-        input_locked: false,
-        recovery_pending: false,
-        detail: None,
-    });
+    let confirmed = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        privacy_seq,
+        true,
+        PrivacyScreenMode::BlackoutCurtain,
+        false,
+        false,
+        None,
+    ));
     assert_eq!(confirmed.tone, BannerTone::Success);
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::BlackoutCurtain);
     assert!(tracker.pending_privacy_screen.is_none());
@@ -968,26 +968,26 @@ fn tracked_send_failure_clears_pending_immediately_without_fake_state_change() {
     let mut tracker = SystemControlAckTracker::default();
     tracker.set_tracked_protocol(true);
     let t0 = Instant::now();
-    tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: 0,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::BlackoutCurtain,
-        input_locked: false,
-        recovery_pending: false,
-        detail: Some("初始权威态".to_owned()),
-    });
+    tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        0,
+        true,
+        PrivacyScreenMode::BlackoutCurtain,
+        false,
+        false,
+        Some("初始权威态"),
+    ));
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::MonitorPowerOff, t0);
     let seq = tracker.pending_privacy_request_seq().expect("请求序号");
-    let failed = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: seq,
-        accepted: false,
-        effective_privacy_mode: tracker.privacy_mode,
-        input_locked: false,
-        recovery_pending: false,
-        detail: Some("指令发送失败：模拟断开".to_owned()),
-    });
+    let failed = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        seq,
+        false,
+        tracker.privacy_mode,
+        false,
+        false,
+        Some("指令发送失败：模拟断开"),
+    ));
     assert_eq!(failed.tone, BannerTone::Error);
     assert!(failed.message.contains("模拟断开"));
     assert!(tracker.pending_privacy_screen.is_none());
@@ -1010,15 +1010,15 @@ fn concurrent_background_ack_and_ui_virtual_refresh_preserve_both_fields() {
     let background = std::thread::spawn(move || {
         ack_barrier.wait();
         let mut tracker = ack_shared.lock().unwrap_or_else(|p| p.into_inner());
-        tracker.apply_tracked_ack(&TrackedSystemControlAck {
-            action: SystemControlKind::PrivacyScreen,
-            request_seq: privacy_seq,
-            accepted: true,
-            effective_privacy_mode: PrivacyScreenMode::BlackoutCurtain,
-            input_locked: false,
-            recovery_pending: false,
-            detail: None,
-        });
+        tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+            SystemControlKind::PrivacyScreen,
+            privacy_seq,
+            true,
+            PrivacyScreenMode::BlackoutCurtain,
+            false,
+            false,
+            None,
+        ));
     });
     let ui_shared = Arc::clone(&shared);
     let ui_barrier = Arc::clone(&barrier);
@@ -1073,15 +1073,15 @@ fn security_shield_and_quick_popover_honor_reconcile_and_recovery_pending_states
     let t0 = Instant::now();
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::BlackoutCurtain, t0);
     let seq = tracker.pending_privacy_request_seq().expect("应分配序号");
-    let _ = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: seq,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::BlackoutCurtain,
-        input_locked: false,
-        recovery_pending: false,
-        detail: None,
-    });
+    let _ = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        seq,
+        true,
+        PrivacyScreenMode::BlackoutCurtain,
+        false,
+        false,
+        None,
+    ));
     assert_eq!(
         resolve_security_status_from_tracker(&tracker, true, true).level,
         SecurityStatusLevel::Protected
@@ -1124,15 +1124,15 @@ fn security_shield_and_quick_popover_honor_reconcile_and_recovery_pending_states
     // 2. 被控端声明防窥 recovery_pending（即使本地仍记录有防护项）-> 最高优先级警示「恢复未完成」。
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::Off, t0 + Duration::from_secs(11));
     let off_seq = tracker.pending_privacy_request_seq().expect("应分配序号");
-    let _ = tracker.apply_tracked_ack(&TrackedSystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        request_seq: off_seq,
-        accepted: true,
-        effective_privacy_mode: PrivacyScreenMode::Off,
-        input_locked: false,
-        recovery_pending: true,
-        detail: None,
-    });
+    let _ = tracker.apply_tracked_ack(&crate::support::fixtures::tracked_ack(
+        SystemControlKind::PrivacyScreen,
+        off_seq,
+        true,
+        PrivacyScreenMode::Off,
+        false,
+        true,
+        None,
+    ));
     assert!(tracker.privacy_recovery_pending);
     let recovery_status = resolve_security_status_from_tracker(&tracker, true, true);
     assert_eq!(recovery_status.level, SecurityStatusLevel::Attention);

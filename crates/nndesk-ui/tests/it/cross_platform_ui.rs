@@ -4,29 +4,27 @@
 //! @author kongweiguang
 
 use crate::support::InMemoryUiBridge;
+use nndesk_ui::UiAppBridgeTools;
 use std::sync::Mutex;
 
 use nndesk_application::{
-    CursorShapeUpdate, HostPlatformCapabilities, IdrReason, KeyState, MacKeyMapping,
-    MacModifierTarget, ModifierFlags, ReliableInputEvent, RemotePowerAction, SystemControlKind,
-    ViewerSessionSnapshot, hid,
+    CursorShapeUpdate, HostPlatformCapabilities, KeyState, MacKeyMapping, MacModifierTarget,
+    ModifierFlags, ReliableInputEvent, RemotePowerAction, SystemControlKind, ViewerSessionSnapshot,
+    hid,
     ports::{
         media::VirtualDisplaySpec,
         storage::AppSettings,
         system::{PermissionStatus, PlatformPermissionState},
     },
 };
-use nndesk_domain::{
-    AccessMode, CursorMode, DeviceOs, EndpointIdentity, SessionGeneration, SessionId, SessionPhase,
-    StreamProfile, TelemetrySnapshot,
-};
+use nndesk_domain::{AccessMode, CursorMode, DeviceOs, EndpointIdentity};
 use nndesk_ui::{
     BannerTone, CursorOverlayStore, InputBridge, KeyDispatchOutcome, LocalShortcutAction,
     MACOS_TRAFFIC_LIGHT_INSET_PX, ScaleMode, SessionCommandBridge, SessionFeature,
-    SystemControlAck, SystemControlAckTracker, ThemeTokens, UiAppBridge, ViewportGeometry,
-    WHEEL_SEQUENCE_RESET_TIMEOUT, WheelDeltaAccumulator, WheelSystemScrollScale,
-    compute_cursor_overlay_bounds, console_titlebar_budget, control_center_right_offset_px,
-    evaluate_feature_capability, format_shortcut_for_os,
+    SystemControlAckTracker, ThemeTokens, ViewportGeometry, WHEEL_SEQUENCE_RESET_TIMEOUT,
+    WheelDeltaAccumulator, WheelSystemScrollScale, compute_cursor_overlay_bounds,
+    console_titlebar_budget, control_center_right_offset_px, evaluate_feature_capability,
+    format_shortcut_for_os,
     gpui_kit::{Keystroke, Modifiers, ScrollDelta, point, px},
     is_modifier_hid, key_name_to_scancode, permission_banner_summary, resolve_key_name_to_hid,
     resolve_local_display_spec,
@@ -775,11 +773,11 @@ fn capability_gating_ack_state_machine_local_display_spec_and_permission_banner_
         !tracker.privacy_screen_enabled,
         "等待 Ack 前绝不能乐观翻转开关"
     );
-    let fail = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        accepted: false,
-        detail: Some("驱动未安装".to_owned()),
-    });
+    let fail = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        false,
+        Some("驱动未安装"),
+    ));
     assert!(!tracker.privacy_screen_enabled);
     assert_eq!(fail.tone, BannerTone::Error);
     assert!(fail.message.contains("驱动未安装"));
@@ -793,11 +791,11 @@ fn capability_gating_ack_state_machine_local_display_spec_and_permission_banner_
     assert!(tracker.privacy_screen_enabled);
     assert_eq!(ok.tone, BannerTone::Success);
 
-    let power_fail = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::PowerAction(RemotePowerAction::Restart),
-        accepted: false,
-        detail: Some("权限不足".to_owned()),
-    });
+    let power_fail = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PowerAction(RemotePowerAction::Restart),
+        false,
+        Some("权限不足"),
+    ));
     assert_eq!(power_fail.tone, BannerTone::Error);
     assert!(power_fail.message.contains("权限不足"));
 
@@ -877,65 +875,28 @@ impl MockSessionBridge {
 }
 
 impl SessionCommandBridge for MockSessionBridge {
-    fn send_reliable_input(&self, _event: ReliableInputEvent) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn send_mouse_move(&self, _display_id: u16, _x_norm: u16, _y_norm: u16) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn send_mouse_relative(&self, _dx: i16, _dy: i16) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn release_all_modifiers(&self) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn switch_display(&self, _display_id: u16) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn request_virtual_display(&self, _spec: VirtualDisplaySpec) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn restore_physical_displays(&self) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn update_profile(&self, _profile: StreamProfile) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn request_idr(&self, _reason: IdrReason) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn set_privacy_screen(&self, _enabled: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn set_lock_remote_input(&self, _locked: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn set_host_muted(&self, _muted: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn set_mic_passthrough(&self, _enabled: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn set_always_on_top(&self, _enabled: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn send_power_action(&self, _action: RemotePowerAction) -> Result<(), String> {
-        Ok(())
-    }
+    crate::stub_session_methods!(
+        send_reliable_input,
+        send_mouse_move,
+        send_mouse_relative,
+        release_all_modifiers,
+        switch_display,
+        request_virtual_display,
+        restore_physical_displays,
+        update_profile,
+        request_idr,
+        set_privacy_screen,
+        set_lock_remote_input,
+        set_host_muted,
+        set_mic_passthrough,
+        set_always_on_top,
+        send_power_action,
+        upload_dropped_files,
+        open_file_transfer,
+        open_port_forward,
+        reconnect,
+        disconnect,
+    );
 
     fn capture_screenshot(&self) -> Result<String, String> {
         Ok("ok".to_owned())
@@ -943,26 +904,6 @@ impl SessionCommandBridge for MockSessionBridge {
 
     fn export_diagnostics(&self) -> Result<String, String> {
         Ok("ok".to_owned())
-    }
-
-    fn upload_dropped_files(&self, _paths: Vec<String>) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn open_file_transfer(&self) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn open_port_forward(&self) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn reconnect(&self) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn disconnect(&self, _reason: &str) -> Result<(), String> {
-        Ok(())
     }
 
     fn mac_key_mapping(&self) -> MacKeyMapping {
@@ -977,29 +918,7 @@ impl SessionCommandBridge for MockSessionBridge {
 
 /// 构造用于测试快照同步与自定义光标门控的最小推流态 `ViewerSessionSnapshot`。
 fn make_streaming_snapshot(remote_os: Option<DeviceOs>) -> ViewerSessionSnapshot {
-    ViewerSessionSnapshot {
-        session_id: SessionId::new(),
-        generation: SessionGeneration(1),
-        phase: SessionPhase::Streaming,
-        target_endpoint: EndpointIdentity::parse("b87e34129900aabbccddfaae").expect("endpoint"),
-        access_mode: AccessMode::FullControl,
-        profile: StreamProfile::default(),
-        negotiated: None,
-        negotiation_revision: 0,
-        local_supports_hevc: true,
-        local_supports_yuv444: false,
-        local_supports_hdr10: false,
-        displays: Vec::new(),
-        active_display_id: Some(0),
-        subscribed_displays: Vec::new(),
-        force_relay: false,
-        remote_os,
-        remote_host_name: None,
-        remote_capabilities: None,
-        remote_video_capabilities: None,
-        telemetry: TelemetrySnapshot::default(),
-        last_error: None,
-    }
+    crate::support::fixtures::streaming_snapshot(remote_os)
 }
 
 #[test]

@@ -367,14 +367,14 @@ fn scancode_modifier_flags_and_mouse_button_mappings_are_accurate() {
 
 #[test]
 fn input_elevation_required_ack_is_silent_in_tracker() {
-    use nndesk_ui::{SystemControlAck, SystemControlAckTracker, SystemControlKind};
+    use nndesk_ui::{SystemControlAckTracker, SystemControlKind};
 
     let mut tracker = SystemControlAckTracker::default();
-    let blocked = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::InputElevationRequired,
-        accepted: false,
-        detail: Some("SendInput 被系统 UIPI 拦截".to_owned()),
-    });
+    let blocked = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::InputElevationRequired,
+        false,
+        Some("SendInput 被系统 UIPI 拦截"),
+    ));
     assert!(blocked.message.is_empty());
     let recovered = tracker.apply_ack(&crate::support::fixtures::ack(
         SystemControlKind::InputElevationRequired,

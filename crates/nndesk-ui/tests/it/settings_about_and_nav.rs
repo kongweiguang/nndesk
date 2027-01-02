@@ -3,10 +3,8 @@
 //! @author kongweiguang
 
 use crate::support::InMemoryUiBridge;
-use nndesk_application::{
-    IdrReason, ReliableInputEvent, RemotePowerAction, ports::storage::AppSettings,
-};
-use nndesk_domain::{EndpointIdentity, StreamProfile};
+use nndesk_application::ports::storage::AppSettings;
+use nndesk_domain::EndpointIdentity;
 use nndesk_ui::{
     SessionCommandBridge, SettingsTab, UiAppBridge,
     console::{
@@ -21,74 +19,31 @@ struct RecordingDropBridge {
 }
 
 impl SessionCommandBridge for RecordingDropBridge {
-    fn send_reliable_input(&self, _event: ReliableInputEvent) -> Result<(), String> {
-        Ok(())
-    }
-    fn send_mouse_move(&self, _d: u16, _x: u16, _y: u16) -> Result<(), String> {
-        Ok(())
-    }
-    fn send_mouse_relative(&self, _dx: i16, _dy: i16) -> Result<(), String> {
-        Ok(())
-    }
-    fn release_all_modifiers(&self) -> Result<(), String> {
-        Ok(())
-    }
-    fn switch_display(&self, _display_id: u16) -> Result<(), String> {
-        Ok(())
-    }
-    fn request_virtual_display(
-        &self,
-        _spec: nndesk_application::ports::media::VirtualDisplaySpec,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-    fn restore_physical_displays(&self) -> Result<(), String> {
-        Ok(())
-    }
-    fn update_profile(&self, _profile: StreamProfile) -> Result<(), String> {
-        Ok(())
-    }
-    fn request_idr(&self, _reason: IdrReason) -> Result<(), String> {
-        Ok(())
-    }
-    fn set_privacy_screen(&self, _enabled: bool) -> Result<(), String> {
-        Ok(())
-    }
-    fn set_lock_remote_input(&self, _locked: bool) -> Result<(), String> {
-        Ok(())
-    }
-    fn set_host_muted(&self, _muted: bool) -> Result<(), String> {
-        Ok(())
-    }
-    fn set_mic_passthrough(&self, _enabled: bool) -> Result<(), String> {
-        Ok(())
-    }
-    fn set_always_on_top(&self, _enabled: bool) -> Result<(), String> {
-        Ok(())
-    }
-    fn send_power_action(&self, _action: RemotePowerAction) -> Result<(), String> {
-        Ok(())
-    }
-    fn capture_screenshot(&self) -> Result<String, String> {
-        Ok(String::new())
-    }
-    fn export_diagnostics(&self) -> Result<String, String> {
-        Ok(String::new())
-    }
+    crate::stub_session_methods!(
+        send_reliable_input,
+        send_mouse_move,
+        send_mouse_relative,
+        release_all_modifiers,
+        switch_display,
+        request_virtual_display,
+        restore_physical_displays,
+        update_profile,
+        request_idr,
+        set_privacy_screen,
+        set_lock_remote_input,
+        set_host_muted,
+        set_mic_passthrough,
+        set_always_on_top,
+        send_power_action,
+        capture_screenshot,
+        export_diagnostics,
+        open_file_transfer,
+        open_port_forward,
+        reconnect,
+        disconnect,
+    );
     fn upload_dropped_files(&self, paths: Vec<String>) -> Result<(), String> {
         *self.received.lock().expect("lock") = paths;
-        Ok(())
-    }
-    fn open_file_transfer(&self) -> Result<(), String> {
-        Ok(())
-    }
-    fn open_port_forward(&self) -> Result<(), String> {
-        Ok(())
-    }
-    fn reconnect(&self) -> Result<(), String> {
-        Ok(())
-    }
-    fn disconnect(&self, _reason: &str) -> Result<(), String> {
         Ok(())
     }
 }
