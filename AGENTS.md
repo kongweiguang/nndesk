@@ -6,6 +6,7 @@
 - **许可协议**：`GPL-3.0-or-later`（详见根目录 `LICENSE`）。
 - **工具链锁定**：Rust Edition `2024`、`rust-version = "1.100"`、`rust-toolchain.toml` 锁定 `1.100.0`。
 - **UI 版本锁**：`gpui-kit = "=1.2.0"`、`gpui = "=0.3.0"` 与 `gpui_platform = "=0.3.0"`，禁止小版本漂移或混入旧版 `gpui-pre` 快照。
+- **共享底座 `gpui-kong`**：按最小特性集合引入 `kong-*`（默认 `default-features = false`）；`nndesk-ui` 禁止启用 `kong-updater` 的 `transport-*`/`archive` 及 OS 特性；Windows 升级统一经无界面薄二进制 `apps/update-helper`（`nndesk-update-helper`）委托 `kong_updater_apply::run_helper_cli`，严禁在仓库内重复实现已收敛的原子写、更新器、提权、菜单原语或弹窗状态机（详见根目录 `.agents/skills/gpui-kong/SKILL.md`）。
 - **注释与署名**：人工维护文件顶部保留 `@author kongweiguang`；新增或修改函数必须使用中文函数级注释说明设计意图、约束与取舍。
 
 ## 2. DDD 单向依赖红线（由 `cargo xtask architecture` 强制校验）

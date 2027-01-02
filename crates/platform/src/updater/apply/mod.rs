@@ -56,9 +56,7 @@ pub fn acknowledge_applied_update_and_collect_feedback(
     };
     for version_entry in version_entries.flatten() {
         let version_dir = version_entry.path();
-        if std::fs::symlink_metadata(&version_dir).is_err_and(|_| true)
-            || !is_regular_dir(&version_dir)
-        {
+        if !is_regular_dir(&version_dir) {
             continue;
         }
         let tx_root = version_dir.join(ApplyPlanV2::TRANSACTIONS_DIR_NAME);
