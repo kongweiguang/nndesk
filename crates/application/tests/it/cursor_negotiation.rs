@@ -10,8 +10,7 @@ use crate::support::MemoryEndpoint;
 use chrono::Utc;
 use nndesk_application::ports::{
     media::{
-        CaptureOutcome, CursorObservation, DisplayInfo, InputInjector, ScreenCapturer,
-        normalize_cursor_coord,
+        CaptureOutcome, CursorObservation, DisplayInfo, ScreenCapturer, normalize_cursor_coord,
     },
     transport::{PeerAddress, TransportEndpoint},
 };
@@ -29,8 +28,7 @@ use nndesk_domain::{
     StreamProfile, VideoCodecKind,
 };
 use nndesk_protocol::{
-    CursorBitmap, CursorPresentationUpdate, CursorShapeUpdate, CursorStateUpdate,
-    CursorStreamScope, ReliableInputEvent,
+    CursorBitmap, CursorPresentationUpdate, CursorShapeUpdate, CursorStateUpdate, CursorStreamScope,
 };
 
 type SharedControlLog = Arc<Mutex<Vec<ControlMessage>>>;
@@ -41,27 +39,7 @@ type ProfileSession = (
     SharedControlLog,
 );
 
-/// profile 回滚测试使用的零副作用输入端口。
-#[derive(Default)]
-struct NoopInjector;
-
-impl InputInjector for NoopInjector {
-    fn inject_reliable(&mut self, _event: &ReliableInputEvent) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn inject_mouse_move(&mut self, _display_id: u16, _x: u16, _y: u16) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn inject_mouse_relative(&mut self, _dx: i16, _dy: i16) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn release_all_modifiers(&mut self) -> Result<(), AppError> {
-        Ok(())
-    }
-}
+use crate::support::fakes::NoopInjector;
 
 /// 构造 profile 回滚测试使用的合法端点标识。
 fn endpoint_id(tag: &str) -> EndpointIdentity {

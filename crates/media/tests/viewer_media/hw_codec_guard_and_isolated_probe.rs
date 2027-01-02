@@ -22,10 +22,9 @@ use nndesk_media::{
     is_genuine_native_crash_exit_code, is_hardware_codec_allowed,
     is_hardware_codec_driver_fault_tripped, load_driver_fault_record, parse_last_probe_stage,
     parse_truthy_env_flag, save_driver_fault_record, score_dxgi_hardware_adapter_candidate,
-    select_encoder, set_guard_state_snapshot, set_hardware_codec_disabled_by_cli,
-    set_hardware_codec_driver_fault, set_hardware_codec_probe_unavailable,
-    set_hardware_codec_user_enabled, should_reuse_driver_fault_record,
-    software_only_codec_probe_report,
+    select_encoder, set_hardware_codec_disabled_by_cli, set_hardware_codec_driver_fault,
+    set_hardware_codec_probe_unavailable, set_hardware_codec_user_enabled,
+    should_reuse_driver_fault_record, software_only_codec_probe_report,
 };
 
 use crate::GLOBAL_CODEC_STATE_LOCK as GLOBAL_GUARD_TEST_LOCK;
@@ -60,18 +59,7 @@ fn visible_guard_state(state: HardwareCodecGuardState) -> HardwareCodecGuardStat
     )
 }
 
-/// 确保全局静态护盾状态在每次测试退出（含 panic）后可靠复位，避免跨用例污染。
-struct GuardResetOnDrop;
-
-impl Drop for GuardResetOnDrop {
-    fn drop(&mut self) {
-        set_hardware_codec_disabled_by_cli(false);
-        set_hardware_codec_user_enabled(true);
-        set_hardware_codec_driver_fault(None);
-        clear_hardware_codec_probe_unavailable();
-        set_guard_state_snapshot(HardwareCodecGuardState::SoftwareOnlyNoHardware);
-    }
-}
+use crate::host_media::fakes::GuardResetOnDrop;
 
 /// 验证 DXGI 硬件适配器打分函数严格剔除软件光栅化、Basic Render 与虚拟显示适配器，并正确择优真实 GPU。
 #[test]

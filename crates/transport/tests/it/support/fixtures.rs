@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 use std::{
+    net::{Ipv4Addr, SocketAddr},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -14,8 +15,25 @@ use bytes::Bytes;
 use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 use nndesk_transport::{
     EndpointConfig, IdrNeededCallback, IrohPeerTransport, IrohTransportEndpoint, QueuedVideoFrame,
-    RelayPolicy, VideoQueueConfig,
+    RelayPolicy, VideoQueueConfig, bind_resilient_udp_socket,
+    oob_quic_sidecar::{EphemeralSidecarIdentity, generate_ephemeral_sidecar_identity},
 };
+use tokio::net::UdpSocket;
+
+/// 绑定本地环回客户端 UDP 测试套接字（供 NAT/打洞回归测试复用）。
+pub async fn loopback_udp_socket() -> UdpSocket {
+    bind_resilient_udp_socket(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+        .await
+        .expect("bind loopback udp socket")
+}
+
+/// 生成一对临时 sidecar QUIC 证书指纹身份（供 NAT/打洞回归测试复用）。
+pub fn sidecar_identity_pair() -> (EphemeralSidecarIdentity, EphemeralSidecarIdentity) {
+    (
+        generate_ephemeral_sidecar_identity().expect("generate left sidecar id"),
+        generate_ephemeral_sidecar_identity().expect("generate right sidecar id"),
+    )
+}
 
 /// 构造测试用 `VideoFrameHeader`（统一帧头工厂，避免各测试文件重复手写位标志）。
 pub fn make_video_header(

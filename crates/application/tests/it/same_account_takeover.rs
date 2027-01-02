@@ -3,17 +3,14 @@
 //! @author kongweiguang
 
 #[allow(dead_code)]
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
 use nndesk_application::{
     AppError, AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier,
     FEAT_SAME_ACCOUNT_TAKEOVER, HostSessionConfig, HostSessionOrchestrator, ShutdownDeadline,
     ViewerConnectOptions, ViewerConnectRequest, ViewerSessionOrchestrator,
-    ports::transport::{PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint},
+    ports::transport::{PeerAddress, PeerTransport, TransportEndpoint},
 };
 use nndesk_domain::{
     AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, SAME_ACCOUNT_HOST_TRUST_LABEL,
@@ -25,41 +22,7 @@ use crate::{
     support::MemoryPeerTransport,
 };
 
-struct OneShotEndpoint {
-    local_id: EndpointIdentity,
-    slot: Mutex<Option<Box<dyn PeerTransport>>>,
-}
-
-#[async_trait::async_trait]
-impl TransportEndpoint for OneShotEndpoint {
-    fn local_endpoint_id(&self) -> EndpointIdentity {
-        self.local_id.clone()
-    }
-
-    async fn connect(
-        &self,
-        _target: PeerAddress,
-        _deadline: std::time::Instant,
-    ) -> Result<Box<dyn PeerTransport>, AppError> {
-        self.slot
-            .lock()
-            .expect("endpoint slot")
-            .take()
-            .ok_or_else(|| AppError::Transport("测试端点仅支持单次拨号".to_owned()))
-    }
-
-    async fn accept(&self) -> Result<Box<dyn PeerTransport>, AppError> {
-        Err(AppError::Transport("OneShotEndpoint 不支持 accept".into()))
-    }
-
-    async fn apply_relay_policy(&self, _policy: RelayPolicy) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    async fn shutdown(&self, _deadline: std::time::Instant) -> Result<(), AppError> {
-        Ok(())
-    }
-}
+use crate::support::fakes::OneShotEndpoint;
 
 fn build_host_with_policy(
     policy: AccessPolicy,
@@ -138,10 +101,8 @@ async fn connect_viewer(
             .handle_incoming_peer(Box::new(host_transport), Utc::now(), deadline)
             .await
     });
-    let ep: Arc<dyn TransportEndpoint> = Arc::new(OneShotEndpoint {
-        local_id: viewer_id,
-        slot: Mutex::new(Some(Box::new(viewer_transport))),
-    });
+    let ep: Arc<dyn TransportEndpoint> =
+        OneShotEndpoint::with_message(viewer_id, Some(Box::new(viewer_transport)), "single-shot");
     let viewer = ViewerSessionOrchestrator::new(
         ep,
         host_id,

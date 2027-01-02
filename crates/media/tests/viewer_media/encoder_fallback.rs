@@ -23,60 +23,11 @@ use nndesk_media::{
 
 use crate::GLOBAL_CODEC_STATE_LOCK as GUARD_LOCK;
 
-/// 测试用编码器：记录被选配置与档次提示，并按需模拟可输出的 H.264/HEVC 帧。
-struct FakeEncoder {
-    codec: VideoCodecKind,
-    hardware: bool,
-    profile_hint: H264ProfileHint,
-    config: EncoderConfig,
-}
+use crate::host_media::fakes::StubVideoEncoder;
 
-impl FakeEncoder {
-    fn new(candidate: &EncoderCandidate, hardware: bool) -> Self {
-        Self {
-            codec: candidate.codec,
-            hardware,
-            profile_hint: candidate.profile_hint,
-            config: candidate.config.clone(),
-        }
-    }
-}
-
-impl VideoEncoder for FakeEncoder {
-    fn kind(&self) -> VideoCodecKind {
-        self.codec
-    }
-
-    fn is_hardware(&self) -> bool {
-        self.hardware
-    }
-
-    fn reconfigure(&mut self, cfg: &EncoderConfig) -> Result<(), AppError> {
-        self.config = cfg.clone();
-        Ok(())
-    }
-
-    fn set_h264_profile_hint(&mut self, hint: H264ProfileHint) {
-        self.profile_hint = hint;
-    }
-
-    fn request_keyframe(&mut self) {}
-
-    fn encode(
-        &mut self,
-        _frame: &CapturedFrame,
-        out: &mut Vec<u8>,
-    ) -> Result<EncodedPacketMeta, AppError> {
-        out.extend_from_slice(&[0, 0, 0, 1, 0x65]);
-        Ok(EncodedPacketMeta {
-            is_keyframe: true,
-            encode_time_us: 12,
-            is_hdr10: self.codec != VideoCodecKind::H264
-                && self.config.color_depth == ColorDepth::Bit10,
-            is_chroma_444: self.codec != VideoCodecKind::H264
-                && self.config.chroma == ChromaSubsampling::Yuv444,
-        })
-    }
+fn fake_encoder(candidate: &EncoderCandidate, hardware: bool) -> StubVideoEncoder {
+    StubVideoEncoder::new(candidate.codec, hardware, true, 12)
+        .with_config_and_hint(candidate.config.clone(), candidate.profile_hint)
 }
 
 fn base_config(chroma: ChromaSubsampling, depth: ColorDepth) -> EncoderConfig {
@@ -152,7 +103,7 @@ fn hevc_init_failure_falls_back_to_h264_hardware() {
         assert_eq!(candidate.backend, EncoderBackendChoice::Hardware);
         Ok((
             CodecBackendKind::MfNvenc,
-            Box::new(FakeEncoder::new(candidate, true)) as Box<dyn VideoEncoder>,
+            Box::new(fake_encoder(candidate, true)) as Box<dyn VideoEncoder>,
         ))
     });
     let selected = select_encoder(
@@ -182,7 +133,7 @@ fn hevc_and_h264_hardware_failure_falls_back_to_openh264() {
         }
         EncoderBackendChoice::OpenH264Software => Ok((
             CodecBackendKind::OpenH264Software,
-            Box::new(FakeEncoder::new(candidate, false)) as Box<dyn VideoEncoder>,
+            Box::new(fake_encoder(candidate, false)) as Box<dyn VideoEncoder>,
         )),
     });
     let mut selected = select_encoder(
@@ -230,7 +181,7 @@ fn hevc_444_failure_retries_hevc_420_before_h264() {
         }
         Ok((
             CodecBackendKind::MfNvenc,
-            Box::new(FakeEncoder::new(candidate, true)) as Box<dyn VideoEncoder>,
+            Box::new(fake_encoder(candidate, true)) as Box<dyn VideoEncoder>,
         ))
     });
     let selected = select_encoder(
@@ -275,7 +226,7 @@ fn hevc_main10_failure_clears_hdr_and_depth() {
         }
         Ok((
             CodecBackendKind::MfNvenc,
-            Box::new(FakeEncoder::new(candidate, true)) as Box<dyn VideoEncoder>,
+            Box::new(fake_encoder(candidate, true)) as Box<dyn VideoEncoder>,
         ))
     });
     let mut selected = select_encoder(
@@ -306,7 +257,7 @@ fn unsupported_av1_falls_back_to_mutually_supported_h264() {
         assert_eq!(candidate.codec, VideoCodecKind::H264);
         Ok((
             CodecBackendKind::MfNvenc,
-            Box::new(FakeEncoder::new(candidate, true)) as Box<dyn VideoEncoder>,
+            Box::new(fake_encoder(candidate, true)) as Box<dyn VideoEncoder>,
         ))
     });
     let selected = select_encoder(
@@ -347,7 +298,7 @@ fn hardware_guard_skips_every_hardware_constructor() {
         assert_eq!(candidate.backend, EncoderBackendChoice::OpenH264Software);
         Ok((
             CodecBackendKind::OpenH264Software,
-            Box::new(FakeEncoder::new(candidate, false)) as Box<dyn VideoEncoder>,
+            Box::new(fake_encoder(candidate, false)) as Box<dyn VideoEncoder>,
         ))
     });
     let selected = select_encoder(&request, Some(&ctor), None).expect("software fallback");
@@ -405,7 +356,7 @@ fn failed_encoder_released_before_next_candidate() {
     let active = Arc::new(AtomicUsize::new(0));
     let max_active = Arc::new(AtomicUsize::new(0));
     struct CountingEncoder {
-        inner: FakeEncoder,
+        inner: StubVideoEncoder,
         active: Arc<AtomicUsize>,
     }
     impl Drop for CountingEncoder {
@@ -445,7 +396,7 @@ fn failed_encoder_released_before_next_candidate() {
                 "hardware session limit exceeded".to_owned(),
             ));
         }
-        let inner = FakeEncoder::new(candidate, candidate.codec == VideoCodecKind::H264);
+        let inner = fake_encoder(candidate, candidate.codec == VideoCodecKind::H264);
         Ok((
             CodecBackendKind::MfNvenc,
             Box::new(CountingEncoder {

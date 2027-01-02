@@ -5,8 +5,10 @@
 //!
 //! @author kongweiguang
 
-use crate::support::nat_sim;
-use crate::support::nat_sim_v3;
+use crate::support::{
+    fixtures::{loopback_udp_socket as client_socket, sidecar_identity_pair as identities},
+    nat_sim, nat_sim_v3,
+};
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -26,31 +28,11 @@ use nndesk_protocol::{
     PunchMode, decode_control_frame, encode_control_frame,
 };
 use nndesk_transport::{
-    bind_resilient_udp_socket,
     oob_punch_engine::{OobPunchConfig, PunchSchedule, execute_oob_punch_with_sender},
     oob_punch_wire::{PunchKind, decode_punch_packet, derive_punch_key, encode_punch_packet},
-    oob_quic_sidecar::generate_ephemeral_sidecar_identity,
 };
 use tokio::net::UdpSocket;
 use tokio_util::sync::CancellationToken;
-
-/// 绑定本地环回客户端 UDP 套接字。
-async fn client_socket() -> UdpSocket {
-    bind_resilient_udp_socket(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-        .await
-        .unwrap()
-}
-
-/// 生成双方临时证书指纹。
-fn identities() -> (
-    nndesk_transport::oob_quic_sidecar::EphemeralSidecarIdentity,
-    nndesk_transport::oob_quic_sidecar::EphemeralSidecarIdentity,
-) {
-    (
-        generate_ephemeral_sidecar_identity().unwrap(),
-        generate_ephemeral_sidecar_identity().unwrap(),
-    )
-}
 
 /// Layer A：1,000-seed 确定性虚拟时间 NAT 矩阵验证。
 #[test]

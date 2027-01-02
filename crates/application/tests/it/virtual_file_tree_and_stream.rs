@@ -27,7 +27,6 @@ use nndesk_protocol::{
     ControlMessage, FEAT_BIDIR_VIRTUAL_FILE_TREE, FEAT_REMOTE_FILE_OFFER, FileTransferFrame,
     PeerCapabilitiesExtInfo,
 };
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
 /// 零外部依赖的临时测试目录守卫，析构时自动递归清理。
@@ -51,48 +50,7 @@ impl Drop for ScopedTempDir {
     }
 }
 
-/// 容量受限的背压模拟 `BulkStream`（单方向发送队列容量仅 1 帧），
-/// 用于精确复现“发送端阻塞在满载套接字/流控窗口中写出 `Chunk` 时，接收端发来 `Cancel`”的并发场景。
-struct BackpressuredBulkStream {
-    tx: mpsc::Sender<BulkFrame>,
-    rx: AsyncMutex<mpsc::Receiver<BulkFrame>>,
-}
-
-impl BackpressuredBulkStream {
-    fn pair(capacity: usize) -> (Arc<Self>, Arc<Self>) {
-        let (a_tx, b_rx) = mpsc::channel(capacity);
-        let (b_tx, a_rx) = mpsc::channel(capacity);
-        (
-            Arc::new(Self {
-                tx: a_tx,
-                rx: AsyncMutex::new(a_rx),
-            }),
-            Arc::new(Self {
-                tx: b_tx,
-                rx: AsyncMutex::new(b_rx),
-            }),
-        )
-    }
-}
-
-#[async_trait::async_trait]
-impl BulkStream for BackpressuredBulkStream {
-    async fn send_frame(&self, frame: &BulkFrame) -> Result<(), AppError> {
-        self.tx
-            .send(frame.clone())
-            .await
-            .map_err(|_| AppError::Transport("backpressured stream peer dropped".to_owned()))
-    }
-
-    async fn recv_frame(&self) -> Result<Option<BulkFrame>, AppError> {
-        let mut guard = self.rx.lock().await;
-        Ok(guard.recv().await)
-    }
-
-    async fn close(&self) -> Result<(), AppError> {
-        Ok(())
-    }
-}
+use crate::support::fakes::BackpressuredBulkStream;
 
 #[test]
 fn sanitize_virtual_relative_path_rejects_traversal_drives_and_windows_reserved_devices() {

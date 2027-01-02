@@ -9,9 +9,7 @@ use std::sync::{
 
 use nndesk_application::{
     AppError, WindowCaptureError, WindowCaptureTarget, WindowDiscoveryPort,
-    ports::media::{
-        CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, VideoEncoder,
-    },
+    ports::media::{EncodedPacketMeta, EncoderConfig, H264ProfileHint, VideoEncoder},
     ports::window_capture::{DiscoveredWindow, WindowInstanceToken, WindowLifecycleSubscription},
 };
 use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
@@ -53,45 +51,7 @@ impl WindowDiscoveryPort for UnusedDiscovery {
     }
 }
 
-struct FakeEncoder {
-    codec: VideoCodecKind,
-    hardware: bool,
-    profile_hint: Option<H264ProfileHint>,
-}
-
-impl VideoEncoder for FakeEncoder {
-    fn kind(&self) -> VideoCodecKind {
-        self.codec
-    }
-
-    fn is_hardware(&self) -> bool {
-        self.hardware
-    }
-
-    fn reconfigure(&mut self, _cfg: &EncoderConfig) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn set_h264_profile_hint(&mut self, hint: H264ProfileHint) {
-        self.profile_hint = Some(hint);
-    }
-
-    fn request_keyframe(&mut self) {}
-
-    fn encode(
-        &mut self,
-        _frame: &CapturedFrame,
-        out: &mut Vec<u8>,
-    ) -> Result<EncodedPacketMeta, AppError> {
-        out.extend_from_slice(&[0, 0, 0, 1, 0x65]);
-        Ok(EncodedPacketMeta {
-            is_keyframe: true,
-            encode_time_us: 10,
-            is_hdr10: false,
-            is_chroma_444: false,
-        })
-    }
-}
+use crate::host_media::fakes::StubVideoEncoder;
 
 fn window_spec(override_ctor: Option<EncoderSelectionOverride>) -> WindowMediaSpec {
     let token = WindowInstanceToken {
@@ -148,11 +108,8 @@ fn standalone_hevc_failure_uses_h264_without_capture_error() {
             )),
             EncoderBackendChoice::OpenH264Software => Ok((
                 CodecBackendKind::OpenH264Software,
-                Box::new(FakeEncoder {
-                    codec: candidate.codec,
-                    hardware: false,
-                    profile_hint: None,
-                }) as Box<dyn VideoEncoder>,
+                Box::new(StubVideoEncoder::new(candidate.codec, false, true, 10))
+                    as Box<dyn VideoEncoder>,
             )),
         }
     });
@@ -312,11 +269,8 @@ fn standalone_window_uses_peer_h264_profile_hint_and_slot() {
         *seen_ctor.lock().unwrap() = Some(candidate.profile_hint);
         Ok((
             CodecBackendKind::OpenH264Software,
-            Box::new(FakeEncoder {
-                codec: candidate.codec,
-                hardware: false,
-                profile_hint: None,
-            }) as Box<dyn VideoEncoder>,
+            Box::new(StubVideoEncoder::new(candidate.codec, false, true, 10))
+                as Box<dyn VideoEncoder>,
         ))
     });
     let spec = window_spec(Some(ctor));

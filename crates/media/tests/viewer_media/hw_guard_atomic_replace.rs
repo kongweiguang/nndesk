@@ -4,35 +4,11 @@
 
 #![cfg(feature = "desktop")]
 
-use std::sync::{
-    Arc, Barrier,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::{Arc, Barrier};
 
 use nndesk_media::{HardwareCodecFaultRecord, driver_fault_guard_path, save_driver_fault_record};
 
-static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct TestDir(std::path::PathBuf);
-
-impl TestDir {
-    fn new() -> Self {
-        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "nndesk-hw-guard-atomic-{}-{seq}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create test dir");
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use crate::host_media::fakes::TempTestDir as TestDir;
 
 fn record(reason: &str) -> HardwareCodecFaultRecord {
     HardwareCodecFaultRecord {
@@ -50,7 +26,7 @@ fn record(reason: &str) -> HardwareCodecFaultRecord {
 fn replace_failure_preserves_original_guard_file_byte_for_byte() {
     use std::os::windows::fs::OpenOptionsExt;
 
-    let dir = TestDir::new();
+    let dir = TestDir::create("nndesk-hw-guard-atomic");
     let original_record = record("original-valid-record");
     save_driver_fault_record(&dir.0, &original_record).expect("write original record");
     let path = driver_fault_guard_path(&dir.0);
@@ -83,7 +59,7 @@ fn assert_no_temp_files(dir: &std::path::Path) {
 
 #[test]
 fn concurrent_saves_use_unique_temp_files_and_leave_valid_json() {
-    let dir = TestDir::new();
+    let dir = TestDir::create("nndesk-hw-guard-atomic");
     let workers = 8;
     let barrier = Arc::new(Barrier::new(workers));
     let mut handles = Vec::new();

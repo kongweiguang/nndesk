@@ -19,7 +19,6 @@ use nndesk_application::{
     tools::{VirtualClipboardShelf, VirtualStreamOpener, WindowedVirtualStreamReader},
 };
 use nndesk_protocol::FileTransferFrame;
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
 /// 测试窗口大小（256 KiB），用小窗口在几百 KiB 内覆盖多窗口切换。
@@ -28,49 +27,7 @@ const WINDOW: u64 = 256 * 1024;
 /// 每次开窗后服务端任务的结束结果，按开窗顺序追加。
 type ServeOutcomes = Arc<StdMutex<Vec<Result<u64, AppError>>>>;
 
-/// 单方向容量受限的内存 `BulkStream`：消费端停读后服务端必然阻塞在写出 `Chunk`。
-struct BackpressuredBulkStream {
-    tx: mpsc::Sender<BulkFrame>,
-    rx: AsyncMutex<mpsc::Receiver<BulkFrame>>,
-}
-
-impl BackpressuredBulkStream {
-    /// 构造一对互联的背压流（客户端半部, 服务端半部）。
-    fn pair(capacity: usize) -> (Arc<Self>, Arc<Self>) {
-        let (a_tx, b_rx) = mpsc::channel(capacity);
-        let (b_tx, a_rx) = mpsc::channel(capacity);
-        let a = Self {
-            tx: a_tx,
-            rx: AsyncMutex::new(a_rx),
-        };
-        let b = Self {
-            tx: b_tx,
-            rx: AsyncMutex::new(b_rx),
-        };
-        (Arc::new(a), Arc::new(b))
-    }
-}
-
-#[async_trait::async_trait]
-impl BulkStream for BackpressuredBulkStream {
-    /// 发送一帧，对端已释放时返回传输错误。
-    async fn send_frame(&self, frame: &BulkFrame) -> Result<(), AppError> {
-        self.tx
-            .send(frame.clone())
-            .await
-            .map_err(|_| AppError::Transport("背压测试流对端已释放".to_owned()))
-    }
-
-    /// 接收一帧，对端全部发送端释放后返回 `None`。
-    async fn recv_frame(&self) -> Result<Option<BulkFrame>, AppError> {
-        Ok(self.rx.lock().await.recv().await)
-    }
-
-    /// 内存流无需显式半关闭。
-    async fn close(&self) -> Result<(), AppError> {
-        Ok(())
-    }
-}
+use crate::support::fakes::BackpressuredBulkStream;
 
 /// 测试夹具：临时源文件、已授权货架、计数开窗器与服务端结果收集器。
 struct Fixture {

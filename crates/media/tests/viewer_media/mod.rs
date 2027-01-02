@@ -26,8 +26,8 @@ mod decoded_surface_regression {
     use std::time::Duration;
 
     use nndesk_application::{
-        AppError, ShutdownDeadline,
-        ports::media::{DecodedFrame, EncodedFrame, PixelFormat, VideoDecoder},
+        ShutdownDeadline,
+        ports::media::{DecodedFrame, EncodedFrame, PixelFormat},
     };
     use nndesk_domain::VideoCodecKind;
     use nndesk_media::{
@@ -36,32 +36,7 @@ mod decoded_surface_regression {
     };
     use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 
-    struct StubCpuDecoder;
-
-    impl VideoDecoder for StubCpuDecoder {
-        fn kind(&self) -> VideoCodecKind {
-            VideoCodecKind::H264
-        }
-
-        fn is_hardware(&self) -> bool {
-            false
-        }
-
-        fn flush(&mut self) {}
-
-        fn decode(&mut self, packet: &EncodedFrame) -> Result<Option<DecodedFrame>, AppError> {
-            Ok(Some(DecodedFrame {
-                frame_seq: packet.header.frame_seq,
-                width: 8,
-                height: 8,
-                stride: 32,
-                pixel_format: PixelFormat::Bgra8,
-                capture_timestamp_us: packet.header.capture_timestamp_us,
-                decode_time_us: 120,
-                data: vec![0x5A; 8 * 8 * 4],
-            }))
-        }
-    }
+    use crate::host_media::fakes::StubVideoDecoder;
 
     /// 验证 `DecodedSurface::CpuBgra` 回退路径保留完整元数据并可无泄漏回收像素缓冲。
     #[test]
@@ -102,8 +77,18 @@ mod decoded_surface_regression {
     /// 验证 `ViewerMediaRunner::latest_surface_slot()` 零拷贝直投 `DecodedSurface::CpuBgra` 且 flush/shutdown 正确清理关闭。
     #[test]
     fn viewer_runner_latest_surface_slot_delivers_and_closes() {
-        let mut runner =
-            ViewerMediaRunner::spawn(Box::new(StubCpuDecoder), 8, None).expect("spawn runner");
+        let mut runner = ViewerMediaRunner::spawn(
+            Box::new(StubVideoDecoder::solid(
+                VideoCodecKind::H264,
+                false,
+                8,
+                8,
+                0x5A,
+            )),
+            8,
+            None,
+        )
+        .expect("spawn runner");
         let surface_slot = runner.latest_surface_slot();
         let pkt = EncodedFrame {
             header: VideoFrameHeader::new(

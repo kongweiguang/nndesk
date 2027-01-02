@@ -10,9 +10,7 @@ use std::{
 
 use nndesk_application::{
     AppError,
-    ports::media::{
-        CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, VideoEncoder,
-    },
+    ports::media::{EncoderConfig, H264ProfileHint, VideoEncoder},
 };
 use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_media::{
@@ -24,40 +22,7 @@ use nndesk_media::{
 
 static GUARD_LOCK: Mutex<()> = Mutex::new(());
 
-struct FakeEncoder {
-    codec: VideoCodecKind,
-    hardware: bool,
-}
-
-impl VideoEncoder for FakeEncoder {
-    fn kind(&self) -> VideoCodecKind {
-        self.codec
-    }
-
-    fn is_hardware(&self) -> bool {
-        self.hardware
-    }
-
-    fn reconfigure(&mut self, _cfg: &EncoderConfig) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn request_keyframe(&mut self) {}
-
-    fn encode(
-        &mut self,
-        _frame: &CapturedFrame,
-        out: &mut Vec<u8>,
-    ) -> Result<EncodedPacketMeta, AppError> {
-        out.extend_from_slice(&[0, 0, 0, 1, 0x65]);
-        Ok(EncodedPacketMeta {
-            is_keyframe: true,
-            encode_time_us: 5,
-            is_hdr10: false,
-            is_chroma_444: false,
-        })
-    }
-}
+use crate::host_media::fakes::StubVideoEncoder;
 
 fn config() -> EncoderConfig {
     EncoderConfig {
@@ -74,10 +39,7 @@ fn config() -> EncoderConfig {
 fn h264_hw_encoder(candidate: &EncoderCandidate) -> (CodecBackendKind, Box<dyn VideoEncoder>) {
     (
         CodecBackendKind::MfNvenc,
-        Box::new(FakeEncoder {
-            codec: candidate.codec,
-            hardware: true,
-        }),
+        Box::new(StubVideoEncoder::new(candidate.codec, true, true, 5)),
     )
 }
 
@@ -212,10 +174,8 @@ fn failed_hardware_reset_advances_to_software() {
         assert_eq!(candidate.profile_hint, H264ProfileHint::ConstrainedBaseline);
         Ok((
             CodecBackendKind::OpenH264Software,
-            Box::new(FakeEncoder {
-                codec: candidate.codec,
-                hardware: false,
-            }) as Box<dyn VideoEncoder>,
+            Box::new(StubVideoEncoder::new(candidate.codec, false, true, 5))
+                as Box<dyn VideoEncoder>,
         ))
     });
     let selected = select_encoder(&request, Some(&ctor), None).expect("software recovery");

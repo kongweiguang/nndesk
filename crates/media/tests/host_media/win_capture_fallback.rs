@@ -5,74 +5,17 @@
 //!
 //! @author kongweiguang
 
-use std::{thread, time::Duration};
+use std::time::Duration;
 
+use crate::host_media::fakes::{IdleCapturer, StubVideoEncoder};
 use nndesk_application::{
     AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig,
-        ScreenCapturer, VideoEncoder,
-    },
+    ports::media::{CaptureOutcome, DisplayInfo, ScreenCapturer},
 };
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     CaptureBackendKind, HostMediaConfig, HostMediaRunner, is_dxgi_capture_unsupported_error,
     should_fallback_windows_dxgi_to_gdi,
 };
-
-struct LabeledMockCapturer(&'static str);
-
-impl ScreenCapturer for LabeledMockCapturer {
-    fn displays(&self) -> Result<Vec<DisplayInfo>, AppError> {
-        Ok(vec![DisplayInfo::default()])
-    }
-
-    fn select_display(&mut self, _display_id: u16) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn capture_next(&mut self, _timeout_ms: u32) -> Result<CaptureOutcome, AppError> {
-        thread::sleep(Duration::from_millis(5));
-        Ok(CaptureOutcome::Unchanged)
-    }
-
-    fn backend_label(&self) -> Option<&'static str> {
-        Some(self.0)
-    }
-}
-
-struct DummyEncoder;
-
-impl VideoEncoder for DummyEncoder {
-    fn kind(&self) -> VideoCodecKind {
-        VideoCodecKind::H264
-    }
-
-    fn is_hardware(&self) -> bool {
-        false
-    }
-
-    fn reconfigure(&mut self, _cfg: &EncoderConfig) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn request_keyframe(&mut self) {}
-
-    fn encode(
-        &mut self,
-        _frame: &CapturedFrame,
-        out: &mut Vec<u8>,
-    ) -> Result<EncodedPacketMeta, AppError> {
-        out.clear();
-        out.extend_from_slice(&[0, 0, 0, 1, 0x65]);
-        Ok(EncodedPacketMeta {
-            is_keyframe: true,
-            encode_time_us: 100,
-            is_hdr10: false,
-            is_chroma_444: false,
-        })
-    }
-}
 
 /// 验证全平台 `CaptureBackendKind::short_label` 映射唯一且包含 Windows GDI 降级标签。
 #[test]
@@ -185,8 +128,13 @@ fn resolve_windows_capture_plan_routes_gdi_only_and_preserves_not_found() {
 #[test]
 fn host_media_runner_propagates_honest_capture_backend_label() {
     let mut runner = HostMediaRunner::spawn_with_capturer_builder(
-        || Ok(Box::new(LabeledMockCapturer("GDI"))),
-        Box::new(DummyEncoder),
+        || {
+            Ok(Box::new(IdleCapturer::new(
+                Some("GDI"),
+                Duration::from_millis(5),
+            )))
+        },
+        Box::new(StubVideoEncoder::h264_sw()),
         HostMediaConfig::default(),
         None,
     )

@@ -19,7 +19,7 @@ use nndesk_application::{
     AppError,
     ports::media::{
         CaptureOutcome, CapturedFrame, CursorInfo, DecodedFrame, DisplayInfo, EncodedFrame,
-        EncodedPacketMeta, EncoderConfig, PixelFormat, ScreenCapturer, VideoDecoder, VideoEncoder,
+        PixelFormat, ScreenCapturer, VideoDecoder,
     },
 };
 use nndesk_domain::{ChromaSubsampling, ColorDepth, CursorCaptureMode, VideoCodecKind};
@@ -314,39 +314,7 @@ impl ScreenCapturer for DuplicateVmCapturer {
     }
 }
 
-struct StubEncoder {
-    force_kf: bool,
-}
-
-impl VideoEncoder for StubEncoder {
-    fn kind(&self) -> VideoCodecKind {
-        VideoCodecKind::H264
-    }
-    fn is_hardware(&self) -> bool {
-        false
-    }
-    fn reconfigure(&mut self, _cfg: &EncoderConfig) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn request_keyframe(&mut self) {
-        self.force_kf = true;
-    }
-    fn encode(
-        &mut self,
-        _frame: &CapturedFrame,
-        out: &mut Vec<u8>,
-    ) -> Result<EncodedPacketMeta, AppError> {
-        let is_keyframe = std::mem::take(&mut self.force_kf);
-        out.clear();
-        out.extend_from_slice(&[0, 0, 0, 1, if is_keyframe { 0x65 } else { 0x41 }, 0xAA]);
-        Ok(EncodedPacketMeta {
-            is_keyframe,
-            is_hdr10: false,
-            is_chroma_444: false,
-            encode_time_us: 100,
-        })
-    }
-}
+use crate::host_media::fakes::StubVideoEncoder;
 
 #[test]
 fn cpu_duplicate_frames_dedup_into_keepalive_and_emit_lossless_still_once() {
@@ -363,7 +331,11 @@ fn cpu_duplicate_frames_dedup_into_keepalive_and_emit_lossless_still_once() {
             frame: base_frame,
             emitted: 0,
         }),
-        Box::new(StubEncoder { force_kf: true }),
+        Box::new(
+            StubVideoEncoder::new(VideoCodecKind::H264, false, false, 100)
+                .with_force_kf(true)
+                .with_trailing_byte(0xAA),
+        ),
         HostMediaConfig {
             target_fps: 30,
             keepalive_interval: Duration::from_millis(650),
@@ -430,7 +402,11 @@ fn unnegotiated_host_emits_zero_lossless_still_packets() {
             frame: base_frame,
             emitted: 0,
         }),
-        Box::new(StubEncoder { force_kf: true }),
+        Box::new(
+            StubVideoEncoder::new(VideoCodecKind::H264, false, false, 100)
+                .with_force_kf(true)
+                .with_trailing_byte(0xAA),
+        ),
         HostMediaConfig {
             target_fps: 30,
             keepalive_interval: Duration::from_millis(650),
@@ -470,7 +446,11 @@ fn late_still_refinement_flag_enables_emission_after_spawn() {
             frame: base_frame,
             emitted: 0,
         }),
-        Box::new(StubEncoder { force_kf: true }),
+        Box::new(
+            StubVideoEncoder::new(VideoCodecKind::H264, false, false, 100)
+                .with_force_kf(true)
+                .with_trailing_byte(0xAA),
+        ),
         HostMediaConfig {
             target_fps: 30,
             keepalive_interval: Duration::from_millis(900),

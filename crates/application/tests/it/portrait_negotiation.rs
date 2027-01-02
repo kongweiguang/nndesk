@@ -1,23 +1,20 @@
 //! 竖屏显示器等比协商、会话重算与显式虚拟屏几何回归测试。
 //!
 //! @author kongweiguang
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
-use crate::support::MemoryEndpoint;
+use crate::{
+    reconnect_harness::SpyVirtualDisplayPort,
+    support::{MemoryEndpoint, fakes::NoopInjector},
+};
 use chrono::Utc;
 use nndesk_application::{
-    AppError, AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier,
-    DisplayDescriptor, HostSessionConfig, HostSessionOrchestrator, ReliableInputEvent,
-    ShutdownDeadline, ViewerConnectRequest, ViewerSessionOrchestrator,
+    AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier, DisplayDescriptor,
+    HostSessionConfig, HostSessionOrchestrator, ShutdownDeadline, ViewerConnectRequest,
+    ViewerSessionOrchestrator,
     host::auth::fit_dimensions_within_caps,
     negotiate_stream_for_display,
-    ports::{
-        media::{InputInjector, VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
-        transport::{PeerAddress, TransportEndpoint},
-    },
+    ports::transport::{PeerAddress, TransportEndpoint},
 };
 use nndesk_domain::{AccessMode, DeviceOs, EndpointIdentity, StreamProfile, VirtualDisplayMode};
 
@@ -130,61 +127,11 @@ fn display_negotiation_uses_effective_caps_without_independent_axis_clamping() {
     assert_eq!((negotiated.width, negotiated.height), (1124, 2000));
 }
 
-#[derive(Default)]
-struct NoopInjector;
-
-impl InputInjector for NoopInjector {
-    fn inject_reliable(&mut self, _event: &ReliableInputEvent) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn inject_mouse_move(&mut self, _display_id: u16, _x: u16, _y: u16) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn inject_mouse_relative(&mut self, _dx: i16, _dy: i16) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn release_all_modifiers(&mut self) -> Result<(), AppError> {
-        Ok(())
-    }
-}
-
-#[derive(Default)]
-struct SpyVirtualDisplay {
-    active: Mutex<Vec<VirtualDisplayHandle>>,
-}
-
-impl VirtualDisplayPort for SpyVirtualDisplay {
-    fn create_or_activate(
-        &self,
-        spec: VirtualDisplaySpec,
-    ) -> Result<VirtualDisplayHandle, AppError> {
-        let handle = VirtualDisplayHandle::with_slot_mode(99, spec.slot, spec.mode, "portrait-vdd");
-        self.active.lock().expect("lock").push(handle.clone());
-        Ok(handle)
-    }
-
-    fn restore_physical_topology(&self, handle: &VirtualDisplayHandle) -> Result<(), AppError> {
-        self.active
-            .lock()
-            .expect("lock")
-            .retain(|item| item.token != handle.token);
-        Ok(())
-    }
-
-    fn restore_all(&self) -> Result<(), AppError> {
-        self.active.lock().expect("lock").clear();
-        Ok(())
-    }
-}
-
 /// 通过真实握手和 control router 验证会话重算及拓扑尚未回报时的显式几何，而不只测试纯函数。
 #[tokio::test]
 async fn session_recompute_and_explicit_geometry_keep_portrait_aspect_ratio() {
     let caps = capabilities();
-    let virtual_display = Arc::new(SpyVirtualDisplay::default());
+    let virtual_display = SpyVirtualDisplayPort::new();
     let host = Arc::new(
         HostSessionOrchestrator::new(
             Default::default(),
