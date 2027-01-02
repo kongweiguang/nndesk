@@ -1140,10 +1140,3 @@ pub(crate) fn spawn_primary_encoder_recovery_watcher(
         }
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/units/capture_lease_handoff.rs"]
-mod capture_lease_handoff_tests;
-#[cfg(test)]
-#[path = "../tests/units/hot_profile_relay.rs"]
-mod hot_profile_relay_tests;

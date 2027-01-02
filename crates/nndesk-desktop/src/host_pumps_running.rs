@@ -8,7 +8,6 @@
 //! @author kongweiguang
 
 use std::{
-    future::Future,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -22,6 +21,9 @@ use nndesk_application::{
     tools::VirtualClipboardShelf,
 };
 use nndesk_domain::{AccessMode, SessionId};
+pub use nndesk_host_runtime::session_pumps::{
+    PublishedPeerCapabilitiesState, run_video_capabilities_publisher,
+};
 use nndesk_media::HostMediaRunner;
 use nndesk_transport::IrohPeerTransport;
 use tokio::{
@@ -35,77 +37,6 @@ use crate::{
     host_control::{HostPowerSessionGuard, restore_power_guard_bounded},
     host_ext_handlers::WebRtcSessionSlot,
 };
-
-/// 记录单会话最近一次成功发布的 `PeerCapabilitiesExt` 完整状态指纹。
-///
-/// 设计原因与约束：
-/// - 同时包含动态视频能力位、`hw_encode` 与 `capture_backend`，确保热重建变更任一字段
-///   均能经由同一串行发布任务去重或补发，避免旧快照晚于新状态覆盖远端。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PublishedPeerCapabilitiesState {
-    pub video_caps_bits: u64,
-    pub hw_encode: bool,
-    pub capture_backend: &'static str,
-}
-
-const CAPABILITY_PUBLISH_RETRY_DELAY: Duration = Duration::from_millis(250);
-
-/// 串行且合并地向单个桌面视频会话发布最新的动态视频能力扩展消息。
-///
-/// 设计原因与约束：
-/// - 同一会话全生命周期内仅允许本任务发送能力更新与重通告，消除异步发送乱序覆盖（旧 HEVC 晚于新 H.264 抵达）；
-/// - 每次发送前重新读取实时 `(host_capabilities, hw_encode, capture_backend)`，并在成功后继续检查并发漂移以自动合并中间状态；
-/// - 发送失败后保留 dirty 状态并以有界间隔重试，取消令牌可打断退避或发送，停机不受重试拖延；
-/// - `force_publish` 支持在状态指纹未变化时仍强制重发（如热重建完成或对端请求能力回复）。
-pub async fn run_video_capabilities_publisher<ReadState, SendMsg, SendFut>(
-    notify: Arc<Notify>,
-    force_publish: Arc<AtomicBool>,
-    published_state: Arc<Mutex<Option<PublishedPeerCapabilitiesState>>>,
-    cancel: CancellationToken,
-    mut read_state: ReadState,
-    mut send_msg: SendMsg,
-) where
-    ReadState: FnMut() -> (nndesk_protocol::CodecCapabilities, bool, &'static str),
-    SendMsg: FnMut(nndesk_protocol::CodecCapabilities, bool, &'static str) -> SendFut,
-    SendFut: Future<Output = bool>,
-{
-    loop {
-        tokio::select! {
-            _ = cancel.cancelled() => break,
-            _ = notify.notified() => {}
-        }
-        while !cancel.is_cancelled() {
-            let (host_caps, hw_encode, capture_backend) = read_state();
-            let target = PublishedPeerCapabilitiesState {
-                video_caps_bits: nndesk_protocol::encode_host_video_capability_bits(&host_caps),
-                hw_encode,
-                capture_backend,
-            };
-            let forced = force_publish.swap(false, Ordering::AcqRel);
-            let already_published = published_state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
-                .is_some_and(|prev| *prev == target);
-            if !forced && already_published {
-                break;
-            }
-            let sent = tokio::select! {
-                _ = cancel.cancelled() => return,
-                ok = send_msg(host_caps, hw_encode, capture_backend) => ok,
-            };
-            if !sent {
-                force_publish.store(true, Ordering::Release);
-                tokio::select! {
-                    _ = cancel.cancelled() => return,
-                    _ = tokio::time::sleep(CAPABILITY_PUBLISH_RETRY_DELAY) => {}
-                }
-                continue;
-            }
-            *published_state.lock().unwrap_or_else(|p| p.into_inner()) = Some(target);
-        }
-    }
-}
 
 /// 单个入站会话后台运行句柄，保证断开、顶替或整机退出时彻底回收主/副屏媒体线程、默认麦克风与系统安全守卫。
 pub struct RunningHostSession {
