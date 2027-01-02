@@ -62,7 +62,7 @@ async fn one_time_assist_effective_device_isolation_and_port_forward_transport_h
         }
     });
 
-    let harness = common::setup_real_host(temp.path().join("dl"), AccessPolicy::default()).await;
+    let harness = crate::common::setup_real_host(temp.path().join("dl"), AccessPolicy::default()).await;
     let host_addr = harness.host_ep.local_peer_address().expect("host addr");
     let connect_once = |pin: String| {
         let v_ep = Arc::clone(&harness.viewer_ep) as Arc<dyn TransportEndpoint>;

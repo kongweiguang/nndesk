@@ -8,7 +8,7 @@
 mod directory_ops;
 #[path = "transfer_download.rs"]
 mod download;
-#[path = "transfer_enqueue.rs"]
+#[path = "transfer_enqueue/mod.rs"]
 mod enqueue;
 #[path = "transfer_state_ops.rs"]
 mod state_ops;

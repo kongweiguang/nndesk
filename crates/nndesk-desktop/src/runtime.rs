@@ -4,19 +4,19 @@
 //!
 //! @author kongweiguang
 
-#[path = "runtime_bootstrap.rs"]
+#[path = "runtime_bootstrap/mod.rs"]
 mod bootstrap;
 #[path = "runtime_hw_codec.rs"]
 mod hw_codec;
-#[path = "runtime_lightweight.rs"]
+#[path = "runtime_lightweight/mod.rs"]
 mod lightweight;
 #[path = "service_host_codec.rs"]
 pub mod service_host_codec;
 #[path = "runtime_session_address.rs"]
 mod session_address;
-#[path = "runtime_sessions.rs"]
+#[path = "runtime_sessions/mod.rs"]
 mod sessions;
-#[path = "runtime_types.rs"]
+#[path = "runtime_types/mod.rs"]
 mod types;
 
 pub use bootstrap::{LoadedVaultServiceSecrets, load_vault_service_secrets};

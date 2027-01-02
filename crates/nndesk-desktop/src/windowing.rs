@@ -9,6 +9,8 @@ mod acceptance;
 mod macos_menu;
 #[path = "windowing_sessions.rs"]
 mod sessions;
+#[path = "windowing_surface.rs"]
+mod surface;
 #[path = "windowing_standalone.rs"]
 mod standalone;
 #[path = "windowing_terminals.rs"]
