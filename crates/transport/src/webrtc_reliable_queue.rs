@@ -131,7 +131,9 @@ impl ReliableChannelTxQueue {
                 }
             }
 
-            let completed = self.entries.pop_front().expect("front exists");
+            let Some(completed) = self.entries.pop_front() else {
+                break;
+            };
             if let Some(ack_tx) = completed.ack {
                 self.low_water_waiters.push_back(ack_tx);
             }

@@ -282,5 +282,4 @@ async fn probe_fast_srflx_round(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/webrtc_srflx_fallback.rs"]
 mod tests;

@@ -1,587 +1,56 @@
-//! Plane 2 视频 GoP 保序 Uni-Stream 发送主循环、单槽 `draining_gop` 防 IDR 雪崩与跨层背压上报。
+//! Plane 2 视频 GoP 保序 Uni-Stream 发送主循环、单槽 draining_gop 防 IDR 雪崩与跨层背压上报。
 //!
-//! 根因级保证：
-//! - **严格区分流内写半截损坏与未入流 P 帧淘汰**：
-//!   - `execute_guarded_video_write` 在帧写出中途超时/抢占（流已半帧损坏）→ 立即 `reset(0x1002)`；
-//!   - 未入流 P 帧在队列满溢、过期或写前预算等待超时（流内既有 IDR 帧边界完整）→ 严禁立即 `reset` 误杀在途 4K IDR，
-//!     将其迁入单槽 `draining_gop` 保活继续传完出画，同时置 `skip_deltas_until_idr = true` 请求下一帧 IDR；
-//!   - 新 IDR 真正出队时裁决 `draining_gop`（未排空立即 `reset(0x1002)` 斩断旧重传，已排空 `finish()`），确保单屏在途流 `<= 1`。
-//! - **首帧完整 IDR 排空保护**：首帧 IDR 写入后必须等其所在 GoP 流完全排空才确认交付；
-//!   期间到达的冗余新 IDR 延迟/合并，绝不提前重置仍在慢速 Relay 上传输的首帧救命流。
+//! 拆分说明：
+//! - ideo_sender_budget.rs：反馈句柄、无锁中继上限编码与预算暂停中断协调；
+//! - ideo_sender_pace.rs：写前预算等待、静帧分流与关键帧排空裁决；
+//! - ideo_sender_write.rs：复用 header_ring + 单次向量化 write_chunks（P3）。
 //!
 //! @author kongweiguang
 
 use std::{
     sync::{
-        Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+        Arc,
+        atomic::Ordering,
     },
     time::{Duration, Instant},
 };
 
-use iroh::endpoint::{Connection, PathId, VarInt};
+use bytes::BytesMut;
+use iroh::endpoint::VarInt;
 use nndesk_application::ports::transport::DEFAULT_VIDEO_BACKPRESSURE_LAG_THRESHOLD;
-use nndesk_protocol::{DatagramPacket, VIDEO_FRAME_HEADER_SIZE};
-use tokio::sync::{Notify, watch};
-use tokio_util::sync::CancellationToken;
-use tracing::{debug, warn};
 
-use crate::{
-    abr_config::RelayCapPolicy,
-    multiplexer_sidecar::{MediaRoute, RouteEpochOutcome, run_until_route_epoch},
-    video_delivery_feedback::{
-        DeliveryFeedbackSample, DeliveryPathIdentity, VideoDeliveryFeedbackEstimator, to_wire_epoch,
-    },
-    video_display_hub::DisplaySlotBackpressureHandle,
-    video_gop_stream::{
-        ActiveGopStream, DrainingGopAdjudication, DrainingGopSlot, GopBudgetWaitCtx,
-        GopPacingSample, confirm_first_idr_drain_if_complete, mark_mid_write_reset_in_backlog,
-        mark_prewrite_drop_in_backlog, park_active_gop, report_backlog_lag,
-        wait_for_gop_send_budget_with_feedback,
-    },
-    video_idr_demand::{resolve_video_pacing, wait_optional_delay},
-    video_queue::{QueuedVideoFrame, VideoFrameBacklog},
-    video_sender_recovery::{
-        SenderDeferredOutcome, SenderFrameSelection, SenderRecoveryCoordinator,
-    },
-};
-
-#[path = "video_still_sender.rs"]
-mod video_still_sender;
-
-/// 将 `RelayCapPolicy` 编码为无锁原子值：`0` 表示公共默认 N0（4 Mbps），非零为已归一化的自建上限（kbps）。
-///
-/// 设计约束：`MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS >= 1_000`，因此零值与合法自定义上限严格互斥，
-/// 发送枢纽与各显示槽可零写锁共享同一 `Arc<AtomicU32>`。
-pub(crate) fn encode_relay_cap_policy(policy: RelayCapPolicy) -> u32 {
-    match policy {
-        RelayCapPolicy::PublicDefault => 0,
-        RelayCapPolicy::Custom { .. } => policy.normalized().cap_kbps(),
-    }
-}
-
-/// 将无锁原子编码还原为归一化后的 `RelayCapPolicy`（`0` 回退 `PublicDefault` 4 Mbps 保护线）。
-pub(crate) fn decode_relay_cap_policy(raw_kbps: u32) -> RelayCapPolicy {
-    if raw_kbps == 0 {
-        RelayCapPolicy::PublicDefault
-    } else {
-        RelayCapPolicy::Custom { cap_kbps: raw_kbps }.normalized()
-    }
-}
-
-/// 供 Wave 3 `multiplexer*.rs` 注入 `FEAT_VIDEO_DELIVERY_FEEDBACK` 协商状态、反馈包与路径身份的发送端句柄。
-#[derive(Clone, Debug)]
-pub struct SenderFeedbackHandle {
-    display_id: u16,
-    estimator: Arc<StdMutex<VideoDeliveryFeedbackEstimator>>,
-    relay_cap_policy_kbps: Arc<AtomicU32>,
-}
-
-impl SenderFeedbackHandle {
-    /// 创建绑定到指定 `display_id` 的交付反馈句柄（初始启用态由特性位协商决定，默认公共中继 4 Mbps 上限）。
-    pub fn new(display_id: u16, delivery_feedback_enabled: bool) -> Self {
-        Self {
-            display_id,
-            estimator: Arc::new(StdMutex::new(VideoDeliveryFeedbackEstimator::new(
-                delivery_feedback_enabled,
-            ))),
-            relay_cap_policy_kbps: Arc::new(AtomicU32::new(0)),
-        }
-    }
-
-    /// 绑定由 `VideoSendHub` 统一持有的无锁中继码率上限原子槽，确保策略热更新即时透传至所有活跃与新建显示槽。
-    pub(crate) fn with_relay_cap_policy(mut self, relay_cap_policy_kbps: Arc<AtomicU32>) -> Self {
-        self.relay_cap_policy_kbps = relay_cap_policy_kbps;
-        self
-    }
-
-    /// 更新本句柄关联的中继码率上限策略（内部归一化并编码为无锁 `AtomicU32`）。
-    pub fn set_relay_cap_policy(&self, policy: RelayCapPolicy) {
-        self.relay_cap_policy_kbps
-            .store(encode_relay_cap_policy(policy), Ordering::Release);
-    }
-
-    /// 读取当前生效的中继码率上限策略（默认值 `0` 严格映射为 `PublicDefault`）。
-    pub fn relay_cap_policy(&self) -> RelayCapPolicy {
-        decode_relay_cap_policy(self.relay_cap_policy_kbps.load(Ordering::Acquire))
-    }
-
-    /// 按当前活跃中继策略、实时路径类型、RTT 与活跃显示槽数计算单屏 `policy_cap_bps`（字节/秒）。
-    ///
-    /// 集中维护该换算逻辑，避免发送循环 `sample_rb_bps` 与回归测试各自复制 `/ 8` 和分槽口径导致漂移。
-    pub fn policy_cap_bps(
-        &self,
-        path_kind: nndesk_domain::TransportPathKind,
-        rtt_ms: u32,
-        active_slots: usize,
-    ) -> u64 {
-        let slots = active_slots.max(1) as u64;
-        let path_cap_bps = u64::from(
-            crate::abr_config::AbrConfig::default()
-                .with_relay_policy(self.relay_cap_policy())
-                .effective_path_bitrate_cap(path_kind, rtt_ms),
-        )
-        .saturating_mul(1_000)
-            / 8;
-        (path_cap_bps / slots).max(1)
-    }
-
-    /// 记录发送端刚写出的静止保活脉冲帧序号，防止反馈窗口跨越空闲静默期误压塌 `R_b`。
-    pub(crate) fn note_keepalive_frame(&self, frame_seq: u64) {
-        self.estimator
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .note_keepalive_frame(frame_seq);
-    }
-
-    /// 记录发送端刚完整写出的线缆字节数以及写前是否存在队列积压或未偿还借债压力。
-    pub(crate) fn note_sent_frame(&self, wire_bytes: usize, had_pressure: bool) {
-        self.estimator
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .note_sent_frame(wire_bytes, had_pressure);
-    }
-
-    /// 切换双边 `FEAT_VIDEO_DELIVERY_FEEDBACK` 协商状态；关闭时立即清空估值并回退 `R_0`。
-    pub fn set_enabled(&self, delivery_feedback_enabled: bool) {
-        self.estimator
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .set_enabled(delivery_feedback_enabled);
-    }
-
-    /// 同步完整路径身份（含 native Iroh `PathId`）；任意字段变化均立即失效旧 `R_b`。
-    pub fn sync_identity(
-        &self,
-        route_epoch: u64,
-        connection_generation: u64,
-        stream_incarnation: u64,
-        native_path_id: Option<PathId>,
-    ) -> bool {
-        let identity = DeliveryPathIdentity {
-            route_epoch: to_wire_epoch(route_epoch),
-            connection_generation,
-            stream_incarnation,
-            native_path_id,
-            display_id: self.display_id,
-        };
-        self.estimator
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .sync_identity(identity)
-    }
-
-    /// 返回交付反馈能力是否处于已协商启用态。
-    pub(crate) fn is_enabled(&self) -> bool {
-        self.estimator
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_enabled()
-    }
-
-    /// 返回当前路径身份下接收端已单调确认的最大视频帧序号。
-    pub(crate) fn confirmed_frame_seq(&self) -> Option<u64> {
-        self.estimator
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .confirmed_frame_seq()
-    }
-
-    /// 吸收接收端回传的 `DatagramPacket::VideoDeliveryFeedback` 数据包。
-    pub fn ingest_datagram(&self, packet: &DatagramPacket, now: Instant) -> bool {
-        self.ingest_datagram_with_wakeup(packet, now).0
-    }
-
-    /// 在同一把估计器锁内吸收反馈包并原子判定 `(rb_updated, seq_advanced)`，避免唤醒竞态。
-    pub(crate) fn ingest_datagram_with_wakeup(
-        &self,
-        packet: &DatagramPacket,
-        now: Instant,
-    ) -> (bool, bool) {
-        let Some(sample) = DeliveryFeedbackSample::from_datagram(packet) else {
-            return (false, false);
-        };
-        let mut estimator = self
-            .estimator
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let prev_seq = estimator.confirmed_frame_seq();
-        let rb_updated = estimator.ingest(sample, now);
-        let seq_advanced = estimator.confirmed_frame_seq() != prev_seq;
-        (rb_updated, seq_advanced)
-    }
-
-    /// 主动失效当前 `R_b` 估值与历史采样基线（如显示器重启或路径代次变化）。
-    pub fn invalidate(&self) {
-        self.estimator
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .invalidate();
-    }
-
-    /// 计算给定边界约束下的当前生效 `R_b`（字节/秒）。
-    pub fn effective_rb_bps(&self, bounds: DeliveryRateBounds, now: Instant) -> u64 {
-        self.estimator
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .effective_rb_bps(bounds, now)
-    }
-}
-
+pub use crate::video_delivery_feedback::DeliveryRateBounds;
 pub use crate::video_idr_demand::{
     IDR_CALLBACK_THROTTLE, IDR_STALL_REMINDER_INTERVAL, IdrNeededCallback, SenderIdrDemandState,
     VideoWriteGuard, VideoWriteOutcome, execute_guarded_video_write, in_flight_budget_for_link,
 };
+pub use crate::video_sender_budget::{BudgetPauseState, SenderFeedbackHandle};
+pub(crate) use crate::video_sender_budget::{
+    SenderOperationOutcome, SenderSlotHooks, cleanup_budget_pause, compute_effective_rb_bps, encode_relay_cap_policy, prepare_budget_resume, run_until_sender_interrupt, wait_for_budget_pause,
+    wait_for_budget_resume,
+};
+pub(crate) use crate::video_sender_write::VIDEO_DELTA_PRIORITY;
 
-pub use crate::video_delivery_feedback::DeliveryRateBounds;
+use crate::{
+    video_gop_stream::{
+        ActiveGopStream, DrainingGopSlot, confirm_first_idr_drain_if_complete, park_active_gop,
+        report_backlog_lag,
+    },
+    video_idr_demand::{resolve_video_pacing, wait_optional_delay},
+    video_queue::QueuedVideoFrame,
+    video_sender_pace::{PaceFrameCtx, PreparedFrameWrite, prepare_frame_for_write},
+    video_sender_recovery::{
+        SenderDeferredOutcome, SenderFrameSelection, SenderRecoveryCoordinator,
+    },
+    video_sender_write::{FrameWriteCtx, FrameWriteMeta, WriteStepOutcome, open_and_write_frame},
+};
 
-pub(crate) const VIDEO_KEYFRAME_PRIORITY: i32 = 50;
-pub(crate) const VIDEO_DELTA_PRIORITY: i32 = 30;
-pub const VIDEO_RESET_ERROR_CODE: u32 = 0x1002;
-/// 独立短命 `LOSSLESS_STILL` 无损静帧子流被抢占中止专用 `RESET_STREAM` 错误码。
-/// 接收端即使在零字节头到达前收到该错误码也静默丢弃，根绝 QUIC `RESET_STREAM` 丢弃已发帧头引发的误报 `RequestIdr`。
-pub const STILL_REFINEMENT_RESET_ERROR_CODE: u32 = 0x1003;
 const FIRST_IDR_WAIT_POLL: Duration = Duration::from_millis(5);
+pub const VIDEO_RESET_ERROR_CODE: u32 = 0x1002;
+pub const STILL_REFINEMENT_RESET_ERROR_CODE: u32 = 0x1003;
 
-/// 预算暂停的单调状态：暂停进入时递增 generation，恢复只清除 paused 而保留 generation。
-///
-/// 设计原因：watch 会合并快速连续变化，单独的 bool 可能让 `true → false` 完全不可见；
-/// 单调代次确保发送协程即使只观察到最终的恢复值，也能识别并清理中间发生过的暂停。
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct BudgetPauseState {
-    pub generation: u64,
-    pub paused: bool,
-}
-
-impl BudgetPauseState {
-    /// 按暂停边界规则计算下一状态：进入暂停递增代次，恢复保持代次不变。
-    pub(crate) fn transition(self, next_paused: bool) -> Self {
-        if self.paused == next_paused {
-            return self;
-        }
-        Self {
-            generation: if next_paused {
-                self.generation.saturating_add(1)
-            } else {
-                self.generation
-            },
-            paused: next_paused,
-        }
-    }
-}
-
-/// 单屏幕发送协程钩子：在既有背压/码率共享状态外增加预算暂停 watch 接收端，
-/// 使显示预算变化可以完整打断阻塞中的打开流、预算等待与帧写入。
-pub(crate) struct SenderSlotHooks {
-    pub(crate) shared_skip_flag: Arc<AtomicBool>,
-    pub(crate) bp_handle: Option<Arc<DisplaySlotBackpressureHandle>>,
-    pub(crate) active_slot_count: Arc<AtomicUsize>,
-    pub(crate) target_bitrate_kbps: Arc<AtomicU32>,
-    pub(crate) budget_pause_rx: watch::Receiver<BudgetPauseState>,
-}
-
-/// 后台 Plane 2 视频帧 GoP 保序发送循环（支持外部注入无耦合 `on_idr_needed` 自愈回调）。
-/// 内部暂停通道使用 generation=0 的常闭状态，保持没有 hub 的调用行为不变。
-pub async fn run_video_sender(
-    conn: Connection,
-    backlog: Arc<StdMutex<VideoFrameBacklog>>,
-    video_notify: Arc<Notify>,
-    preempt_notify: Arc<Notify>,
-    on_idr_needed: IdrNeededCallback,
-    shutdown: CancellationToken,
-) {
-    let (_budget_pause_tx, budget_pause_rx) = watch::channel(BudgetPauseState::default());
-    let hooks = SenderSlotHooks {
-        shared_skip_flag: Arc::new(AtomicBool::new(false)),
-        bp_handle: None,
-        active_slot_count: Arc::new(AtomicUsize::new(1)),
-        target_bitrate_kbps: Arc::new(AtomicU32::new(0)),
-        budget_pause_rx,
-    };
-    run_video_sender_with_slot(
-        MediaRoute::new(conn),
-        backlog,
-        video_notify,
-        preempt_notify,
-        on_idr_needed,
-        hooks,
-        shutdown,
-    )
-    .await;
-}
-
-/// 运行独立 Plane 2 发送槽并消费共享的交付反馈句柄，供需要显式闭环的传输调用方使用。
-pub async fn run_video_sender_with_feedback(
-    conn: Connection,
-    backlog: Arc<StdMutex<VideoFrameBacklog>>,
-    video_notify: Arc<Notify>,
-    preempt_notify: Arc<Notify>,
-    on_idr_needed: IdrNeededCallback,
-    feedback: SenderFeedbackHandle,
-    shutdown: CancellationToken,
-) {
-    let (_budget_pause_tx, budget_pause_rx) = watch::channel(BudgetPauseState::default());
-    let hooks = SenderSlotHooks {
-        shared_skip_flag: Arc::new(AtomicBool::new(false)),
-        bp_handle: None,
-        active_slot_count: Arc::new(AtomicUsize::new(1)),
-        target_bitrate_kbps: Arc::new(AtomicU32::new(0)),
-        budget_pause_rx,
-    };
-    run_video_sender_with_slot_and_feedback(VideoSenderRunConfig {
-        route: MediaRoute::new(conn),
-        backlog,
-        video_notify,
-        preempt_notify,
-        on_idr_needed,
-        hooks,
-        feedback: Some(feedback),
-        shutdown,
-    })
-    .await;
-}
-
-/// 发送操作被路由代次或预算暂停打断后的统一结果，保留原操作完成值供既有发送状态机继续处理。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SenderOperationOutcome<T> {
-    Completed(T),
-    RouteChanged,
-    BudgetPaused,
-}
-
-/// 等待预算暂停或 generation 前进：常闭且代次未变的通道必须保持 Pending，
-/// 避免旧版单元测试使用默认 state 时因发送端 dropped 而空转。
-async fn wait_for_budget_pause(
-    budget_pause_rx: &mut watch::Receiver<BudgetPauseState>,
-    last_pause_generation: u64,
-) {
-    loop {
-        let state = *budget_pause_rx.borrow_and_update();
-        if state.paused || state.generation != last_pause_generation {
-            return;
-        }
-        if budget_pause_rx.is_closed() {
-            std::future::pending::<()>().await;
-        }
-        let _ = budget_pause_rx.changed().await;
-    }
-}
-
-/// 暂停清理后等待恢复：返回最新恢复状态；取消或通道关闭时返回 `None`。
-/// 调用方必须比较 generation，若等待期间又发生新暂停，应先回主循环顶部清理最新代次。
-async fn wait_for_budget_resume(
-    budget_pause_rx: &mut watch::Receiver<BudgetPauseState>,
-    shutdown: &CancellationToken,
-) -> Option<BudgetPauseState> {
-    loop {
-        let state = *budget_pause_rx.borrow_and_update();
-        if !state.paused {
-            return Some(state);
-        }
-        tokio::select! {
-            _ = shutdown.cancelled() => return None,
-            result = budget_pause_rx.changed() => {
-                if result.is_err() {
-                    return None;
-                }
-            }
-        }
-    }
-}
-
-/// 统一竞争路由代次变化与预算暂停，任何一个先发生都立即丢弃阻塞操作并回到主循环顶部处理。
-/// generation 比较覆盖 watch 合并后的 `暂停 → 恢复`，避免最终 paused=false 漏掉清理。
-pub(crate) async fn run_until_sender_interrupt<T, F>(
-    route: &MediaRoute,
-    known_epoch: u64,
-    budget_pause_rx: &mut watch::Receiver<BudgetPauseState>,
-    last_pause_generation: u64,
-    fut: F,
-) -> SenderOperationOutcome<T>
-where
-    F: std::future::Future<Output = T>,
-{
-    let operation = run_until_route_epoch(route, known_epoch, fut);
-    tokio::pin!(operation);
-    tokio::select! {
-        biased;
-        _ = wait_for_budget_pause(budget_pause_rx, last_pause_generation) => SenderOperationOutcome::BudgetPaused,
-        outcome = &mut operation => match outcome {
-            RouteEpochOutcome::Completed(value) => SenderOperationOutcome::Completed(value),
-            RouteEpochOutcome::RouteChanged => SenderOperationOutcome::RouteChanged,
-        },
-    }
-}
-
-/// 采样当前路径的生效交付速率 `R_b`（字节/秒），统一收敛身份同步、cwnd 上限与策略上限。
-///
-/// 由循环顶、关键帧裁决、写前等待与写后记账复用，确保各阶段借债排空速率口径严格一致。
-fn compute_effective_rb_bps(
-    fb: &SenderFeedbackHandle,
-    snap: &crate::stats::ConnectionPathSnapshot,
-    epoch: u64,
-    slots: usize,
-    slot_bps: u64,
-    now: Instant,
-) -> u64 {
-    let _ = fb.sync_identity(epoch, 0, 0, snap.path_id);
-    let cwnd_cap_bps = snap
-        .path_stats
-        .as_ref()
-        .filter(|s| s.cwnd > 0 && !snap.rtt.is_zero())
-        .map(|s| ((s.cwnd as f64) / snap.rtt.as_secs_f64().max(0.000_5)).max(1.0) as u64);
-    let policy_cap_bps = fb.policy_cap_bps(snap.path_kind, snap.rtt_ms, slots);
-    fb.effective_rb_bps(
-        DeliveryRateBounds {
-            r0_bps: slot_bps,
-            policy_cap_bps,
-            cwnd_cap_bps,
-            aggregate_display_cap_bps: None,
-        },
-        now,
-    )
-}
-
-/// 采样当前发送槽是否存在排队积压或未偿还序列化借债，供交付反馈区分应用受限与真实链路饱和。
-fn sample_send_pressure(
-    backlog: &Arc<StdMutex<VideoFrameBacklog>>,
-    active_gop: Option<&ActiveGopStream>,
-    now: Instant,
-    slot_bps: u64,
-) -> bool {
-    let backlog_non_empty = !backlog
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .is_empty();
-    let unsent = active_gop.map_or(0, |gop| gop.estimator.estimated_unsent_bytes(now, slot_bps));
-    backlog_non_empty || unsent > 0
-}
-
-/// 预算打断时立即 reset 当前活跃 GOP，并保留已出队关键帧的恢复需求。
-///
-/// 设计约束：即使 `open_uni` 尚未创建 `active_gop`，当前帧是关键帧也必须记录 reset 需求；
-/// 不能让“尚未写出修复 IDR”在恢复准备阶段被误判为无需恢复。
-fn reset_active_gop_for_budget_pause(
-    active_gop: &mut Option<ActiveGopStream>,
-    backlog: &Arc<StdMutex<VideoFrameBacklog>>,
-    reset_code: VarInt,
-    frame_is_keyframe: bool,
-) {
-    let had_active_gop = if let Some(old) = active_gop.take() {
-        old.reset_corrupted(reset_code);
-        true
-    } else {
-        false
-    };
-    if had_active_gop || frame_is_keyframe {
-        backlog
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .mark_budget_pause_reset();
-    }
-}
-
-/// 分组活跃/排空 GOP 的可变引用，避免预算清理入口因代次参数而膨胀到难以调用的程度。
-type BudgetPauseGops<'a> = (&'a mut Option<ActiveGopStream>, &'a mut DrainingGopSlot);
-
-/// 预算暂停的统一清理：reset 旧活跃/排空 GOP、清理旧代次队列与 deferred/IDR 状态，并归零背压滞留。
-/// hub 已武装恢复时保留水印后的新帧，直接 sender 路径则完整清空并锁定暂停水印。
-fn cleanup_budget_pause(
-    gops: BudgetPauseGops<'_>,
-    backlog: &Arc<StdMutex<VideoFrameBacklog>>,
-    recovery: &mut SenderRecoveryCoordinator,
-    shared_skip_flag: &AtomicBool,
-    bp_handle: Option<&Arc<DisplaySlotBackpressureHandle>>,
-    reset_code: VarInt,
-    target_generation: u64,
-) {
-    let (active_gop, draining_gop) = gops;
-    reset_active_gop_for_budget_pause(active_gop, backlog, reset_code, false);
-    draining_gop.reset_on_shutdown(reset_code);
-    backlog
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .cleanup_budget_pause_for_generation(target_generation);
-    recovery.on_budget_paused(shared_skip_flag);
-    if let Some(bp) = bp_handle {
-        bp.report_lag(Duration::ZERO);
-    }
-}
-
-/// 预算恢复的统一重建：只有尚未消费的暂停水印才在这里补武装，避免覆盖 hub 已固定的历史阈值。
-///
-/// 设计约束：已经存在修复 IDR 或参考链已经恢复时不重置需求状态；仍需恢复且尚未进入跳过态时才
-/// 重置并唤醒一次 IDR 需求，重复恢复通知不会产生回调风暴。hub 的恢复帧保护标记留给主循环顶部
-/// 核对最新 generation；直接 sender 自行武装后无需再修改 hub 的代次绑定标记。
-fn prepare_budget_resume(
-    backlog: &Arc<StdMutex<VideoFrameBacklog>>,
-    recovery: &mut SenderRecoveryCoordinator,
-    shared_skip_flag: &AtomicBool,
-    now: Instant,
-) {
-    let recovery_needed = {
-        let mut guard = backlog
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let had_paused_watermark = guard.has_paused_watermark();
-        let reset_demand = guard.take_drop_idr_demand();
-        if had_paused_watermark {
-            guard.arm_resume_reference_chain();
-        } else if reset_demand {
-            // reset 后补断链但不抬高已有阈值，避免早到修复 IDR 被自己抬高的 max_seen 误杀。
-            guard.arm_budget_reset_reference_chain();
-        }
-        let needed = guard.needs_resume_keyframe();
-        let _ = guard.take_drop_idr_demand();
-        needed
-    };
-    if recovery_needed {
-        if recovery.idr_state().is_skipping_deltas() {
-            shared_skip_flag.store(true, Ordering::Release);
-        } else {
-            recovery.on_budget_resumed(now, shared_skip_flag);
-        }
-    }
-}
-
-/// 内部带屏幕槽位背压上报与单槽 `draining_gop` 保活的发送主循环。
-/// 连接总量按活跃槽数平分，Relay / Connecting 不再对单槽字节预算保留 16 KiB 固定地板。
-///
-/// 设计约束：暂停 watch 使用单调 generation 穿透值合并；任何阻塞操作被预算代次打断时先立即
-/// reset 活跃旧流，再由主循环顶部统一清理旧 deferred/队列并武装恢复参考链。
-/// 内部视频发送主循环运行上下文，聚合路由、队列、通知、槽位钩子与交付反馈句柄。
-pub(crate) struct VideoSenderRunConfig {
-    pub(crate) route: MediaRoute,
-    pub(crate) backlog: Arc<StdMutex<VideoFrameBacklog>>,
-    pub(crate) video_notify: Arc<Notify>,
-    pub(crate) preempt_notify: Arc<Notify>,
-    pub(crate) on_idr_needed: IdrNeededCallback,
-    pub(crate) hooks: SenderSlotHooks,
-    pub(crate) feedback: Option<SenderFeedbackHandle>,
-    pub(crate) shutdown: CancellationToken,
-}
-
-pub(crate) async fn run_video_sender_with_slot(
-    route: MediaRoute,
-    backlog: Arc<StdMutex<VideoFrameBacklog>>,
-    video_notify: Arc<Notify>,
-    preempt_notify: Arc<Notify>,
-    on_idr_needed: IdrNeededCallback,
-    hooks: SenderSlotHooks,
-    shutdown: CancellationToken,
-) {
-    run_video_sender_with_slot_and_feedback(VideoSenderRunConfig {
-        route,
-        backlog,
-        video_notify,
-        preempt_notify,
-        on_idr_needed,
-        hooks,
-        feedback: None,
-        shutdown,
-    })
-    .await;
-}
+pub use crate::video_sender_write::{run_video_sender, run_video_sender_with_feedback};
+pub(crate) use crate::video_sender_write::VideoSenderRunConfig;
 
 /// 支持注入 `SenderFeedbackHandle` 的内部视频发送主循环。
 pub(crate) async fn run_video_sender_with_slot_and_feedback(config: VideoSenderRunConfig) {
@@ -619,6 +88,7 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(config: VideoSenderR
     let mut draining_gop = DrainingGopSlot::new();
     let mut recovery = SenderRecoveryCoordinator::new();
     let mut last_epoch = 0;
+    let mut header_ring = BytesMut::with_capacity(4096);
     let mut last_pause_generation = 0;
 
     loop {
@@ -903,507 +373,83 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(config: VideoSenderR
             } => (frame, is_keepalive, keyframe_repairs_chain),
             SenderFrameSelection::Deferred | SenderFrameSelection::SkippedDelta => continue,
         };
-        let mut latest_effective_drain_bps = effective_drain_bps;
         let is_keyframe = frame.is_keyframe();
-
-        let base_frame_bytes = VIDEO_FRAME_HEADER_SIZE.saturating_add(frame.payload.len());
-        let delta_needs_prefix = active_gop.is_none() && epoch != 0;
-        let delta_wire_bytes = base_frame_bytes.saturating_add(if delta_needs_prefix {
-            VIDEO_FRAME_HEADER_SIZE
-        } else {
-            0
-        });
-        let budget = {
-            let guard = backlog
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.frame_budget(&frame)
-        };
-        if budget.saturating_sub(frame.enqueued_at.elapsed()).is_zero() {
-            park_active_gop(
-                &mut active_gop,
-                &mut draining_gop,
-                &backlog,
-                Instant::now(),
-                latest_effective_drain_bps,
-                reset_code,
-            );
-            let superseded_by_idr = mark_prewrite_drop_in_backlog(&backlog, is_keyframe);
-            if !superseded_by_idr {
-                recovery.note_gop_broken(Instant::now(), &shared_skip_flag, &on_idr_needed);
-            }
-            continue;
-        }
-
-        let header_bytes = match frame.header.to_bytes() {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                warn!(error = %err, "视频帧头编码失败，已跳过并请求新 IDR");
-                park_active_gop(
-                    &mut active_gop,
-                    &mut draining_gop,
-                    &backlog,
-                    Instant::now(),
-                    latest_effective_drain_bps,
-                    reset_code,
-                );
-                recovery.note_gop_broken(Instant::now(), &shared_skip_flag, &on_idr_needed);
-                continue;
-            }
-        };
-
-        let mut had_pressure = sample_send_pressure(
-            &backlog,
-            active_gop.as_ref(),
-            Instant::now(),
+        let Some(PreparedFrameWrite {
+            header_bytes,
+            budget,
+            base_frame_bytes,
+            had_pressure,
             latest_effective_drain_bps,
-        );
-        if frame.is_lossless_still() {
-            // 非参考无损静帧走独立短命 Uni-Stream，绝不混入或污染 `active_gop` 与 `draining_gop`。
-            video_still_sender::send_lossless_still_stream(
-                &frame,
+        }) = prepare_frame_for_write(
+            &frame,
+            is_keyframe,
+            effective_drain_bps,
+            PaceFrameCtx {
+                route: &route,
+                epoch,
+                backlog: &backlog,
+                bp_handle: bp_handle.as_ref(),
+                preempt_notify: &preempt_notify,
+                budget_pause_rx: &mut budget_pause_rx,
+                last_pause_generation,
+                feedback: feedback.as_ref(),
+                active_slot_count: &active_slot_count,
+                target_bitrate_kbps: &target_bitrate_kbps,
+                active_gop: &mut active_gop,
+                draining_gop: &mut draining_gop,
+                recovery: &mut recovery,
+                shared_skip_flag: &shared_skip_flag,
+                on_idr_needed: &on_idr_needed,
+                shutdown: &shutdown,
+                reset_code,
+                confirmed_seq,
+                resolved,
+                drain_rate_bps,
+                budget_bytes,
+            },
+        )
+        .await
+        else {
+            continue;
+        };
+
+        match open_and_write_frame(
+            &frame,
+            FrameWriteMeta {
                 header_bytes,
                 budget,
-                video_still_sender::LosslessStillSendCtx {
-                    route: &route,
-                    epoch,
-                    backlog: &backlog,
-                    preempt_notify: &preempt_notify,
-                    budget_pause_rx: &mut budget_pause_rx,
-                    last_pause_generation,
-                    feedback: feedback.as_ref(),
-                    had_pressure,
-                    reset_code: VarInt::from_u32(STILL_REFINEMENT_RESET_ERROR_CODE),
-                    shutdown: &shutdown,
-                },
-            )
-            .await;
-            continue;
-        }
-        if is_keyframe {
-            let kf_now = Instant::now();
-            // 关键帧裁决前重新同步最新确认帧号与 R_b，避免模拟残余借债把已交付的旧流误判为 ResetImmediate。
-            let (kf_confirmed, kf_drain_bps) = if let Some(ref fb) = feedback {
-                let (cur_epoch, cur_conn) = route.snapshot();
-                let cur_snap = crate::stats::inspect_route(&cur_conn, cur_epoch);
-                let slots = active_slot_count.load(Ordering::Acquire).max(1);
-                let configured = target_bitrate_kbps.load(Ordering::Acquire);
-                let cur_pacing = resolve_video_pacing(&cur_snap, slots, configured);
-                let cur_rb = compute_effective_rb_bps(
-                    fb,
-                    &cur_snap,
-                    cur_epoch,
-                    slots,
-                    cur_pacing.slot_bps,
-                    kf_now,
-                );
-                let cur_drain = if fb.is_enabled() {
-                    cur_pacing.slot_bps.max(cur_rb)
-                } else {
-                    cur_pacing.slot_bps
-                };
-                (fb.confirmed_frame_seq(), cur_drain)
-            } else {
-                (confirmed_seq, effective_drain_bps)
-            };
-            draining_gop.reconcile_confirmed_seq(kf_confirmed, kf_now, kf_drain_bps);
-            if let Some(gop) = active_gop.as_mut() {
-                gop.reconcile_confirmed_seq(kf_confirmed, kf_now, kf_drain_bps);
-            }
-            latest_effective_drain_bps = kf_drain_bps;
-            if let Some(verdict) = draining_gop.adjudicate_for_new_keyframe(
-                kf_now,
-                latest_effective_drain_bps,
-                reset_code,
-            ) {
-                let mut guard = backlog
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                match verdict {
-                    DrainingGopAdjudication::ResetImmediate => guard.record_in_flight_reset(),
-                    DrainingGopAdjudication::FinishGracefully => {
-                        guard.record_superseded_by_keyframe();
-                    }
-                }
-            }
-            if let Some(old_gop) = active_gop.take() {
-                let _ = old_gop.adjudicate_on_new_keyframe(
-                    kf_now,
-                    latest_effective_drain_bps,
-                    reset_code,
-                );
-                backlog
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .record_superseded_by_keyframe();
-            }
-        } else if active_gop.is_some() {
-            let gop = active_gop.as_mut().expect("已检查 active_gop 存在");
-            let strict_relay_pacing = resolved.strict_relay_pacing;
-            let mut sample_pacing = || -> GopPacingSample {
-                let (current_epoch, current_conn) = route.snapshot();
-                if current_epoch != epoch {
-                    return GopPacingSample {
-                        slot_bps: drain_rate_bps,
-                        budget_bytes,
-                        route_changed: true,
-                        strict_relay_pacing,
-                    };
-                }
-                let snap = crate::stats::inspect_route(&current_conn, current_epoch);
-                let slots = active_slot_count.load(Ordering::Acquire).max(1);
-                let configured = target_bitrate_kbps.load(Ordering::Acquire);
-                let pacing = resolve_video_pacing(&snap, slots, configured);
-                GopPacingSample {
-                    slot_bps: pacing.slot_bps,
-                    budget_bytes: pacing.budget_bytes,
-                    route_changed: false,
-                    strict_relay_pacing: pacing.strict_relay_pacing,
-                }
-            };
-            let mut sample_rb_bps = |pacing: &GopPacingSample| -> u64 {
-                let Some(ref fb) = feedback else {
-                    return pacing.slot_bps;
-                };
-                let (cur_epoch, cur_conn) = route.snapshot();
-                let cur_snap = crate::stats::inspect_route(&cur_conn, cur_epoch);
-                let slots = active_slot_count.load(Ordering::Acquire).max(1);
-                compute_effective_rb_bps(
-                    fb,
-                    &cur_snap,
-                    cur_epoch,
-                    slots,
-                    pacing.slot_bps,
-                    Instant::now(),
-                )
-            };
-            let mut sample_feedback = || -> (bool, Option<u64>) {
-                feedback.as_ref().map_or((false, None), |fb| {
-                    (fb.is_enabled(), fb.confirmed_frame_seq())
-                })
-            };
-            let wait_result = match run_until_sender_interrupt(
-                &route,
-                epoch,
-                &mut budget_pause_rx,
-                last_pause_generation,
-                wait_for_gop_send_budget_with_feedback(
-                    GopBudgetWaitCtx {
-                        estimator: &mut gop.estimator,
-                        frame_bytes: delta_wire_bytes as u64,
-                        enqueued_at: frame.enqueued_at,
-                        budget,
-                        backlog: &backlog,
-                        bp_handle: bp_handle.as_deref(),
-                        preempt_notify: &preempt_notify,
-                        shutdown: &shutdown,
-                        sample_pacing: &mut sample_pacing,
-                    },
-                    &mut sample_rb_bps,
-                    &mut sample_feedback,
-                ),
-            )
-            .await
-            {
-                SenderOperationOutcome::BudgetPaused => {
-                    // 预算等待也可能在快速恢复后才被调度，活跃旧流必须在此立即 reset，不能等顶部。
-                    reset_active_gop_for_budget_pause(
-                        &mut active_gop,
-                        &backlog,
-                        reset_code,
-                        is_keyframe,
-                    );
-                    continue;
-                }
-                SenderOperationOutcome::RouteChanged => continue,
-                SenderOperationOutcome::Completed(result) => result,
-            };
-            let latest_slot_bps = wait_result.slot_bps;
-            let post_wait_confirmed = if let Some(ref fb) = feedback {
-                let (cur_epoch, cur_conn) = route.snapshot();
-                let cur_snap = crate::stats::inspect_route(&cur_conn, cur_epoch);
-                let slots = active_slot_count.load(Ordering::Acquire).max(1);
-                let cur_rb = compute_effective_rb_bps(
-                    fb,
-                    &cur_snap,
-                    cur_epoch,
-                    slots,
-                    latest_slot_bps,
-                    Instant::now(),
-                );
-                latest_effective_drain_bps = if fb.is_enabled() {
-                    latest_slot_bps.max(cur_rb)
-                } else {
-                    latest_slot_bps
-                };
-                fb.confirmed_frame_seq()
-            } else {
-                latest_effective_drain_bps = latest_slot_bps;
-                None
-            };
-            match wait_result.outcome {
-                VideoWriteOutcome::Sent => {}
-                VideoWriteOutcome::Reset => {
-                    let reset_now = Instant::now();
-                    // 疏散前同步对账排空槽与活跃槽，避免等待退出瞬间已落地回执的旧流被误判 ResetImmediate。
-                    draining_gop.reconcile_confirmed_seq(
-                        post_wait_confirmed,
-                        reset_now,
-                        latest_effective_drain_bps,
-                    );
-                    if let Some(gop) = active_gop.as_mut() {
-                        gop.reconcile_confirmed_seq(
-                            post_wait_confirmed,
-                            reset_now,
-                            latest_effective_drain_bps,
-                        );
-                    }
-                    park_active_gop(
-                        &mut active_gop,
-                        &mut draining_gop,
-                        &backlog,
-                        reset_now,
-                        latest_effective_drain_bps,
-                        reset_code,
-                    );
-                    let superseded_by_idr = mark_prewrite_drop_in_backlog(&backlog, false);
-                    if !superseded_by_idr {
-                        recovery.note_gop_broken(reset_now, &shared_skip_flag, &on_idr_needed);
-                    }
-                    let _ = report_backlog_lag(
-                        &backlog,
-                        bp_handle.as_ref(),
-                        reset_now,
-                        latest_effective_drain_bps,
-                    );
-                    continue;
-                }
-                VideoWriteOutcome::ConnectionClosed => break,
-            }
-        }
-
-        let open_budget = budget.saturating_sub(frame.enqueued_at.elapsed());
-        if open_budget.is_zero() {
-            let expire_now = Instant::now();
-            let expire_confirmed = feedback
-                .as_ref()
-                .and_then(SenderFeedbackHandle::confirmed_frame_seq);
-            draining_gop.reconcile_confirmed_seq(
-                expire_confirmed,
-                expire_now,
-                latest_effective_drain_bps,
-            );
-            if let Some(gop) = active_gop.as_mut() {
-                gop.reconcile_confirmed_seq(
-                    expire_confirmed,
-                    expire_now,
-                    latest_effective_drain_bps,
-                );
-            }
-            park_active_gop(
-                &mut active_gop,
-                &mut draining_gop,
-                &backlog,
-                expire_now,
-                latest_effective_drain_bps,
-                reset_code,
-            );
-            let superseded_by_idr = mark_prewrite_drop_in_backlog(&backlog, is_keyframe);
-            if !superseded_by_idr {
-                recovery.note_gop_broken(expire_now, &shared_skip_flag, &on_idr_needed);
-            }
-            let _ = report_backlog_lag(
-                &backlog,
-                bp_handle.as_ref(),
-                expire_now,
-                latest_effective_drain_bps,
-            );
-            continue;
-        }
-
-        let needs_epoch_prefix = active_gop.is_none() && epoch != 0;
-        let wire_frame_bytes = base_frame_bytes.saturating_add(if needs_epoch_prefix {
-            VIDEO_FRAME_HEADER_SIZE
-        } else {
-            0
-        });
-        if active_gop.is_none() {
-            let open_res = tokio::select! {
-                biased;
-                _ = shutdown.cancelled() => break,
-                outcome = run_until_sender_interrupt(
-                    &route,
-                    epoch,
-                    &mut budget_pause_rx,
-                    last_pause_generation,
-                    tokio::time::timeout(open_budget, conn.open_uni()),
-                ) => match outcome {
-                    SenderOperationOutcome::BudgetPaused => {
-                        reset_active_gop_for_budget_pause(&mut active_gop, &backlog, reset_code, is_keyframe);
-                        continue;
-                    }
-                    SenderOperationOutcome::RouteChanged => continue,
-                    SenderOperationOutcome::Completed(res) => res,
-                },
-            };
-            let send = match open_res {
-                Ok(Ok(stream)) => stream.into_inner(),
-                Ok(Err(err)) => {
-                    if matches!(conn, crate::quic_adapter::QuicConn::Noq(_)) {
-                        continue;
-                    }
-                    debug!(error = %err, "打开 Plane 2 视频 GoP Uni-Stream 失败，退出发送循环");
-                    break;
-                }
-                Err(_) => {
-                    let superseded_by_idr = mark_prewrite_drop_in_backlog(&backlog, is_keyframe);
-                    if !superseded_by_idr {
-                        recovery.note_gop_broken(Instant::now(), &shared_skip_flag, &on_idr_needed);
-                    }
-                    let _ = report_backlog_lag(
-                        &backlog,
-                        bp_handle.as_ref(),
-                        Instant::now(),
-                        latest_effective_drain_bps,
-                    );
-                    continue;
-                }
-            };
-            let priority = if is_keyframe {
-                VIDEO_KEYFRAME_PRIORITY
-            } else {
-                VIDEO_DELTA_PRIORITY
-            };
-            let _ = send.set_priority(priority);
-            active_gop = Some(ActiveGopStream::new(send, Instant::now()));
-        }
-
-        had_pressure |= sample_send_pressure(
-            &backlog,
-            active_gop.as_ref(),
-            Instant::now(),
-            latest_effective_drain_bps,
-        );
-        let write_budget = budget
-            .saturating_sub(frame.enqueued_at.elapsed())
-            .max(Duration::from_millis(1));
-        let write_branch = {
-            let Some(gop) = active_gop.as_mut() else {
-                continue;
-            };
-
-            let ctx = VideoWriteGuard {
-                budget: write_budget,
+                base_frame_bytes,
                 is_keyframe,
-                backlog: &backlog,
-                preempt_notify: &preempt_notify,
-                shutdown: &shutdown,
-            };
-            let send = &mut gop.send;
-            let write_fut = async {
-                if needs_epoch_prefix {
-                    send.write_all(&crate::video_epoch::prefix(epoch)).await?;
-                }
-                send.write_all(&header_bytes).await?;
-                send.write_all(&frame.payload).await?;
-                Ok::<(), iroh::endpoint::WriteError>(())
-            };
-            run_until_sender_interrupt(
-                &route,
+                is_keepalive,
+                keyframe_repairs_chain,
+                had_pressure,
+                latest_effective_drain_bps,
+            },
+            FrameWriteCtx {
+                route: &route,
                 epoch,
-                &mut budget_pause_rx,
+                conn: &conn,
+                backlog: &backlog,
+                bp_handle: bp_handle.as_ref(),
+                preempt_notify: &preempt_notify,
+                budget_pause_rx: &mut budget_pause_rx,
                 last_pause_generation,
-                execute_guarded_video_write(write_fut, ctx, |err| {
-                    matches!(err, iroh::endpoint::WriteError::ConnectionLost(_))
-                }),
-            )
-            .await
-        };
-        let write_outcome = match write_branch {
-            SenderOperationOutcome::BudgetPaused => {
-                // 写 Future 可能已半帧在途；即使 paused 已合并恢复，也必须立即 reset 旧流。
-                reset_active_gop_for_budget_pause(
-                    &mut active_gop,
-                    &backlog,
-                    reset_code,
-                    is_keyframe,
-                );
-                continue;
-            }
-            SenderOperationOutcome::RouteChanged => {
-                // 代次变化时写 Future 可能半帧在途：立即 reset 旧流回到循环顶部重置 epoch 状态并请求新 IDR。
-                if let Some(corrupted) = active_gop.take() {
-                    corrupted.reset_corrupted(reset_code);
-                }
-                continue;
-            }
-            SenderOperationOutcome::Completed(outcome) => outcome,
-        };
-
-        let finish_now = Instant::now();
-        match write_outcome {
-            VideoWriteOutcome::Sent => {
-                let updated_debt = if let Some(gop) = active_gop.as_mut() {
-                    gop.record_written_with_seq(
-                        wire_frame_bytes,
-                        is_keyframe,
-                        Some(frame.header.frame_seq),
-                        finish_now,
-                        latest_effective_drain_bps,
-                    );
-                    gop.estimator
-                        .estimated_unsent_bytes(finish_now, latest_effective_drain_bps)
-                } else {
-                    0
-                };
-                backlog
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .set_outstanding_debt_bytes(updated_debt);
-                if let Some(ref fb) = feedback {
-                    if is_keepalive {
-                        fb.note_keepalive_frame(frame.header.frame_seq);
-                    }
-                    fb.note_sent_frame(wire_frame_bytes, had_pressure);
-                }
-                recovery.record_frame_write_success(
-                    &backlog,
-                    is_keyframe,
-                    is_keepalive,
-                    keyframe_repairs_chain,
-                    &shared_skip_flag,
-                );
-            }
-            VideoWriteOutcome::Reset => {
-                // 流内帧写半截超时/抢占（流已半帧损坏）：必须立即 reset(0x1002)，绝不迁入 draining_gop。
-                if let Some(corrupted) = active_gop.take() {
-                    corrupted.reset_corrupted(reset_code);
-                }
-                backlog
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .abort_first_idr_stream_drain();
-                let superseded_by_idr = mark_mid_write_reset_in_backlog(&backlog, is_keyframe);
-                if !superseded_by_idr {
-                    recovery.note_gop_broken(finish_now, &shared_skip_flag, &on_idr_needed);
-                }
-            }
-            VideoWriteOutcome::ConnectionClosed => {
-                if let Some(old) = active_gop.take() {
-                    old.reset_corrupted(reset_code);
-                }
-                if matches!(conn, crate::quic_adapter::QuicConn::Noq(_)) {
-                    continue;
-                }
-                break;
-            }
+                feedback: feedback.as_ref(),
+                active_gop: &mut active_gop,
+                draining_gop: &mut draining_gop,
+                recovery: &mut recovery,
+                shared_skip_flag: &shared_skip_flag,
+                on_idr_needed: &on_idr_needed,
+                shutdown: &shutdown,
+                reset_code,
+                header_ring: &mut header_ring,
+            },
+        )
+        .await
+        {
+            WriteStepOutcome::Continue => {}
+            WriteStepOutcome::Break => break,
         }
-        let _ = report_backlog_lag(
-            &backlog,
-            bp_handle.as_ref(),
-            finish_now,
-            latest_effective_drain_bps,
-        );
     }
 
     if let Some(old) = active_gop.take() {
@@ -1416,8 +462,4 @@ pub(crate) async fn run_video_sender_with_slot_and_feedback(config: VideoSenderR
 }
 
 #[cfg(test)]
-use crate::video_gop_stream::wait_for_gop_send_budget;
-
-#[cfg(test)]
-#[path = "../tests/unit/video_route_epoch.rs"]
 mod tests;

@@ -30,10 +30,10 @@ pub(crate) fn advance_received_generation(limit: &AtomicU64, wire: u16) -> Optio
 }
 
 /// 非法 codec 位置上的哨兵保证前导块与合法业务帧头互斥；仅编码非零 16 位线缆代次。
+/// 当 `to_wire_epoch` 遇到异常零值时回退 `NonZeroU16::MIN`（1），彻底消除 panic（B06）。
 pub(crate) fn prefix(epoch: u64) -> [u8; VIDEO_FRAME_HEADER_SIZE] {
-    nndesk_protocol::frame::video_epoch_prefix(
-        std::num::NonZeroU16::new(to_wire_epoch(epoch)).expect("线缆代次从一开始"),
-    )
+    let wire = std::num::NonZeroU16::new(to_wire_epoch(epoch)).unwrap_or(std::num::NonZeroU16::MIN);
+    nndesk_protocol::frame::video_epoch_prefix(wire)
 }
 
 /// 只接受对齐的完整前导块，直接使用线缆代次，不能再次映射。
@@ -42,5 +42,4 @@ pub(crate) fn decode(bytes: &[u8; VIDEO_FRAME_HEADER_SIZE]) -> Option<u64> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/video_epoch.rs"]
 mod tests;

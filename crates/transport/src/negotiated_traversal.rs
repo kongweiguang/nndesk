@@ -398,5 +398,4 @@ impl RoundPermit {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/negotiated_traversal.rs"]
 mod tests;

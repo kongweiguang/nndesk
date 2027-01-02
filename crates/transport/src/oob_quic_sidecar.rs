@@ -7,7 +7,7 @@ use std::{
     net::SocketAddr,
     num::NonZeroUsize,
     pin::Pin,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Weak},
     task::{Context, Poll},
     time::Duration,
 };
@@ -25,7 +25,7 @@ use rustls::{
     server::danger::{ClientCertVerified, ClientCertVerifier},
 };
 
-use crate::oob_punch_engine::OobPunchSuccess;
+use crate::{oob_punch_engine::OobPunchSuccess, sync::FastMutex};
 
 pub struct EphemeralSidecarIdentity {
     pub cert_der: Vec<u8>,
@@ -35,15 +35,14 @@ pub struct EphemeralSidecarIdentity {
 
 /// 从固定 ring 密码套件取得标准 SHA-256，无需自行实现散列或依赖进程默认 provider。
 pub fn cert_sha256(der: &[u8]) -> [u8; 32] {
-    ring::cipher_suite::TLS13_AES_128_GCM_SHA256
-        .tls13()
-        .expect("TLS 1.3 suite")
-        .common
-        .hash_provider
-        .hash(der)
-        .as_ref()
-        .try_into()
-        .expect("SHA-256 length")
+    let mut out = [0u8; 32];
+    if let Some(suite) = ring::cipher_suite::TLS13_AES_128_GCM_SHA256.tls13() {
+        let digest = suite.common.hash_provider.hash(der);
+        let src = digest.as_ref();
+        let copy_len = out.len().min(src.len());
+        out[..copy_len].copy_from_slice(&src[..copy_len]);
+    }
+    out
 }
 
 /// 每次生成独立的 ECDSA 密钥，避免跨轮证书复用。
@@ -152,7 +151,7 @@ impl ClientCertVerifier for PinnedSha256CertVerifier {
     verify_signatures!();
 }
 
-type SenderSlot = Mutex<Pin<Box<dyn UdpSender>>>;
+type SenderSlot = FastMutex<Pin<Box<dyn UdpSender>>>;
 
 /// 保留已协商的原始 socket 和各自独立的写就绪槽，排空后可同步撤销全部句柄。
 #[derive(Debug)]
@@ -163,14 +162,15 @@ struct SocketLease {
 }
 
 #[derive(Debug)]
-struct LeasedSocket(Arc<Mutex<Option<SocketLease>>>);
+struct LeasedSocket(Arc<FastMutex<Option<SocketLease>>>);
 
-struct LeaseOwner(Arc<Mutex<Option<SocketLease>>>);
+struct LeaseOwner(Arc<FastMutex<Option<SocketLease>>>);
 
 impl Drop for LeaseOwner {
-    /// 从移交给 QUIC 前开始持有撤销权，握手中途取消时同样立即收回端口。
+    /// 从移交给 QUIC 前开始持有撤销权，握手中途取消时同样立即收回端口；
+    /// 使用无中毒 `FastMutex`，绝不在栈展开期间二次 panic 导致进程 `abort()`（B04）。
     fn drop(&mut self) {
-        self.0.lock().unwrap().take();
+        self.0.lock().take();
     }
 }
 #[derive(Debug)]
@@ -178,7 +178,7 @@ struct LeasedSender(Weak<SenderSlot>);
 
 /// 仅装饰 Tokio 的 UDP 所有权，Endpoint::new 原样接管获胜 socket。
 #[derive(Debug)]
-struct SidecarRuntime(Arc<Mutex<Option<SocketLease>>>);
+struct SidecarRuntime(Arc<FastMutex<Option<SocketLease>>>);
 
 impl Runtime for SidecarRuntime {
     /// 沿用 Tokio 时钟以匹配协议栈的丢包和排空定时器。
@@ -191,7 +191,7 @@ impl Runtime for SidecarRuntime {
     }
     /// 原套接字只注册一次，租约统一管理读端和各个发送器的关闭边界。
     fn wrap_udp_socket(&self, socket: std::net::UdpSocket) -> io::Result<Box<dyn AsyncUdpSocket>> {
-        *self.0.lock().unwrap() = Some(SocketLease {
+        *self.0.lock() = Some(SocketLease {
             socket: noq::TokioRuntime.wrap_udp_socket(socket)?,
             senders: Vec::new(),
             last_receive: tokio::time::Instant::now(),
@@ -216,14 +216,13 @@ impl UdpSender for LeasedSender {
             .upgrade()
             .ok_or_else(closed)?
             .lock()
-            .unwrap()
             .as_mut()
             .poll_send(transmit, cx)
     }
     /// 透传平台 GSO 能力以维持切换后的吞吐。
     fn max_transmit_segments(&self) -> NonZeroUsize {
         self.0.upgrade().map_or(NonZeroUsize::MIN, |sender| {
-            sender.lock().unwrap().max_transmit_segments()
+            sender.lock().max_transmit_segments()
         })
     }
 }
@@ -231,11 +230,11 @@ impl UdpSender for LeasedSender {
 impl AsyncUdpSocket for LeasedSocket {
     /// 强引用集中在租约中，业务层保留关闭后的连接克隆也不会占用端口。
     fn create_sender(&self) -> Pin<Box<dyn UdpSender>> {
-        let mut guard = self.0.lock().unwrap();
+        let mut guard = self.0.lock();
         let sender = guard
             .as_mut()
             .map(|lease| {
-                let sender = Arc::new(Mutex::new(lease.socket.create_sender()));
+                let sender = Arc::new(FastMutex::new(lease.socket.create_sender()));
                 let weak = Arc::downgrade(&sender);
                 lease.senders.push(sender);
                 weak
@@ -250,7 +249,7 @@ impl AsyncUdpSocket for LeasedSocket {
         bufs: &mut [IoSliceMut<'_>],
         meta: &mut [noq::udp::RecvMeta],
     ) -> Poll<io::Result<usize>> {
-        let mut guard = self.0.lock().unwrap();
+        let mut guard = self.0.lock();
         let lease = guard.as_mut().ok_or_else(closed)?;
         let received = lease.socket.poll_recv(cx, bufs, meta);
         if matches!(received, Poll::Ready(Ok(n)) if n > 0) {
@@ -262,7 +261,6 @@ impl AsyncUdpSocket for LeasedSocket {
     fn local_addr(&self) -> io::Result<SocketAddr> {
         self.0
             .lock()
-            .unwrap()
             .as_ref()
             .ok_or_else(closed)?
             .socket
@@ -272,7 +270,6 @@ impl AsyncUdpSocket for LeasedSocket {
     fn max_receive_segments(&self) -> NonZeroUsize {
         self.0
             .lock()
-            .unwrap()
             .as_ref()
             .map_or(NonZeroUsize::MIN, |lease| {
                 lease.socket.max_receive_segments()
@@ -282,7 +279,6 @@ impl AsyncUdpSocket for LeasedSocket {
     fn may_fragment(&self) -> bool {
         self.0
             .lock()
-            .unwrap()
             .as_ref()
             .is_none_or(|lease| lease.socket.may_fragment())
     }
@@ -394,7 +390,7 @@ impl DirectQuicSidecar {
         };
         let local = punched.socket.local_addr().map_err(transport)?;
         let remote = punched.remote_addr;
-        let lease = LeaseOwner(Arc::new(Mutex::new(None)));
+        let lease = LeaseOwner(Arc::new(FastMutex::new(None)));
         let endpoint = noq::Endpoint::new(
             noq::EndpointConfig::default(),
             server_cfg,
@@ -450,7 +446,6 @@ impl DirectQuicSidecar {
         self.lease
             .0
             .lock()
-            .unwrap()
             .as_ref()
             .map(|lease| lease.last_receive)
     }
@@ -479,6 +474,6 @@ impl DirectQuicSidecar {
         self.connection.close(0u32.into(), reason);
         self.endpoint.close(0u32.into(), reason);
         let _ = tokio::time::timeout(Duration::from_millis(500), self.endpoint.wait_idle()).await;
-        self.lease.0.lock().unwrap().take();
+        self.lease.0.lock().take();
     }
 }

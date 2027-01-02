@@ -4,6 +4,7 @@
 //! @author kongweiguang
 
 pub mod abr;
+pub(crate) mod abr_types;
 pub mod abr_config;
 pub(crate) mod abr_eval;
 pub mod bulk_stream;
@@ -16,12 +17,14 @@ pub mod diag_executor;
 pub(crate) mod diag_router;
 pub mod discovery;
 pub mod endpoint;
+mod endpoint_accept;
 pub(crate) mod endpoint_builder;
 pub(crate) mod endpoint_config;
 pub(crate) mod endpoint_port;
 pub mod external_addr_maintainer;
 pub mod force_relay;
 pub mod multiplexer;
+mod multiplexer_control;
 pub(crate) mod multiplexer_peer;
 mod multiplexer_sidecar;
 pub(crate) mod negotiated_traversal;
@@ -29,37 +32,70 @@ pub mod net_env;
 pub(crate) mod net_env_mdns;
 pub(crate) mod net_env_probe;
 pub mod oob_punch_engine;
+pub(crate) mod oob_punch_attempt;
+pub(crate) mod oob_punch_drive;
 pub(crate) mod oob_punch_schedule;
+pub(crate) mod oob_punch_targets;
 pub mod oob_punch_wire;
 pub mod oob_quic_sidecar;
 pub mod p2p_upgrade_actor;
+pub(crate) mod p2p_upgrade_exec;
+pub(crate) mod p2p_upgrade_path;
 mod p2p_upgrade_round;
+pub(crate) mod p2p_upgrade_round_env;
+pub(crate) mod p2p_upgrade_round_punch;
+pub(crate) mod p2p_upgrade_round_types;
+pub(crate) mod p2p_upgrade_round_v12;
+pub(crate) mod p2p_upgrade_settle;
 pub mod path_addr;
+pub mod peer_conn;
 pub mod proxy;
 pub mod quic_adapter;
+pub(crate) mod relay_policy_hint;
 pub(crate) mod relay_policy_utils;
+pub mod slab_pool;
 pub mod stats;
+pub(crate) mod stats_path;
 pub mod stats_rtt_window;
 pub mod stun;
+pub(crate) mod stun_rfc5780;
+pub(crate) mod stun_round;
 pub(crate) mod stun_wire;
+pub(crate) mod stun_wire_classify;
+pub(crate) mod stun_wire_stride;
+pub(crate) mod stun_wire_types;
+pub(crate) mod sync;
 pub(crate) mod ticket_addr;
 pub(crate) mod traversal_resources;
 pub mod udp_socket;
 pub mod video_backpressure_hub;
 pub(crate) mod video_delivery_feedback;
+pub(crate) mod video_delivery_tracker;
 pub mod video_display_hub;
+mod video_display_hub_slots;
 mod video_epoch;
+pub(crate) mod video_gop_budget;
 pub mod video_gop_stream;
 pub mod video_idr_demand;
+pub(crate) mod video_idr_write;
 pub mod video_incoming_queue;
 pub(crate) mod video_incoming_slot;
 pub mod video_plane;
 pub mod video_queue;
+mod video_queue_dequeue;
+pub(crate) mod video_queue_types;
 pub mod video_receiver;
+pub(crate) mod video_receiver_header;
 pub mod video_sender;
+pub(crate) mod video_sender_budget;
+pub(crate) mod video_sender_pace;
 pub mod video_sender_recovery;
+pub(crate) mod video_sender_write;
+pub(crate) mod video_still_sender;
 #[cfg(feature = "webrtc-host")]
 pub mod webrtc_host_bridge;
+#[cfg(feature = "webrtc-host")]
+mod webrtc_host_bridge_tx;
 #[cfg(feature = "webrtc-host")]
 pub(crate) mod webrtc_host_channel_io;
 #[cfg(feature = "webrtc-host")]
@@ -109,6 +145,11 @@ pub use force_relay::{
     classify_force_relay_paths, resolve_force_relay_url,
 };
 pub use multiplexer::IrohPeerTransport;
+pub use peer_conn::PeerConn;
+pub use slab_pool::{
+    BytesMutSlabPool, DEFAULT_DATAGRAM_SLOT_BYTES, DEFAULT_MAX_RETAINED_SLOT_BYTES,
+    DEFAULT_VIDEO_SLAB_SLOTS, INITIAL_READ_CAP_BYTES,
+};
 pub use net_env::{
     COMMON_LOCAL_PROXY_PORTS, InterfaceAddrSample, LOCAL_PROXY_PROBE_TIMEOUT, LocalNetEnvProbe,
     collect_os_interface_samples, detect_local_interface_env, detect_local_network_env,

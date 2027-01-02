@@ -183,14 +183,19 @@ impl ControlPlane {
     }
 
     /// 在下一次写入或回退前回收已确认前缀，主流读取因此无需争用业务锁。
+    /// 使用 `checked_add` 防止畸形或越界回执触发整数溢出。
     fn apply_receipt(&self, writer: &mut DirectWriter) {
         if let Some((nonce, delivered)) = *self.received_receipt.borrow()
             && writer.nonce == nonce
-            && delivered <= writer.acknowledged + writer.pending.len() as u64
+            && let Some(max_ack) = writer.acknowledged.checked_add(writer.pending.len() as u64)
+            && delivered <= max_ack
         {
             while writer.acknowledged < delivered {
-                writer.bytes -= writer.pending.pop_front().expect("确认范围已校验").len();
-                writer.acknowledged += 1;
+                let Some(popped) = writer.pending.pop_front() else {
+                    break;
+                };
+                writer.bytes = writer.bytes.saturating_sub(popped.len());
+                writer.acknowledged = writer.acknowledged.saturating_add(1);
             }
         }
     }
@@ -240,9 +245,10 @@ impl ControlPlane {
                 }
                 return Err(err);
             }
-            let popped = writer.pending.pop_front().expect("队首已确认存在");
-            writer.bytes = writer.bytes.saturating_sub(popped.len());
-            writer.acknowledged += 1;
+            if let Some(popped) = writer.pending.pop_front() {
+                writer.bytes = writer.bytes.saturating_sub(popped.len());
+                writer.acknowledged = writer.acknowledged.saturating_add(1);
+            }
         }
         *direct = None;
         Ok(())
@@ -357,20 +363,26 @@ impl ControlPlane {
                 self.replay_in_place(&mut direct, primary_poisoned).await?;
             } else {
                 self.apply_receipt(writer);
-                if writer.pending.len() < 256 && writer.bytes + encoded.len() <= 8 * 1024 * 1024 {
-                    writer.bytes += encoded.len();
+                let next_bytes = writer.bytes.checked_add(encoded.len());
+                if writer.pending.len() < 256
+                    && next_bytes.is_some_and(|total| total <= 8 * 1024 * 1024)
+                {
+                    let total_bytes = next_bytes.unwrap_or(writer.bytes);
+                    writer.bytes = total_bytes;
                     writer.pending.push_back(encoded);
-                    let write_res = {
-                        let stream = writer.stream.as_mut().expect("直连写端活跃");
-                        let frame = writer.pending.back().expect("完整帧已缓存");
-                        write_bounded_noq(stream, frame).await
+                    let write_res = match (writer.stream.as_mut(), writer.pending.back()) {
+                        (Some(stream), Some(frame)) => write_bounded_noq(stream, frame).await,
+                        _ => Err(failed("直连控制流写端或待发帧不可用")),
                     };
                     if write_res.is_ok() {
                         return Ok(());
                     }
+                    // 直连写超时或失败后立即废弃该写端（置 None），严禁复用半帧通道，保留 pending 事务重放。
+                    writer.stream = None;
                     writer.connection.close(0u32.into(), b"control write");
                     return self.replay_in_place(&mut direct, primary_poisoned).await;
                 }
+                writer.stream = None;
                 writer.connection.close(0u32.into(), b"control backlog");
                 self.replay_in_place(&mut direct, primary_poisoned).await?;
             }

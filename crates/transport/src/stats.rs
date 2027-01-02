@@ -17,7 +17,7 @@ use iroh::{
     TransportAddr,
     endpoint::{Connection, PathId, PathStats},
 };
-use nndesk_application::ports::transport::{PeerConnectionStats, PeerPathIdentity};
+use nndesk_application::ports::transport::PeerConnectionStats;
 use nndesk_domain::TransportPathKind;
 
 const MIN_STATS_WINDOW_SECS: f64 = 0.05;
@@ -30,6 +30,9 @@ const MIN_SLIDING_LOSS_PACKETS: u64 = 20;
 const FAST_BURST_MIN_SENT: u64 = 20;
 const FAST_BURST_MIN_LOST: u64 = 3;
 
+pub(crate) use crate::stats_path::{
+    bytes_to_kbps, inspect_active_path_identity, inspect_route, p2p_diagnostics,
+};
 pub use crate::stats_rtt_window::{
     BASELINE_MIN_RTT_WINDOW, SHORT_MIN_RTT_WINDOW, SlidingMinRttTracker,
 };
@@ -139,7 +142,7 @@ pub(crate) fn snapshot_for_path_selection(
 }
 
 /// 同一次读取中仅提取 `is_selected()` 路径，绝不用未选中候选路径兜底驱动运营统计。
-fn inspect_iroh_path(conn: &Connection) -> (ConnectionPathSnapshot, TransportPathKind) {
+pub(crate) fn inspect_iroh_path(conn: &Connection) -> (ConnectionPathSnapshot, TransportPathKind) {
     let paths = conn.paths();
     let Some(path) = paths.iter().find(|path| path.is_selected()) else {
         return (connecting_snapshot(), TransportPathKind::Connecting);
@@ -481,90 +484,5 @@ impl ConnectionStatsTracker {
     }
 }
 
-/// 仅从已观测的路径和切换结果选择固定文案，未取得路径时不根据连接对象推断承载状态。
-fn p2p_diagnostics(path: TransportPathKind, upgraded: bool) -> String {
-    match (path, upgraded) {
-        (TransportPathKind::Connecting, _) => "连接中",
-        (TransportPathKind::Relay, _) => "中继 · 原生路径",
-        (TransportPathKind::DirectLan, false) => "局域网直连 · 原生路径",
-        (TransportPathKind::DirectWan, false) => "广域网直连 · 原生路径",
-        (TransportPathKind::DirectLan, true) => "局域网直连 · P2P 升级路径",
-        (TransportPathKind::DirectWan, true) => "广域网直连 · P2P 升级路径",
-    }
-    .to_owned()
-}
-
-/// 使用高位代次隔离 sidecar 与 Iroh 的路径编号空间。
-pub(crate) fn inspect_route(
-    conn: &crate::quic_adapter::QuicConn,
-    epoch: u64,
-) -> ConnectionPathSnapshot {
-    match conn {
-        crate::quic_adapter::QuicConn::Iroh(primary) => {
-            snapshot_for_path_selection(inspect_connection_path(primary), true)
-        }
-        crate::quic_adapter::QuicConn::Noq(direct) => {
-            let path_stats = direct.path_stats(noq::PathId::ZERO);
-            let rtt = path_stats
-                .as_ref()
-                .map(|stats| stats.rtt)
-                .unwrap_or_default();
-            let remote = direct
-                .path(noq::PathId::ZERO)
-                .and_then(|path| path.remote_address().ok());
-            ConnectionPathSnapshot {
-                path_id: Some(noq::PathId::MAX.saturating_sub(epoch as u32)),
-                path_kind: remote.map_or(TransportPathKind::Connecting, |addr| {
-                    classify_ip_path_kind(addr.ip())
-                }),
-                rtt,
-                rtt_ms: duration_to_ceil_millis_u32(rtt),
-                rtt_ms_f32: duration_to_millis_f32(rtt),
-                remote_addr: remote.map(|addr| format_display_ip(addr.ip())),
-                path_stats,
-            }
-        }
-    }
-}
-
-/// 读取当前路由身份时只读取路径快照，不获取统计器锁，也不推进其采样窗口。
-pub(crate) fn inspect_active_path_identity(
-    conn: &crate::quic_adapter::QuicConn,
-    epoch: u64,
-) -> PeerPathIdentity {
-    let path = match conn {
-        crate::quic_adapter::QuicConn::Iroh(primary) => inspect_iroh_path(primary).0,
-        crate::quic_adapter::QuicConn::Noq(_) => inspect_route(conn, epoch),
-    };
-    identity_from_path(epoch, &path)
-}
-
-/// 将自定义路径快照投影为应用层身份；不读取或修改任何统计采样状态。
-fn identity_from_path(epoch: u64, path: &ConnectionPathSnapshot) -> PeerPathIdentity {
-    // `PathId` 公开数字 `Display`，但没有公开数值 getter；通过显示值转换避免依赖其私有布局。
-    let path_id = path
-        .path_id
-        .and_then(|path_id| path_id.to_string().parse::<u64>().ok());
-    PeerPathIdentity {
-        epoch,
-        path_id,
-        path_kind: path.path_kind,
-    }
-}
-
-/// 将统计窗口内传输字节数换算为 kbps，并安全饱和到 `u32::MAX`。
-fn bytes_to_kbps(bytes: u64, elapsed_secs: f64) -> u32 {
-    if elapsed_secs <= 0.0 || bytes == 0 {
-        return 0;
-    }
-    let kbps = ((bytes as f64) * 8.0 / 1000.0) / elapsed_secs;
-    if kbps >= f64::from(u32::MAX) {
-        u32::MAX
-    } else {
-        kbps.round() as u32
-    }
-}
-
 #[cfg(test)]
-#[path = "../tests/unit/stats_path_selection.rs"]
 mod tests;
