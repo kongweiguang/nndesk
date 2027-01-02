@@ -14,7 +14,7 @@ use std::{
 };
 
 use gpui_kit::Context;
-use nndesk_application::{DisplayDescriptor, DisplayModeDescriptor};
+use nndesk_session_core::{DisplayDescriptor, DisplayModeDescriptor};
 
 use crate::session::{
     RemoteSessionView, capabilities::SYSTEM_CONTROL_ACK_TIMEOUT, topbar::resolve_display_labels,

@@ -3,7 +3,7 @@
 
 use std::{sync::atomic::Ordering, time::Instant};
 
-use nndesk_domain::StreamProfile;
+use nndesk_proto::StreamProfile;
 
 use super::super::{
     CursorModeRequestFloor, LastReconciledCursorPresentation, LiveViewerSession,
@@ -115,7 +115,7 @@ impl LiveViewerSession {
     /// 返回是否发生了调和（调用方据此递增 `cursor_revision` 驱动 UI 立即重绘）。
     pub fn reconcile_committed_cursor_presentation(
         &self,
-        committed: &nndesk_application::CommittedCursorPresentation,
+        committed: &nndesk_session_core::CommittedCursorPresentation,
     ) -> bool {
         // P1-05/P1-04：先获取唯一调和串行化锁，将门禁、profile 应用与记账原子化。
         let mut reconciliation = self

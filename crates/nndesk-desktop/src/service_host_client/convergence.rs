@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_infrastructure::{
+use nndesk_platform::{
     HostServiceConfigPatch, HostServiceRequest, HostServiceResponse, HostServiceSnapshot,
 };
 use tracing::debug;

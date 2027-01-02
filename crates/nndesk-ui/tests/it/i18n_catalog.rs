@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nndesk_application::ports::storage::LanguagePreference;
+use nndesk_session_core::ports::storage::LanguagePreference;
 use nndesk_ui::{
     gpui_kit,
     i18n::{
@@ -491,8 +491,8 @@ fn live_language_switching_updates_ui_helpers_and_component_locale() {
     let _guard = LocaleGuard::lock();
     let contains_cjk = |text: &str| text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
 
-    let env = nndesk_domain::PeerNetEnvSnapshot {
-        nat_kind: nndesk_domain::NatTopologyKind::Cone,
+    let env = nndesk_proto::PeerNetEnvSnapshot {
+        nat_kind: nndesk_proto::NatTopologyKind::Cone,
         has_global_ipv6: true,
         tun_interface: None,
         proxy_detected: false,

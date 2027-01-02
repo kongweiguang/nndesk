@@ -3,8 +3,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::EndpointIdentity;
-use nndesk_infrastructure::{HostServiceConfigPatch, HostServiceSnapshot};
+use nndesk_platform::{HostServiceConfigPatch, HostServiceSnapshot};
+use nndesk_proto::EndpointIdentity;
 
 use super::*;
 

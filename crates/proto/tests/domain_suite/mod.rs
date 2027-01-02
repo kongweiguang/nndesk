@@ -1,4 +1,4 @@
-//! 原 `nndesk-domain` 全量领域不变量回归集（已收口至单一 `nndesk-proto` 测试二进制）。
+//! 原 `nndesk-proto` 全量领域不变量回归集（已收口至单一 `nndesk-proto` 测试二进制）。
 //!
 //! @author kongweiguang
 

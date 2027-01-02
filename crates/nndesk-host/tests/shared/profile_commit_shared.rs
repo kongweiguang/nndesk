@@ -6,15 +6,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use nndesk_application::ports::transport::TransportEndpoint;
-use nndesk_application::{
+use nndesk_proto::{
+    AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, CursorCaptureMode, CursorMode,
+    DeviceOs, StreamProfile, VideoCodecKind,
+};
+use nndesk_session_core::ports::transport::TransportEndpoint;
+use nndesk_session_core::{
     AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier, DisplayDescriptor,
     HostSessionConfig, HostSessionOrchestrator, HostSessionRecord, ShutdownDeadline,
     ViewerConnectRequest, ViewerSessionOrchestrator,
-};
-use nndesk_domain::{
-    AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, CursorCaptureMode, CursorMode,
-    DeviceOs, StreamProfile, VideoCodecKind,
 };
 
 use super::shared_contract::host_cursor::CursorPublisher;
@@ -22,7 +22,7 @@ use super::shared_contract::{
     boundary, drain, next_generation, presentations, registry as cursor_registry, snapshot,
     wire_outcome,
 };
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
 
 use nndesk_host_runtime::profile_commit;
 

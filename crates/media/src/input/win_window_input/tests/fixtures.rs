@@ -115,8 +115,8 @@ impl WindowDiscoveryPort for AcceptDiscovery {
         &self,
         _: &str,
         _: u32,
-    ) -> Result<Vec<Window>, nndesk_application::WindowCaptureError> {
-        Err(nndesk_application::WindowCaptureError::Unsupported)
+    ) -> Result<Vec<Window>, nndesk_session_core::WindowCaptureError> {
+        Err(nndesk_session_core::WindowCaptureError::Unsupported)
     }
 
     /// 目标实例始终有效。
@@ -128,7 +128,7 @@ impl WindowDiscoveryPort for AcceptDiscovery {
     fn owned_popups(
         &self,
         _: &WindowInstanceToken,
-    ) -> Result<Vec<Window>, nndesk_application::WindowCaptureError> {
+    ) -> Result<Vec<Window>, nndesk_session_core::WindowCaptureError> {
         Ok(Vec::new())
     }
 
@@ -136,10 +136,10 @@ impl WindowDiscoveryPort for AcceptDiscovery {
     fn subscribe(
         &self,
     ) -> Result<
-        Box<dyn nndesk_application::WindowLifecycleSubscription>,
-        nndesk_application::WindowCaptureError,
+        Box<dyn nndesk_session_core::WindowLifecycleSubscription>,
+        nndesk_session_core::WindowCaptureError,
     > {
-        Err(nndesk_application::WindowCaptureError::Unsupported)
+        Err(nndesk_session_core::WindowCaptureError::Unsupported)
     }
 }
 
@@ -151,14 +151,14 @@ pub(super) fn scripted_target(system: Arc<ScriptedSystem>, rect: Rect) -> InputT
             window_id: 7,
             parent_window_id: None,
             token: WindowInstanceToken {
-                handle: nndesk_application::NativeWindowHandle(1001),
+                handle: nndesk_session_core::NativeWindowHandle(1001),
                 pid: 42,
                 process_create_time_100ns: 123,
                 class_name: "App".into(),
             },
             app_id: "app".into(),
             title: "App".into(),
-            kind: nndesk_application::DiscoveredWindowKind::Main,
+            kind: nndesk_session_core::DiscoveredWindowKind::Main,
             rect,
             client_rect: rect,
             dpi_scale_percent: 100,

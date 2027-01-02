@@ -9,12 +9,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-nndesk-domain.workspace = true
-nndesk-protocol.workspace = true
-nndesk-application.workspace = true
-nndesk-transport = { workspace = true, features = ["webrtc-host"] }
+nndesk-proto.workspace = true
+nndesk-session-core.workspace = true
+nndesk-net = { workspace = true, features = ["webrtc-host"] }
 nndesk-media.workspace = true
-nndesk-infrastructure.workspace = true
+nndesk-platform.workspace = true
 blake3.workspace = true
 bytes.workspace = true
 chrono.workspace = true

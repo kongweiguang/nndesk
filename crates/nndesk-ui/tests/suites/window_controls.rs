@@ -9,7 +9,7 @@ use super::*;
 #[cfg(target_os = "windows")]
 use crate::session::input_bridge::current_local_os;
 use gpui_kit::WindowControls;
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
 
 /// 构造全能力的窗口控制能力描述，避免依赖测试平台默认值。
 fn full_controls() -> WindowControls {

@@ -14,10 +14,10 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{AppError, ViewerSessionSnapshot};
-use nndesk_domain::SessionGeneration;
 use nndesk_media::ViewerMediaRunner;
-use nndesk_transport::VideoRecvEvent;
+use nndesk_net::VideoRecvEvent;
+use nndesk_proto::SessionGeneration;
+use nndesk_session_core::{AppError, ViewerSessionSnapshot};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;

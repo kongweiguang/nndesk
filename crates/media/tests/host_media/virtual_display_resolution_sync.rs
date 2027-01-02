@@ -12,10 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, ShutdownDeadline,
-    ports::media::{CaptureOutcome, CapturedFrame, DisplayInfo, PixelFormat, ScreenCapturer},
-};
 use nndesk_media::{
     HostMediaConfig, HostMediaRunner,
     capture::{
@@ -26,6 +22,10 @@ use nndesk_media::{
         cached_topology_matches_virtual_desktop, map_normalized_to_virtual_desktop,
         resolve_display_rect_aligned,
     },
+};
+use nndesk_session_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{CaptureOutcome, CapturedFrame, DisplayInfo, PixelFormat, ScreenCapturer},
 };
 
 /// 构造用于单测的虚拟显示器快照条目。
@@ -394,8 +394,8 @@ fn empty_intersection_does_not_bootstrap_replacement() {
 #[cfg(windows)]
 mod pointer {
     use super::*;
-    use nndesk_application::ports::media::InputInjector;
     use nndesk_media::input::win_sendinput::{PointerIntent, PointerPlan, WinSendInputInjector};
+    use nndesk_session_core::ports::media::InputInjector;
 
     /// 实时监视器与仍返回旧矩形的 DXGI 冲突时，不能继续拖动，也不能对每条移动重新枚举。
     #[test]

@@ -4,8 +4,8 @@
 
 use std::time::Instant;
 
-use nndesk_application::DisplayDescriptor;
-use nndesk_domain::PrivacyScreenMode;
+use nndesk_proto::PrivacyScreenMode;
+use nndesk_session_core::DisplayDescriptor;
 
 use super::ack_tracker::{
     AckOutcome, BannerTone, PendingVirtualAttach, SYSTEM_CONTROL_ACK_TIMEOUT,

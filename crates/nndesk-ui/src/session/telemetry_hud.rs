@@ -8,7 +8,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, FontWeight, Hsla, div, prelude::*, px};
-use nndesk_domain::{
+use nndesk_proto::{
     ChromaSubsampling, ColorDepth, P2pUpgradePhase, TelemetrySnapshot, TransportPathKind,
     VideoCodecKind,
 };

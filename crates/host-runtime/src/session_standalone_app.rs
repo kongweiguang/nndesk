@@ -1,13 +1,13 @@
 //! 控制泵只向有界队列投递；窗口工作者独占发现、输入、媒体和恢复顺序。
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_net::{AbrConfig, IrohPeerTransport, RelayCapPolicy};
+use nndesk_platform::HostViewportFitController;
+use nndesk_session_core::{
     ControlMessage as Message, HostSessionRecord,
     host::standalone_app::{PointerCoalescer, is_coalescible_pointer},
     ports::{media::EncoderConfig, system::HostPowerControlPort},
 };
-use nndesk_infrastructure::HostViewportFitController;
-use nndesk_transport::{AbrConfig, IrohPeerTransport, RelayCapPolicy};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -22,7 +22,7 @@ mod windows;
 pub struct Start {
     pub peer: Arc<IrohPeerTransport>,
     pub record: HostSessionRecord,
-    pub orchestrator: Arc<nndesk_application::HostSessionOrchestrator>,
+    pub orchestrator: Arc<nndesk_session_core::HostSessionOrchestrator>,
     pub system: Arc<dyn HostPowerControlPort>,
     pub viewport: Option<Arc<HostViewportFitController>>,
     pub hardware: bool,
@@ -138,7 +138,7 @@ impl AppPump {
 
     /// 指针移动按绑定合并，点击/按键/释放屏障保持有界有序；只有不可合并队列真正溢出才撤销连接。
     pub fn submit(&self, message: Message) {
-        if nndesk_application::host::standalone_app::resize_preview(&message) {
+        if nndesk_session_core::host::standalone_app::resize_preview(&message) {
             return;
         }
         if matches!(message, Message::SessionClosing { .. }) {
@@ -206,7 +206,7 @@ pub fn icons(
     tokio::spawn(async move {
         let task = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            nndesk_application::host::standalone_app::app_icons(paths, |path| {
+            nndesk_session_core::host::standalone_app::app_icons(paths, |path| {
                 match system.extract_app_icon_png(path) {
                     Ok(icon) => icon,
                     Err(error) => {

@@ -8,8 +8,8 @@ use super::input_bridge::{
 };
 
 use gpui_kit::Modifiers;
-use nndesk_application::{KeyState, ReliableInputEvent, hid};
-use nndesk_domain::{AccessMode, DeviceOs};
+use nndesk_proto::{AccessMode, DeviceOs};
+use nndesk_session_core::{KeyState, ReliableInputEvent, hid};
 
 impl InputBridge {
     pub fn on_modifiers_changed(

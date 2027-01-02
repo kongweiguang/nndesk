@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_proto::AccessMode;
+use nndesk_session_core::{
     KeyState, ModifierFlags, MouseButton as ProtocolMouseButton, NormalizedCoord,
     ReliableInputEvent,
 };
-use nndesk_domain::AccessMode;
 use nndesk_ui::{
     InputBridge, KeyDispatchOutcome, LOCAL_CAPTURE_KEY_CONTEXT, LocalShortcutAction,
     gpui_kit::{Keystroke, Modifiers, MouseButton as GpuiMouseButton, NavigationDirection},
@@ -388,7 +388,7 @@ fn input_elevation_required_ack_is_silent_in_tracker() {
 /// 同时锁定各平台的全屏备用键提示，让快捷键冲突时仍可从设置发现替代路径。
 #[test]
 fn settings_shortcut_labels_cover_control_center_ctrl_alt_del_and_top_strip_copy() {
-    use nndesk_domain::DeviceOs;
+    use nndesk_proto::DeviceOs;
     use nndesk_ui::settings_shortcut_labels_for_os;
 
     let win = settings_shortcut_labels_for_os(DeviceOs::Windows);
@@ -438,7 +438,7 @@ fn settings_shortcut_labels_cover_control_center_ctrl_alt_del_and_top_strip_copy
 /// 或 `。` 按下、`.` 抬起）必须按物理 HID 严格成对释放，杜绝卡键；未知小语种单字符回退 `UnicodeText`。
 #[test]
 fn macos_cjk_ime_punctuation_and_shifted_release_work_without_stuck_keys() {
-    use nndesk_domain::DeviceOs;
+    use nndesk_proto::DeviceOs;
 
     let mut bridge = InputBridge::with_local_os(DeviceOs::MacOs);
     bridge.set_remote_os(Some(DeviceOs::Windows));
@@ -572,7 +572,7 @@ fn macos_cjk_ime_punctuation_and_shifted_release_work_without_stuck_keys() {
 /// 与设置页 12 项快捷键列表保持单一真值一致。
 #[test]
 fn issue62_lock_and_disconnect_shortcuts_match_and_format_across_platforms() {
-    use nndesk_domain::DeviceOs;
+    use nndesk_proto::DeviceOs;
     use nndesk_ui::{format_shortcut_for_os, settings_shortcut_labels_for_os};
 
     for os in [DeviceOs::Windows, DeviceOs::MacOs, DeviceOs::Linux] {
@@ -666,8 +666,8 @@ fn issue62_lock_and_disconnect_shortcuts_match_and_format_across_platforms() {
 /// 确保 `FullControl` 仅在真实翻转时发出 `[CAPS_LOCK Pressed, Released]`，`ViewOnly` 与阻塞期仅更新基线不发键。
 #[test]
 fn macos_capslock_baseline_and_toggle_pairs() {
-    use nndesk_application::hid;
-    use nndesk_domain::DeviceOs;
+    use nndesk_proto::DeviceOs;
+    use nndesk_session_core::hid;
 
     let mut bridge = InputBridge::with_local_os(DeviceOs::MacOs);
     bridge.set_remote_os(Some(DeviceOs::Windows));
@@ -761,7 +761,7 @@ fn macos_capslock_baseline_and_toggle_pairs() {
 /// 在桥接器追踪到 `modifiers.shift=true` 时均必须保留 `ModifierFlags::SHIFT`，松开 Shift 后清零。
 #[test]
 fn macos_shift_letter_and_normalized_shifted_digit_preserve_shift_flag() {
-    use nndesk_domain::DeviceOs;
+    use nndesk_proto::DeviceOs;
 
     let mut bridge = InputBridge::with_local_os(DeviceOs::MacOs);
     bridge.set_remote_os(Some(DeviceOs::MacOs));

@@ -5,13 +5,6 @@
 use std::{collections::HashSet, net::IpAddr, sync::Arc, time::Duration};
 
 use chrono::Utc;
-use nndesk_application::{
-    ShutdownDeadline,
-    ports::{
-        storage::{AppSettings, DeviceRepository, SettingsStore},
-        transport::RelayPolicy,
-    },
-};
 use nndesk_desktop::{
     device_hygiene::{
         extract_local_physical_unicast_ips, is_ghost_local_device, is_global_unicast_ip,
@@ -19,8 +12,15 @@ use nndesk_desktop::{
     runtime::DesktopRuntime,
     shared_peer::{current_device_os, detect_os_hostname},
 };
-use nndesk_domain::{Device, EndpointIdentity};
-use nndesk_infrastructure::{DataDirLayout, TomlSettingsStore};
+use nndesk_platform::{DataDirLayout, TomlSettingsStore};
+use nndesk_proto::{Device, EndpointIdentity};
+use nndesk_session_core::{
+    ShutdownDeadline,
+    ports::{
+        storage::{AppSettings, DeviceRepository, SettingsStore},
+        transport::RelayPolicy,
+    },
+};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_toml_placeholder_migrates_on_startup_when_revision_positive() {

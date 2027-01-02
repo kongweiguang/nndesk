@@ -16,8 +16,8 @@ pub fn resolve_quality_negotiation_feedback(
     pending: Option<&PendingQualityCodecChange>,
     unseen_reasons: &[String],
     negotiation_revision: u64,
-    negotiated: Option<&nndesk_application::StreamNegotiation>,
-    remote_video_capabilities: Option<nndesk_application::HostVideoCapabilities>,
+    negotiated: Option<&nndesk_session_core::StreamNegotiation>,
+    remote_video_capabilities: Option<nndesk_session_core::HostVideoCapabilities>,
 ) -> QualityNegotiationFeedback {
     use crate::session::capabilities::BannerTone;
 
@@ -121,7 +121,7 @@ pub fn resolve_quality_negotiation_feedback(
 pub fn hevc_pill_disabled_reason_for_endpoints(
     hw_enabled: bool,
     local_supports_hevc: bool,
-    remote_video_capabilities: Option<nndesk_application::HostVideoCapabilities>,
+    remote_video_capabilities: Option<nndesk_session_core::HostVideoCapabilities>,
     format_pending: bool,
 ) -> Option<&'static str> {
     if format_pending {
@@ -161,7 +161,7 @@ pub fn chroma_444_pill_disabled_reason(
     hw_enabled: bool,
     local_supports_hevc: bool,
     local_supports_yuv444: bool,
-    remote_video_capabilities: Option<nndesk_application::HostVideoCapabilities>,
+    remote_video_capabilities: Option<nndesk_session_core::HostVideoCapabilities>,
     format_pending: bool,
 ) -> Option<&'static str> {
     if format_pending {
@@ -202,7 +202,7 @@ pub fn hdr10_switch_disabled_reason(
     hw_enabled: bool,
     local_supports_hevc: bool,
     local_supports_hdr10: bool,
-    remote_video_capabilities: Option<nndesk_application::HostVideoCapabilities>,
+    remote_video_capabilities: Option<nndesk_session_core::HostVideoCapabilities>,
     format_pending: bool,
 ) -> Option<&'static str> {
     if format_pending {
@@ -260,7 +260,7 @@ pub fn hdr10_switch_toggle_block_reason(
     hw_enabled: bool,
     local_supports_hevc: bool,
     local_supports_hdr10: bool,
-    remote_video_capabilities: Option<nndesk_application::HostVideoCapabilities>,
+    remote_video_capabilities: Option<nndesk_session_core::HostVideoCapabilities>,
     format_pending: bool,
 ) -> Option<&'static str> {
     if checked {

@@ -4,13 +4,13 @@
 
 use std::{path::Path, sync::Arc};
 
-use nndesk_application::{AppError, ports::system::HostPowerControlPort};
-use nndesk_infrastructure::{HostViewportFitController, OwnerKind, SystemControlAdapter};
 use nndesk_media::{
     HardwareCodecGuardState, IsolatedCodecProbeOutcome, current_guard_state_snapshot,
     probe_local_codecs, probe_local_codecs_isolated, set_hardware_codec_user_enabled,
     software_only_codec_probe_report,
 };
+use nndesk_platform::{HostViewportFitController, OwnerKind, SystemControlAdapter};
+use nndesk_session_core::{AppError, ports::system::HostPowerControlPort};
 
 use crate::host_file_security::create_headless_power_and_viewport_control;
 
@@ -31,15 +31,13 @@ pub(super) fn resolve_startup_system_control(
             Some(adapter) => {
                 #[cfg(windows)]
                 {
-                    let ledger_path = nndesk_infrastructure::resolve_shared_viewport_ledger_path(
-                        Some(layout_root),
-                    )
-                    .ok();
-                    let ctrl =
-                        Arc::new(nndesk_infrastructure::HostViewportFitController::for_owner(
-                            owner_kind,
-                            ledger_path,
-                        ));
+                    let ledger_path =
+                        nndesk_platform::resolve_shared_viewport_ledger_path(Some(layout_root))
+                            .ok();
+                    let ctrl = Arc::new(nndesk_platform::HostViewportFitController::for_owner(
+                        owner_kind,
+                        ledger_path,
+                    ));
                     if !loopback_only {
                         let _ = ctrl.startup_self_heal();
                     }

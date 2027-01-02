@@ -483,5 +483,5 @@ pub(crate) fn run_update_action(
 
 /// 将版本号规范化为单 `v` 前缀标签，统一委托应用层规范化逻辑避免重复实现。
 pub(crate) fn format_version_tag(version: &str) -> String {
-    nndesk_application::normalize_version_tag(version)
+    nndesk_session_core::normalize_version_tag(version)
 }

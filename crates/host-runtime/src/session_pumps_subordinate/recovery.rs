@@ -267,7 +267,7 @@ pub struct SubscribeDisplayRequest<'a> {
     pub codec: VideoCodecKind,
     pub base_cfg: &'a EncoderConfig,
     pub peer_caps: &'a CodecCapabilities,
-    pub displays: &'a [nndesk_application::DisplayDescriptor],
+    pub displays: &'a [nndesk_session_core::DisplayDescriptor],
     pub prefer_hw: bool,
 }
 
@@ -276,6 +276,6 @@ pub struct SyncSubordinatesRequest<'a> {
     pub codec: VideoCodecKind,
     pub base_cfg: &'a EncoderConfig,
     pub peer_caps: &'a CodecCapabilities,
-    pub displays: &'a [nndesk_application::DisplayDescriptor],
+    pub displays: &'a [nndesk_session_core::DisplayDescriptor],
     pub prefer_hw: bool,
 }

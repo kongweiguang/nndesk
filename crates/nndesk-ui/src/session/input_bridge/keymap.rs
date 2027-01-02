@@ -5,11 +5,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{Modifiers, MouseButton as GpuiMouseButton, NavigationDirection};
-use nndesk_application::{
+use nndesk_proto::DeviceOs;
+use nndesk_session_core::{
     KeyState, ModifierFlags, ModifierMappingPolicy, MouseButton as ProtocolMouseButton,
     ReliableInputEvent, hid,
 };
-use nndesk_domain::DeviceOs;
 
 use super::{InputBridge, LocalShortcutAction, TrackedKey};
 

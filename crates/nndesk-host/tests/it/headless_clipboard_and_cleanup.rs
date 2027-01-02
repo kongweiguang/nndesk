@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 
-use nndesk_application::ports::system::{ClipboardPayload, ClipboardPort};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     ClipboardBackend, ClipboardOutboundGuard, InfraError, MemoryClipboardBackend,
     SystemClipboardPort,
 };
+use nndesk_session_core::ports::system::{ClipboardPayload, ClipboardPort};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -19,13 +19,13 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 async fn retired_session_write_cannot_overwrite_live_clipboard() -> TestResult {
     let backend = Arc::new(MemoryClipboardBackend::new());
     let port = SystemClipboardPort::with_backend(backend.clone());
-    let token = nndesk_infrastructure::acquire_clipboard_write_token();
+    let token = nndesk_platform::acquire_clipboard_write_token();
     assert!(
         port.write_fenced(&ClipboardPayload::Text("live-session".to_owned()), token)
             .await?
     );
     // 会话结束：令牌退役。
-    nndesk_infrastructure::retire_clipboard_write_token(token);
+    nndesk_platform::retire_clipboard_write_token(token);
     assert!(
         !port
             .write_fenced(
@@ -60,15 +60,13 @@ async fn outbound_dedup_is_invalidated_by_remote_write() -> TestResult {
 /// 同一进程内并存的两个写盘令牌互不影响，只有被退役的那个会失效。
 #[test]
 fn retiring_one_token_keeps_other_sessions_writable() {
-    let live = nndesk_infrastructure::acquire_clipboard_write_token();
-    let retired = nndesk_infrastructure::acquire_clipboard_write_token();
-    nndesk_infrastructure::retire_clipboard_write_token(retired);
-    assert!(nndesk_infrastructure::clipboard_write_token_is_active(live));
-    assert!(!nndesk_infrastructure::clipboard_write_token_is_active(
-        retired
-    ));
+    let live = nndesk_platform::acquire_clipboard_write_token();
+    let retired = nndesk_platform::acquire_clipboard_write_token();
+    nndesk_platform::retire_clipboard_write_token(retired);
+    assert!(nndesk_platform::clipboard_write_token_is_active(live));
+    assert!(!nndesk_platform::clipboard_write_token_is_active(retired));
     // 收尾：避免退役表无限增长影响后续用例（上限 256，纯防御性）。
-    nndesk_infrastructure::retire_clipboard_write_token(live);
+    nndesk_platform::retire_clipboard_write_token(live);
 }
 
 /// 编译期确保测试桩仍可实现完整后端契约。

@@ -6,8 +6,8 @@
 
 use std::{net::TcpListener as StdTcpListener, sync::Arc, time::Duration};
 
-use nndesk_application::{AppError, ports::transport::PeerTransport};
-use nndesk_domain::{DeviceId, PortForwardDirection, PortMappingRule, PortProtocol};
+use nndesk_proto::{DeviceId, PortForwardDirection, PortMappingRule, PortProtocol};
+use nndesk_session_core::{AppError, ports::transport::PeerTransport};
 use nndesk_ui::{
     PortForwardRuleView,
     i18n::{t, tf},
@@ -24,24 +24,24 @@ use crate::{
 pub fn build_service_config_patch_for_ui_preferences(
     previous: &nndesk_ui::UiExtraPreferences,
     applied: &nndesk_ui::UiExtraPreferences,
-) -> nndesk_infrastructure::HostServiceConfigPatch {
+) -> nndesk_platform::HostServiceConfigPatch {
     let keep_vdd_changed =
         previous.keep_virtual_displays_on_disconnect != applied.keep_virtual_displays_on_disconnect;
-    nndesk_infrastructure::HostServiceConfigPatch {
+    nndesk_platform::HostServiceConfigPatch {
         assist_auth_mode: Some(crate::service_host_client::map_ui_auth_mode_to_dto(
             applied.assist_auth_mode,
         )),
         allow_file_transfer: Some(applied.allow_assist_file_transfer),
         allow_same_account: Some(applied.allow_same_account_control),
-        preferred_virtual_display: nndesk_infrastructure::PatchValue::from_clearable(
+        preferred_virtual_display: nndesk_platform::PatchValue::from_clearable(
             applied.preferred_virtual_display_driver.clone(),
         ),
-        preferred_virtual_audio: nndesk_infrastructure::PatchValue::from_clearable(
+        preferred_virtual_audio: nndesk_platform::PatchValue::from_clearable(
             applied.preferred_virtual_audio_driver.clone(),
         ),
         keep_virtual_displays_on_disconnect: keep_vdd_changed
             .then_some(applied.keep_virtual_displays_on_disconnect),
-        ..nndesk_infrastructure::HostServiceConfigPatch::default()
+        ..nndesk_platform::HostServiceConfigPatch::default()
     }
 }
 
@@ -60,7 +60,7 @@ impl DesktopUiBridge {
             .runtime
             .find_viewer_session_for_effective_device(device_id)
             .map(|s| s.session_id())
-            .unwrap_or(nndesk_domain::SessionId(device_id.0));
+            .unwrap_or(nndesk_proto::SessionId(device_id.0));
         let rt = Arc::clone(&self.runtime);
         ForwardOwnerContext {
             device_id: Some(device_id),

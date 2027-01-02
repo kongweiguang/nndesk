@@ -4,11 +4,11 @@
 
 use std::sync::{Arc, Mutex, OnceLock, atomic::Ordering};
 
-use nndesk_application::ports::{
+use nndesk_net::CustomRelayHint;
+use nndesk_session_core::ports::{
     storage::{SecretVault, SettingsStore},
     transport::RelayPolicy,
 };
-use nndesk_transport::CustomRelayHint;
 use tracing::{info, warn};
 
 use super::super::{
@@ -250,9 +250,9 @@ impl AccountSyncManager {
                         .apply_relay_policy_with_hint(saved.relay_policy.clone(), hint)
                         .await;
                     if let Some(ref svc) = self.service_host {
-                        svc.push_config_async(nndesk_infrastructure::HostServiceConfigPatch {
+                        svc.push_config_async(nndesk_platform::HostServiceConfigPatch {
                             relay_policy: Some(saved.relay_policy),
-                            ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                            ..nndesk_platform::HostServiceConfigPatch::default()
                         });
                     }
                     info!(%relay_url, "已从默认 N0 自动切换并持久化为自建中继");

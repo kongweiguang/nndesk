@@ -191,7 +191,7 @@ impl SubordinateDisplayMap {
             .copied()
             .collect();
         display_ids.sort_unstable();
-        let plan = nndesk_domain::stream::plan_display_budgets(
+        let plan = nndesk_proto::domain::stream::plan_display_budgets(
             req.base_cfg.bitrate_kbps,
             display_ids.len() + 1,
             req.base_cfg.target_fps,

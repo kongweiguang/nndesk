@@ -8,23 +8,23 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_media::{
+    has_audio_capture_endpoint, has_audio_playback_endpoint, has_paired_virtual_mic_endpoint,
+};
+use nndesk_net::IrohPeerTransport;
+use nndesk_platform::{
+    HostCloudBindingStateDto, HostIncomingControllerDto, HostServiceAdoptPayload,
+    HostServiceResponse, HostServiceSnapshot, NODE_IDENTITY_SEED_KEY, VirtualAudioDriverHealth,
+    VirtualDisplayDriverHealth, decode_host_secret_b64, probe_driver_health, seed_fingerprint,
+};
+use nndesk_proto::SessionId;
+use nndesk_session_core::{
     AuthMethod, ControlMessage, ShutdownDeadline, clean_peer_display_name_for_os,
     ports::{
         storage::SecretVault,
         transport::{PeerTransport, TransportEndpoint},
     },
 };
-use nndesk_domain::SessionId;
-use nndesk_infrastructure::{
-    HostCloudBindingStateDto, HostIncomingControllerDto, HostServiceAdoptPayload,
-    HostServiceResponse, HostServiceSnapshot, NODE_IDENTITY_SEED_KEY, VirtualAudioDriverHealth,
-    VirtualDisplayDriverHealth, decode_host_secret_b64, probe_driver_health, seed_fingerprint,
-};
-use nndesk_media::{
-    has_audio_capture_endpoint, has_audio_playback_endpoint, has_paired_virtual_mic_endpoint,
-};
-use nndesk_transport::IrohPeerTransport;
 use tracing::warn;
 
 use super::{config_patch::apply_config_patch, identity_adopted_marker_path, revision};
@@ -178,18 +178,17 @@ pub(super) async fn handle_adopt_and_sync(
     let fp = seed_fingerprint(&target_seed);
 
     if existing_seed.as_deref() == Some(&target_seed) {
-        let target_endpoint =
-            match nndesk_infrastructure::endpoint_id_from_ed25519_seed(&target_seed) {
-                Ok(ep) => ep,
-                Err(err) => {
-                    return (
-                        HostServiceResponse::Error {
-                            message: err.to_string(),
-                        },
-                        false,
-                    );
-                }
-            };
+        let target_endpoint = match nndesk_platform::endpoint_id_from_ed25519_seed(&target_seed) {
+            Ok(ep) => ep,
+            Err(err) => {
+                return (
+                    HostServiceResponse::Error {
+                        message: err.to_string(),
+                    },
+                    false,
+                );
+            }
+        };
         if let Err(err) = std::fs::write(&marker_path, fp.as_bytes()) {
             return (
                 HostServiceResponse::Error {

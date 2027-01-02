@@ -7,18 +7,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, BulkChannelKind, PersistentTerminalPort, TerminalOutputChunk,
-    ports::transport::{PeerTransport, TransportEndpoint},
-};
-use nndesk_domain::TerminalSessionInfo;
 use nndesk_host::{
     RemoteTerminalBackend, build_terminal_pipe_name, run_terminal_helper_pipe_server,
     terminal_ipc::handle_remote_terminal_bulk_stream,
     terminal_security::ensure_current_process_non_system_user,
 };
-use nndesk_protocol::{BulkFrame, RemoteTerminalFrame};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_proto::TerminalSessionInfo;
+use nndesk_proto::{BulkFrame, RemoteTerminalFrame};
+use nndesk_session_core::{
+    AppError, BulkChannelKind, PersistentTerminalPort, TerminalOutputChunk,
+    ports::transport::{PeerTransport, TransportEndpoint},
+};
 use tokio_util::sync::CancellationToken;
 
 use super::TestResult;

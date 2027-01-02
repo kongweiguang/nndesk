@@ -11,11 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_proto::{MacKeyboardLayout, MouseButton};
+use nndesk_session_core::{
     AppError,
     ports::media::{DisplayInfo, InputInjector},
 };
-use nndesk_protocol::{MacKeyboardLayout, MouseButton};
 
 use self::ffi::{
     CfTypeRef, CgEventRef, CgEventSourceRef, CgPoint, K_CG_EVENT_FLAGS_CHANGED,

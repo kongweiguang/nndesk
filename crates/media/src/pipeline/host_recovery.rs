@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_domain::VideoCodecKind;
+use nndesk_proto::VideoCodecKind;
 
 /// 连续提交编码失败达到该阈值后触发恢复，过滤单帧偶发错误。
 pub const ENCODER_RUNTIME_FAILURE_THRESHOLD: u32 = 3;

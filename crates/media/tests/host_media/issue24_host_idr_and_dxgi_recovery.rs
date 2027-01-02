@@ -15,14 +15,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig, PixelFormat,
-        ScreenCapturer, VideoEncoder,
-    },
-};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 #[cfg(windows)]
 use nndesk_media::should_defer_dxgi_startup_recovery_for_hresult;
 use nndesk_media::{
@@ -30,6 +22,14 @@ use nndesk_media::{
     HRESULT_DXGI_ERROR_UNSUPPORTED, HRESULT_E_ACCESSDENIED, HostMediaConfig, HostMediaRunner,
     is_deterministic_dxgi_unsupported_hresult, is_recoverable_dxgi_capture_hresult,
     is_transient_dxgi_capture_hresult, should_fallback_windows_dxgi_to_gdi,
+};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{
+        CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig, PixelFormat,
+        ScreenCapturer, VideoEncoder,
+    },
 };
 
 /// 构造最小合法 BGRA 采集帧，满足 HostMediaRunner 的尺寸与内存布局校验。
@@ -246,7 +246,7 @@ fn host_runner_request_idr_guarantees_idr_when_command_channel_is_full() {
                     && packet
                         .header
                         .frame_flags()
-                        .is_ok_and(nndesk_protocol::FrameFlags::is_key_frame)
+                        .is_ok_and(nndesk_proto::FrameFlags::is_key_frame)
                 {
                     saw_recovery_keyframe = true;
                     break;

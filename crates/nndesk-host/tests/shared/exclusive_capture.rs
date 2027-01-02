@@ -13,13 +13,13 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_platform::{InfraError, SystemControlBackend};
+use nndesk_session_core::{
     AppError, ReliableInputEvent,
     ports::media::{
         CaptureOutcome, CapturedFrame, DisplayInfo, InputInjector, PixelFormat, ScreenCapturer,
     },
 };
-use nndesk_infrastructure::{InfraError, SystemControlBackend};
 use tokio::sync::Notify;
 
 pub const TEST_WIDTH: u32 = 320;

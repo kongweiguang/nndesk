@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::CursorCaptureMode;
+use nndesk_proto::CursorCaptureMode;
 
 /// SCK 光标配置的已提交形态、句柄代次、不确定隔离状态与恢复确认 epoch。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -4,8 +4,8 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::ports::transport::TransportEndpoint;
-use nndesk_infrastructure::cloud::is_device_unbound_error;
+use nndesk_platform::cloud::is_device_unbound_error;
+use nndesk_session_core::ports::transport::TransportEndpoint;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 

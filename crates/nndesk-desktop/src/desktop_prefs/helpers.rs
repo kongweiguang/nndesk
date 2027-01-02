@@ -9,9 +9,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use nndesk_application::ShareTicket;
-use nndesk_domain::EndpointIdentity;
-use nndesk_infrastructure::CONFIG_ROOT_ENV_VAR;
+use nndesk_platform::CONFIG_ROOT_ENV_VAR;
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::ShareTicket;
 use serde::{Deserialize, Serialize};
 
 use super::MAX_RECENT_ASSIST;
@@ -85,7 +85,7 @@ pub(super) fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<
 
 /// 委托基础设施层 `atomic_write_file` 原子替换目标路径，保证写入或替换失败时原文件保持完整。
 pub(crate) fn write_raw_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    nndesk_infrastructure::storage::atomic::atomic_write_file(path, bytes)
+    nndesk_platform::storage::atomic::atomic_write_file(path, bytes)
         .map_err(|err| format!("原子写入偏好文件失败：{err}"))
 }
 

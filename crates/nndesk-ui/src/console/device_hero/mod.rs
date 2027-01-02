@@ -11,7 +11,7 @@ use gpui_kit::{
     Anchor, AnyElement, Context, FontWeight, MouseButton, Role, TestSupportExt as _, anchored,
     assets::IconName, component::Icon, deferred, div, prelude::*, px,
 };
-use nndesk_domain::{Device, StreamProfile};
+use nndesk_proto::{Device, StreamProfile};
 
 mod preview;
 use preview::render_device_command_card;

@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use gpui_kit::AppContext as _;
-use nndesk_application::{
+use nndesk_proto::{Device, DeviceOs, EndpointIdentity};
+use nndesk_session_core::{
     ShareTicket,
     ports::{storage::AppSettings, transport::PeerAddress},
 };
-use nndesk_domain::{Device, DeviceOs, EndpointIdentity};
 use nndesk_ui::{
     MainConsoleView, ThemeTokens, UiAppBridge,
     console::quick_assist::{

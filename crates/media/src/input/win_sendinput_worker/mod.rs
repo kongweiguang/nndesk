@@ -23,8 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{AppError, ports::system::PlatformInputLockExecutor};
-use nndesk_protocol::AppWindowPauseReason as Pause;
+use nndesk_proto::AppWindowPauseReason as Pause;
+use nndesk_session_core::{AppError, ports::system::PlatformInputLockExecutor};
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, SendInput};
 
 pub use self::encoding::{

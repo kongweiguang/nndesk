@@ -4,10 +4,10 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{InstalledAppDescriptor, ports::system::PlatformPermissionState};
-use nndesk_domain::{
+use nndesk_proto::{
     Device, DeviceId, LinkDiagReport, PeerNetEnvSnapshot, QuickAppLaunchMode, QuickLaunchApp,
 };
+use nndesk_session_core::{InstalledAppDescriptor, ports::system::PlatformPermissionState};
 use nndesk_ui::{
     ConsoleLinkDiagOutcome, FsDirectoryListing, HostServiceStatusSnapshot, LocalNetProbeSnapshot,
     PeripheralDriverSnapshot, PortForwardRuleView, TransferProgressItem, UiAppBridgeTools,
@@ -81,14 +81,14 @@ impl UiAppBridgeTools for DesktopUiBridge {
     fn list_remote_apps_v2(
         &self,
         device_id: DeviceId,
-    ) -> Result<Vec<nndesk_application::ports::system::RemoteAppCatalogEntry>, String> {
+    ) -> Result<Vec<nndesk_session_core::ports::system::RemoteAppCatalogEntry>, String> {
         DesktopUiBridge::list_remote_apps_v2(self, device_id)
     }
     /// 独立模式使用专用目录，保持与宿主可附着目标一致。
     fn list_remote_standalone_apps(
         &self,
         device_id: DeviceId,
-    ) -> Result<Vec<nndesk_application::ports::system::RemoteAppCatalogEntry>, String> {
+    ) -> Result<Vec<nndesk_session_core::ports::system::RemoteAppCatalogEntry>, String> {
         DesktopUiBridge::list_remote_standalone_apps(self, device_id)
     }
     /// 图标与目录独立，图标失败不阻塞勾选。

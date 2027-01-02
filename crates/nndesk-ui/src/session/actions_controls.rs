@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Window};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
 
 use crate::session::{
     RemoteSessionView, TopbarPopover,
@@ -304,7 +304,7 @@ impl RemoteSessionView {
                     self.pre_game_profile = Some(prev);
                     self.game_mode_active = true;
                     let game_choice = BitrateChoice::Custom(game.max_bitrate_kbps);
-                    game.bitrate_mode = nndesk_domain::BitrateMode::Custom;
+                    game.bitrate_mode = nndesk_proto::BitrateMode::Custom;
                     self.bitrate_choice = game_choice;
                     self.custom_bitrate_enabled = true;
                     self.custom_bitrate_preview_mbps = game_choice.display_mbps();

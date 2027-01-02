@@ -5,7 +5,12 @@
 
 use std::sync::Arc;
 
-use nndesk_application::{
+use nndesk_media::{CaptureFactory, CodecProbeReport};
+use nndesk_platform::{
+    DataDirLayout, EncryptedSecretVault, LocalSealedKeyFileProvider, NodeIdentityStore,
+    TomlSettingsStore, UnattendedPasswordStore,
+};
+use nndesk_session_core::{
     AppError,
     ports::{
         media::DisplayInfo,
@@ -13,11 +18,6 @@ use nndesk_application::{
         system::AutoStartMode,
     },
 };
-use nndesk_infrastructure::{
-    DataDirLayout, EncryptedSecretVault, LocalSealedKeyFileProvider, NodeIdentityStore,
-    TomlSettingsStore, UnattendedPasswordStore,
-};
-use nndesk_media::{CaptureFactory, CodecProbeReport};
 use nndesk_ui::HardwareCodecStatusSnapshot;
 use tracing::warn;
 

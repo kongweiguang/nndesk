@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::TransferState;
+use nndesk_proto::TransferState;
 
 use crate::{file_transfer::FileTransferView, theme::ThemeTokens};
 

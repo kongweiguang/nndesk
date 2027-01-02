@@ -7,12 +7,12 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_media::CaptureFactory;
+use nndesk_proto::SessionId;
+use nndesk_session_core::{
     AppError, ShutdownDeadline,
     ports::transport::{LanDiscovery, PeerTransport, TransportEndpoint},
 };
-use nndesk_domain::SessionId;
-use nndesk_media::CaptureFactory;
 
 use super::super::HeadlessHostRuntime;
 use crate::{session_pumps::RunningHostSession, shared_peer::display_infos_to_descriptors};
@@ -21,7 +21,7 @@ impl HeadlessHostRuntime {
     /// 仅在入站视频会话鉴权通过后核验是否存在活跃显示器；若为无头主机（且无测试覆盖）则自动挂载虚拟主屏并同步拓扑。
     pub(super) async fn prepare_headless_display_after_auth(
         &self,
-        record: &mut nndesk_application::HostSessionRecord,
+        record: &mut nndesk_session_core::HostSessionRecord,
         effective_deps: &mut crate::session_pumps::SessionPumpDeps,
         peer: &dyn PeerTransport,
     ) -> Result<(), AppError> {
@@ -251,7 +251,7 @@ async fn drain_and_join_tasks(tasks: Vec<tokio::task::JoinHandle<()>>, deadline:
 pub(super) fn resolve_runtime_download_dir(fallback: &std::path::Path) -> std::path::PathBuf {
     #[cfg(windows)]
     {
-        if let Some(dirs) = nndesk_infrastructure::resolve_active_console_user_known_dirs() {
+        if let Some(dirs) = nndesk_platform::resolve_active_console_user_known_dirs() {
             if let Some(desktop) = dirs.desktop.filter(|p| p.is_dir()) {
                 return desktop;
             }
@@ -264,5 +264,5 @@ pub(super) fn resolve_runtime_download_dir(fallback: &std::path::Path) -> std::p
             return public_downloads;
         }
     }
-    nndesk_infrastructure::resolve_system_default_drop_dir(fallback)
+    nndesk_platform::resolve_system_default_drop_dir(fallback)
 }

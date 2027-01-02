@@ -16,8 +16,8 @@ use std::{
     },
 };
 
-use nndesk_domain::SessionId;
-use nndesk_protocol::{KeyState, ModifierFlags, ReliableInputEvent};
+use nndesk_proto::SessionId;
+use nndesk_proto::{KeyState, ModifierFlags, ReliableInputEvent};
 use nndesk_ui::app_window::StandaloneCapturePolicy;
 
 #[path = "win_key_hook_capture.rs"]

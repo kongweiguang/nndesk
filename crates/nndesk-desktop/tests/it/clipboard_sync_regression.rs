@@ -15,18 +15,6 @@ use std::{
 
 use async_trait::async_trait;
 use chrono::Utc;
-use nndesk_application::{
-    AppError, AuthMethod, ClipboardPayload, ControlMessage, DefaultHostAuthVerifier,
-    DisplayDescriptor, FileTransferService, HostSessionConfig, HostSessionOrchestrator, KeyState,
-    ModifierFlags, ReliableInputEvent, ShutdownDeadline, ViewerConnectRequest,
-    ports::{
-        media::{
-            CaptureOutcome, CapturedFrame, DisplayInfo, InputInjector, PixelFormat, ScreenCapturer,
-        },
-        system::ClipboardPort,
-        transport::TransportEndpoint,
-    },
-};
 use nndesk_desktop::{
     host_net_diag::{
         ClipboardPostReadGate, LegacyClipboardFilesOutcome, PreparedLegacyClipboardFilesOutcome,
@@ -39,14 +27,26 @@ use nndesk_desktop::{
     shared_peer::{current_device_os, now_unix_us},
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
-use nndesk_domain::{AccessMode, AccessPolicy, SessionPhase, StreamProfile, VideoCodecKind};
-use nndesk_infrastructure::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
     ClipboardBackend, ClipboardFilesCursor, ClipboardOutboundGuard, FileAccessOperation,
     FileSessionTrust, HostFileAccessGuard, HostFileAccessPolicy, InfraError,
     MemoryClipboardBackend, SystemClipboardPort, SystemControlAdapter, SystemControlBackend,
 };
-use nndesk_protocol::CodecCapabilities;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::{AccessMode, AccessPolicy, SessionPhase, StreamProfile, VideoCodecKind};
+use nndesk_session_core::{
+    AppError, AuthMethod, ClipboardPayload, ControlMessage, DefaultHostAuthVerifier,
+    DisplayDescriptor, FileTransferService, HostSessionConfig, HostSessionOrchestrator, KeyState,
+    ModifierFlags, ReliableInputEvent, ShutdownDeadline, ViewerConnectRequest,
+    ports::{
+        media::{
+            CaptureOutcome, CapturedFrame, DisplayInfo, InputInjector, PixelFormat, ScreenCapturer,
+        },
+        system::ClipboardPort,
+        transport::TransportEndpoint,
+    },
+};
 use nndesk_ui::SessionCommandBridge;
 use tempfile::TempDir;
 
@@ -283,9 +283,7 @@ impl ClipboardHarness {
     ) -> Result<Self, Box<dyn Error>> {
         // 文件承诺经独立 AppKit 路径挂载，仅替换文本后端仍会覆盖用户的系统剪贴板。
         #[cfg(target_os = "macos")]
-        assert!(
-            nndesk_infrastructure::MacPasteboardPromiseManager::use_private_pasteboard_for_tests()
-        );
+        assert!(nndesk_platform::MacPasteboardPromiseManager::use_private_pasteboard_for_tests());
         let temp = TempDir::new()?;
         let host_ep = Arc::new(IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?);
         let viewer_ep = Arc::new(IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?);
@@ -944,7 +942,7 @@ async fn viewer_pump_skips_spawn_blocking_join_error_and_recovers_next_tick() ->
         if harness
             .viewer
             .remote_capabilities_ext()
-            .is_some_and(|ext| ext.supports(nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE))
+            .is_some_and(|ext| ext.supports(nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE))
         {
             caps_ready = true;
             break;
@@ -1070,7 +1068,7 @@ async fn desktop_prepaste_skips_offered_file_seq_and_syncs_new_text_seq() -> Tes
         if harness
             .viewer
             .remote_capabilities_ext()
-            .is_some_and(|ext| ext.supports(nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE))
+            .is_some_and(|ext| ext.supports(nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE))
         {
             break;
         }
@@ -1364,7 +1362,7 @@ impl ClipboardBackend for BarrierMixedDesktopBackend {
 /// `last_offered_file_seq = 10`；释放抢同步屏障后，会话仲裁锁必须拦截 `ClipboardUpdate`，绝不撤销挂载。
 #[tokio::test]
 async fn desktop_prepaste_arbiter_blocks_stale_text_after_concurrent_file_offer() -> TestResult {
-    use nndesk_infrastructure::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
+    use nndesk_platform::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
 
     let temp = TempDir::new()?;
     let shared_file = temp.path().join("desktop_raced.txt");
@@ -1404,7 +1402,7 @@ async fn desktop_prepaste_arbiter_blocks_stale_text_after_concurrent_file_offer(
         if harness
             .viewer
             .remote_capabilities_ext()
-            .is_some_and(|ext| ext.supports(nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE))
+            .is_some_and(|ext| ext.supports(nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE))
         {
             break;
         }
@@ -1634,7 +1632,7 @@ async fn desktop_no_seq_mixed_format_preserves_files_and_skips_prepaste_text() -
         if harness
             .viewer
             .remote_capabilities_ext()
-            .is_some_and(|ext| ext.supports(nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE))
+            .is_some_and(|ext| ext.supports(nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE))
             && viewer_backend.file_reads.load(Ordering::SeqCst) >= 1
             && viewer_backend.text_reads.load(Ordering::SeqCst) >= 1
         {

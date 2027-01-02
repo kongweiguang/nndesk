@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{KeyState, ModifierFlags, ReliableInputEvent, hid};
-use nndesk_domain::{AccessMode, DeviceOs};
+use nndesk_proto::{AccessMode, DeviceOs};
+use nndesk_session_core::{KeyState, ModifierFlags, ReliableInputEvent, hid};
 use nndesk_ui::{
     InputBridge, KeyDispatchOutcome,
     gpui_kit::{Keystroke, Modifiers},

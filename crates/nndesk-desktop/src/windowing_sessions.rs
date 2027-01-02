@@ -20,8 +20,8 @@ use gpui_kit::{
     App, AppContext as _, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowOptions,
     component::TitleBar, px, size,
 };
-use nndesk_application::ShutdownDeadline;
-use nndesk_domain::{DeviceId, SessionId};
+use nndesk_proto::{DeviceId, SessionId};
+use nndesk_session_core::ShutdownDeadline;
 use nndesk_ui::RemoteSessionView;
 use tracing::warn;
 

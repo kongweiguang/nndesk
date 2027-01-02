@@ -2,27 +2,27 @@
 //!
 //! @author kongweiguang
 
-use nndesk_protocol::FrameFlags;
+use nndesk_proto::FrameFlags;
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_proto::{AccessMode, DeviceOs, SessionPhase, StreamProfile};
+use nndesk_session_core::{
     AppError, AuthMethod, FileTransferService, ViewerConnectRequest,
     ports::{
         media::{DecodedFrame, EncodedFrame, VideoDecoder},
         transport::{PeerAddress, TransportEndpoint},
     },
 };
-use nndesk_domain::{AccessMode, DeviceOs, SessionPhase, StreamProfile};
 
 use super::*;
 
 /// 构造仅用于终止协调测试的空闲主控端会话（不拨号、不启动真实网络与解码线程）。
 fn make_teardown_test_session() -> Arc<LiveViewerSession> {
-    use nndesk_application::ports::transport::RelayPolicy;
-    use nndesk_domain::EndpointIdentity;
+    use nndesk_proto::EndpointIdentity;
+    use nndesk_session_core::ports::transport::RelayPolicy;
 
     struct IdleEndpoint {
         local_id: EndpointIdentity,
@@ -42,14 +42,14 @@ fn make_teardown_test_session() -> Arc<LiveViewerSession> {
             &self,
             _target: PeerAddress,
             _deadline: Instant,
-        ) -> Result<Box<dyn nndesk_application::ports::transport::PeerTransport>, AppError>
+        ) -> Result<Box<dyn nndesk_session_core::ports::transport::PeerTransport>, AppError>
         {
             Err(AppError::Transport("unused test endpoint".to_owned()))
         }
 
         async fn accept(
             &self,
-        ) -> Result<Box<dyn nndesk_application::ports::transport::PeerTransport>, AppError>
+        ) -> Result<Box<dyn nndesk_session_core::ports::transport::PeerTransport>, AppError>
         {
             Err(AppError::Transport("unused test endpoint".to_owned()))
         }
@@ -75,7 +75,7 @@ fn make_teardown_test_session() -> Arc<LiveViewerSession> {
             profile: StreamProfile::balanced(),
             auth_method: AuthMethod::TemporaryPin,
             credential: Vec::new(),
-            capabilities: nndesk_protocol::CodecCapabilities::baseline(),
+            capabilities: nndesk_proto::CodecCapabilities::baseline(),
             client_name: "issue24-teardown-test".to_owned(),
             client_os: DeviceOs::Windows,
         },
@@ -95,8 +95,8 @@ struct BlockingDecoder {
 }
 
 impl VideoDecoder for BlockingDecoder {
-    fn kind(&self) -> nndesk_domain::VideoCodecKind {
-        nndesk_domain::VideoCodecKind::H264
+    fn kind(&self) -> nndesk_proto::VideoCodecKind {
+        nndesk_proto::VideoCodecKind::H264
     }
 
     fn is_hardware(&self) -> bool {
@@ -117,17 +117,11 @@ fn blocking_test_encoded_frame() -> EncodedFrame {
     let flags = FrameFlags::empty()
         .with(FrameFlags::KEY_FRAME)
         .with(FrameFlags::END_OF_ACCESS_UNIT);
-    let header = nndesk_protocol::VideoFrameHeader::new(
-        1,
-        0,
-        0,
-        nndesk_protocol::WireVideoCodec::H264,
-        flags,
-        4,
-    );
+    let header =
+        nndesk_proto::VideoFrameHeader::new(1, 0, 0, nndesk_proto::WireVideoCodec::H264, flags, 4);
     let bytes = header.to_bytes().expect("帧头编码");
     EncodedFrame {
-        header: nndesk_protocol::VideoFrameHeader::decode(&bytes).expect("帧头解码"),
+        header: nndesk_proto::VideoFrameHeader::decode(&bytes).expect("帧头解码"),
         payload: vec![0, 0, 0, 1, 0x65],
     }
 }

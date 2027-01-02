@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{AnyWindowHandle, WeakEntity};
-use nndesk_domain::{DeviceId, SessionId};
+use nndesk_proto::{DeviceId, SessionId};
 use nndesk_ui::{FileTransferView, MainConsoleView, RemoteSessionView, TerminalView};
 
 use super::standalone;

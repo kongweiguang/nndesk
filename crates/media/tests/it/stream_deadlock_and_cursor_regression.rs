@@ -1,4 +1,4 @@
-﻿//! 媒体层防静置死锁、4K 动态能力、虚拟屏适配器过滤与 Win11 XOR 光标回归测试。
+//! 媒体层防静置死锁、4K 动态能力、虚拟屏适配器过滤与 Win11 XOR 光标回归测试。
 //!
 //! @author kongweiguang
 
@@ -10,14 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DecodedFrame, DisplayInfo, EncodedFrame, EncoderConfig,
-        PixelFormat, ScreenCapturer, VideoDecoder,
-    },
-};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_media::{
     DECODER_REBUILD_ERROR_THRESHOLD, EncoderFactory, HostMediaConfig, HostMediaRunner,
     MS_BASIC_RENDER_DEVICE_ID, MS_BASIC_RENDER_VENDOR_ID, ViewerMediaRunner,
@@ -29,7 +21,15 @@ use nndesk_media::{
     codec::annex_b::ParameterSetCache,
     normalize_monitor_model_name, should_include_dxgi_adapter_output,
 };
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_session_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{
+        CaptureOutcome, CapturedFrame, DecodedFrame, DisplayInfo, EncodedFrame, EncoderConfig,
+        PixelFormat, ScreenCapturer, VideoDecoder,
+    },
+};
 
 /// 模拟连接瞬间桌面完全静止（首帧起永远返回 `Unchanged` / `WAIT_TIMEOUT`）的采集器。
 struct AlwaysTimeoutCapturer {
@@ -486,7 +486,7 @@ fn iddcx_virtual_adapter_inclusion_edid_model_name_and_4k_encoder_cap() {
         false,
         true,
     ));
-    let basic_render = nndesk_domain::WindowsDxgiOutputCandidate {
+    let basic_render = nndesk_proto::WindowsDxgiOutputCandidate {
         device_name: r"\\.\DISPLAY9".to_owned(),
         vendor_id: MS_BASIC_RENDER_VENDOR_ID,
         device_id: MS_BASIC_RENDER_DEVICE_ID,
@@ -495,17 +495,17 @@ fn iddcx_virtual_adapter_inclusion_edid_model_name_and_4k_encoder_cap() {
         is_software_adapter: true,
         is_virtual_output: false,
     };
-    assert!(nndesk_domain::should_include_dxgi_adapter_output_with_gdi(
+    assert!(nndesk_proto::should_include_dxgi_adapter_output_with_gdi(
         &basic_render,
-        nndesk_domain::DxgiOutputIncludeContext {
+        nndesk_proto::DxgiOutputIncludeContext {
             already_claimed_device_name: false,
             has_other_active_outputs: true,
             corroborated_by_valid_gdi: true,
         },
     ));
-    assert!(!nndesk_domain::should_include_dxgi_adapter_output_with_gdi(
+    assert!(!nndesk_proto::should_include_dxgi_adapter_output_with_gdi(
         &basic_render,
-        nndesk_domain::DxgiOutputIncludeContext {
+        nndesk_proto::DxgiOutputIncludeContext {
             already_claimed_device_name: true,
             has_other_active_outputs: true,
             corroborated_by_valid_gdi: true,

@@ -8,7 +8,7 @@ use super::{
     routing::{Binding, Router},
     take_unattached_siblings,
 };
-use nndesk_domain::{QuickAppLaunchMode, QuickLaunchApp, SessionId};
+use nndesk_proto::{QuickAppLaunchMode, QuickLaunchApp, SessionId};
 use nndesk_ui::{
     AppWindowControlState, AppWindowInputEvent, StandaloneAppWindowBridge,
     app_window::WindowInteraction,
@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 /// Actor 发布和测试注入共用的真实最新帧槽类型。
 type TestFrameSlot =
-    Arc<nndesk_media::AtomicLatestFrameSlot<nndesk_application::ports::media::DecodedFrame>>;
+    Arc<nndesk_media::AtomicLatestFrameSlot<nndesk_session_core::ports::media::DecodedFrame>>;
 
 /// 构造同应用会话壳，复用生产状态转换以覆盖断线和重试流程。
 fn window_state(shell: SessionId, app_id: &str) -> WindowState {
@@ -47,13 +47,13 @@ fn window_state(shell: SessionId, app_id: &str) -> WindowState {
 }
 
 /// 创建最小候选描述，候选编号仅作为当前请求的临时引用。
-fn candidate(id: u64) -> nndesk_protocol::RemoteAppWindowDescriptor {
-    nndesk_protocol::RemoteAppWindowDescriptor {
+fn candidate(id: u64) -> nndesk_proto::RemoteAppWindowDescriptor {
+    nndesk_proto::RemoteAppWindowDescriptor {
         window_id: id,
         parent_window_id: None,
         app_id: "a".into(),
         title: "candidate".into(),
-        kind: nndesk_protocol::RemoteAppWindowKind::Main,
+        kind: nndesk_proto::RemoteAppWindowKind::Main,
         x: 0,
         y: 0,
         width: 640,
@@ -64,7 +64,7 @@ fn candidate(id: u64) -> nndesk_protocol::RemoteAppWindowDescriptor {
         focused: true,
         stream_slot: None,
         generation: 1,
-        state: nndesk_protocol::RemoteAppWindowState::PausedMinimized,
+        state: nndesk_proto::RemoteAppWindowState::PausedMinimized,
     }
 }
 
@@ -72,8 +72,8 @@ fn candidate(id: u64) -> nndesk_protocol::RemoteAppWindowDescriptor {
 /// 观看端握手必须与独立应用能力一起宣告输入 epoch，否则宿主不会接受新协议输入。
 fn viewer_handshake_advertises_input_epoch_capability() {
     let bits = super::connection::VIEWER_FEATURE_BITS;
-    assert_ne!(bits & nndesk_protocol::FEAT_STANDALONE_APP, 0);
-    assert_ne!(bits & nndesk_protocol::FEAT_STANDALONE_INPUT_EPOCH, 0);
+    assert_ne!(bits & nndesk_proto::FEAT_STANDALONE_APP, 0);
+    assert_ne!(bits & nndesk_proto::FEAT_STANDALONE_INPUT_EPOCH, 0);
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn expired_candidates_keep_root_without_automatic_retry() {
 /// 手动重连必须清掉旧连接编号，避免新连接复用时误过滤。
 async fn revoke_clears_connection_scoped_state_for_manual_reconnect() {
     use super::Actor;
-    use nndesk_infrastructure::DataDirLayout;
+    use nndesk_platform::DataDirLayout;
     use std::collections::{BTreeMap, HashMap, HashSet};
     use tokio_util::sync::CancellationToken;
 
@@ -183,7 +183,7 @@ async fn revoke_clears_connection_scoped_state_for_manual_reconnect() {
     state.request_reattach = false;
     let mut actor = Actor {
         runtime,
-        device: nndesk_domain::DeviceId::new(),
+        device: nndesk_proto::DeviceId::new(),
         logical_id: SessionId::new(),
         generation: 1,
         sender,
@@ -201,7 +201,7 @@ async fn revoke_clears_connection_scoped_state_for_manual_reconnect() {
         next_request: 10,
         cancel: CancellationToken::new(),
         done,
-        profile: nndesk_domain::StreamProfile::balanced(),
+        profile: nndesk_proto::StreamProfile::balanced(),
         hard_pauses: BTreeMap::new(),
         pending_activation: None,
     };
@@ -248,7 +248,7 @@ async fn revoke_clears_connection_scoped_state_for_manual_reconnect() {
 /// 构造带多个已绑定流壳的测试 Actor，供激活替换、回滚和代次退休回归复用。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pending_activation_supersedes_reverts_and_retires_on_generation() {
-    use nndesk_infrastructure::DataDirLayout;
+    use nndesk_platform::DataDirLayout;
     use std::collections::{BTreeMap, HashMap, HashSet};
     use tokio_util::sync::CancellationToken;
 
@@ -281,7 +281,7 @@ async fn pending_activation_supersedes_reverts_and_retires_on_generation() {
     let state_b = make_state(shell_b, 8, &sender);
     let mut actor = Actor {
         runtime,
-        device: nndesk_domain::DeviceId::new(),
+        device: nndesk_proto::DeviceId::new(),
         logical_id: SessionId::new(),
         generation: 1,
         sender,
@@ -299,7 +299,7 @@ async fn pending_activation_supersedes_reverts_and_retires_on_generation() {
         next_request: 0,
         cancel: CancellationToken::new(),
         done,
-        profile: nndesk_domain::StreamProfile::balanced(),
+        profile: nndesk_proto::StreamProfile::balanced(),
         hard_pauses: BTreeMap::new(),
         pending_activation: None,
     };
@@ -342,7 +342,7 @@ async fn pending_activation_supersedes_reverts_and_retires_on_generation() {
         assert!(super::state::apply_soft_pause(
             &mut state.snapshot,
             1,
-            nndesk_protocol::AppWindowPauseReason::Occluded,
+            nndesk_proto::AppWindowPauseReason::Occluded,
             true,
         ));
         assert_eq!(
@@ -386,8 +386,8 @@ async fn pending_activation_supersedes_reverts_and_retires_on_generation() {
             .write_activation_command(
                 shell_a,
                 ticket,
-                nndesk_protocol::RemoteAppWindowCommand::Focus,
-                std::future::ready(Err(nndesk_application::AppError::Transport(
+                nndesk_proto::RemoteAppWindowCommand::Focus,
+                std::future::ready(Err(nndesk_session_core::AppError::Transport(
                     "write failed".into()
                 ))),
             )
@@ -420,7 +420,7 @@ async fn pending_activation_supersedes_reverts_and_retires_on_generation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 /// 软/硬暂停只撤销输入连续链，窗口命令票据必须继续放行继续控制、恢复窗口和激活画面。
 async fn pause_revokes_input_continuity_but_keeps_command_tickets() {
-    use nndesk_infrastructure::DataDirLayout;
+    use nndesk_platform::DataDirLayout;
     use std::collections::{BTreeMap, HashMap, HashSet};
     use tokio_util::sync::CancellationToken;
 
@@ -477,7 +477,7 @@ async fn pause_revokes_input_continuity_but_keeps_command_tickets() {
     ]);
     let mut actor = Actor {
         runtime,
-        device: nndesk_domain::DeviceId::new(),
+        device: nndesk_proto::DeviceId::new(),
         logical_id: SessionId::new(),
         generation: 1,
         sender,
@@ -495,14 +495,14 @@ async fn pause_revokes_input_continuity_but_keeps_command_tickets() {
         next_request: 0,
         cancel: CancellationToken::new(),
         done,
-        profile: nndesk_domain::StreamProfile::balanced(),
+        profile: nndesk_proto::StreamProfile::balanced(),
         hard_pauses: BTreeMap::new(),
         pending_activation: None,
     };
 
     let descriptor = |window_id: u64,
                       app_id: &str,
-                      state: nndesk_protocol::RemoteAppWindowState,
+                      state: nndesk_proto::RemoteAppWindowState,
                       slot: Option<u16>,
                       generation: u64| {
         let mut item = candidate(window_id);
@@ -518,21 +518,21 @@ async fn pause_revokes_input_continuity_but_keeps_command_tickets() {
             descriptor(
                 7,
                 "soft",
-                nndesk_protocol::RemoteAppWindowState::Streaming,
+                nndesk_proto::RemoteAppWindowState::Streaming,
                 Some(1),
                 1,
             ),
             descriptor(
                 8,
                 "minimized",
-                nndesk_protocol::RemoteAppWindowState::PausedMinimized,
+                nndesk_proto::RemoteAppWindowState::PausedMinimized,
                 None,
                 2,
             ),
             descriptor(
                 9,
                 "budget",
-                nndesk_protocol::RemoteAppWindowState::PausedBudget,
+                nndesk_proto::RemoteAppWindowState::PausedBudget,
                 None,
                 2,
             ),
@@ -579,7 +579,7 @@ async fn pause_revokes_input_continuity_but_keeps_command_tickets() {
         assert!(super::state::apply_soft_pause(
             &mut state.snapshot,
             1,
-            nndesk_protocol::AppWindowPauseReason::FocusLost,
+            nndesk_proto::AppWindowPauseReason::FocusLost,
             false,
         ));
     }
@@ -595,13 +595,13 @@ async fn pause_revokes_input_continuity_but_keeps_command_tickets() {
 
     let press = AppWindowInputEvent::Button {
         pos: Default::default(),
-        button: nndesk_protocol::MouseButton::Left,
-        state: nndesk_protocol::KeyState::Pressed,
+        button: nndesk_proto::MouseButton::Left,
+        state: nndesk_proto::KeyState::Pressed,
     };
     let release = || AppWindowInputEvent::Button {
         pos: Default::default(),
-        button: nndesk_protocol::MouseButton::Left,
-        state: nndesk_protocol::KeyState::Released,
+        button: nndesk_proto::MouseButton::Left,
+        state: nndesk_proto::KeyState::Released,
     };
     assert!(
         actor
@@ -624,12 +624,12 @@ async fn pause_revokes_input_continuity_but_keeps_command_tickets() {
 }
 
 /// 构造当前窗口的流式目录项，仅槽位和目录代次随场景变化。
-fn streaming_descriptor(slot: u16, generation: u64) -> nndesk_protocol::RemoteAppWindowDescriptor {
+fn streaming_descriptor(slot: u16, generation: u64) -> nndesk_proto::RemoteAppWindowDescriptor {
     let mut item = candidate(7);
     item.app_id = "app".into();
     item.stream_slot = Some(slot);
     item.generation = generation;
-    item.state = nndesk_protocol::RemoteAppWindowState::Streaming;
+    item.state = nndesk_proto::RemoteAppWindowState::Streaming;
     item.width = 800;
     item.height = 600;
     item
@@ -662,7 +662,7 @@ fn take_upsert(
 }
 
 /// 将真实 Bridge Intent 送回生产输入路由，返回本应写入传输的线缆消息。
-fn route_intent(actor: &Actor, intent: Intent) -> Option<nndesk_protocol::ControlMessage> {
+fn route_intent(actor: &Actor, intent: Intent) -> Option<nndesk_proto::ControlMessage> {
     let Intent::Input {
         shell,
         ticket,
@@ -692,7 +692,7 @@ fn assert_no_release_all(receiver: &mut mpsc::Receiver<Intent>) {
 /// 完整 Catalog→Bound 路径保持输入连续性，但快照、帧槽和首帧呈现必须一起换代。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn actor_catalog_bound_path_preserves_epoch_and_atomically_replaces_presentation() {
-    use nndesk_infrastructure::DataDirLayout;
+    use nndesk_platform::DataDirLayout;
     use std::collections::{BTreeMap, HashMap, HashSet};
     use tokio_util::sync::CancellationToken;
 
@@ -756,7 +756,7 @@ async fn actor_catalog_bound_path_preserves_epoch_and_atomically_replaces_presen
     let stale_bridge = state.bridge.clone();
     let mut actor = Actor {
         runtime,
-        device: nndesk_domain::DeviceId::new(),
+        device: nndesk_proto::DeviceId::new(),
         logical_id: SessionId::new(),
         generation: 1,
         sender,
@@ -774,7 +774,7 @@ async fn actor_catalog_bound_path_preserves_epoch_and_atomically_replaces_presen
         next_request: 0,
         cancel: CancellationToken::new(),
         done,
-        profile: nndesk_domain::StreamProfile::balanced(),
+        profile: nndesk_proto::StreamProfile::balanced(),
         hard_pauses: BTreeMap::new(),
         pending_activation: None,
     };
@@ -814,8 +814,8 @@ async fn actor_catalog_bound_path_preserves_epoch_and_atomically_replaces_presen
 
     catalog_intent_bridge.send_input(AppWindowInputEvent::Button {
         pos: Default::default(),
-        button: nndesk_protocol::MouseButton::Left,
-        state: nndesk_protocol::KeyState::Pressed,
+        button: nndesk_proto::MouseButton::Left,
+        state: nndesk_proto::KeyState::Pressed,
     });
     let pressed = intents.try_recv().expect("Catalog 普通按下 Intent");
     assert!(
@@ -839,7 +839,7 @@ async fn actor_catalog_bound_path_preserves_epoch_and_atomically_replaces_presen
                     (window_id, slot, generation, width, height),
                     (7, 4, 2, 1024, 768)
                 );
-                std::future::ready(Ok::<TestFrameSlot, nndesk_application::AppError>(
+                std::future::ready(Ok::<TestFrameSlot, nndesk_session_core::AppError>(
                     binder_frames,
                 ))
             },
@@ -878,20 +878,20 @@ async fn actor_catalog_bound_path_preserves_epoch_and_atomically_replaces_presen
 
     stale_bridge.send_input(AppWindowInputEvent::Button {
         pos: Default::default(),
-        button: nndesk_protocol::MouseButton::Left,
-        state: nndesk_protocol::KeyState::Released,
+        button: nndesk_proto::MouseButton::Left,
+        state: nndesk_proto::KeyState::Released,
     });
     let release = intents.try_recv().expect("旧桥配对释放 Intent");
     let message = route_intent(&actor, release).expect("连续 epoch 必须允许配对释放");
     match message {
-        nndesk_protocol::ControlMessage::AppWindowInputEpoch {
+        nndesk_proto::ControlMessage::AppWindowInputEpoch {
             window_id: 7,
             stream_slot: 4,
             generation: 2,
             input_epoch: 1,
             event:
-                nndesk_protocol::AppWindowInputEvent::Button {
-                    state: nndesk_protocol::KeyState::Released,
+                nndesk_proto::AppWindowInputEvent::Button {
+                    state: nndesk_proto::KeyState::Released,
                     ..
                 },
         } => {}
@@ -905,7 +905,7 @@ async fn actor_catalog_bound_path_preserves_epoch_and_atomically_replaces_presen
     assert!(
         matches!(
             route_intent(&actor, accepted),
-            Some(nndesk_protocol::ControlMessage::AppWindowInputEpoch {
+            Some(nndesk_proto::ControlMessage::AppWindowInputEpoch {
                 window_id: 7,
                 stream_slot: 4,
                 generation: 2,
@@ -924,7 +924,7 @@ async fn actor_catalog_bound_path_preserves_epoch_and_atomically_replaces_presen
 /// 2) 当窗口处于 `Blocked(_)` 且目录流态刷新未聚焦也不换代时，不得伪造/新铸 `input_epoch`；
 /// 3) `disconnected` 必须把 `attempt` 夹紧在 `1..=3`，绝不渲染 `"第 4 次，共 3 次"`。
 async fn legacy_rebind_blocked_catalog_and_reconnect_attempt_clamping() {
-    use nndesk_infrastructure::DataDirLayout;
+    use nndesk_platform::DataDirLayout;
     use std::collections::{BTreeMap, HashMap, HashSet};
     use tokio_util::sync::CancellationToken;
 
@@ -969,7 +969,7 @@ async fn legacy_rebind_blocked_catalog_and_reconnect_attempt_clamping() {
 
     let mut actor = Actor {
         runtime,
-        device: nndesk_domain::DeviceId::new(),
+        device: nndesk_proto::DeviceId::new(),
         logical_id: SessionId::new(),
         generation: 1,
         sender,
@@ -987,21 +987,21 @@ async fn legacy_rebind_blocked_catalog_and_reconnect_attempt_clamping() {
         next_request: 0,
         cancel: CancellationToken::new(),
         done,
-        profile: nndesk_domain::StreamProfile::balanced(),
+        profile: nndesk_proto::StreamProfile::balanced(),
         hard_pauses: BTreeMap::new(),
         pending_activation: None,
     };
 
     let mut item_legacy = candidate(7);
     item_legacy.app_id = "legacy".into();
-    item_legacy.state = nndesk_protocol::RemoteAppWindowState::Streaming;
+    item_legacy.state = nndesk_proto::RemoteAppWindowState::Streaming;
     item_legacy.stream_slot = Some(3);
     item_legacy.generation = 2;
     item_legacy.focused = true;
 
     let mut item_blocked = candidate(8);
     item_blocked.app_id = "blocked".into();
-    item_blocked.state = nndesk_protocol::RemoteAppWindowState::Streaming;
+    item_blocked.state = nndesk_proto::RemoteAppWindowState::Streaming;
     item_blocked.stream_slot = Some(2);
     item_blocked.generation = 1;
     item_blocked.focused = false;

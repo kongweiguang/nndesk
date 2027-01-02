@@ -4,17 +4,17 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::transport::PeerAddress;
 use nndesk_desktop::viewer_force_relay::{
     ForceRelayResolution, apply_force_relay_to_target, resolve_force_relay,
 };
-use nndesk_domain::EndpointIdentity;
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::ports::transport::PeerAddress;
 
 /// 已走中继但未约束拨号仍能原生升级，必须重建，已约束的拨号则无需重复建链。
 #[test]
 fn rebind_checks_actual_dial_policy() {
     use nndesk_desktop::viewer_force_relay::force_relay_requires_rebind;
-    use nndesk_domain::TransportPathKind::{DirectWan, Relay};
+    use nndesk_proto::TransportPathKind::{DirectWan, Relay};
     assert!(force_relay_requires_rebind(true, false, Relay));
     assert!(!force_relay_requires_rebind(true, true, Relay));
     assert!(force_relay_requires_rebind(false, true, Relay));
@@ -24,12 +24,12 @@ fn rebind_checks_actual_dial_policy() {
 /// 未连接时由真实编排器拒绝下发，确保调用方与窗口分别收到对应的错误。
 #[tokio::test]
 async fn failed_toggle_rolls_back_and_reports_once() {
-    use nndesk_application::{
+    use nndesk_desktop::viewer_session::{LiveViewerSession, ViewerSessionInit};
+    use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+    use nndesk_proto::{AccessMode, DeviceOs, StreamProfile};
+    use nndesk_session_core::{
         AuthMethod, CodecCapabilities, FileTransferService, ViewerConnectRequest,
     };
-    use nndesk_desktop::viewer_session::{LiveViewerSession, ViewerSessionInit};
-    use nndesk_domain::{AccessMode, DeviceOs, StreamProfile};
-    use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
     use std::sync::Arc;
     let temp = tempfile::tempdir().unwrap();
     let session = LiveViewerSession::create(ViewerSessionInit {

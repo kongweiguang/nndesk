@@ -4,12 +4,12 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use nndesk_application::{
+use nndesk_media::{CaptureFactory, capture::VirtualDisplaySettleTracker};
+use nndesk_proto::SystemControlKind;
+use nndesk_session_core::{
     AppError, ControlMessage, SessionTopologySyncState,
     ports::media::{DisplayInfo, VirtualDisplayHandle},
 };
-use nndesk_media::{CaptureFactory, capture::VirtualDisplaySettleTracker};
-use nndesk_protocol::SystemControlKind;
 
 use crate::session_control::{ControlContext, send_system_control_ack};
 

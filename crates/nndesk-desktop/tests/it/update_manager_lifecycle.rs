@@ -13,7 +13,6 @@ use std::{
 };
 
 use crossbeam_channel::unbounded;
-use nndesk_application::UpdatePhase;
 use nndesk_desktop::{
     runtime::WindowCommand,
     update_manager::{
@@ -21,9 +20,10 @@ use nndesk_desktop::{
         UpdateManager, apply_silent_check_release, is_silent_check_eligible,
     },
 };
-use nndesk_infrastructure::updater::{
+use nndesk_platform::updater::{
     LAST_UPDATE_ERROR_FILE_NAME, UpdateArchiveFormat, VerifiedUpdateRelease,
 };
+use nndesk_session_core::UpdatePhase;
 
 /// 构造指定版本号的已验签更新候选夹具。
 fn sample_release(version: &str) -> VerifiedUpdateRelease {
@@ -167,7 +167,7 @@ fn silent_check_state_policy_covers_up_to_date_deduplicates_same_version_and_pro
 
 #[tokio::test]
 async fn periodic_silent_check_loop_detects_new_releases_and_stops_cleanly_on_shutdown() {
-    if nndesk_infrastructure::updater::current_platform_key().is_none() {
+    if nndesk_platform::updater::current_platform_key().is_none() {
         return;
     }
 
@@ -253,7 +253,7 @@ async fn periodic_silent_check_loop_detects_new_releases_and_stops_cleanly_on_sh
 #[tokio::test]
 async fn startup_maintenance_consumes_last_update_failure_notice_once_and_keeps_silent_check_active()
  {
-    if nndesk_infrastructure::updater::current_platform_key().is_none() {
+    if nndesk_platform::updater::current_platform_key().is_none() {
         return;
     }
 

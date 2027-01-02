@@ -9,8 +9,8 @@ pub use types::{CodecBackendKind, CodecDescriptor, CodecProbeReport, PreprobedFo
 
 use std::time::Instant;
 
-use nndesk_domain::VideoCodecKind;
-use nndesk_protocol::CodecCapabilities;
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::VideoCodecKind;
 
 #[cfg(windows)]
 use crate::codec::probe_admission::{
@@ -86,14 +86,14 @@ pub fn admit_validated_hardware_encoders(
 
 /// 按后端验证描述真实性（已由 `probe_admission` 去重调用，仅保留供旧路径或独立验证复用）。
 #[cfg(all(feature = "desktop", windows))]
-fn baseline_admission_encoder_config() -> nndesk_application::ports::media::EncoderConfig {
-    nndesk_application::ports::media::EncoderConfig {
+fn baseline_admission_encoder_config() -> nndesk_session_core::ports::media::EncoderConfig {
+    nndesk_session_core::ports::media::EncoderConfig {
         width: 1280,
         height: 720,
         target_fps: 30,
         bitrate_kbps: 2_000,
-        chroma: nndesk_domain::ChromaSubsampling::Yuv420,
-        color_depth: nndesk_domain::ColorDepth::Bit8,
+        chroma: nndesk_proto::ChromaSubsampling::Yuv420,
+        color_depth: nndesk_proto::ColorDepth::Bit8,
         intra_refresh: false,
     }
 }
@@ -107,8 +107,8 @@ fn validate_native_nvenc_baseline_for(codec: VideoCodecKind) -> bool {
         baseline_admission_encoder_config(),
     ) {
         Ok(encoder) => {
-            let valid = nndesk_application::ports::media::VideoEncoder::is_hardware(&encoder)
-                && nndesk_application::ports::media::VideoEncoder::kind(&encoder) == codec;
+            let valid = nndesk_session_core::ports::media::VideoEncoder::is_hardware(&encoder)
+                && nndesk_session_core::ports::media::VideoEncoder::kind(&encoder) == codec;
             drop(encoder);
             valid
         }
@@ -133,8 +133,8 @@ fn probe_mf_hardware_baseline_for(codec: VideoCodecKind) -> Option<AdmittedMfEnc
         baseline_admission_encoder_config(),
     ) {
         Ok(encoder) => {
-            let valid = nndesk_application::ports::media::VideoEncoder::is_hardware(&encoder)
-                && nndesk_application::ports::media::VideoEncoder::kind(&encoder) == codec;
+            let valid = nndesk_session_core::ports::media::VideoEncoder::is_hardware(&encoder)
+                && nndesk_session_core::ports::media::VideoEncoder::kind(&encoder) == codec;
             let info = valid
                 .then(|| AdmittedMfEncoderInfo::new(encoder.backend(), encoder.friendly_name()));
             drop(encoder);

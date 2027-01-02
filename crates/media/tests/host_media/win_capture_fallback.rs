@@ -8,13 +8,13 @@
 use std::time::Duration;
 
 use crate::host_media::fakes::{IdleCapturer, StubVideoEncoder};
-use nndesk_application::{
-    AppError, ShutdownDeadline,
-    ports::media::{CaptureOutcome, DisplayInfo, ScreenCapturer},
-};
 use nndesk_media::{
     CaptureBackendKind, HostMediaConfig, HostMediaRunner, is_dxgi_capture_unsupported_error,
     should_fallback_windows_dxgi_to_gdi,
+};
+use nndesk_session_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{CaptureOutcome, DisplayInfo, ScreenCapturer},
 };
 
 /// 验证全平台 `CaptureBackendKind::short_label` 映射唯一且包含 Windows GDI 降级标签。
@@ -69,8 +69,8 @@ fn windows_dxgi_to_gdi_fallback_policy_protects_access_denied_and_not_found() {
 /// 且对不存在的显式 `display_id` 严格返回 `AppError::NotFound` 而绝不回落主屏。
 #[test]
 fn resolve_windows_capture_plan_routes_gdi_only_and_preserves_not_found() {
-    use nndesk_domain::WindowsDisplayCaptureSource;
     use nndesk_media::resolve_windows_capture_plan_for_target;
+    use nndesk_proto::WindowsDisplayCaptureSource;
 
     let canonical = vec![
         (

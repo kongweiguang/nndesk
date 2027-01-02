@@ -9,17 +9,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AuthMethod, BulkChannelKind, FileTransferService, ShutdownDeadline, ViewerConnectRequest,
-    ports::transport::TransportEndpoint,
-};
 use nndesk_desktop::{
     host_bulk::sanitize_safe_file_name,
     shared_peer::current_device_os,
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
-use nndesk_domain::{AccessMode, AccessPolicy, PortProtocol, SessionPhase, StreamProfile};
-use nndesk_protocol::{BulkFrame, PortForwardFrame};
+use nndesk_proto::{AccessMode, AccessPolicy, PortProtocol, SessionPhase, StreamProfile};
+use nndesk_proto::{BulkFrame, PortForwardFrame};
+use nndesk_session_core::{
+    AuthMethod, BulkChannelKind, FileTransferService, ShutdownDeadline, ViewerConnectRequest,
+    ports::transport::TransportEndpoint,
+};
 use tempfile::TempDir;
 use uuid::Uuid;
 

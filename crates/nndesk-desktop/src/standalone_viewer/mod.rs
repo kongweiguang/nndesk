@@ -32,10 +32,10 @@ use crate::{
     runtime::{DesktopRuntime, WindowCommand},
     windowing::StandaloneCommand,
 };
-use nndesk_application::{ControlMessage, ports::media::DecodedFrame};
-use nndesk_domain::{DeviceId, QuickLaunchApp, SessionId};
 use nndesk_media::AtomicLatestFrameSlot;
-use nndesk_protocol::{AppLaunchStatus, AppWindowPauseReason};
+use nndesk_proto::{AppLaunchStatus, AppWindowPauseReason};
+use nndesk_proto::{DeviceId, QuickLaunchApp, SessionId};
+use nndesk_session_core::{ControlMessage, ports::media::DecodedFrame};
 use nndesk_ui::{StandaloneAppWindowSnapshot as Snapshot, StandaloneAppWindowStatus as Status};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -51,9 +51,9 @@ type FrameSlot = Arc<AtomicLatestFrameSlot<DecodedFrame>>;
 
 /// 各类控制操作共用写入期限，确保拥塞时仍可进入断线与资源回收流程。
 async fn send_control(
-    transport: &Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+    transport: &Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
     message: &ControlMessage,
-) -> Result<(), nndesk_application::AppError> {
+) -> Result<(), nndesk_session_core::AppError> {
     policy::bounded_control_write(
         transport.send_control(message),
         std::time::Duration::from_secs(2),
@@ -88,7 +88,7 @@ struct Actor {
     next_request: u64,
     cancel: CancellationToken,
     done: tokio::sync::watch::Sender<bool>,
-    profile: nndesk_domain::StreamProfile,
+    profile: nndesk_proto::StreamProfile,
     hard_pauses: BTreeMap<SessionId, (u64, AppWindowPauseReason)>,
     pending_activation: Option<state::PendingActivation>,
 }
@@ -114,7 +114,7 @@ impl Session {
         let mut profile = runtime
             .resolve_device_record(device)
             .map(|record| record.default_profile)
-            .unwrap_or_else(nndesk_domain::StreamProfile::balanced);
+            .unwrap_or_else(nndesk_proto::StreamProfile::balanced);
         profile.audio_enabled = false;
         let mut actor = Actor {
             runtime: runtime.clone(),

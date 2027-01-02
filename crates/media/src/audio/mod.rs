@@ -78,7 +78,7 @@ use std::{
 
 #[cfg(feature = "desktop")]
 use cpal::traits::HostTrait;
-use nndesk_application::{AppError, ports::media::AudioFrame};
+use nndesk_session_core::{AppError, ports::media::AudioFrame};
 
 /// 音频网络 ingress、解码 worker 与抖动缓冲共用的进程单调微秒时钟。
 /// 所有到达时间戳都必须在接收/入队瞬间采样，不能在 worker 批量排空时统一补 stamp。

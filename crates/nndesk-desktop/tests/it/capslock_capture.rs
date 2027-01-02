@@ -6,7 +6,7 @@ use nndesk_desktop::win_key_hook::{
     HookCaptureDecision, HookCaptureState, HookKeyRoute, HookPhysicalModifiers,
     KeyboardCaptureMode, KeyboardCaptureTarget, classify_captured_key,
 };
-use nndesk_protocol::{KeyState, ModifierFlags, ReliableInputEvent, hid::usage};
+use nndesk_proto::{KeyState, ModifierFlags, ReliableInputEvent, protocol::hid::usage};
 
 const VK_CAPS_LOCK: u32 = 0x14;
 const SCAN_CAPS_LOCK: u32 = 0x3A;

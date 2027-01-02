@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::viewer_session::{ActiveViewerPipelines, ViewerSessionInit};
-use nndesk_application::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_proto::{AccessMode, DeviceOs, EndpointIdentity, StreamProfile};
+use nndesk_session_core::{
     AuthMethod, CodecCapabilities, FileTransferService, ShutdownDeadline, ViewerConnectRequest,
     ports::transport::PeerAddress, tools::VirtualClipboardShelf,
 };
-use nndesk_domain::{AccessMode, DeviceOs, EndpointIdentity, StreamProfile};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 
 /// 控制泵没有机会运行尾部清理时，断开仍须移除本会话挂载并撤销本地路径授权。
 #[tokio::test]

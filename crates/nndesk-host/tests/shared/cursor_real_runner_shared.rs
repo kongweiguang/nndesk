@@ -8,10 +8,10 @@ mod test_support;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nndesk_application::{
+use nndesk_media::HostMediaRunner;
+use nndesk_session_core::{
     CursorCaptureMode, CursorMode, CursorStreamScope, ShutdownDeadline, ports::media::EncodedFrame,
 };
-use nndesk_media::HostMediaRunner;
 
 use super::shared_contract::host_cursor::{
     CursorPublisher, CursorRunnerSnapshot, HostCursorRegistry, PrimaryCursorConfig,

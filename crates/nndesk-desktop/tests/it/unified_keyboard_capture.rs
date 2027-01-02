@@ -13,9 +13,9 @@ use nndesk_desktop::{
         register_keyboard_capture_hook, remap_hook_event_for_policy, route_physical_key,
     },
 };
-use nndesk_protocol::{
+use nndesk_proto::{
     KeyState, ModifierFlags, ReliableInputEvent,
-    hid::{MacKeyMapping, MacModifierTarget, ModifierMappingPolicy, usage},
+    protocol::hid::{MacKeyMapping, MacModifierTarget, ModifierMappingPolicy, usage},
 };
 use nndesk_ui::LocalShortcutAction;
 use std::sync::{Arc, Mutex};
@@ -1136,7 +1136,7 @@ fn unfocused_physical_release_clears_suppression_before_reactivation() {
         .unwrap_or_else(|poison| poison.into_inner());
     let (events, sender) = recording_sender();
     let handle = register_keyboard_capture_hook(
-        nndesk_domain::SessionId::new(),
+        nndesk_proto::SessionId::new(),
         KeyboardCaptureMode::Desktop,
         sender,
         Arc::new(|_| {}),
@@ -1260,7 +1260,7 @@ fn dropped_handle_dispatches_pending_release_before_unregistering() {
         .unwrap_or_else(|poison| poison.into_inner());
     let (events, sender) = recording_sender();
     let handle = register_keyboard_capture_hook(
-        nndesk_domain::SessionId::new(),
+        nndesk_proto::SessionId::new(),
         KeyboardCaptureMode::Desktop,
         sender,
         Arc::new(|_| {}),

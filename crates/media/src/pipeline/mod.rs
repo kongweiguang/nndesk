@@ -38,10 +38,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_proto::CursorCaptureMode;
+use nndesk_session_core::{
     AppError, ports::media::EncoderConfig, ports::transport::VideoSendBackpressureToken,
 };
-use nndesk_domain::CursorCaptureMode;
 
 pub use cursor_mailbox::{
     CursorBoundaryFeed, CursorBoundaryFeedSender, CursorCaptureBoundary, CursorMailbox,
@@ -161,8 +161,8 @@ impl HostMediaConfig {
     #[cfg(target_os = "macos")]
     pub fn with_mac_capture_capabilities(
         mut self,
-        host: &nndesk_protocol::CodecCapabilities,
-        peer: &nndesk_protocol::CodecCapabilities,
+        host: &nndesk_proto::CodecCapabilities,
+        peer: &nndesk_proto::CodecCapabilities,
     ) -> Self {
         self.mac_capture_limit = Some((
             host.max_width.min(peer.max_width),

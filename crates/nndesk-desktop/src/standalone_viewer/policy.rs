@@ -1,8 +1,8 @@
 //! 单应用入口共享的能力判断与请求构造策略。
 //! @author kongweiguang
 
-use nndesk_application::ControlMessage;
-use nndesk_domain::QuickLaunchApp;
+use nndesk_proto::QuickLaunchApp;
+use nndesk_session_core::ControlMessage;
 
 /// 暂停后旧槽不得重新授权，等待宿主公布新的绑定才能恢复输入。
 pub(crate) fn paused_slot_is_stale(paused_slot: Option<u16>, incoming_slot: Option<u16>) -> bool {
@@ -22,9 +22,9 @@ pub(crate) fn reconnect_reattach(previous: bool, requested: bool, attached: bool
 /// 返回候选即说明远端已有实例，今后重试只能附着，避免选窗过期时另起进程。
 pub(crate) fn request_mode_after_result(
     previous: bool,
-    status: nndesk_protocol::AppLaunchStatus,
+    status: nndesk_proto::AppLaunchStatus,
 ) -> bool {
-    previous || matches!(status, nndesk_protocol::AppLaunchStatus::MultipleCandidates)
+    previous || matches!(status, nndesk_proto::AppLaunchStatus::MultipleCandidates)
 }
 
 /// 应用失败属于单窗终态，连接层错误不能把它改成可自动重连的状态。
@@ -52,11 +52,11 @@ pub(crate) fn candidate_request_allowed(current: Option<u64>, callback: Option<u
 
 /// 只有成功发送提交尺寸或恢复命令后才更新恢复入口，预览尺寸不改变该状态。
 pub(crate) fn restore_bounds_after_command(
-    command: &nndesk_protocol::RemoteAppWindowCommand,
+    command: &nndesk_proto::RemoteAppWindowCommand,
 ) -> Option<bool> {
     match command {
-        nndesk_protocol::RemoteAppWindowCommand::Resize { commit: true, .. } => Some(true),
-        nndesk_protocol::RemoteAppWindowCommand::RestoreOriginalBounds => Some(false),
+        nndesk_proto::RemoteAppWindowCommand::Resize { commit: true, .. } => Some(true),
+        nndesk_proto::RemoteAppWindowCommand::RestoreOriginalBounds => Some(false),
         _ => None,
     }
 }
@@ -65,13 +65,13 @@ pub(crate) fn restore_bounds_after_command(
 pub(crate) async fn bounded_control_write<F>(
     write: F,
     timeout: std::time::Duration,
-) -> Result<(), nndesk_application::AppError>
+) -> Result<(), nndesk_session_core::AppError>
 where
-    F: std::future::Future<Output = Result<(), nndesk_application::AppError>>,
+    F: std::future::Future<Output = Result<(), nndesk_session_core::AppError>>,
 {
     tokio::time::timeout(timeout, write)
         .await
-        .map_err(|_| nndesk_application::AppError::Timeout("发送控制消息超时".into()))?
+        .map_err(|_| nndesk_session_core::AppError::Timeout("发送控制消息超时".into()))?
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +84,7 @@ pub(crate) enum Capability {
 /// 未收到能力通告可能是链路异常，不能把不确定结果误报为旧版本。
 pub(crate) fn capability(bits: Option<u64>) -> Capability {
     match bits {
-        Some(value) if value & nndesk_protocol::FEAT_STANDALONE_APP != 0 => Capability::Supported,
+        Some(value) if value & nndesk_proto::FEAT_STANDALONE_APP != 0 => Capability::Supported,
         Some(_) => Capability::UpgradeRequired,
         None => Capability::Unknown,
     }
@@ -121,7 +121,7 @@ pub(crate) fn candidate_allowed(candidates: &[u64], target: u64) -> bool {
 }
 
 /// 逻辑身份跨连接稳定，代次递增交给宿主阻断旧连接回放。
-pub(crate) fn reconnect_claim(id: nndesk_domain::SessionId, generation: u64) -> ControlMessage {
+pub(crate) fn reconnect_claim(id: nndesk_proto::SessionId, generation: u64) -> ControlMessage {
     ControlMessage::SessionReconnectClaim {
         logical_session_id: id.0,
         session_generation: generation,
@@ -140,7 +140,8 @@ pub(crate) async fn video_disconnect_reason<F, Fut>(
 ) -> Option<String>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<Option<ControlMessage>, nndesk_application::AppError>>,
+    Fut:
+        std::future::Future<Output = Result<Option<ControlMessage>, nndesk_session_core::AppError>>,
 {
     let deadline = tokio::time::Instant::now() + wait;
     loop {
@@ -154,8 +155,8 @@ where
                 return Some(reason.unwrap_or_else(|| "远端拒绝授权".into()));
             }
             Ok(Err(
-                error @ (nndesk_application::AppError::AuthFailed(_)
-                | nndesk_application::AppError::PermissionDenied(_)),
+                error @ (nndesk_session_core::AppError::AuthFailed(_)
+                | nndesk_session_core::AppError::PermissionDenied(_)),
             )) => return Some(error.to_string()),
             Ok(Ok(Some(_))) => {}
             Ok(Ok(None)) | Ok(Err(_)) | Err(_) => return None,

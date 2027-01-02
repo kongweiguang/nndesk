@@ -4,15 +4,15 @@
 
 use std::time::Duration;
 
-use nndesk_application::{
+use nndesk_desktop::runtime::DesktopRuntime;
+use nndesk_platform::DataDirLayout;
+use nndesk_session_core::{
     ShutdownDeadline,
     ports::storage::{
         DEFAULT_CUSTOM_RELAY_CAP_BITRATE_KBPS, MAX_CUSTOM_RELAY_CAP_BITRATE_KBPS,
         MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS, SettingsStore,
     },
 };
-use nndesk_desktop::runtime::DesktopRuntime;
-use nndesk_infrastructure::DataDirLayout;
 use tempfile::TempDir;
 
 /// 验证非 GUI 线程保存 `custom_relay_cap_bitrate_kbps` 会执行区间校验、持久化并更新内存缓存。

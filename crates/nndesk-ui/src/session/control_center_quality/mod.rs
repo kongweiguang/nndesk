@@ -6,7 +6,7 @@
 use gpui_kit::{
     AnyElement, Context, FontWeight, SharedString, component::slider::Slider, div, prelude::*, px,
 };
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 
 pub(super) mod model;
 pub use crate::session::quality_gates::{

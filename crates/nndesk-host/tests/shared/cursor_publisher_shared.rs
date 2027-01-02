@@ -5,8 +5,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nndesk_application::{ControlMessage, CursorCaptureMode};
 use nndesk_media::CursorMailbox;
+use nndesk_session_core::{ControlMessage, CursorCaptureMode};
 use tokio_util::sync::CancellationToken;
 
 use super::shared_contract::host_cursor::{CursorPublisher, CursorTransport};

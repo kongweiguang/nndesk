@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use nndesk_application::DisplayDescriptor;
+use nndesk_session_core::DisplayDescriptor;
 
 use crate::session::ack_tracker::SystemControlAckTracker;
 

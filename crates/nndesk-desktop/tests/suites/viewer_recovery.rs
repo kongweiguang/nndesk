@@ -3,17 +3,17 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::{
+use nndesk_proto::FrameFlags;
+use nndesk_proto::{
+    ChromaSubsampling, ColorDepth, SessionGeneration, StreamProfile, VideoCodecKind,
+};
+use nndesk_session_core::{
     ControlMessage, StreamNegotiation,
     ports::{
         media::{DecodedFrame, EncodedFrame, PixelFormat, VideoDecoder},
         transport::*,
     },
 };
-use nndesk_domain::{
-    ChromaSubsampling, ColorDepth, SessionGeneration, StreamProfile, VideoCodecKind,
-};
-use nndesk_protocol::FrameFlags;
 use std::time::Duration;
 
 /// 副屏重置必须保留另两条序列及解码门禁，未知来源则全部失效。
@@ -70,9 +70,9 @@ fn first_frame_idr_retry_delay_grows_linearly_and_caps() {
 /// 模拟解码器：任意输入包都立即产出一帧 2x2 BGRA 图像以推进 `decoded_frames`。
 struct ImmediateFrameDecoder;
 
-impl nndesk_application::ports::media::VideoDecoder for ImmediateFrameDecoder {
-    fn kind(&self) -> nndesk_domain::VideoCodecKind {
-        nndesk_domain::VideoCodecKind::H264
+impl nndesk_session_core::ports::media::VideoDecoder for ImmediateFrameDecoder {
+    fn kind(&self) -> nndesk_proto::VideoCodecKind {
+        nndesk_proto::VideoCodecKind::H264
     }
 
     fn is_hardware(&self) -> bool {
@@ -82,15 +82,15 @@ impl nndesk_application::ports::media::VideoDecoder for ImmediateFrameDecoder {
     fn decode(
         &mut self,
         frame: &EncodedFrame,
-    ) -> Result<Option<nndesk_application::ports::media::DecodedFrame>, AppError> {
-        Ok(Some(nndesk_application::ports::media::DecodedFrame {
+    ) -> Result<Option<nndesk_session_core::ports::media::DecodedFrame>, AppError> {
+        Ok(Some(nndesk_session_core::ports::media::DecodedFrame {
             frame_seq: frame.header.frame_seq,
             capture_timestamp_us: 0,
             decode_time_us: 0,
             width: 2,
             height: 2,
             stride: 8,
-            pixel_format: nndesk_application::ports::media::PixelFormat::Bgra8,
+            pixel_format: nndesk_session_core::ports::media::PixelFormat::Bgra8,
             data: vec![0; 16],
         }))
     }
@@ -103,17 +103,17 @@ fn test_encoded_frame(frame_seq: u64) -> EncodedFrame {
     let flags = FrameFlags::empty()
         .with(FrameFlags::KEY_FRAME)
         .with(FrameFlags::END_OF_ACCESS_UNIT);
-    let header = nndesk_protocol::VideoFrameHeader::new(
+    let header = nndesk_proto::VideoFrameHeader::new(
         frame_seq,
         0,
         0,
-        nndesk_protocol::WireVideoCodec::H264,
+        nndesk_proto::WireVideoCodec::H264,
         flags,
         4,
     );
     let bytes = header.to_bytes().expect("帧头编码");
     EncodedFrame {
-        header: nndesk_protocol::VideoFrameHeader::decode(&bytes).expect("帧头解码"),
+        header: nndesk_proto::VideoFrameHeader::decode(&bytes).expect("帧头解码"),
         payload: vec![0, 0, 0, 1, 0x65],
     }
 }
@@ -184,7 +184,7 @@ async fn first_frame_idr_retry_is_periodic_and_stops_on_first_decoded_frame() {
     let runner_to_stop = runner_arc.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(mut runner) = runner_to_stop {
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = runner.shutdown(nndesk_application::ShutdownDeadline::from_timeout(
+            let _ = runner.shutdown(nndesk_session_core::ShutdownDeadline::from_timeout(
                 Duration::from_secs(2),
             ));
         })
@@ -210,8 +210,8 @@ impl RecordingTelemetryPeer {
 
 #[async_trait::async_trait]
 impl PeerTransport for RecordingTelemetryPeer {
-    fn remote_endpoint_id(&self) -> nndesk_domain::EndpointIdentity {
-        nndesk_domain::EndpointIdentity::parse("nnd1peera00010").expect("peer endpoint")
+    fn remote_endpoint_id(&self) -> nndesk_proto::EndpointIdentity {
+        nndesk_proto::EndpointIdentity::parse("nnd1peera00010").expect("peer endpoint")
     }
 
     fn stats(&self) -> PeerConnectionStats {
@@ -230,20 +230,17 @@ impl PeerTransport for RecordingTelemetryPeer {
         Ok(None)
     }
 
-    async fn send_datagram(
-        &self,
-        _packet: &nndesk_protocol::DatagramPacket,
-    ) -> Result<(), AppError> {
+    async fn send_datagram(&self, _packet: &nndesk_proto::DatagramPacket) -> Result<(), AppError> {
         Ok(())
     }
 
-    async fn recv_datagram(&self) -> Result<Option<nndesk_protocol::DatagramPacket>, AppError> {
+    async fn recv_datagram(&self) -> Result<Option<nndesk_proto::DatagramPacket>, AppError> {
         Ok(None)
     }
 
     async fn send_video_frame(
         &self,
-        _header: &nndesk_protocol::VideoFrameHeader,
+        _header: &nndesk_proto::VideoFrameHeader,
         _payload: &[u8],
     ) -> Result<(), AppError> {
         Err(AppError::Transport("unused test video plane".to_owned()))
@@ -255,14 +252,14 @@ impl PeerTransport for RecordingTelemetryPeer {
 
     async fn open_bulk_stream(
         &self,
-        _kind: nndesk_protocol::BulkChannelKind,
+        _kind: nndesk_proto::BulkChannelKind,
     ) -> Result<Box<dyn BulkStream>, AppError> {
         Err(AppError::Transport("unused test bulk plane".to_owned()))
     }
 
     async fn accept_bulk_stream(
         &self,
-    ) -> Result<Option<(nndesk_protocol::BulkChannelKind, Box<dyn BulkStream>)>, AppError> {
+    ) -> Result<Option<(nndesk_proto::BulkChannelKind, Box<dyn BulkStream>)>, AppError> {
         Ok(None)
     }
 
@@ -362,17 +359,17 @@ async fn viewer_requests_bounded_h264_fallback_after_failed_codec_switch() {
         let flags = FrameFlags::empty()
             .with(FrameFlags::KEY_FRAME)
             .with(FrameFlags::END_OF_ACCESS_UNIT);
-        let header = nndesk_protocol::VideoFrameHeader::new(
+        let header = nndesk_proto::VideoFrameHeader::new(
             1,
             0,
             0,
-            nndesk_protocol::WireVideoCodec::Hevc,
+            nndesk_proto::WireVideoCodec::Hevc,
             flags,
             6,
         );
         let bytes = header.to_bytes().expect("encode frame header");
         let frame = EncodedFrame {
-            header: nndesk_protocol::VideoFrameHeader::decode(&bytes).expect("decode frame header"),
+            header: nndesk_proto::VideoFrameHeader::decode(&bytes).expect("decode frame header"),
             payload: vec![0, 0, 0, 1, 0x26, 0x01],
         };
         assert!(runner.try_submit_encoded(frame));
@@ -457,7 +454,7 @@ async fn viewer_requests_bounded_h264_fallback_after_failed_codec_switch() {
     let runner_to_stop = runner_arc.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(mut runner) = runner_to_stop {
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = runner.shutdown(nndesk_application::ShutdownDeadline::from_timeout(
+            let _ = runner.shutdown(nndesk_session_core::ShutdownDeadline::from_timeout(
                 Duration::from_secs(2),
             ));
         })
@@ -558,7 +555,7 @@ async fn disabling_hardware_decode_rebuilds_active_secondary_decoders() {
         .collect();
     for mut runner in runners {
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = runner.shutdown(nndesk_application::ShutdownDeadline::from_timeout(
+            let _ = runner.shutdown(nndesk_session_core::ShutdownDeadline::from_timeout(
                 Duration::from_secs(2),
             ));
         })
@@ -620,33 +617,33 @@ fn video_stream_termination_reason_surfaces_unexpected_eof_and_transport_errors(
 
 /// 测试用最小传输端点：本测试只构造会话状态，不真正拨号或接受连接。
 struct TerminationTestEndpoint {
-    local_id: nndesk_domain::EndpointIdentity,
+    local_id: nndesk_proto::EndpointIdentity,
 }
 
 #[async_trait::async_trait]
-impl nndesk_application::ports::transport::TransportEndpoint for TerminationTestEndpoint {
-    fn local_endpoint_id(&self) -> nndesk_domain::EndpointIdentity {
+impl nndesk_session_core::ports::transport::TransportEndpoint for TerminationTestEndpoint {
+    fn local_endpoint_id(&self) -> nndesk_proto::EndpointIdentity {
         self.local_id.clone()
     }
 
     async fn apply_relay_policy(
         &self,
-        _policy: nndesk_application::ports::transport::RelayPolicy,
+        _policy: nndesk_session_core::ports::transport::RelayPolicy,
     ) -> Result<(), AppError> {
         Ok(())
     }
 
     async fn connect(
         &self,
-        _target: nndesk_application::ports::transport::PeerAddress,
+        _target: nndesk_session_core::ports::transport::PeerAddress,
         _deadline: Instant,
-    ) -> Result<Box<dyn nndesk_application::ports::transport::PeerTransport>, AppError> {
+    ) -> Result<Box<dyn nndesk_session_core::ports::transport::PeerTransport>, AppError> {
         Err(AppError::Transport("unused test endpoint".to_owned()))
     }
 
     async fn accept(
         &self,
-    ) -> Result<Box<dyn nndesk_application::ports::transport::PeerTransport>, AppError> {
+    ) -> Result<Box<dyn nndesk_session_core::ports::transport::PeerTransport>, AppError> {
         Err(AppError::Transport("unused test endpoint".to_owned()))
     }
 
@@ -657,8 +654,8 @@ impl nndesk_application::ports::transport::TransportEndpoint for TerminationTest
 
 /// 构造仅用于终止协调测试的空闲主控端会话（不拨号、不启动真实网络与解码线程）。
 fn make_termination_test_session() -> Arc<LiveViewerSession> {
-    let local_id = nndesk_domain::EndpointIdentity::parse("nnd1local00010").expect("local id");
-    let target_id = nndesk_domain::EndpointIdentity::parse("nnd1peera00010").expect("peer id");
+    let local_id = nndesk_proto::EndpointIdentity::parse("nnd1local00010").expect("local id");
+    let target_id = nndesk_proto::EndpointIdentity::parse("nnd1peera00010").expect("peer id");
     let endpoint = Arc::new(TerminationTestEndpoint {
         local_id: local_id.clone(),
     });
@@ -666,18 +663,18 @@ fn make_termination_test_session() -> Arc<LiveViewerSession> {
         device_name: "reg-host".to_owned(),
         runtime: tokio::runtime::Handle::current(),
         endpoint,
-        request: nndesk_application::ViewerConnectRequest {
-            target: nndesk_application::ports::transport::PeerAddress::from_endpoint(target_id),
+        request: nndesk_session_core::ViewerConnectRequest {
+            target: nndesk_session_core::ports::transport::PeerAddress::from_endpoint(target_id),
             device_id: None,
             access_mode: AccessMode::FullControl,
-            profile: nndesk_domain::StreamProfile::balanced(),
-            auth_method: nndesk_application::AuthMethod::TemporaryPin,
+            profile: nndesk_proto::StreamProfile::balanced(),
+            auth_method: nndesk_session_core::AuthMethod::TemporaryPin,
             credential: Vec::new(),
-            capabilities: nndesk_protocol::CodecCapabilities::baseline(),
+            capabilities: nndesk_proto::CodecCapabilities::baseline(),
             client_name: "issue24-test".to_owned(),
-            client_os: nndesk_domain::DeviceOs::Windows,
+            client_os: nndesk_proto::DeviceOs::Windows,
         },
-        file_transfer: Arc::new(nndesk_application::FileTransferService::new()),
+        file_transfer: Arc::new(nndesk_session_core::FileTransferService::new()),
         clipboard: None,
         diagnostics_dir: std::env::temp_dir(),
         prefer_hardware_decoder: false,
@@ -721,10 +718,10 @@ async fn unexpected_video_eof_notifies_orchestrator_and_surfaces_failure_reason(
         .finish_remote_termination(reason)
         .await
         .expect("EOF termination must close and report the session");
-    assert_eq!(closed.phase, nndesk_domain::SessionPhase::Closed);
+    assert_eq!(closed.phase, nndesk_proto::SessionPhase::Closed);
     assert!(cancel.is_cancelled());
     let failed = session.snapshot();
-    assert_eq!(failed.phase, nndesk_domain::SessionPhase::Failed);
+    assert_eq!(failed.phase, nndesk_proto::SessionPhase::Failed);
     assert!(
         failed.last_error.as_deref() == Some("远端已停止发送画面，连接已中断"),
         "unexpected video EOF must surface readable last_error: {:?}",
@@ -747,9 +744,9 @@ async fn unexpected_video_eof_notifies_orchestrator_and_surfaces_failure_reason(
         .finish_remote_termination("后到控制流原因".to_owned())
         .await
         .expect("同代次重复收尾仍应返回当前终态快照");
-    assert_eq!(second_closed.phase, nndesk_domain::SessionPhase::Closed);
+    assert_eq!(second_closed.phase, nndesk_proto::SessionPhase::Closed);
     let still = session.snapshot();
-    assert_eq!(still.phase, nndesk_domain::SessionPhase::Failed);
+    assert_eq!(still.phase, nndesk_proto::SessionPhase::Failed);
     assert!(
         still
             .last_error
@@ -796,7 +793,7 @@ async fn first_frame_idr_retry_stops_when_session_cancel_token_cancels() {
     let runner_to_stop = runner_arc.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(mut runner) = runner_to_stop {
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = runner.shutdown(nndesk_application::ShutdownDeadline::from_timeout(
+            let _ = runner.shutdown(nndesk_session_core::ShutdownDeadline::from_timeout(
                 Duration::from_secs(2),
             ));
         })
@@ -857,7 +854,7 @@ async fn service_takeover_auto_reconnect_survives_concurrent_video_eof() {
         .handle_video_stream_end(Ok(None))
         .await
         .expect("视频 EOF 应收尾关闭旧连接");
-    assert_eq!(closed.phase, nndesk_domain::SessionPhase::Closed);
+    assert_eq!(closed.phase, nndesk_proto::SessionPhase::Closed);
     assert!(
         session
             .service_takeover_reconnecting
@@ -897,7 +894,7 @@ async fn control_closing_reason_takes_priority_over_concurrent_video_eof() {
         "竞争终止必须且只能执行一次统一收尾"
     );
     let failed = session.snapshot();
-    assert_eq!(failed.phase, nndesk_domain::SessionPhase::Failed);
+    assert_eq!(failed.phase, nndesk_proto::SessionPhase::Failed);
     let last_error = failed.last_error.as_deref().unwrap_or_default();
     assert!(
         last_error.contains("远端明确关闭原因"),

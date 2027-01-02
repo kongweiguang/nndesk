@@ -10,14 +10,14 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_proto::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
+use nndesk_session_core::{
     AppError, ControlMessage, SECURITY_RESOURCE_INPUT_LOCK, SECURITY_RESOURCE_PRIVACY_SCREEN,
     StreamNegotiation, SystemControlKind, clear_security_resource_ownership,
     ports::system::HostPowerControlPort, revoke_security_commands_for_owner,
     security_resource_has_owner, security_resource_owned_by,
     security_resource_recovery_pending_for_owner,
 };
-use nndesk_domain::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
 use tracing::warn;
 
 use super::{ControlRxContext, enqueue_system_control_ack};
@@ -33,7 +33,7 @@ const CONTROL_CLEANUP_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Clone)]
 pub struct HostPowerSessionGuard {
     power: Arc<dyn HostPowerControlPort>,
-    viewport_fit: Option<Arc<nndesk_infrastructure::HostViewportFitController>>,
+    viewport_fit: Option<Arc<nndesk_platform::HostViewportFitController>>,
     privacy_screen_active: Arc<AtomicBool>,
     host_muted_touched: Arc<AtomicBool>,
     host_audio_muted: Arc<AtomicBool>,
@@ -70,7 +70,7 @@ impl HostPowerSessionGuard {
     /// 绑定跨进程共享 `HostViewportFitController`，以支持闪断 120s 宽限期与系统服务平滑托管移交。
     pub fn with_viewport_fit(
         mut self,
-        ctrl: Option<Arc<nndesk_infrastructure::HostViewportFitController>>,
+        ctrl: Option<Arc<nndesk_platform::HostViewportFitController>>,
     ) -> Self {
         self.viewport_fit = ctrl;
         self
@@ -79,7 +79,7 @@ impl HostPowerSessionGuard {
     /// 标记即将自重启移交系统服务托管（账本置 `handoff_pending: true`，旧进程退出不强制还原窗口）。
     pub fn begin_service_handoff(&self) {
         if let Some(ref vf) = self.viewport_fit {
-            let _ = vf.begin_service_handoff(nndesk_infrastructure::OwnerKind::HostService, None);
+            let _ = vf.begin_service_handoff(nndesk_platform::OwnerKind::HostService, None);
         }
     }
 
@@ -289,12 +289,12 @@ impl HostPowerSessionGuard {
             if let Some(ref vf) = self.viewport_fit {
                 let _ = vf.on_session_disconnected(active_client_exit, None);
             } else if active_client_exit {
-                let _ = self.power.apply_mobile_viewport_fit(
-                    nndesk_protocol::MobileViewportFitParams {
-                        force_restore_all: true,
-                        ..Default::default()
-                    },
-                );
+                let _ =
+                    self.power
+                        .apply_mobile_viewport_fit(nndesk_proto::MobileViewportFitParams {
+                            force_restore_all: true,
+                            ..Default::default()
+                        });
             }
         }
     }

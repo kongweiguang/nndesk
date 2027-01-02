@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use nndesk_application::{
+use nndesk_session_core::{
     AppError,
     ports::media::{CaptureOutcome, CapturedFrame, DisplayInfo, PixelFormat, ScreenCapturer},
 };

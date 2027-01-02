@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nndesk_application::{CursorCaptureMode, CursorMode};
 use nndesk_media::HostMediaRunner;
+use nndesk_session_core::{CursorCaptureMode, CursorMode};
 use tokio::runtime::Builder;
 use tokio_util::sync::CancellationToken;
 

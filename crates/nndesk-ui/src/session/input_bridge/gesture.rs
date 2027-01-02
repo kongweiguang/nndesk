@@ -13,8 +13,8 @@
 use std::time::Instant;
 
 use gpui_kit::{Modifiers, MouseButton as GpuiMouseButton, ScrollDelta, TouchPhase};
-use nndesk_application::{KeyState, ModifierFlags, NormalizedCoord, ReliableInputEvent, hid};
-use nndesk_domain::AccessMode;
+use nndesk_proto::AccessMode;
+use nndesk_session_core::{KeyState, ModifierFlags, NormalizedCoord, ReliableInputEvent, hid};
 
 use super::{InputBridge, TrackedKey, hid_to_wire_scancode, map_mouse_button};
 use crate::WheelSystemScrollScale;

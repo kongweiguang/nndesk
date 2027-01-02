@@ -10,7 +10,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_media::HostMediaRunner;
+use nndesk_net::{AbrController, IrohPeerTransport};
+use nndesk_platform::SystemClipboardPort;
+use nndesk_proto::{AccessMode, PrivacyScreenMode, SessionId, VideoCodecKind};
+use nndesk_session_core::{
     CodecCapabilities, ControlMessage, HostSessionOrchestrator, InputUipiBlockTracker,
     ports::{
         media::{AudioPlayer, EncoderConfig, InputInjector},
@@ -18,10 +22,6 @@ use nndesk_application::{
     },
     tools::VirtualClipboardShelf,
 };
-use nndesk_domain::{AccessMode, PrivacyScreenMode, SessionId, VideoCodecKind};
-use nndesk_infrastructure::SystemClipboardPort;
-use nndesk_media::HostMediaRunner;
-use nndesk_transport::{AbrController, IrohPeerTransport};
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify, mpsc},
     task::JoinHandle,
@@ -46,7 +46,7 @@ pub(crate) struct ControlRxArgs {
     pub(crate) peer: Arc<IrohPeerTransport>,
     pub(crate) webrtc_slot: WebRtcSessionSlot,
     pub(crate) webrtc_ctrl_rx: mpsc::Receiver<ControlMessage>,
-    pub(crate) file_guard: Arc<nndesk_infrastructure::HostFileAccessGuard>,
+    pub(crate) file_guard: Arc<nndesk_platform::HostFileAccessGuard>,
     pub(crate) virtual_clip_shelf: Arc<VirtualClipboardShelf>,
     pub(crate) vclip_mount: Arc<HostVirtualClipboardMount>,
     pub(crate) ext_replied: AtomicBool,
@@ -54,7 +54,7 @@ pub(crate) struct ControlRxArgs {
     pub(crate) clipboard: Option<Arc<SystemClipboardPort>>,
     pub(crate) clipboard_sync_enabled: Arc<AtomicBool>,
     /// 出站剪贴板摘要去重代次：远端覆写本机剪贴板后必须作废旧摘要。
-    pub(crate) clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard,
+    pub(crate) clipboard_outbound: nndesk_platform::ClipboardOutboundGuard,
     pub(crate) clip_gate: Arc<crate::session_pumps::clip_bulk::ClipGate>,
     pub(crate) audio_enabled: Arc<AtomicBool>,
     pub(crate) selected_output_device: Arc<Mutex<Option<String>>>,
@@ -96,7 +96,7 @@ pub(crate) struct ControlContext {
     pub(crate) deps: SessionPumpDeps,
     pub(crate) peer: Arc<IrohPeerTransport>,
     pub(crate) webrtc_slot: WebRtcSessionSlot,
-    pub(crate) file_guard: Arc<nndesk_infrastructure::HostFileAccessGuard>,
+    pub(crate) file_guard: Arc<nndesk_platform::HostFileAccessGuard>,
     pub(crate) virtual_clip_shelf: Arc<VirtualClipboardShelf>,
     pub(crate) vclip_mount: Arc<HostVirtualClipboardMount>,
     pub(crate) ext_replied: AtomicBool,
@@ -104,7 +104,7 @@ pub(crate) struct ControlContext {
     pub(crate) clipboard: Option<Arc<SystemClipboardPort>>,
     pub(crate) clipboard_sync_enabled: Arc<AtomicBool>,
     /// 出站剪贴板摘要去重代次：远端覆写本机剪贴板后必须作废旧摘要。
-    pub(crate) clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard,
+    pub(crate) clipboard_outbound: nndesk_platform::ClipboardOutboundGuard,
     pub(crate) clip_gate: Arc<crate::session_pumps::clip_bulk::ClipGate>,
     pub(crate) audio_enabled: Arc<AtomicBool>,
     pub(crate) selected_output_device: Arc<Mutex<Option<String>>>,
@@ -256,21 +256,21 @@ pub(super) fn is_keyboard_injection_message(msg: &ControlMessage) -> bool {
     matches!(
         msg,
         ControlMessage::InputReliable(
-            nndesk_protocol::ReliableInputEvent::Key {
-                state: nndesk_protocol::KeyState::Pressed,
+            nndesk_proto::ReliableInputEvent::Key {
+                state: nndesk_proto::KeyState::Pressed,
                 ..
-            } | nndesk_protocol::ReliableInputEvent::UnicodeText { .. }
+            } | nndesk_proto::ReliableInputEvent::UnicodeText { .. }
         ) | ControlMessage::AppWindowInput {
-            event: nndesk_protocol::AppWindowInputEvent::Key {
-                state: nndesk_protocol::KeyState::Pressed,
+            event: nndesk_proto::AppWindowInputEvent::Key {
+                state: nndesk_proto::KeyState::Pressed,
                 ..
-            } | nndesk_protocol::AppWindowInputEvent::Text { .. },
+            } | nndesk_proto::AppWindowInputEvent::Text { .. },
             ..
         } | ControlMessage::AppWindowInputEpoch {
-            event: nndesk_protocol::AppWindowInputEvent::Key {
-                state: nndesk_protocol::KeyState::Pressed,
+            event: nndesk_proto::AppWindowInputEvent::Key {
+                state: nndesk_proto::KeyState::Pressed,
                 ..
-            } | nndesk_protocol::AppWindowInputEvent::Text { .. },
+            } | nndesk_proto::AppWindowInputEvent::Text { .. },
             ..
         }
     )

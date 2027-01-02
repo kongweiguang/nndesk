@@ -13,12 +13,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, ShutdownDeadline,
-    ports::media::{DecodedFrame, EncodedFrame, PixelFormat, VideoDecoder},
-    ports::transport::VideoSendBackpressureToken,
-};
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     HostMediaConfig, ViewerMediaRunner,
     codec::{
@@ -34,7 +28,13 @@ use nndesk_media::{
         },
     },
 };
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_proto::VideoCodecKind;
+use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_session_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{DecodedFrame, EncodedFrame, PixelFormat, VideoDecoder},
+    ports::transport::VideoSendBackpressureToken,
+};
 
 /// 验证 HEVC RBSP 脱壳、DXVA 结构体字节尺寸、RExt bit6/bit7 对调与 Bitstream 128B 零填充。
 #[test]

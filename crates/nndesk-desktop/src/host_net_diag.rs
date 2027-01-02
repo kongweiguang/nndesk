@@ -18,14 +18,14 @@ use std::{
 };
 
 use chrono::Local;
-use nndesk_application::ports::transport::PeerTransport;
-use nndesk_domain::{NatTopologyKind, PeerNetEnvSnapshot};
 use nndesk_media::CaptureBackendKind;
-use nndesk_protocol::ControlMessage;
-use nndesk_transport::{
+use nndesk_net::{
     IrohPeerTransport, build_diag_probe_response, detect_local_interface_env,
     detect_local_network_env, probe_stun_topology,
 };
+use nndesk_proto::ControlMessage;
+use nndesk_proto::{NatTopologyKind, PeerNetEnvSnapshot};
+use nndesk_session_core::ports::transport::PeerTransport;
 use nndesk_ui::LocalNetProbeSnapshot;
 
 pub use nndesk_host_runtime::host_net_diag::{
@@ -38,13 +38,13 @@ pub use nndesk_host_runtime::host_net_diag::{
 use crate::host_ext_handlers::WebRtcSessionSlot;
 
 /// 桌面内嵌被控端对外声明支持的扩展特性位全集（含穿透 V3、视频交付速率反馈、同账号显式接管与静止无损补帧，仅活跃远控会话）。
-pub const HOST_EXT_FEATURE_BITS: u64 = nndesk_protocol::KNOWN_FEATURE_BITS
-    | nndesk_protocol::FEAT_CURSOR_PRESENTATION
-    | nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH
-    | nndesk_protocol::FEAT_TRAVERSAL_V3
-    | nndesk_protocol::FEAT_VIDEO_DELIVERY_FEEDBACK
-    | nndesk_protocol::FEAT_SAME_ACCOUNT_TAKEOVER
-    | nndesk_protocol::FEAT_STILL_REFINEMENT;
+pub const HOST_EXT_FEATURE_BITS: u64 = nndesk_proto::KNOWN_FEATURE_BITS
+    | nndesk_proto::FEAT_CURSOR_PRESENTATION
+    | nndesk_proto::FEAT_TRANSFER_RESOLVED_PATH
+    | nndesk_proto::FEAT_TRAVERSAL_V3
+    | nndesk_proto::FEAT_VIDEO_DELIVERY_FEEDBACK
+    | nndesk_proto::FEAT_SAME_ACCOUNT_TAKEOVER
+    | nndesk_proto::FEAT_STILL_REFINEMENT;
 
 /// 能力与 ALPN 监听保持一致，锁屏只影响实时授权而不改变协议支持。
 pub fn interactive_app_desktop() -> bool {
@@ -124,9 +124,9 @@ pub const fn capture_backend_short_label(kind: CaptureBackendKind) -> &'static s
 #[cfg(windows)]
 #[allow(dead_code)]
 pub(crate) fn peer_supports_live_preview(
-    caps: Option<&nndesk_protocol::PeerCapabilitiesExtInfo>,
+    caps: Option<&nndesk_proto::PeerCapabilitiesExtInfo>,
 ) -> bool {
-    caps.is_some_and(|info| info.supports(nndesk_protocol::FEAT_STANDALONE_LIVE_PREVIEW))
+    caps.is_some_and(|info| info.supports(nndesk_proto::FEAT_STANDALONE_LIVE_PREVIEW))
 }
 
 /// 构造被控端握手完成后或软硬编热切后向主控端发送的权威 `ControlMessage::PeerCapabilitiesExt`。
@@ -136,19 +136,19 @@ pub(crate) fn peer_supports_live_preview(
 pub fn build_host_peer_capabilities_ext(
     hw_encode: bool,
     capture_backend: &str,
-    host_caps: &nndesk_protocol::CodecCapabilities,
+    host_caps: &nndesk_proto::CodecCapabilities,
 ) -> ControlMessage {
     let base_bits = if interactive_app_desktop() {
         HOST_EXT_FEATURE_BITS
     } else {
         HOST_EXT_FEATURE_BITS
-            & !(nndesk_protocol::FEAT_STANDALONE_APP
-                | nndesk_protocol::FEAT_STANDALONE_APP_CATALOG
-                | nndesk_protocol::FEAT_STANDALONE_LIVE_PREVIEW
-                | nndesk_protocol::FEAT_STANDALONE_INPUT_EPOCH)
+            & !(nndesk_proto::FEAT_STANDALONE_APP
+                | nndesk_proto::FEAT_STANDALONE_APP_CATALOG
+                | nndesk_proto::FEAT_STANDALONE_LIVE_PREVIEW
+                | nndesk_proto::FEAT_STANDALONE_INPUT_EPOCH)
     };
     ControlMessage::PeerCapabilitiesExt {
-        feature_bits: base_bits | nndesk_protocol::encode_host_video_capability_bits(host_caps),
+        feature_bits: base_bits | nndesk_proto::encode_host_video_capability_bits(host_caps),
         hw_encode,
         capture_backend: capture_backend.to_owned(),
     }
@@ -320,10 +320,10 @@ pub fn evaluate_clipboard_slow_read_gate(
 
 /// 在成功发送文件供给后统一提交两级游标并清空文本/图像出站去重缓存，确保 `文本 A → 文件 → 文本 A` 再次发送。
 pub fn commit_file_offer_sent(
-    last_files_cursor: &mut nndesk_infrastructure::ClipboardFilesCursor,
+    last_files_cursor: &mut nndesk_platform::ClipboardFilesCursor,
     last_polled_seq: &mut Option<u64>,
     last_sent: &mut Option<(u64, blake3::Hash)>,
-    candidate_files_cursor: nndesk_infrastructure::ClipboardFilesCursor,
+    candidate_files_cursor: nndesk_platform::ClipboardFilesCursor,
     seq_before: Option<u64>,
 ) {
     *last_files_cursor = candidate_files_cursor;

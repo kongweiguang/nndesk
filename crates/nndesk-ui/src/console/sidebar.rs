@@ -17,7 +17,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::{Device, DeviceInfoItem, DeviceStatus};
+use nndesk_proto::{Device, DeviceInfoItem, DeviceStatus};
 
 use crate::{
     console::{

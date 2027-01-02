@@ -7,7 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_proto::{AccessMode, DeviceId, EndpointIdentity, StreamProfile};
+use nndesk_session_core::{
     AppError, ControlMessage, ShutdownDeadline, ViewerConnectRequest,
     ports::{
         storage::DeviceRepository,
@@ -15,7 +16,6 @@ use nndesk_application::{
     },
     viewer::handshake::{execute_viewer_auth, execute_viewer_stream_negotiation},
 };
-use nndesk_domain::{AccessMode, DeviceId, EndpointIdentity, StreamProfile};
 use tokio_util::sync::CancellationToken;
 
 use super::super::{CachedFileTransport, DesktopRuntime};
@@ -193,10 +193,10 @@ impl DesktopRuntime {
             }
             transport
                 .send_control(&ControlMessage::PeerCapabilitiesExt {
-                    feature_bits: nndesk_application::FEAT_APPS_CATALOG_V2
-                        | nndesk_protocol::FEAT_APP_ICONS
-                        | nndesk_protocol::FEAT_STANDALONE_APP_CATALOG
-                        | nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH,
+                    feature_bits: nndesk_session_core::FEAT_APPS_CATALOG_V2
+                        | nndesk_proto::FEAT_APP_ICONS
+                        | nndesk_proto::FEAT_STANDALONE_APP_CATALOG
+                        | nndesk_proto::FEAT_TRANSFER_RESOLVED_PATH,
                     hw_encode: false,
                     capture_backend: String::new(),
                 })
@@ -224,7 +224,7 @@ impl DesktopRuntime {
         }
 
         self.port_forward_runtime.rebind_transport_for_session(
-            nndesk_domain::SessionId(device_id.0),
+            nndesk_proto::SessionId(device_id.0),
             Some(device_id),
             Arc::clone(&transport),
         );

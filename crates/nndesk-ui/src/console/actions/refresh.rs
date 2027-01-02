@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::Context;
-use nndesk_domain::DeviceId;
+use nndesk_proto::DeviceId;
 
 use crate::console::{
     ConsoleNav, MainConsoleView, NoticeKind, SettingsSyncOperation,

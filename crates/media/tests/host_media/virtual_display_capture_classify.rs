@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{DISPLAY_MONITOR_ACTIVE_FLAG, GdiMonitorRecord};
 use nndesk_media::{
     capture::evaluate_output_virtual_and_fallback_label, is_microsoft_basic_render_adapter,
     is_virtual_display_device_string, should_include_dxgi_adapter_output,
 };
+use nndesk_proto::{DISPLAY_MONITOR_ACTIVE_FLAG, GdiMonitorRecord};
 
 /// 验证 `is_virtual_display_device_string` 已委托领域层精确分类，绝不把含短子串的物理 PnP 硬件 ID 或面板名误判为虚拟屏。
 #[test]
@@ -125,7 +125,7 @@ fn evaluate_output_virtual_detects_active_iddcx_adapter_and_active_virtual_monit
         false,
         true
     ));
-    let basic_render = nndesk_domain::WindowsDxgiOutputCandidate {
+    let basic_render = nndesk_proto::WindowsDxgiOutputCandidate {
         device_name: r"\\.\DISPLAY9".to_owned(),
         vendor_id: 0x1414,
         device_id: 0x008C,
@@ -134,17 +134,17 @@ fn evaluate_output_virtual_detects_active_iddcx_adapter_and_active_virtual_monit
         is_software_adapter: true,
         is_virtual_output: false,
     };
-    assert!(nndesk_domain::should_include_dxgi_adapter_output_with_gdi(
+    assert!(nndesk_proto::should_include_dxgi_adapter_output_with_gdi(
         &basic_render,
-        nndesk_domain::DxgiOutputIncludeContext {
+        nndesk_proto::DxgiOutputIncludeContext {
             already_claimed_device_name: false,
             has_other_active_outputs: true,
             corroborated_by_valid_gdi: true,
         },
     ));
-    assert!(!nndesk_domain::should_include_dxgi_adapter_output_with_gdi(
+    assert!(!nndesk_proto::should_include_dxgi_adapter_output_with_gdi(
         &basic_render,
-        nndesk_domain::DxgiOutputIncludeContext {
+        nndesk_proto::DxgiOutputIncludeContext {
             already_claimed_device_name: true,
             has_other_active_outputs: true,
             corroborated_by_valid_gdi: true,

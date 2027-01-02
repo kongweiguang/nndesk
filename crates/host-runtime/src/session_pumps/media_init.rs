@@ -4,18 +4,18 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{
+use nndesk_media::{
+    FrameBufferPool, HostEncoderRecoveryReceiver, HostMediaConfig, HostMediaRunner,
+};
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::{AccessMode, PrivacyScreenMode};
+use nndesk_session_core::{
     AppError, ControlMessage, HostSessionRecord, StreamNegotiation,
     ports::{
         media::{EncoderConfig, InputInjector},
         transport::PeerTransport,
     },
 };
-use nndesk_domain::{AccessMode, PrivacyScreenMode};
-use nndesk_media::{
-    FrameBufferPool, HostEncoderRecoveryReceiver, HostMediaConfig, HostMediaRunner,
-};
-use nndesk_transport::IrohPeerTransport;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -135,13 +135,13 @@ pub(super) async fn init_primary_media_pipeline(
         peer_supported: deps
             .orchestrator
             .peer_capabilities_ext(record.session_id)
-            .is_some_and(|caps| caps.supports(nndesk_protocol::FEAT_CURSOR_PRESENTATION)),
+            .is_some_and(|caps| caps.supports(nndesk_proto::FEAT_CURSOR_PRESENTATION)),
         privacy_active: deps.system_control.effective_privacy_mode() != PrivacyScreenMode::Off,
     });
     let still_refinement_enabled = deps
         .orchestrator
         .peer_capabilities_ext(record.session_id)
-        .is_some_and(|caps| caps.supports(nndesk_protocol::FEAT_STILL_REFINEMENT));
+        .is_some_and(|caps| caps.supports(nndesk_proto::FEAT_STILL_REFINEMENT));
     subordinate_runners.set_still_refinement_enabled(still_refinement_enabled);
     let pool = FrameBufferPool::new(4, nndesk_media::DEFAULT_FRAME_POOL_MAX_BYTES);
     let media_config = HostMediaConfig {
@@ -204,7 +204,7 @@ pub(super) async fn init_primary_media_pipeline(
     // 能力必须先于 IDR、视频桥和光标泵发布，避免首帧抢先暴露未协商的光标语义。
     if push_initial_ext && !session_cancel.is_cancelled() {
         let host_caps = deps.orchestrator.host_capabilities();
-        let sent_bits = nndesk_protocol::encode_host_video_capability_bits(&host_caps);
+        let sent_bits = nndesk_proto::encode_host_video_capability_bits(&host_caps);
         if peer
             .send_control(&build_host_peer_capabilities_ext(
                 started.hw_encode,
@@ -213,7 +213,7 @@ pub(super) async fn init_primary_media_pipeline(
             ))
             .await
             .is_ok()
-            && nndesk_protocol::encode_host_video_capability_bits(
+            && nndesk_proto::encode_host_video_capability_bits(
                 &deps.orchestrator.host_capabilities(),
             ) == sent_bits
         {

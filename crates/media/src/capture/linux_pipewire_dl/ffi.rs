@@ -11,7 +11,7 @@ use std::{
 };
 
 use libloading::Library;
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 // === PipeWire / SPA 稳定 ABI 常量 ===
 

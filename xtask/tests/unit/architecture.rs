@@ -1,4 +1,4 @@
-//! `xtask` 架构门禁单元测试：验证新能力分层 DAG、Wave 1 过渡门面与三大静态禁令检测器。
+//! `xtask` 架构门禁单元测试：验证最终 12 包能力分层 DAG 与三大静态禁令检测器。
 //!
 //! @author kongweiguang
 
@@ -43,16 +43,29 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
         make_pkg("nndesk-testkit", &[("nndesk-proto", "^0.1")]),
     );
     map.insert(
+        "nndesk-session-core".to_owned(),
+        make_pkg("nndesk-session-core", &[("nndesk-proto", "^0.1")]),
+    );
+    map.insert(
         "nndesk-net".to_owned(),
-        make_pkg("nndesk-net", &[("nndesk-proto", "^0.1")]),
+        make_pkg(
+            "nndesk-net",
+            &[("nndesk-proto", "^0.1"), ("nndesk-session-core", "^0.1")],
+        ),
     );
     map.insert(
         "nndesk-media".to_owned(),
-        make_pkg("nndesk-media", &[("nndesk-proto", "^0.1")]),
+        make_pkg(
+            "nndesk-media",
+            &[("nndesk-proto", "^0.1"), ("nndesk-session-core", "^0.1")],
+        ),
     );
     map.insert(
         "nndesk-platform".to_owned(),
-        make_pkg("nndesk-platform", &[("nndesk-proto", "^0.1")]),
+        make_pkg(
+            "nndesk-platform",
+            &[("nndesk-proto", "^0.1"), ("nndesk-session-core", "^0.1")],
+        ),
     );
     map.insert(
         "nndesk-host-runtime".to_owned(),
@@ -60,6 +73,7 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
             "nndesk-host-runtime",
             &[
                 ("nndesk-proto", "^0.1"),
+                ("nndesk-session-core", "^0.1"),
                 ("nndesk-net", "^0.1"),
                 ("nndesk-media", "^0.1"),
                 ("nndesk-platform", "^0.1"),
@@ -72,6 +86,7 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
             "nndesk-client-runtime",
             &[
                 ("nndesk-proto", "^0.1"),
+                ("nndesk-session-core", "^0.1"),
                 ("nndesk-net", "^0.1"),
                 ("nndesk-media", "^0.1"),
                 ("nndesk-platform", "^0.1"),
@@ -84,6 +99,7 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
             "nndesk-ui",
             &[
                 ("nndesk-proto", "^0.1"),
+                ("nndesk-session-core", "^0.1"),
                 ("gpui-kit", "=1.2.0"),
                 ("gpui", "=0.3.0"),
             ],
@@ -121,8 +137,12 @@ fn valid_v2_capability_dag_passes_all_checks() {
 }
 
 #[test]
-fn catches_cross_layer_edges_in_new_capability_dag() {
+fn rejects_removed_legacy_crates_and_cross_layer_edges() {
     let mut packages = valid_v2_workspace();
+    packages.insert(
+        "nndesk-domain".to_owned(),
+        make_pkg("nndesk-domain", &[("nndesk-proto", "^0.1")]),
+    );
     packages.insert(
         "nndesk-proto".to_owned(),
         make_pkg("nndesk-proto", &[("serde", "^1"), ("tokio", "^1")]),
@@ -148,6 +168,11 @@ fn catches_cross_layer_edges_in_new_capability_dag() {
     );
 
     let violations = validate_packages(&packages);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("unexpected workspace package: nndesk-domain"))
+    );
     assert!(
         violations
             .iter()

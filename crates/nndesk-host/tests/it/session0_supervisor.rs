@@ -12,14 +12,14 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError,
-    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
-};
 use nndesk_host::{Session0Supervisor, SupervisorConfig};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DesktopKind, InfraError, ManagedWorkerProcess, SessionSnapshot, SessionSupervisorBackend,
     WINDOWS_DEFAULT_DESKTOP,
+};
+use nndesk_session_core::{
+    AppError,
+    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -39,7 +39,7 @@ impl VirtualDisplayPort for CountingVirtualDisplay {
         Ok(VirtualDisplayHandle {
             display_id: 1,
             slot: 0,
-            mode: nndesk_domain::VirtualDisplayMode::Extend,
+            mode: nndesk_proto::VirtualDisplayMode::Extend,
             token: "mock".to_owned(),
         })
     }

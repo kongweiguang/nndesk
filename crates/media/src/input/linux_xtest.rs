@@ -1,7 +1,7 @@
 //! Linux X11 原生键鼠输入注入器（基于纯 Rust `x11rb` XTest 扩展）。
 //!
 //! 关键契约与防坑：
-//! - 键盘事件经由 `nndesk_protocol::hid::resolve_hid_usage` + `hid_to_linux_evdev` 解析后，
+//! - 键盘事件经由 `nndesk_proto::protocol::hid::resolve_hid_usage` + `hid_to_linux_evdev` 解析后，
 //!   严格统一 `+8`（`evdev_to_x11_keycode`）通过 `XTestFakeInput` 注入，跨布局零错键；
 //! - 完整支持五键鼠标（左 `1` / 中 `2` / 右 `3` / 侧键返回 `8` / 侧键前进 `9`）与四向滚轮（`4/5/6/7`）；
 //! - 维护已按下键码集合，支持 `update_displays` 动态拓扑刷新与 `release_all_modifiers` 彻底防卡键。
@@ -14,13 +14,13 @@ use std::{
     process::{Command, Stdio},
 };
 
-use nndesk_application::{
+use nndesk_proto::{
+    KeyState, MouseButton, ReliableInputEvent,
+    protocol::hid::{evdev_to_x11_keycode, hid_to_linux_evdev, resolve_hid_usage, usage},
+};
+use nndesk_session_core::{
     AppError,
     ports::media::{DisplayInfo, InputInjector},
-};
-use nndesk_protocol::{
-    KeyState, MouseButton, ReliableInputEvent,
-    hid::{evdev_to_x11_keycode, hid_to_linux_evdev, resolve_hid_usage, usage},
 };
 use tracing::{debug, info, warn};
 use x11rb::{

@@ -8,15 +8,15 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::{DeviceId, DeviceOs, EndpointIdentity, SessionId, StreamProfile};
+use nndesk_session_core::{
     FileTransferService, ViewerConnectRequest,
     ports::{
         system::ClipboardPort,
         transport::{PeerAddress, PeerTransport, TransportEndpoint},
     },
 };
-use nndesk_domain::{DeviceId, DeviceOs, EndpointIdentity, SessionId, StreamProfile};
-use nndesk_transport::IrohPeerTransport;
 use nndesk_ui::MacKeyMapping;
 
 /// 单会话待消费 `SystemControlAck` 队列上限。

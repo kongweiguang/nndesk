@@ -11,7 +11,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_infrastructure::{HostHardwareCodecModeDto, HostServiceSnapshot};
+use nndesk_platform::{HostHardwareCodecModeDto, HostServiceSnapshot};
 use nndesk_ui::{HardwareCodecMode, HardwareCodecStatusSnapshot, bridge::HardwareCodecSource};
 
 /// 本机解码角色只有在 `Active` 且报告硬解能力时才视为就绪。

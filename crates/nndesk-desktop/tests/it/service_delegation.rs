@@ -11,13 +11,13 @@ use std::sync::{
 };
 
 use crossbeam_channel::unbounded;
-use nndesk_application::ports::transport::TransportEndpoint;
 use nndesk_desktop::service_host_client::ServiceHostClient;
-use nndesk_domain::{AccessMode, DeviceOs, EndpointIdentity, SessionId};
-use nndesk_infrastructure::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
     HostIncomingControllerDto, HostServiceSnapshot, endpoint_id_from_ed25519_seed,
 };
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_proto::{AccessMode, DeviceOs, EndpointIdentity, SessionId};
+use nndesk_session_core::ports::transport::TransportEndpoint;
 
 #[tokio::test]
 async fn ed25519_seed_derivation_matches_iroh_endpoint_identity_exactly() {
@@ -91,7 +91,7 @@ async fn service_host_client_optimistic_disconnect_and_snapshot_accessors() {
 #[cfg(windows)]
 #[tokio::test]
 async fn service_host_client_routes_rotate_pin_update_config_and_clear_cloud_over_named_pipe() {
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostServiceConfigPatch, HostServiceRequest, HostServiceResponse,
         create_host_control_pipe_server, read_host_ipc_frame, verify_host_control_pipe_client,
         write_host_ipc_frame,
@@ -199,7 +199,7 @@ async fn service_host_client_routes_rotate_pin_update_config_and_clear_cloud_ove
 #[test]
 fn host_service_state_maps_cleanly_to_ui_snapshot() {
     use nndesk_desktop::ui_bridge::map_host_service_state_to_snapshot;
-    use nndesk_infrastructure::HostServiceRuntimeState;
+    use nndesk_platform::HostServiceRuntimeState;
 
     let unsupported =
         map_host_service_state_to_snapshot(HostServiceRuntimeState::Unsupported, false);
@@ -246,7 +246,7 @@ fn host_service_state_maps_cleanly_to_ui_snapshot() {
 
 #[cfg(windows)]
 fn test_codec_snapshot(
-    mode: nndesk_infrastructure::HostHardwareCodecModeDto,
+    mode: nndesk_platform::HostHardwareCodecModeDto,
     user_enabled: bool,
     hw_encoder: bool,
 ) -> HostServiceSnapshot {
@@ -264,7 +264,7 @@ fn test_codec_snapshot(
         allow_file_transfer: true,
         identity_adopted: true,
         incoming_controllers: Vec::new(),
-        hardware_codec: Some(nndesk_infrastructure::HostHardwareCodecDto {
+        hardware_codec: Some(nndesk_platform::HostHardwareCodecDto {
             mode,
             user_enabled,
             hw_encoder,
@@ -286,7 +286,7 @@ fn test_codec_snapshot(
 #[tokio::test]
 async fn service_host_client_codec_only_snapshot_diff_notifies_console() {
     use nndesk_desktop::runtime::WindowCommand;
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse,
         create_host_control_pipe_server, read_host_ipc_frame, verify_host_control_pipe_client,
         write_host_ipc_frame,
@@ -295,7 +295,7 @@ async fn service_host_client_codec_only_snapshot_diff_notifies_console() {
     let pipe_name = format!(r"\\.\pipe\nndesk-test-codec-diff-{}", uuid::Uuid::new_v4());
     let initial = test_codec_snapshot(HostHardwareCodecModeDto::Active, true, true);
     let mut updated = initial.clone();
-    updated.hardware_codec = Some(nndesk_infrastructure::HostHardwareCodecDto {
+    updated.hardware_codec = Some(nndesk_platform::HostHardwareCodecDto {
         mode: HostHardwareCodecModeDto::SoftwareOnlyNoHardware,
         user_enabled: true,
         hw_encoder: false,
@@ -355,7 +355,7 @@ async fn service_host_client_codec_only_snapshot_diff_notifies_console() {
 #[tokio::test]
 async fn service_host_client_disconnect_and_reconnect_flip_notifications() {
     use nndesk_desktop::runtime::WindowCommand;
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse,
         create_host_control_pipe_server, read_host_ipc_frame, verify_host_control_pipe_client,
         write_host_ipc_frame,
@@ -418,7 +418,7 @@ async fn service_host_client_disconnect_and_reconnect_flip_notifications() {
 #[cfg(windows)]
 #[tokio::test]
 async fn service_host_client_reprobe_await_refreshes_snapshot_immediately() {
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse,
         create_host_control_pipe_server, read_host_ipc_frame, verify_host_control_pipe_client,
         write_host_ipc_frame,
@@ -427,7 +427,7 @@ async fn service_host_client_reprobe_await_refreshes_snapshot_immediately() {
     let pipe_name = format!(r"\\.\pipe\nndesk-test-reprobe-{}", uuid::Uuid::new_v4());
     let initial = test_codec_snapshot(HostHardwareCodecModeDto::Active, true, false);
     let mut updated = initial.clone();
-    updated.hardware_codec = Some(nndesk_infrastructure::HostHardwareCodecDto {
+    updated.hardware_codec = Some(nndesk_platform::HostHardwareCodecDto {
         mode: HostHardwareCodecModeDto::Active,
         user_enabled: true,
         hw_encoder: true,
@@ -498,20 +498,20 @@ async fn service_host_client_reprobe_await_refreshes_snapshot_immediately() {
 #[cfg(windows)]
 #[tokio::test]
 async fn service_host_client_sync_preference_await_updates_snapshot() {
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostServiceRequest, HostServiceResponse, create_host_control_pipe_server,
         read_host_ipc_frame, verify_host_control_pipe_client, write_host_ipc_frame,
     };
 
     let pipe_name = format!(r"\\.\pipe\nndesk-test-sync-pref-{}", uuid::Uuid::new_v4());
     let initial = test_codec_snapshot(
-        nndesk_infrastructure::HostHardwareCodecModeDto::Active,
+        nndesk_platform::HostHardwareCodecModeDto::Active,
         true,
         true,
     );
     let mut updated = initial.clone();
-    updated.hardware_codec = Some(nndesk_infrastructure::HostHardwareCodecDto {
-        mode: nndesk_infrastructure::HostHardwareCodecModeDto::DisabledByUser,
+    updated.hardware_codec = Some(nndesk_platform::HostHardwareCodecDto {
+        mode: nndesk_platform::HostHardwareCodecModeDto::DisabledByUser,
         user_enabled: false,
         hw_encoder: false,
         fault_code_hex: None,
@@ -577,7 +577,7 @@ async fn service_host_client_sync_preference_await_updates_snapshot() {
 #[tokio::test]
 async fn service_host_client_late_connect_reconciles_desired_codec_preference() {
     use nndesk_desktop::runtime::WindowCommand;
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse,
         create_host_control_pipe_server, read_host_ipc_frame, verify_host_control_pipe_client,
         write_host_ipc_frame,
@@ -586,7 +586,7 @@ async fn service_host_client_late_connect_reconciles_desired_codec_preference() 
     let pipe_name = format!(r"\\.\pipe\nndesk-test-late-online-{}", uuid::Uuid::new_v4());
     let initial = test_codec_snapshot(HostHardwareCodecModeDto::Active, true, true);
     let mut updated = initial.clone();
-    updated.hardware_codec = Some(nndesk_infrastructure::HostHardwareCodecDto {
+    updated.hardware_codec = Some(nndesk_platform::HostHardwareCodecDto {
         mode: HostHardwareCodecModeDto::DisabledByUser,
         user_enabled: false,
         hw_encoder: false,
@@ -707,12 +707,11 @@ fn spawn_pipe_responder<F, Fut>(
     tokio::task::JoinHandle<()>,
 )
 where
-    F: Fn(nndesk_infrastructure::HostServiceRequest) -> Fut + Send + Sync + 'static,
-    Fut: std::future::Future<Output = Option<nndesk_infrastructure::HostServiceResponse>>
-        + Send
-        + 'static,
+    F: Fn(nndesk_platform::HostServiceRequest) -> Fut + Send + Sync + 'static,
+    Fut:
+        std::future::Future<Output = Option<nndesk_platform::HostServiceResponse>> + Send + 'static,
 {
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostServiceRequest, create_host_control_pipe_server, read_host_ipc_frame,
         verify_host_control_pipe_client, write_host_ipc_frame,
     };
@@ -781,7 +780,7 @@ async fn stop_pipe_responder(
 #[cfg(windows)]
 #[tokio::test]
 async fn legacy_online_service_reconciles_once_across_multiple_polls() {
-    use nndesk_infrastructure::{HostServiceRequest, HostServiceResponse};
+    use nndesk_platform::{HostServiceRequest, HostServiceResponse};
 
     let pipe_name = format!(r"\\.\pipe\nndesk-test-legacy-once-{}", uuid::Uuid::new_v4());
     let (tx, _rx) = unbounded();
@@ -847,9 +846,7 @@ async fn legacy_online_service_reconciles_once_across_multiple_polls() {
 #[cfg(windows)]
 #[tokio::test]
 async fn modern_degraded_service_with_matching_pref_emits_zero_reconcile_writes() {
-    use nndesk_infrastructure::{
-        HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse,
-    };
+    use nndesk_platform::{HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse};
 
     for mode in [
         HostHardwareCodecModeDto::DisabledByEnvOrCli,
@@ -916,7 +913,7 @@ async fn modern_degraded_service_with_matching_pref_emits_zero_reconcile_writes(
 #[cfg(windows)]
 #[tokio::test]
 async fn failed_reconciliation_backs_off_instead_of_spamming_every_poll() {
-    use nndesk_infrastructure::{HostServiceRequest, HostServiceResponse};
+    use nndesk_platform::{HostServiceRequest, HostServiceResponse};
 
     let pipe_name = format!(
         r"\\.\pipe\nndesk-test-reconcile-backoff-{}",
@@ -981,9 +978,7 @@ async fn failed_reconciliation_backs_off_instead_of_spamming_every_poll() {
 #[cfg(windows)]
 #[tokio::test]
 async fn stale_poll_response_and_stale_offline_error_cannot_overwrite_newer_mutation() {
-    use nndesk_infrastructure::{
-        HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse,
-    };
+    use nndesk_platform::{HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse};
     use tokio::sync::Notify;
 
     // 阶段 A：延迟的旧 GetSnapshot 响应不得覆盖已完成硬件偏好同步的新快照。
@@ -1122,7 +1117,7 @@ async fn stale_poll_response_and_stale_offline_error_cannot_overwrite_newer_muta
 #[cfg(windows)]
 #[tokio::test]
 async fn overlapping_retry_and_adopt_are_serialized_and_carry_latest_hardware_pref() {
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostHardwareCodecModeDto, HostServiceAdoptPayload, HostServiceConfigPatch,
         HostServiceRequest, HostServiceResponse, encode_host_secret_b64,
     };
@@ -1254,9 +1249,7 @@ async fn overlapping_retry_and_adopt_are_serialized_and_carry_latest_hardware_pr
 #[cfg(windows)]
 #[tokio::test]
 async fn await_hardware_codec_probe_await_refreshes_snapshot_and_tolerates_legacy_error() {
-    use nndesk_infrastructure::{
-        HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse,
-    };
+    use nndesk_platform::{HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse};
 
     let pipe_name = format!(r"\\.\pipe\nndesk-test-await-probe-{}", uuid::Uuid::new_v4());
     let initial = test_codec_snapshot(
@@ -1317,9 +1310,7 @@ async fn await_hardware_codec_probe_await_refreshes_snapshot_and_tolerates_legac
 #[cfg(windows)]
 #[tokio::test]
 async fn clear_cloud_session_acquires_mutation_lock_before_ipc() {
-    use nndesk_infrastructure::{
-        HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse,
-    };
+    use nndesk_platform::{HostHardwareCodecModeDto, HostServiceRequest, HostServiceResponse};
     use tokio::sync::Notify;
 
     let pipe_name = format!(

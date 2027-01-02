@@ -4,7 +4,7 @@
 
 //! @author kongweiguang
 
-use nndesk_application::SystemControlKind;
+use nndesk_session_core::SystemControlKind;
 
 use crate::{
     bridge::SystemControlAck,

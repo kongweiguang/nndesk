@@ -13,17 +13,6 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
-    AppError, AuthMethod, DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService,
-    HostSessionConfig, HostSessionOrchestrator, ReliableInputEvent, ShutdownDeadline,
-    SystemControlKind, ViewerConnectRequest,
-    ports::{
-        media::{
-            CaptureOutcome, CapturedFrame, DisplayInfo, InputInjector, PixelFormat, ScreenCapturer,
-        },
-        transport::TransportEndpoint,
-    },
-};
 #[cfg(any(windows, target_os = "macos"))]
 use nndesk_desktop::host_service::deps_with_effective_hardware_encoder;
 use nndesk_desktop::{
@@ -34,11 +23,6 @@ use nndesk_desktop::{
     shared_peer::{current_device_os, now_unix_us},
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
-use nndesk_domain::{
-    AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, SessionPhase, StreamProfile,
-    VideoCodecKind,
-};
-use nndesk_infrastructure::create_host_power_control;
 #[cfg(any(windows, target_os = "macos"))]
 use nndesk_media::{CodecBackendKind, set_hardware_codec_probe_unavailable};
 use nndesk_media::{
@@ -48,8 +32,24 @@ use nndesk_media::{
     set_guard_state_snapshot, set_hardware_codec_disabled_by_cli, set_hardware_codec_driver_fault,
     set_hardware_codec_user_enabled,
 };
-use nndesk_protocol::CodecCapabilities;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::create_host_power_control;
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::{
+    AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, SessionPhase, StreamProfile,
+    VideoCodecKind,
+};
+use nndesk_session_core::{
+    AppError, AuthMethod, DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService,
+    HostSessionConfig, HostSessionOrchestrator, ReliableInputEvent, ShutdownDeadline,
+    SystemControlKind, ViewerConnectRequest,
+    ports::{
+        media::{
+            CaptureOutcome, CapturedFrame, DisplayInfo, InputInjector, PixelFormat, ScreenCapturer,
+        },
+        transport::TransportEndpoint,
+    },
+};
 use nndesk_ui::{SessionCommandBridge, SystemControlAck};
 use tempfile::TempDir;
 
@@ -207,7 +207,7 @@ struct LoopbackHarness {
     host_orch: Arc<HostSessionOrchestrator>,
     host_svc: Arc<HostRuntimeService>,
     #[cfg(any(windows, target_os = "macos"))]
-    host_addr: nndesk_transport::PeerAddress,
+    host_addr: nndesk_net::PeerAddress,
     #[cfg(any(windows, target_os = "macos"))]
     host_caps: CodecCapabilities,
     #[cfg(any(windows, target_os = "macos"))]
@@ -336,7 +336,7 @@ impl LoopbackHarness {
     async fn connect_viewer(
         diag_dir: &std::path::Path,
         viewer_ep: Arc<IrohTransportEndpoint>,
-        host_addr: nndesk_transport::PeerAddress,
+        host_addr: nndesk_net::PeerAddress,
         pin: &str,
         host_caps: CodecCapabilities,
     ) -> (Arc<LiveViewerSession>, Arc<DesktopSessionBridge>) {
@@ -725,11 +725,11 @@ async fn real_hardware_encoder_failure_keeps_fallback_reason() {
 /// 使重测恢复回环测试能产出真实可解码 H.264 帧，同时完全不依赖物理 GPU 或 ScreenCaptureKit。
 #[cfg(any(windows, target_os = "macos"))]
 struct FakeHardwareFlagEncoder {
-    inner: Box<dyn nndesk_application::ports::media::VideoEncoder>,
+    inner: Box<dyn nndesk_session_core::ports::media::VideoEncoder>,
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-impl nndesk_application::ports::media::VideoEncoder for FakeHardwareFlagEncoder {
+impl nndesk_session_core::ports::media::VideoEncoder for FakeHardwareFlagEncoder {
     /// 返回被包装编码器的标准类型（H.264）。
     fn kind(&self) -> VideoCodecKind {
         self.inner.kind()
@@ -741,16 +741,16 @@ impl nndesk_application::ports::media::VideoEncoder for FakeHardwareFlagEncoder 
     /// 透传热重配到内部编码器，维持合法码率与分辨率输出。
     fn reconfigure(
         &mut self,
-        cfg: &nndesk_application::ports::media::EncoderConfig,
+        cfg: &nndesk_session_core::ports::media::EncoderConfig,
     ) -> Result<(), AppError> {
         self.inner.reconfigure(cfg)
     }
     /// 透传 H.264 档次提示，避免偏离正常编码器行为。
-    fn set_h264_profile_hint(&mut self, hint: nndesk_application::ports::media::H264ProfileHint) {
+    fn set_h264_profile_hint(&mut self, hint: nndesk_session_core::ports::media::H264ProfileHint) {
         self.inner.set_h264_profile_hint(hint);
     }
     /// 透传协商落地配置，保持与 `select_encoder` 一致。
-    fn negotiated_config(&self) -> Option<nndesk_application::ports::media::EncoderConfig> {
+    fn negotiated_config(&self) -> Option<nndesk_session_core::ports::media::EncoderConfig> {
         self.inner.negotiated_config()
     }
     /// 透传强制 IDR 请求，确保重连与热切后立即出关键帧。
@@ -762,7 +762,7 @@ impl nndesk_application::ports::media::VideoEncoder for FakeHardwareFlagEncoder 
         &mut self,
         frame: &CapturedFrame,
         out: &mut Vec<u8>,
-    ) -> Result<nndesk_application::ports::media::EncodedPacketMeta, AppError> {
+    ) -> Result<nndesk_session_core::ports::media::EncodedPacketMeta, AppError> {
         self.inner.encode(frame, out)
     }
 }
@@ -1380,7 +1380,7 @@ async fn explicit_hw_enable_with_admitted_ctor_failure_keeps_software_fallback()
 struct FakeHardwareHevcEncoder;
 
 #[cfg(any(windows, target_os = "macos"))]
-impl nndesk_application::ports::media::VideoEncoder for FakeHardwareHevcEncoder {
+impl nndesk_session_core::ports::media::VideoEncoder for FakeHardwareHevcEncoder {
     /// 返回 HEVC 编码标准标识。
     fn kind(&self) -> VideoCodecKind {
         VideoCodecKind::Hevc
@@ -1392,7 +1392,7 @@ impl nndesk_application::ports::media::VideoEncoder for FakeHardwareHevcEncoder 
     /// 忽略测试重配参数并保持成功，验证控制面与协商结果。
     fn reconfigure(
         &mut self,
-        _cfg: &nndesk_application::ports::media::EncoderConfig,
+        _cfg: &nndesk_session_core::ports::media::EncoderConfig,
     ) -> Result<(), AppError> {
         Ok(())
     }
@@ -1403,12 +1403,12 @@ impl nndesk_application::ports::media::VideoEncoder for FakeHardwareHevcEncoder 
         &mut self,
         _frame: &CapturedFrame,
         out: &mut Vec<u8>,
-    ) -> Result<nndesk_application::ports::media::EncodedPacketMeta, AppError> {
+    ) -> Result<nndesk_session_core::ports::media::EncodedPacketMeta, AppError> {
         out.extend_from_slice(&[
             0, 0, 0, 1, 0x40, 0x01, 0, 0, 0, 1, 0x42, 0x01, 0, 0, 0, 1, 0x44, 0x01, 0, 0, 0, 1,
             0x26, 0x01, 0xA0,
         ]);
-        Ok(nndesk_application::ports::media::EncodedPacketMeta {
+        Ok(nndesk_session_core::ports::media::EncodedPacketMeta {
             is_keyframe: true,
             encode_time_us: 20,
             is_hdr10: false,
@@ -1894,7 +1894,7 @@ async fn hardware_codec_toggle_overlap_with_update_profile_recomputes_negotiatio
 /// 主控端快照的 `remote_video_capabilities` 必须从 H.264-only 实时更新为 HEVC+4:4:4+HDR10。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn desktop_host_readvertises_updated_video_capabilities_to_viewer_snapshot() {
-    use nndesk_protocol::HostVideoCapabilities;
+    use nndesk_proto::HostVideoCapabilities;
 
     let _lock = HW_GATE_TEST_LOCK.lock().await;
     let _reset = GuardResetOnDrop;
@@ -1967,7 +1967,7 @@ async fn desktop_video_capabilities_publisher_prevents_stale_hevc_overwrite() {
     use nndesk_desktop::host_pumps::{
         PublishedPeerCapabilitiesState, run_video_capabilities_publisher,
     };
-    use nndesk_protocol::{HostVideoCapabilities, encode_host_video_capability_bits};
+    use nndesk_proto::{HostVideoCapabilities, encode_host_video_capability_bits};
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
 
@@ -2036,7 +2036,7 @@ async fn desktop_video_capabilities_publisher_prevents_stale_hevc_overwrite() {
                         capture_backend,
                         &caps,
                     );
-                    let info = nndesk_protocol::PeerCapabilitiesExtInfo::from_message(&msg)
+                    let info = nndesk_proto::PeerCapabilitiesExtInfo::from_message(&msg)
                         .expect("ext info");
                     delivered.lock().expect("delivered").push((
                         info.host_video_capabilities().expect("video caps"),

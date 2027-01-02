@@ -9,9 +9,9 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{ControlMessage, ShutdownDeadline, ports::transport::PeerTransport};
-use nndesk_domain::SessionId;
-use nndesk_transport::{IrohPeerTransport, IrohTransportEndpoint};
+use nndesk_net::{IrohPeerTransport, IrohTransportEndpoint};
+use nndesk_proto::SessionId;
+use nndesk_session_core::{ControlMessage, ShutdownDeadline, ports::transport::PeerTransport};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
@@ -248,7 +248,7 @@ impl HostRuntimeService {
                 // 闭合 `spawn_session_pumps` 首次发包与插入活跃表之间的能力更新窗口，仍由同一串行发布任务发送。
                 let (previous, desktop_count, catchup_notify) = {
                     let mut guard = self.active_sessions.lock().await;
-                    let current_bits = nndesk_protocol::encode_host_video_capability_bits(
+                    let current_bits = nndesk_proto::encode_host_video_capability_bits(
                         &self.deps.orchestrator.host_capabilities(),
                     );
                     let notify = running.video_caps_notify_if_stale(current_bits);

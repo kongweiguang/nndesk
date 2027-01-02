@@ -4,11 +4,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_domain::{EndpointIdentity, SessionId};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     HostServiceAdoptPayload, HostServiceConfigPatch, HostServiceRequest, HostServiceResponse,
     HostServiceSnapshot, PatchValue, encode_host_secret_b64, endpoint_id_from_ed25519_seed,
 };
+use nndesk_proto::{EndpointIdentity, SessionId};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -221,7 +221,7 @@ impl ServiceHostClient {
     /// 非阻塞同步云端账号会话 JSON 至系统服务；`None` 表示明确清除而非不修改。
     pub fn push_account_session_async(self: &Arc<Self>, session_json: Option<String>) {
         self.push_config_async(HostServiceConfigPatch {
-            account_session_json: nndesk_infrastructure::PatchValue::from_clearable(session_json),
+            account_session_json: nndesk_platform::PatchValue::from_clearable(session_json),
             ..HostServiceConfigPatch::default()
         });
     }
@@ -284,7 +284,7 @@ impl ServiceHostClient {
     /// 异步通知系统服务立即清空云端会话并停止心跳；登出意图必须同步清除完整 desired 中的旧会话。
     pub async fn clear_cloud_session(&self) -> Result<(), String> {
         self.record_desired_patch(HostServiceConfigPatch {
-            account_session_json: nndesk_infrastructure::PatchValue::Clear,
+            account_session_json: nndesk_platform::PatchValue::Clear,
             ..HostServiceConfigPatch::default()
         });
         let _guard = self.mutation_lock.lock().await;

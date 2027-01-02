@@ -10,16 +10,16 @@ use tracing_subscriber::EnvFilter;
 /// 首行接入跨进程状态自愈看门狗早退入口，随后锁定 Windows `PerMonitorV2` DPI 感知、
 /// 支持 `--version`/`-V` 快速版本查询，并执行无头宿主或系统服务生命周期。
 fn main() -> ExitCode {
-    if let Some(code) = nndesk_infrastructure::maybe_run_state_watchdog_from_args() {
+    if let Some(code) = nndesk_platform::maybe_run_state_watchdog_from_args() {
         return code;
     }
-    if let Some(code) = nndesk_infrastructure::maybe_run_clipboard_files_probe_from_args() {
+    if let Some(code) = nndesk_platform::maybe_run_clipboard_files_probe_from_args() {
         return code;
     }
     if let Some(code) = nndesk_media::maybe_run_codec_probe_child_from_args() {
         return code;
     }
-    nndesk_infrastructure::enable_per_monitor_dpi_awareness();
+    nndesk_platform::enable_per_monitor_dpi_awareness();
 
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
         println!("nndesk-host {}", env!("CARGO_PKG_VERSION"));

@@ -11,7 +11,7 @@ use std::{
 };
 
 use crossbeam_channel::Receiver;
-use nndesk_application::{AppError, ports::media::CapturedFrame};
+use nndesk_session_core::{AppError, ports::media::CapturedFrame};
 use tracing::{debug, warn};
 
 use super::{HostPipelineCommand, loop_state::HostLoopState};
@@ -262,8 +262,8 @@ impl HostLoopState {
         }
         let (chroma, color_depth) = self.core.last_pipeline_shape.map_or(
             (
-                nndesk_domain::ChromaSubsampling::Yuv420,
-                nndesk_domain::ColorDepth::Bit8,
+                nndesk_proto::ChromaSubsampling::Yuv420,
+                nndesk_proto::ColorDepth::Bit8,
             ),
             |shape| (shape.chroma, shape.color_depth),
         );

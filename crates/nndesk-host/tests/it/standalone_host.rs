@@ -1,7 +1,7 @@
 //! @author kongweiguang
 
-use nndesk_application::host::standalone_app::app_icons;
-use nndesk_protocol::{ControlMessage, MAX_APP_ICON_BYTES, MAX_APP_ICONS};
+use nndesk_proto::{ControlMessage, MAX_APP_ICON_BYTES, MAX_APP_ICONS};
+use nndesk_session_core::host::standalone_app::app_icons;
 
 /// 提取失败和异常大图片均不突破每个请求的工作量上限。
 #[test]
@@ -25,12 +25,6 @@ fn icons_limit_work_not_only_successes() {
 
 #[cfg(windows)]
 mod standalone_host_input_regressions {
-    use nndesk_application::{
-        DiscoveredWindow, DiscoveredWindowKind, DiscoveredWindowRect as Rect, NativeWindowHandle,
-        WindowCaptureError, WindowDiscoveryPort, WindowInstanceToken, WindowLifecycleSubscription,
-        host::standalone_app::WindowSession,
-    };
-    use nndesk_domain::SessionId;
     use nndesk_media::input::{
         VirtualDesktopBounds,
         win_window_input::{
@@ -38,9 +32,15 @@ mod standalone_host_input_regressions {
             WindowInputRebind, WindowInputSystem,
         },
     };
-    use nndesk_protocol::{
+    use nndesk_proto::SessionId;
+    use nndesk_proto::{
         AppWindowInputEvent as Event, AppWindowPauseReason as Pause, FEAT_STANDALONE_APP,
         FEAT_STANDALONE_INPUT_EPOCH, KeyState, ModifierFlags as Mods, PeerCapabilitiesExtInfo,
+    };
+    use nndesk_session_core::{
+        DiscoveredWindow, DiscoveredWindowKind, DiscoveredWindowRect as Rect, NativeWindowHandle,
+        WindowCaptureError, WindowDiscoveryPort, WindowInstanceToken, WindowLifecycleSubscription,
+        host::standalone_app::WindowSession,
     };
     use std::sync::{
         Arc,

@@ -243,7 +243,7 @@ impl Session {
                 // CPU 回退是一次性降级决策：后续重建不得再次尝试已知失败的硬件候选。
                 hardware: self.start.hardware && !cpu,
                 vram: self.start.vram && !cpu,
-                h264_profile_hint: nndesk_application::resolve_h264_profile_hint(
+                h264_profile_hint: nndesk_session_core::resolve_h264_profile_hint(
                     &self.start.record.peer_capabilities,
                 ),
                 peer_supported_codecs: self.start.record.peer_capabilities.supported_codecs.clone(),

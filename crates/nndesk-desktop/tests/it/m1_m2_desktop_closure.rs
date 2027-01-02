@@ -14,15 +14,6 @@ use crate::common::{
     CountingInjector, RecordingSystemControl, TEST_HEIGHT, TEST_WIDTH, h264_software_caps,
 };
 use chrono::Utc;
-use nndesk_application::{
-    AppError, DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService, HostSessionConfig,
-    HostSessionOrchestrator, ShutdownDeadline, ViewerConnectRequest,
-    ports::{
-        media::{CaptureOutcome, CapturedFrame, DisplayInfo, PixelFormat, ScreenCapturer},
-        system::SleepInhibitPort,
-        transport::TransportEndpoint,
-    },
-};
 use nndesk_desktop::{
     host_service::{HostRuntimeDeps, HostRuntimeService},
     session_bridge::DesktopSessionBridge,
@@ -31,10 +22,19 @@ use nndesk_desktop::{
     win_cursor_lock::{emit_split_raw_delta, new_pointer_lock_handle_with_callback},
     win_window_ops::{SessionWindowTarget, clear_saved_mini_window_rect},
 };
-use nndesk_domain::{AccessMode, AccessPolicy, SessionId, SessionPhase, StreamProfile};
-use nndesk_infrastructure::SystemControlAdapter;
-use nndesk_protocol::AuthMethod;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::SystemControlAdapter;
+use nndesk_proto::AuthMethod;
+use nndesk_proto::{AccessMode, AccessPolicy, SessionId, SessionPhase, StreamProfile};
+use nndesk_session_core::{
+    AppError, DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService, HostSessionConfig,
+    HostSessionOrchestrator, ShutdownDeadline, ViewerConnectRequest,
+    ports::{
+        media::{CaptureOutcome, CapturedFrame, DisplayInfo, PixelFormat, ScreenCapturer},
+        system::SleepInhibitPort,
+        transport::TransportEndpoint,
+    },
+};
 use nndesk_ui::SessionCommandBridge;
 use tempfile::TempDir;
 

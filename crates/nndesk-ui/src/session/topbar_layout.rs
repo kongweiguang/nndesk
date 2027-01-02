@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, MouseDownEvent, Window};
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
 
 use crate::{session::RemoteSessionView, theme::ui_surface::session_topbar_budget};
 

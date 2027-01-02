@@ -3,7 +3,7 @@
 //! 根因设计约束：
 //! - 严格区分 5 档视觉状态（`Neutral` 灰点待检测 / `Probing` 探测中 / `Good` / `Warning` / `Critical`），
 //!   未探测时绝不伪造绿色就绪态或红色 UDP 封禁告警；
-//! - 主控台未连接远端会话时 100% 复用 `nndesk_application::diagnose_local_env` 与
+//! - 主控台未连接远端会话时 100% 复用 `nndesk_session_core::diagnose_local_env` 与
 //!   `build_local_ai_troubleshoot_prompt` 单一真值，隐藏「对端：」行并展示真实本机 STUN 耗时与映射地址；
 //! - 复制按钮内置 1.5s `"已复制 ✓"` 瞬时文案反馈代次状态，消除右上角浮层内视线盲区。
 //!
@@ -18,12 +18,12 @@ pub use view::{
     LinkDiagSectionSpec, diag_level_color, diag_tone_color, render_link_diagnostics_section,
 };
 
-use nndesk_application::{
+use nndesk_proto::{TelemetrySnapshot, TransportPathKind};
+use nndesk_session_core::{
     AiPromptRole, DiagHealthLevel, LinkDiagReport, LinkPathMode, LinkRootCause, PeerNetEnvSnapshot,
     ProxyRuleFlavor, build_ai_troubleshoot_prompt, build_local_ai_troubleshoot_prompt,
     build_proxy_direct_rules, diagnose_link, diagnose_local_env,
 };
-use nndesk_domain::{TelemetrySnapshot, TransportPathKind};
 
 use crate::bridge::{ConsoleLinkDiagOutcome, LocalNetProbeSnapshot};
 
@@ -246,25 +246,25 @@ pub fn format_local_probe_env_line(env: &PeerNetEnvSnapshot, probed: bool) -> St
 }
 
 /// 按当前界面语言返回 NAT 拓扑展示标签（保持与 `NatTopologyKind::label_zh` 简体中文语义完全一致）。
-pub fn localize_nat_topology_kind(kind: nndesk_domain::NatTopologyKind) -> &'static str {
+pub fn localize_nat_topology_kind(kind: nndesk_proto::NatTopologyKind) -> &'static str {
     match kind {
-        nndesk_domain::NatTopologyKind::Cone => crate::i18n::t("tools.diag.nat.cone"),
-        nndesk_domain::NatTopologyKind::Symmetric => crate::i18n::t("tools.diag.nat.symmetric"),
-        nndesk_domain::NatTopologyKind::UdpBlocked => crate::i18n::t("tools.diag.nat.udp_blocked"),
-        nndesk_domain::NatTopologyKind::Unknown => crate::i18n::t("tools.diag.nat.unknown"),
+        nndesk_proto::NatTopologyKind::Cone => crate::i18n::t("tools.diag.nat.cone"),
+        nndesk_proto::NatTopologyKind::Symmetric => crate::i18n::t("tools.diag.nat.symmetric"),
+        nndesk_proto::NatTopologyKind::UdpBlocked => crate::i18n::t("tools.diag.nat.udp_blocked"),
+        nndesk_proto::NatTopologyKind::Unknown => crate::i18n::t("tools.diag.nat.unknown"),
     }
 }
 
 /// 按当前界面语言返回单机预检 NAT 拓扑标签，诚实区分未探测与离线/DNS 受限。
 pub fn localize_local_nat_topology_kind(
-    kind: nndesk_domain::NatTopologyKind,
+    kind: nndesk_proto::NatTopologyKind,
     probed: bool,
 ) -> &'static str {
     match (kind, probed) {
-        (nndesk_domain::NatTopologyKind::Unknown, false) => {
+        (nndesk_proto::NatTopologyKind::Unknown, false) => {
             crate::i18n::t("tools.diag.nat.local_unprobed")
         }
-        (nndesk_domain::NatTopologyKind::Unknown, true) => {
+        (nndesk_proto::NatTopologyKind::Unknown, true) => {
             crate::i18n::t("tools.diag.nat.local_unavailable")
         }
         _ => localize_nat_topology_kind(kind),

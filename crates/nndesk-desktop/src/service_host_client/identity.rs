@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_infrastructure::HostServiceSnapshot;
+use nndesk_platform::HostServiceSnapshot;
 
 use super::{
     SNAPSHOT_ORDERING, ServiceHostClient, adopt::AdoptFlow, convergence::SnapshotApply, ipc,

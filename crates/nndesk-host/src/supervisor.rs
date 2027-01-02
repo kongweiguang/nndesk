@@ -16,11 +16,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError, AudioEndpointPort, ShutdownDeadline, ports::media::VirtualDisplayPort,
-};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     ManagedWorkerProcess, SessionSnapshot, SessionSupervisorBackend, WINDOWS_DEFAULT_DESKTOP,
+};
+use nndesk_session_core::{
+    AppError, AudioEndpointPort, ShutdownDeadline, ports::media::VirtualDisplayPort,
 };
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;

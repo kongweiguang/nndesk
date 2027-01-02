@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{ClipboardPayload, ports::system::ClipboardPort};
+use nndesk_session_core::{ClipboardPayload, ports::system::ClipboardPort};
 use tokio::{sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
@@ -97,7 +97,7 @@ impl LatestClipboardWriter {
         let applied = Arc::clone(&self.applied_seq);
         let settled = Arc::clone(&self.settled);
         let idle = Arc::clone(&self.idle);
-        let token = nndesk_infrastructure::ClipboardWriteToken::acquire();
+        let token = nndesk_platform::ClipboardWriteToken::acquire();
         tokio::spawn(async move {
             loop {
                 let notified = notify.notified();
@@ -143,9 +143,7 @@ impl LatestClipboardWriter {
                 }
                 *settled.lock().unwrap_or_else(|p| p.into_inner()) = Some((seq, applied_now));
                 idle.notify_waiters();
-                if !applied_now
-                    && !nndesk_infrastructure::clipboard_write_token_is_active(token.id())
-                {
+                if !applied_now && !nndesk_platform::clipboard_write_token_is_active(token.id()) {
                     // 本会话写盘令牌已被退役，继续写入只会覆盖新会话剪贴板。
                     break;
                 }

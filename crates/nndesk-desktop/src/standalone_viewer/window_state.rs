@@ -8,8 +8,8 @@ use super::{
     routing::Router,
     state,
 };
-use nndesk_domain::{QuickLaunchApp, SessionId};
-use nndesk_protocol::RemoteAppWindowDescriptor;
+use nndesk_proto::RemoteAppWindowDescriptor;
+use nndesk_proto::{QuickLaunchApp, SessionId};
 use nndesk_ui::{AppWindowCandidate, AppWindowControlState};
 use std::{collections::BTreeMap, sync::Arc};
 

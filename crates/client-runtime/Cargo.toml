@@ -13,11 +13,10 @@ name = "nndesk_client_runtime"
 path = "src/lib.rs"
 
 [dependencies]
-nndesk-domain.workspace = true
-nndesk-protocol.workspace = true
-nndesk-application.workspace = true
-nndesk-transport.workspace = true
-nndesk-infrastructure = { workspace = true, default-features = false }
+nndesk-proto.workspace = true
+nndesk-session-core.workspace = true
+nndesk-net.workspace = true
+nndesk-platform = { workspace = true, default-features = false }
 bytes.workspace = true
 chrono.workspace = true
 serde.workspace = true

@@ -9,8 +9,8 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::ports::storage::{AppSettings, SettingsStore};
-use nndesk_domain::AccountScope;
+use nndesk_proto::AccountScope;
+use nndesk_session_core::ports::storage::{AppSettings, SettingsStore};
 use tracing::warn;
 
 use super::{AccountSyncManager, account_scope_from_session};
@@ -33,7 +33,7 @@ impl AccountSyncManager {
     /// 将服务端返回的本机权威名称应用到本地设置与运行态，绝不发起任何服务端写回。
     pub(super) async fn apply_server_pulled_host_name(
         &self,
-        endpoint: &nndesk_domain::EndpointIdentity,
+        endpoint: &nndesk_proto::EndpointIdentity,
         server_name: &str,
         expected_gen: u64,
     ) -> Result<bool, String> {
@@ -45,7 +45,7 @@ impl AccountSyncManager {
             return Ok(false);
         }
         let trimmed = server_name.trim();
-        if trimmed.is_empty() || nndesk_application::is_placeholder_device_name(trimmed) {
+        if trimmed.is_empty() || nndesk_session_core::is_placeholder_device_name(trimmed) {
             return Ok(false);
         }
         let clean: String = trimmed.chars().take(64).collect();
@@ -150,9 +150,9 @@ impl AccountSyncManager {
         drop(_op_guard);
         if let Some(rt) = &runtime {
             if let Some(ref svc) = self.service_host {
-                svc.push_config_async(nndesk_infrastructure::HostServiceConfigPatch {
+                svc.push_config_async(nndesk_platform::HostServiceConfigPatch {
                     device_name: Some(saved.device_name.clone()),
-                    ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                    ..nndesk_platform::HostServiceConfigPatch::default()
                 });
             } else if let Some(mdns) = &rt.lan_discovery
                 && let Err(err) = crate::runtime::sync_lan_advertising(
@@ -170,9 +170,9 @@ impl AccountSyncManager {
                 .window_cmd_tx
                 .send(WindowCommand::RefreshConsoleSnapshots);
         } else if let Some(ref svc) = self.service_host {
-            svc.push_config_async(nndesk_infrastructure::HostServiceConfigPatch {
+            svc.push_config_async(nndesk_platform::HostServiceConfigPatch {
                 device_name: Some(saved.device_name.clone()),
-                ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                ..nndesk_platform::HostServiceConfigPatch::default()
             });
         }
         Ok(true)
@@ -298,9 +298,9 @@ impl AccountSyncManager {
         drop(_op_guard);
         if let Some(rt) = &runtime {
             if let Some(ref svc) = self.service_host {
-                svc.push_config_async(nndesk_infrastructure::HostServiceConfigPatch {
+                svc.push_config_async(nndesk_platform::HostServiceConfigPatch {
                     device_name: Some(saved.device_name.clone()),
-                    ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                    ..nndesk_platform::HostServiceConfigPatch::default()
                 });
             } else if let Some(mdns) = &rt.lan_discovery
                 && let Err(err) = crate::runtime::sync_lan_advertising(
@@ -318,9 +318,9 @@ impl AccountSyncManager {
                 .window_cmd_tx
                 .send(WindowCommand::RefreshConsoleSnapshots);
         } else if let Some(ref svc) = self.service_host {
-            svc.push_config_async(nndesk_infrastructure::HostServiceConfigPatch {
+            svc.push_config_async(nndesk_platform::HostServiceConfigPatch {
                 device_name: Some(saved.device_name.clone()),
-                ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                ..nndesk_platform::HostServiceConfigPatch::default()
             });
         }
         Ok(saved)

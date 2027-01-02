@@ -20,8 +20,8 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{AppError, ports::transport::PeerTransport};
-use nndesk_domain::{DeviceId, PortMappingRule, PortProtocol, SessionId};
+use nndesk_proto::{DeviceId, PortMappingRule, PortProtocol, SessionId};
+use nndesk_session_core::{AppError, ports::transport::PeerTransport};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};

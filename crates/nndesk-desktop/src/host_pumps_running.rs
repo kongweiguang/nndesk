@@ -15,17 +15,17 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AudioEndpointPort, ShutdownDeadline,
-    ports::media::{AudioPlayer, InputInjector},
-    tools::VirtualClipboardShelf,
-};
-use nndesk_domain::{AccessMode, SessionId};
 pub use nndesk_host_runtime::session_pumps::{
     PublishedPeerCapabilitiesState, run_video_capabilities_publisher,
 };
 use nndesk_media::HostMediaRunner;
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::{AccessMode, SessionId};
+use nndesk_session_core::{
+    AudioEndpointPort, ShutdownDeadline,
+    ports::media::{AudioPlayer, InputInjector},
+    tools::VirtualClipboardShelf,
+};
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify},
     task::JoinHandle,

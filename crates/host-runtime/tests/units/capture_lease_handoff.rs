@@ -12,7 +12,22 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_media::{
+    CodecBackendKind, EncoderBackendChoice, EncoderSelectionOverride, EncoderSelectionRequest,
+    HostMediaConfig, HostMediaRunner,
+};
+use nndesk_net::{
+    AbrConfig, AbrController, EndpointConfig, IrohTransportEndpoint, PeerTransport,
+    TransportEndpoint,
+};
+use nndesk_platform::{
+    ClipboardOutboundGuard, FileSessionTrust, HostFileAccessGuard, HostFileAccessPolicy,
+};
+use nndesk_proto::{
+    AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, DeviceOs, StreamProfile,
+    VideoCodecKind,
+};
+use nndesk_session_core::{
     AppError, AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier,
     FileTransferService, HostPlatformCapabilities, HostSessionConfig, HostSessionOrchestrator,
     ReliableInputEvent, RemotePowerAction, ShutdownDeadline, ViewerConnectRequest,
@@ -26,21 +41,6 @@ use nndesk_application::{
     },
     tools::VirtualClipboardShelf,
     viewer::handshake::execute_viewer_auth,
-};
-use nndesk_domain::{
-    AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, DeviceOs, StreamProfile,
-    VideoCodecKind,
-};
-use nndesk_infrastructure::{
-    ClipboardOutboundGuard, FileSessionTrust, HostFileAccessGuard, HostFileAccessPolicy,
-};
-use nndesk_media::{
-    CodecBackendKind, EncoderBackendChoice, EncoderSelectionOverride, EncoderSelectionRequest,
-    HostMediaConfig, HostMediaRunner,
-};
-use nndesk_transport::{
-    AbrConfig, AbrController, EndpointConfig, IrohTransportEndpoint, PeerTransport,
-    TransportEndpoint,
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio_util::sync::CancellationToken;
@@ -384,7 +384,7 @@ struct LeaseTestHarness {
     fail_stage1: Arc<AtomicBool>,
     downgrade_444_to_420: Arc<AtomicBool>,
     session_generation: u64,
-    viewer_peer: Arc<nndesk_transport::IrohPeerTransport>,
+    viewer_peer: Arc<nndesk_net::IrohPeerTransport>,
     host_ep: Arc<IrohTransportEndpoint>,
     viewer_ep: Arc<IrohTransportEndpoint>,
 }
@@ -479,7 +479,7 @@ async fn build_harness(initial_codec: VideoCodecKind) -> LeaseTestHarness {
     let accept_task = tokio::spawn(async move {
         let peer = host_ep_accept.accept_peer().await.expect("accept peer");
         let peer_arc = Arc::new(peer);
-        let transport: Box<dyn nndesk_application::ports::transport::PeerTransport> =
+        let transport: Box<dyn nndesk_session_core::ports::transport::PeerTransport> =
             Box::new(SharedPeerTransport::new(Arc::clone(&peer_arc)));
         let record = orch_accept
             .handle_incoming_peer(
@@ -497,7 +497,7 @@ async fn build_harness(initial_codec: VideoCodecKind) -> LeaseTestHarness {
             .await
             .expect("connect peer"),
     );
-    let viewer_transport: Arc<dyn nndesk_application::ports::transport::PeerTransport> =
+    let viewer_transport: Arc<dyn nndesk_session_core::ports::transport::PeerTransport> =
         Arc::clone(&viewer_peer) as _;
     let mut initial_profile = StreamProfile::balanced();
     initial_profile.preferred_codec = initial_codec;
@@ -604,7 +604,7 @@ async fn build_harness(initial_codec: VideoCodecKind) -> LeaseTestHarness {
             Arc::clone(&fail_stage1),
             Arc::clone(&downgrade_444_to_420),
         )),
-        relay_cap_policy_provider: Arc::new(|| nndesk_transport::RelayCapPolicy::PublicDefault),
+        relay_cap_policy_provider: Arc::new(|| nndesk_net::RelayCapPolicy::PublicDefault),
     };
 
     let (webrtc_slot, webrtc_ctrl_rx, _) = WebRtcSessionSlot::new();
@@ -659,7 +659,7 @@ async fn build_harness(initial_codec: VideoCodecKind) -> LeaseTestHarness {
         reclaim_notify: CancellationToken::new(),
         voice_op_lock: Arc::new(AsyncMutex::new(())),
         runner_op_lock: Arc::new(AsyncMutex::new(())),
-        input_uipi_blocked: Arc::new(nndesk_application::InputUipiBlockTracker::new()),
+        input_uipi_blocked: Arc::new(nndesk_session_core::InputUipiBlockTracker::new()),
         primary_recovery_rx: None,
     }));
 
@@ -692,7 +692,7 @@ async fn primary_staged_handoff_releases_old_lease_before_opening_replacement() 
         base_enc_cfg(ChromaSubsampling::Yuv420, ColorDepth::Bit8),
         true,
         vec![VideoCodecKind::Hevc, VideoCodecKind::H264],
-        nndesk_application::ports::media::H264ProfileHint::High,
+        nndesk_session_core::ports::media::H264ProfileHint::High,
     );
     let negotiated =
         rebuild_media_runner_with_request(&harness.ctx, req, 0, false, None, None, false)
@@ -744,7 +744,7 @@ async fn stage1_candidate_encoder_failure_leaves_old_runner_untouched() {
         base_enc_cfg(ChromaSubsampling::Yuv420, ColorDepth::Bit8),
         true,
         vec![VideoCodecKind::Hevc, VideoCodecKind::H264],
-        nndesk_application::ports::media::H264ProfileHint::High,
+        nndesk_session_core::ports::media::H264ProfileHint::High,
     );
     let err = rebuild_media_runner_with_request(&harness.ctx, req, 0, false, None, None, false)
         .await
@@ -806,7 +806,7 @@ async fn revision_fence_failure_shuts_down_candidate_before_resuming_old_lease()
         base_enc_cfg(ChromaSubsampling::Yuv420, ColorDepth::Bit8),
         true,
         vec![VideoCodecKind::Hevc, VideoCodecKind::H264],
-        nndesk_application::ports::media::H264ProfileHint::High,
+        nndesk_session_core::ports::media::H264ProfileHint::High,
     );
     let _err = rebuild_media_runner_with_request(
         &harness.ctx,

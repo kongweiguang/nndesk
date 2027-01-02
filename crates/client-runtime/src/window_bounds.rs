@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use nndesk_domain::DeviceId;
+use nndesk_proto::DeviceId;
 use serde::{Deserialize, Serialize};
 
 /// 持久化窗口尺寸记录的 LRU 上限，防止长期使用后配置文件无限膨胀。

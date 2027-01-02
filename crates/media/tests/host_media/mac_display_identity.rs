@@ -6,13 +6,13 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{
-    SessionTopologySyncState,
-    ports::media::{DisplayInfo, VirtualDisplayHandle},
-};
 use nndesk_media::capture::display_identity::{
     MAC_DISPLAY_DEVICE_PREFIX, MAC_VIRTUAL_DISPLAY_VENDOR_ID, is_mac_virtual_display,
     mac_display_name, parse_mac_virtual_display_name,
+};
+use nndesk_session_core::{
+    SessionTopologySyncState,
+    ports::media::{DisplayInfo, VirtualDisplayHandle},
 };
 
 /// 真实 `CGDirectDisplayID`（视作 `CGVirtualDisplay` 分配的 32 位编号）用于身份往返验证。
@@ -21,7 +21,7 @@ const VIRTUAL_CG_ID: u32 = 0x2B2B_0001;
 /// 仅驱动厂商号能判定虚拟屏，普通显卡/面板厂商号绝不能被当作虚拟屏。
 #[test]
 fn only_driver_vendor_id_marks_a_display_virtual() {
-    // 契约锚点：必须与 `nndesk-infrastructure` 创建 `CGVirtualDisplay` 时写入的 vendorID 一致，
+    // 契约锚点：必须与 `nndesk-platform` 创建 `CGVirtualDisplay` 时写入的 vendorID 一致，
     // 两侧依赖方向相反无法共享常量，改动此值必须同步驱动侧。
     assert_eq!(MAC_VIRTUAL_DISPLAY_VENDOR_ID, 0x4E4E);
     assert!(is_mac_virtual_display(MAC_VIRTUAL_DISPLAY_VENDOR_ID));

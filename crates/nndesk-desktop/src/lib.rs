@@ -57,9 +57,9 @@ pub mod windowing;
 
 use std::time::Duration;
 
-use nndesk_application::ShutdownDeadline;
-use nndesk_infrastructure::DataDirLayout;
-use nndesk_transport::TransportEndpoint;
+use nndesk_net::TransportEndpoint;
+use nndesk_platform::DataDirLayout;
+use nndesk_session_core::ShutdownDeadline;
 use single_instance::{SingleInstanceGuard, SingleInstanceOutcome};
 use tracing::{error, info, warn};
 
@@ -188,8 +188,7 @@ fn run_as_primary(
     single_instance: Option<SingleInstanceGuard>,
     launch_mode: LaunchMode,
 ) -> bool {
-    let _installer_mutex_guard =
-        nndesk_infrastructure::updater::acquire_windows_installer_app_mutex();
+    let _installer_mutex_guard = nndesk_platform::updater::acquire_windows_installer_app_mutex();
 
     let tokio_rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

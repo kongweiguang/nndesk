@@ -11,20 +11,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_media::{
+    HostMediaConfig, HostMediaRunner,
+    pipeline::{host_runner::HostBudgetGate, stream_budget::StreamBudget},
+};
+use nndesk_proto::domain::stream::plan_display_budgets;
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_session_core::{
     AppError, ShutdownDeadline,
     ports::media::{
         CaptureOutcome, CapturedFrame, DisplayInfo, EncodedFrame, EncodedPacketMeta, EncoderConfig,
         PixelFormat, ScreenCapturer, VideoEncoder,
     },
 };
-use nndesk_domain::stream::plan_display_budgets;
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_media::{
-    HostMediaConfig, HostMediaRunner,
-    pipeline::{host_runner::HostBudgetGate, stream_budget::StreamBudget},
-};
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 
 /// 构造固定格式的测试连接总预算配置，便于只观察 `apply_share` 的份额与帧率同步结果。
 fn budget_config(bitrate_kbps: u32, target_fps: u16) -> EncoderConfig {
@@ -833,7 +833,7 @@ fn budget_pause_stops_frames_and_resume_requests_idr() {
         if packet
             .header
             .frame_flags()
-            .is_ok_and(nndesk_protocol::FrameFlags::is_key_frame)
+            .is_ok_and(nndesk_proto::FrameFlags::is_key_frame)
         {
             saw_resume_idr = true;
             break;
@@ -1106,7 +1106,7 @@ fn in_flight_idr_is_dropped_across_budget_generation_boundary() {
         packet
             .header
             .frame_flags()
-            .is_ok_and(nndesk_protocol::FrameFlags::is_key_frame),
+            .is_ok_and(nndesk_proto::FrameFlags::is_key_frame),
         "恢复后首个有效包必须是 IDR"
     );
     assert_eq!(

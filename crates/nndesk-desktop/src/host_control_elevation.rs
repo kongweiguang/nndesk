@@ -11,14 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{ControlMessage, SystemControlKind};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DriverSetupAction, HOST_CONTROL_PIPE_NAME, HostServiceAdoptPayload, HostServiceConfigPatch,
     HostServiceRequest, HostServiceResponse, HostServiceRuntimeState, InfraError,
     NNDESK_SERVICE_NAME, PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE, encode_host_secret_b64,
     endpoint_id_from_ed25519_seed, launch_elevated_host_driver_setup, query_windows_service_status,
     send_host_control_request,
 };
+use nndesk_session_core::{ControlMessage, SystemControlKind};
 use tracing::{info, warn};
 
 use super::{

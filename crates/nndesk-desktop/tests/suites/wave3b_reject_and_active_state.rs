@@ -289,7 +289,7 @@ async fn viewer_session_clear_generation_caches_drops_stale_modes_and_acks() {
         }],
     );
     session.push_system_control_ack(SystemControlAck {
-        action: nndesk_application::SystemControlKind::DisplayScale,
+        action: nndesk_session_core::SystemControlKind::DisplayScale,
         accepted: true,
         detail: Some("stale".to_owned()),
     });

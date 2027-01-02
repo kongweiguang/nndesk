@@ -22,7 +22,13 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_net::{IrohTransportEndpoint, MdnsLanDiscovery, VideoDisplayBackpressureHub};
+use nndesk_platform::{
+    DataDirLayout, EncryptedSecretVault, HostHardwareCodecDto, NodeIdentityStore,
+    SqliteDeviceRepository, SystemVirtualDisplayPort, TomlSettingsStore, UnattendedPasswordStore,
+};
+use nndesk_proto::SessionId;
+use nndesk_session_core::{
     AppError, AudioEndpointPort, HostSessionOrchestrator,
     ports::{
         media::VirtualDisplayPort,
@@ -31,12 +37,6 @@ use nndesk_application::{
         transport::LanDiscovery,
     },
 };
-use nndesk_domain::SessionId;
-use nndesk_infrastructure::{
-    DataDirLayout, EncryptedSecretVault, HostHardwareCodecDto, NodeIdentityStore,
-    SqliteDeviceRepository, SystemVirtualDisplayPort, TomlSettingsStore, UnattendedPasswordStore,
-};
-use nndesk_transport::{IrohTransportEndpoint, MdnsLanDiscovery, VideoDisplayBackpressureHub};
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
@@ -150,7 +150,7 @@ pub struct HeadlessHostRuntime {
 #[cfg(windows)]
 pub(crate) fn ensure_physical_input_executor_installed() -> Result<(), AppError> {
     let worker = nndesk_media::shared_win_sendinput_worker();
-    nndesk_infrastructure::install_global_physical_input_executor(worker).map_err(AppError::from)
+    nndesk_platform::install_global_physical_input_executor(worker).map_err(AppError::from)
 }
 
 #[cfg(not(windows))]

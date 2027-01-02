@@ -56,7 +56,7 @@ fn lost_focus_and_uac_release_all_edges() {
         WindowInputOutcome::HardPause(Pause::CaptureError)
     );
     assert!(!claims_input_ownership(&Event::Pointer {
-        pos: nndesk_protocol::NormalizedCoord::default(),
+        pos: nndesk_proto::NormalizedCoord::default(),
     }));
     assert!(!claims_input_ownership(&Event::ReleaseAll));
     let rect = Rect {
@@ -281,7 +281,7 @@ fn ineligible_app_target_never_displaces_current_owner() {
         scancode: 0x2f,
         hid_usage: Some(0x19),
         state: KeyState::Pressed,
-        modifiers: nndesk_protocol::ModifierFlags(nndesk_protocol::ModifierFlags::CTRL),
+        modifiers: nndesk_proto::ModifierFlags(nndesk_proto::ModifierFlags::CTRL),
     };
     let mut coord = InputCoordinator {
         owner: desktop.clone(),
@@ -320,19 +320,19 @@ fn ineligible_app_target_never_displaces_current_owner() {
 /// 桌面尾事件（抬键/抬鼠标/空滚轮/强制释放）绝不申请归属，只有真实按下与文本才申请。
 #[test]
 fn desktop_tail_events_never_claim_ownership() {
-    let released_key = nndesk_protocol::ReliableInputEvent::Key {
+    let released_key = nndesk_proto::ReliableInputEvent::Key {
         scancode: 0x1d,
         hid_usage: None,
         state: KeyState::Released,
-        modifiers: nndesk_protocol::ModifierFlags(nndesk_protocol::ModifierFlags::CTRL),
+        modifiers: nndesk_proto::ModifierFlags(nndesk_proto::ModifierFlags::CTRL),
     };
-    let released_button = nndesk_protocol::ReliableInputEvent::MouseButton {
+    let released_button = nndesk_proto::ReliableInputEvent::MouseButton {
         button: MouseButton::Left,
         state: KeyState::Released,
         display_id: 0,
         pos: None,
     };
-    let empty_wheel = nndesk_protocol::ReliableInputEvent::MouseWheel {
+    let empty_wheel = nndesk_proto::ReliableInputEvent::MouseWheel {
         delta_x: 0,
         delta_y: 0,
         high_resolution: false,
@@ -341,18 +341,18 @@ fn desktop_tail_events_never_claim_ownership() {
     assert!(!desktop_event_claims_ownership(&released_button));
     assert!(!desktop_event_claims_ownership(&empty_wheel));
     assert!(!desktop_event_claims_ownership(
-        &nndesk_protocol::ReliableInputEvent::ReleaseAllModifiers
+        &nndesk_proto::ReliableInputEvent::ReleaseAllModifiers
     ));
     assert!(desktop_event_claims_ownership(
-        &nndesk_protocol::ReliableInputEvent::Key {
+        &nndesk_proto::ReliableInputEvent::Key {
             scancode: 0x1d,
             hid_usage: None,
             state: KeyState::Pressed,
-            modifiers: nndesk_protocol::ModifierFlags(nndesk_protocol::ModifierFlags::CTRL),
+            modifiers: nndesk_proto::ModifierFlags(nndesk_proto::ModifierFlags::CTRL),
         }
     ));
     assert!(desktop_event_claims_ownership(
-        &nndesk_protocol::ReliableInputEvent::UnicodeText {
+        &nndesk_proto::ReliableInputEvent::UnicodeText {
             text: "x".to_owned()
         }
     ));

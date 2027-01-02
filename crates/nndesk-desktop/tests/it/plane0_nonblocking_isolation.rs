@@ -13,7 +13,15 @@ use std::{
 
 use async_trait::async_trait;
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_desktop::{
+    host_service::{HostRuntimeDeps, HostRuntimeService},
+    shared_peer::current_device_os,
+    viewer_session::{LiveViewerSession, ViewerSessionInit},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::SystemControlAdapter;
+use nndesk_proto::{AccessMode, AccessPolicy, SessionPhase, StreamProfile};
+use nndesk_session_core::{
     AppError, AuthMethod, ClipboardPayload, ControlMessage, DefaultHostAuthVerifier,
     DisplayDescriptor, FileTransferService, HostSessionConfig, HostSessionOrchestrator, KeyState,
     MouseButton, NormalizedCoord, ReliableInputEvent, ShutdownDeadline, SystemControlKind,
@@ -24,14 +32,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_desktop::{
-    host_service::{HostRuntimeDeps, HostRuntimeService},
-    shared_peer::current_device_os,
-    viewer_session::{LiveViewerSession, ViewerSessionInit},
-};
-use nndesk_domain::{AccessMode, AccessPolicy, SessionPhase, StreamProfile};
-use nndesk_infrastructure::SystemControlAdapter;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 

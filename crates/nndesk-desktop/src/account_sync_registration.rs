@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_domain::RegistrationError;
+use nndesk_proto::RegistrationError;
 use nndesk_ui::{AccountSessionSnapshot, RegistrationMode, ServerProbeResult};
 
 use super::AccountSyncManager;

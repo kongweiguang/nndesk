@@ -5,7 +5,16 @@
 use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_media::{
+    CaptureFactory, FrameBufferPool, has_audio_capture_endpoint, has_audio_playback_endpoint,
+    has_paired_virtual_mic_endpoint,
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint, build_share_ticket};
+use nndesk_platform::CONFIG_ROOT_ENV_VAR;
+use nndesk_proto::{
+    AccessMode, AccessPolicy, Device, DeviceOs, EndpointIdentity, StreamProfile, TrustRecord,
+};
+use nndesk_session_core::{
     DefaultHostAuthVerifier, FileTransferService, HostSessionConfig, HostSessionOrchestrator,
     ShutdownDeadline,
     ports::{
@@ -15,15 +24,6 @@ use nndesk_application::{
         transport::{PeerAddress, TransportEndpoint as _},
     },
 };
-use nndesk_domain::{
-    AccessMode, AccessPolicy, Device, DeviceOs, EndpointIdentity, StreamProfile, TrustRecord,
-};
-use nndesk_infrastructure::CONFIG_ROOT_ENV_VAR;
-use nndesk_media::{
-    CaptureFactory, FrameBufferPool, has_audio_capture_endpoint, has_audio_playback_endpoint,
-    has_paired_virtual_mic_endpoint,
-};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint, build_share_ticket};
 use tracing::{info, warn};
 
 use crate::{

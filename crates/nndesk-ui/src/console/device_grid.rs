@@ -5,7 +5,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{
+use nndesk_proto::{
     ChromaSubsampling, ColorDepth, Device, DeviceDiscoverySource, DeviceOs, DeviceStatus,
     VideoCodecKind,
 };

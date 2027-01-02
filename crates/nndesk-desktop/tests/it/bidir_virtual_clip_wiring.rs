@@ -13,11 +13,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, BulkChannelKind, ControlMessage, FileTransferService,
-    ports::transport::{BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerTransport},
-    tools::VirtualClipboardShelf,
-};
 use nndesk_desktop::{
     host_net_diag::HOST_EXT_FEATURE_BITS,
     virtual_clip_bridge::{
@@ -25,13 +20,16 @@ use nndesk_desktop::{
         handle_viewer_virtual_file_stream, is_interactive_desktop_session, top_level_offered_files,
     },
 };
-use nndesk_domain::{EndpointIdentity, TransferId};
-use nndesk_infrastructure::platform::virtual_file_source::{
-    VirtualFileChunkSource, VirtualFileError,
-};
-use nndesk_protocol::{
+use nndesk_platform::platform::virtual_file_source::{VirtualFileChunkSource, VirtualFileError};
+use nndesk_proto::{
     BulkFrame, DatagramPacket, FEAT_BIDIR_VIRTUAL_FILE_TREE, FileTransferFrame, VideoFrameHeader,
     VirtualClipboardTreeEntry,
+};
+use nndesk_proto::{EndpointIdentity, TransferId};
+use nndesk_session_core::{
+    AppError, BulkChannelKind, ControlMessage, FileTransferService,
+    ports::transport::{BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerTransport},
+    tools::VirtualClipboardShelf,
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc};
 use tokio_util::sync::CancellationToken;

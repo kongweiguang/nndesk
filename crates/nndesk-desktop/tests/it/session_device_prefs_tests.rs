@@ -8,7 +8,7 @@ use nndesk_desktop::session_device_prefs::{
     MAX_DEVICE_MEDIA_PREFS, SessionDevicePrefsStore, clamp_audio_volume,
     effective_prefer_hardware_codec,
 };
-use nndesk_domain::{DeviceId, EndpointIdentity, StreamProfile};
+use nndesk_proto::{DeviceId, EndpointIdentity, StreamProfile};
 use tempfile::TempDir;
 
 #[test]

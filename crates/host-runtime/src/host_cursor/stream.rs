@@ -5,12 +5,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use nndesk_application::{
+use nndesk_media::{CursorBoundaryFeed, CursorCaptureBoundary, CursorMailbox, HostMediaRunner};
+use nndesk_proto::CursorBitmap;
+use nndesk_session_core::{
     CursorBackendCapabilities, CursorCaptureMode, CursorMode, CursorObservation, CursorStreamScope,
     HostCursorCoordinator,
 };
-use nndesk_media::{CursorBoundaryFeed, CursorCaptureBoundary, CursorMailbox, HostMediaRunner};
-use nndesk_protocol::CursorBitmap;
 
 use super::{CursorPublisher, PreparedWireReservation};
 

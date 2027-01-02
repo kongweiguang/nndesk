@@ -3,12 +3,10 @@
 resolver = "3"
 members = [
     "crates/proto",
-    "crates/domain",
-    "crates/protocol",
-    "crates/application",
-    "crates/transport",
+    "crates/session-core",
+    "crates/net",
     "crates/media",
-    "crates/infrastructure",
+    "crates/platform",
     "crates/host-runtime",
     "crates/client-runtime",
     "crates/nndesk-ui",
@@ -30,12 +28,10 @@ repository = "https://github.com/kongweiguang/nndesk.git"
 [workspace.dependencies]
 # 工作区内部 Crate
 nndesk-proto = { path = "crates/proto", version = "0.1.62" }
-nndesk-domain = { path = "crates/domain", version = "0.1.62" }
-nndesk-protocol = { path = "crates/protocol", version = "0.1.62" }
-nndesk-application = { path = "crates/application", version = "0.1.62" }
-nndesk-transport = { path = "crates/transport", version = "0.1.62" }
+nndesk-session-core = { path = "crates/session-core", version = "0.1.62" }
+nndesk-net = { path = "crates/net", version = "0.1.62" }
 nndesk-media = { path = "crates/media", version = "0.1.62" }
-nndesk-infrastructure = { path = "crates/infrastructure", version = "0.1.62" }
+nndesk-platform = { path = "crates/platform", version = "0.1.62" }
 nndesk-host-runtime = { path = "crates/host-runtime", version = "0.1.62" }
 nndesk-client-runtime = { path = "crates/client-runtime", version = "0.1.62" }
 nndesk-ui = { path = "crates/nndesk-ui", version = "0.1.62" }
@@ -157,9 +153,6 @@ opt-level = 3
 # Windows 调试态在同一运行时收发文件、视频和控制包，批量帧编解码、QUIC 解析及 UDP 调度
 # 会耗尽收包预算。与媒体热路径一样优化协议和传输依赖，保留调试断言和溢出检查。
 [profile.dev.package.nndesk-proto]
-opt-level = 3
-
-[profile.dev.package.nndesk-protocol]
 opt-level = 3
 
 [profile.dev.package.noq-proto]

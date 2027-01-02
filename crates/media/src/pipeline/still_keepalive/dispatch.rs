@@ -8,9 +8,9 @@ use std::{
 };
 
 use crossbeam_channel::{Sender, TrySendError};
-use nndesk_application::ports::media::{EncodedFrame, EncodedPacketMeta, EncoderConfig};
-use nndesk_domain::VideoCodecKind;
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_proto::VideoCodecKind;
+use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_session_core::ports::media::{EncodedFrame, EncodedPacketMeta, EncoderConfig};
 
 use super::counters::SharedHostCounters;
 use crate::pipeline::cursor_mailbox::CursorModeControl;
@@ -182,8 +182,8 @@ pub(crate) fn dispatch_lossless_still_packet(
 pub(crate) struct EncoderPipelineShape {
     pub(crate) width: u32,
     pub(crate) height: u32,
-    pub(crate) chroma: nndesk_domain::ChromaSubsampling,
-    pub(crate) color_depth: nndesk_domain::ColorDepth,
+    pub(crate) chroma: nndesk_proto::ChromaSubsampling,
+    pub(crate) color_depth: nndesk_proto::ColorDepth,
 }
 
 impl EncoderPipelineShape {

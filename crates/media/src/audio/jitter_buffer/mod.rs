@@ -8,7 +8,7 @@ mod ring;
 mod timing;
 mod types;
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 pub use self::types::{
     DECLICK_CROSSFADE_MS, DEFAULT_INITIAL_TARGET_MS, DEFAULT_MAX_BUFFER_MS, DEFAULT_MAX_TARGET_MS,

@@ -11,11 +11,11 @@ pub(crate) use display_switch::{ExplicitSwitchArgs, run_locked_explicit_display_
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{
+use nndesk_proto::AccessMode;
+use nndesk_proto::SystemControlKind;
+use nndesk_session_core::{
     ControlMessage, HostMediaProfileTransaction, ports::transport::PeerTransport,
 };
-use nndesk_domain::AccessMode;
-use nndesk_protocol::SystemControlKind;
 
 use super::{ControlContext, enqueue_system_control_ack, guard_ops::HostLatestClipboardWriter};
 use crate::{
@@ -60,7 +60,7 @@ pub(super) fn dispatch_authorized_control_side_effects(
         return;
     }
     if ctx.peer.connection_purpose()
-        == nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp
+        == nndesk_session_core::ports::transport::ConnectionPurpose::StandaloneApp
         && !matches!(
             msg,
             ControlMessage::ClipboardUpdate(_) | ControlMessage::ClipboardVirtualFilesOffer { .. }
@@ -206,7 +206,7 @@ pub(super) fn dispatch_authorized_control_side_effects(
                     .orchestrator
                     .peer_capabilities_ext(ctx.session_id)
                     .is_some_and(|caps| {
-                        caps.supports(nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE)
+                        caps.supports(nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE)
                     })) =>
         {
             if withdrawn || entries.is_empty() {
@@ -336,7 +336,7 @@ pub(super) fn dispatch_authorized_control_side_effects(
         ControlMessage::MobileViewportFitRequest { .. }
             if ctx.granted_mode == AccessMode::FullControl =>
         {
-            if let Some(params) = nndesk_protocol::MobileViewportFitParams::from_message(&msg) {
+            if let Some(params) = nndesk_proto::MobileViewportFitParams::from_message(&msg) {
                 spawn_mobile_viewport_fit_op(
                     Arc::clone(&ctx.peer),
                     ctx.webrtc_slot.clone(),

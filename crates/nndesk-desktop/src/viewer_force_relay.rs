@@ -7,11 +7,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{AppError, ShutdownDeadline};
 pub use nndesk_client_runtime::force_relay::{
     FORCE_RELAY_UNAVAILABLE_REASON, ForceRelayResolution, HomeRelayProvider,
     apply_force_relay_to_target, force_relay_requires_rebind, resolve_force_relay,
 };
+use nndesk_session_core::{AppError, ShutdownDeadline};
 
 use crate::viewer_session::LiveViewerSession;
 

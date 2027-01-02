@@ -16,11 +16,11 @@ use std::{
 
 use chrono::Utc;
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
-use nndesk_application::{
+use nndesk_proto::VirtualDisplayMode;
+use nndesk_session_core::{
     BulkChannelKind, ControlMessage, RemotePowerAction, ShutdownDeadline, SystemControlKind,
     ports::media::VirtualDisplaySpec,
 };
-use nndesk_domain::VirtualDisplayMode;
 use nndesk_ui::{SessionCommandBridge, SystemControlAck};
 use tracing::warn;
 

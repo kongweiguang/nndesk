@@ -4,7 +4,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, Context, SharedString, assets::IconName, div, prelude::*, px};
-use nndesk_domain::{AccessMode, PrivacyScreenMode};
+use nndesk_proto::{AccessMode, PrivacyScreenMode};
 
 use crate::{
     session::{

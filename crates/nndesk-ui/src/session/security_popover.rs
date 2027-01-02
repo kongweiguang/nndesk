@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::{DeviceOs, PrivacyScreenMode};
+use nndesk_proto::{DeviceOs, PrivacyScreenMode};
 
 use crate::{
     session::{

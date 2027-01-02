@@ -1,0 +1,341 @@
+//! 基于持久单线程 `arboard` 与系统文件列表（`CF_HDROP`）的操作系统剪贴板后端实现。
+//!
+//! @author kongweiguang
+
+use std::{borrow::Cow, path::PathBuf, time::Duration};
+
+use nndesk_session_core::ports::system::ClipboardPayload;
+
+#[cfg(target_os = "linux")]
+use crate::platform::clipboard_files::normalize_linux_clipboard_file_paths;
+#[cfg(not(target_os = "linux"))]
+use crate::platform::clipboard_files::read_system_clipboard_files;
+use crate::{
+    error::InfraError,
+    platform::{
+        clipboard_codec::{
+            MAX_CLIPBOARD_PAYLOAD_BYTES, SAFE_SINGLE_FRAME_PNG_BUDGET_BYTES, decode_png_to_rgba,
+            encode_rgba_to_png_fitting_budget,
+        },
+        clipboard_files::{
+            ClipboardBackend, SingleThreadClipboardDriver, write_system_clipboard_files,
+        },
+        clipboard_privacy::{
+            system_clipboard_change_sequence, system_clipboard_has_any_format,
+            system_clipboard_privacy_marked,
+        },
+        clipboard_worker::PersistentClipboardWorkerBackend,
+        virtual_file_source::is_own_virtual_clipboard_sequence,
+        win_virtual_file_drop::system_clipboard_has_virtual_origin_marker,
+    },
+};
+
+struct ArboardSingleThreadDriver {
+    clipboard: arboard::Clipboard,
+}
+
+/// Windows 上其他应用（Office、浏览器、剪贴板管理器）短暂持有剪贴板时会返回
+/// `ClipboardOccupied`（`OpenClipboard` 的 `ERROR_ACCESS_DENIED`）；在专用剪贴板线程内
+/// 做有界退避重试，避免单次抢锁失败直接丢弃用户复制内容，同时不阻塞主控/控制线程。
+fn retry_clipboard_occupied<T>(
+    mut operation: impl FnMut() -> Result<T, arboard::Error>,
+) -> Result<T, arboard::Error> {
+    let mut retries = 0_u32;
+    loop {
+        match operation() {
+            Err(arboard::Error::ClipboardOccupied) if retries < 4 => {
+                retries += 1;
+                std::thread::sleep(Duration::from_millis(5 * u64::from(retries)));
+            }
+            result => return result,
+        }
+    }
+}
+
+impl ArboardSingleThreadDriver {
+    /// 附着活动输入桌面后创建唯一 `arboard` 实例。
+    fn open() -> Result<Self, InfraError> {
+        let _ = crate::platform::win_session::sync_current_thread_to_active_input_desktop();
+        let clipboard = arboard::Clipboard::new().map_err(|err| InfraError::Clipboard {
+            reason: format!("初始化系统剪贴板失败：{err}"),
+        })?;
+        Ok(Self { clipboard })
+    }
+
+    /// Windows 桌面在 `Winlogon` ↔ `Default` 切换后将当前剪贴板线程重新附着至最新活动桌面并重建句柄。
+    fn sync_desktop_and_reopen(&mut self) -> bool {
+        if !crate::platform::win_session::sync_current_thread_to_active_input_desktop() {
+            return false;
+        }
+        if let Ok(reopened) = arboard::Clipboard::new() {
+            self.clipboard = reopened;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 优先读取文本，其次读取图像并自适应压缩至单帧预算内。
+    fn read_once(&mut self) -> Result<Option<ClipboardPayload>, InfraError> {
+        match retry_clipboard_occupied(|| self.clipboard.get_text()) {
+            Ok(text) => {
+                if text.len() > MAX_CLIPBOARD_PAYLOAD_BYTES {
+                    return Err(InfraError::Clipboard {
+                        reason: format!(
+                            "剪贴板文本超过上限（{} > {MAX_CLIPBOARD_PAYLOAD_BYTES} 字节）",
+                            text.len()
+                        ),
+                    });
+                }
+                return Ok(Some(ClipboardPayload::Text(text)));
+            }
+            Err(arboard::Error::ContentNotAvailable) => {}
+            Err(err) => {
+                return Err(InfraError::Clipboard {
+                    reason: format!("读取系统剪贴板文本失败：{err}"),
+                });
+            }
+        }
+
+        match retry_clipboard_occupied(|| self.clipboard.get_image()) {
+            Ok(image_data) => {
+                let width = u32::try_from(image_data.width).map_err(|_| InfraError::Clipboard {
+                    reason: "剪贴板图像宽度超出 u32 范围".to_owned(),
+                })?;
+                let height =
+                    u32::try_from(image_data.height).map_err(|_| InfraError::Clipboard {
+                        reason: "剪贴板图像高度超出 u32 范围".to_owned(),
+                    })?;
+                let png = encode_rgba_to_png_fitting_budget(
+                    width,
+                    height,
+                    image_data.bytes.as_ref(),
+                    SAFE_SINGLE_FRAME_PNG_BUDGET_BYTES,
+                )?;
+                Ok(Some(ClipboardPayload::ImagePng(png)))
+            }
+            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+            Err(err) => Err(InfraError::Clipboard {
+                reason: format!("读取系统剪贴板图像失败：{err}"),
+            }),
+        }
+    }
+
+    /// 写入文本或解码后的 RGBA 图像。
+    fn write_once(&mut self, payload: &ClipboardPayload) -> Result<(), InfraError> {
+        match payload {
+            ClipboardPayload::Text(text) => {
+                if text.len() > MAX_CLIPBOARD_PAYLOAD_BYTES {
+                    return Err(InfraError::Clipboard {
+                        reason: "待写入剪贴板文本超过大小上限".to_owned(),
+                    });
+                }
+                retry_clipboard_occupied(|| self.clipboard.set_text(text.as_str())).map_err(|err| {
+                    InfraError::Clipboard {
+                        reason: format!("写入系统剪贴板文本失败：{err}"),
+                    }
+                })
+            }
+            ClipboardPayload::ImagePng(png) => {
+                let (width, height, rgba) = decode_png_to_rgba(png)?;
+                retry_clipboard_occupied(|| {
+                    let image_data = arboard::ImageData {
+                        width: width as usize,
+                        height: height as usize,
+                        bytes: Cow::Borrowed(rgba.as_slice()),
+                    };
+                    self.clipboard.set_image(image_data)
+                })
+                .map_err(|err| InfraError::Clipboard {
+                    reason: format!("写入系统剪贴板图像失败：{err}"),
+                })
+            }
+        }
+    }
+}
+
+/// 将 Linux `arboard::Clipboard::get().file_list()` 结果映射为统一文件列表或剪贴板错误。
+///
+/// 设计取舍：仅 `ContentNotAvailable`（空剪贴板或纯文本/图像无 `text/uri-list`）映射为空列表，
+/// 其余错误一律保留原因上抛，避免调用方推进游标或误清活跃文件货架。
+#[cfg(target_os = "linux")]
+fn map_linux_file_list_result(
+    result: Result<Vec<PathBuf>, arboard::Error>,
+) -> Result<Vec<PathBuf>, InfraError> {
+    match result {
+        Ok(paths) => Ok(normalize_linux_clipboard_file_paths(paths)),
+        Err(arboard::Error::ContentNotAvailable) => Ok(Vec::new()),
+        Err(err) => Err(InfraError::Clipboard {
+            reason: format!("读取 Linux 剪贴板文件列表失败：{err}"),
+        }),
+    }
+}
+
+/// 判断文件剪贴板读取失败后是否值得重新附着活动输入桌面并立即重读。
+///
+/// 设计原因：`read_cf_hdrop_inner` 在打开剪贴板前已同步一次活动输入桌面，而探针超时/退出
+/// 或 OLE/COM HRESULT 错误与 `arboard` 桌面句柄无关；若在同一拍无条件重读，
+/// 会在单个剪贴板工作线程上连续消耗两次 2.5s 探针预算。
+#[cfg(not(target_os = "linux"))]
+fn should_retry_files_after_desktop_sync(err: &InfraError) -> bool {
+    match err {
+        InfraError::Clipboard { reason } => {
+            !reason.contains("探针")
+                && !reason.contains("HRESULT=")
+                && !reason.contains("OleInitialize")
+                && !reason.contains("OleGetClipboard")
+                && !reason.contains("IDataObject::GetData")
+        }
+        _ => false,
+    }
+}
+
+impl SingleThreadClipboardDriver for ArboardSingleThreadDriver {
+    /// 在单线程驱动上同步当前输入桌面并读取一次文本或图像。
+    fn read(&mut self) -> Result<Option<ClipboardPayload>, InfraError> {
+        let _ = crate::platform::win_session::sync_current_thread_to_active_input_desktop();
+        match self.read_once() {
+            Ok(val) => Ok(val),
+            Err(first_err) => {
+                if self.sync_desktop_and_reopen() {
+                    self.read_once()
+                } else {
+                    Err(first_err)
+                }
+            }
+        }
+    }
+
+    /// 在单线程驱动上同步当前输入桌面并写入一次文本或图像。
+    fn write(&mut self, payload: &ClipboardPayload) -> Result<(), InfraError> {
+        let _ = crate::platform::win_session::sync_current_thread_to_active_input_desktop();
+        match self.write_once(payload) {
+            Ok(()) => Ok(()),
+            Err(first_err) => {
+                if self.sync_desktop_and_reopen() {
+                    self.write_once(payload)
+                } else {
+                    Err(first_err)
+                }
+            }
+        }
+    }
+
+    /// 在剪贴板专用线程（已附着活动输入桌面）上探测隐私标记，与实际读取看到同一剪贴板。
+    fn is_privacy_marked(&mut self) -> bool {
+        let _ = crate::platform::win_session::sync_current_thread_to_active_input_desktop();
+        system_clipboard_privacy_marked()
+    }
+
+    /// 在剪贴板专用线程上读取本地文件列表：
+    /// - Linux 直接复用常驻 `arboard::Clipboard` 实例读取 `text/uri-list`，避免 250ms 轮询反复重建 X11/Wayland 连接；
+    /// - Windows/macOS 维持既有原生读取，且 Windows 仅对桌面句柄可能陈旧的失败重连重读一次，
+    ///   探针与 OLE/COM 错误直接向上返回以避免双倍阻塞剪贴板线程。
+    fn read_files(&mut self) -> Result<Vec<PathBuf>, InfraError> {
+        #[cfg(target_os = "linux")]
+        {
+            if system_clipboard_has_virtual_origin_marker() {
+                return Ok(Vec::new());
+            }
+            let result = retry_clipboard_occupied(|| self.clipboard.get().file_list());
+            map_linux_file_list_result(result)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            match read_system_clipboard_files() {
+                Ok(files) => Ok(files),
+                Err(first_err) => {
+                    if should_retry_files_after_desktop_sync(&first_err)
+                        && self.sync_desktop_and_reopen()
+                    {
+                        read_system_clipboard_files()
+                    } else {
+                        Err(first_err)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 在剪贴板专用线程（已附着活动输入桌面）上写入 `CF_HDROP` 本地文件列表。
+    fn write_files(&mut self, paths: &[PathBuf]) -> Result<(), InfraError> {
+        match write_system_clipboard_files(paths) {
+            Ok(()) => Ok(()),
+            Err(first_err) => {
+                if self.sync_desktop_and_reopen() {
+                    write_system_clipboard_files(paths)
+                } else {
+                    Err(first_err)
+                }
+            }
+        }
+    }
+}
+
+/// 基于 `arboard` 与系统文件剪贴板（`CF_HDROP`）的真实操作系统剪贴板后端。
+pub struct ArboardClipboardBackend {
+    worker: PersistentClipboardWorkerBackend,
+}
+
+impl Default for ArboardClipboardBackend {
+    /// 构造默认操作系统剪贴板后端。
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ArboardClipboardBackend {
+    /// 构造默认操作系统剪贴板后端。
+    pub fn new() -> Self {
+        Self {
+            worker: PersistentClipboardWorkerBackend::from_factory(ArboardSingleThreadDriver::open),
+        }
+    }
+}
+
+impl ClipboardBackend for ArboardClipboardBackend {
+    /// 经持久单线程工作器读取系统剪贴板原始文本或图像载荷。
+    fn read_raw(&self) -> Result<Option<ClipboardPayload>, InfraError> {
+        self.worker.read_raw()
+    }
+
+    /// 经持久单线程工作器向系统剪贴板写入文本或图像载荷。
+    fn write_raw(&self, payload: &ClipboardPayload) -> Result<(), InfraError> {
+        self.worker.write_raw(payload)
+    }
+
+    /// 无阻塞查询当前操作系统剪贴板单调变更序列号。
+    fn change_sequence(&self) -> Option<u64> {
+        system_clipboard_change_sequence()
+    }
+
+    /// 经持久单线程工作器（已附着活动输入桌面）读取宿主系统剪贴板中的本地文件列表。
+    fn read_files_raw(&self) -> Result<Vec<PathBuf>, InfraError> {
+        self.worker.read_files_raw()
+    }
+
+    /// 经持久单线程工作器（已附着活动输入桌面）将本地文件路径列表写入宿主系统剪贴板。
+    fn write_files_raw(&self, paths: &[PathBuf]) -> Result<(), InfraError> {
+        self.worker.write_files_raw(paths)
+    }
+
+    /// 经专用剪贴板线程探测密码管理器隐私豁免标记。
+    fn is_privacy_marked(&self) -> bool {
+        self.worker.probe_privacy_marked()
+    }
+
+    /// 检测系统剪贴板当前是否持有非空的非文本/图像格式数据。
+    fn has_non_empty_non_payload_format(&self) -> bool {
+        system_clipboard_has_any_format()
+    }
+
+    /// 检测系统剪贴板当前是否持有本机挂载的远端虚拟文件来源标记 `NNDeskVirtualClipboardOrigin`。
+    fn is_virtual_clipboard_origin(&self) -> bool {
+        system_clipboard_has_virtual_origin_marker()
+    }
+
+    /// 判断给定序列号是否属于本进程真实 OS 剪贴板写入的虚拟文件提供序列。
+    fn is_own_virtual_sequence(&self, seq: u64) -> bool {
+        is_own_virtual_clipboard_sequence(seq)
+    }
+}

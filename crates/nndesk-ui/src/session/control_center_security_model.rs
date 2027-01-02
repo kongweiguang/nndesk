@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{DeviceOs, PrivacyScreenMode};
+use nndesk_proto::{DeviceOs, PrivacyScreenMode};
 
 /// 控制中心「安全」分页「启用高权限控制」常驻按钮的可用性门控结果。
 #[derive(Clone, Debug, Eq, PartialEq)]

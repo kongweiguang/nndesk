@@ -4,7 +4,7 @@
 //! - 以规范化 `endpoint_id` 字符串作为唯一主键（`by_endpoint_id`），消除双表冗余；
 //! - 存储绑定本机硬件环境的 `audio_volume`、`prefer_hardware_codec`，以及未入库设备的
 //!   `desired_profile` 兜底；
-//! - 落盘统一委托 `nndesk_infrastructure::storage::atomic::atomic_write_file`，杜绝手写 `.tmp` 竞态。
+//! - 落盘统一委托 `nndesk_platform::storage::atomic::atomic_write_file`，杜绝手写 `.tmp` 竞态。
 //!
 //! @author kongweiguang
 
@@ -15,8 +15,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use nndesk_domain::{DeviceId, EndpointIdentity, StreamProfile};
-use nndesk_infrastructure::storage::atomic::atomic_write_file;
+use nndesk_platform::storage::atomic::atomic_write_file;
+use nndesk_proto::{DeviceId, EndpointIdentity, StreamProfile};
 use serde::{Deserialize, Serialize};
 
 /// 单机设备媒体偏好持久化文件名。

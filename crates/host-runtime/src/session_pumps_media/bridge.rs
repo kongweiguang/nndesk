@@ -4,9 +4,9 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::AppError;
 use nndesk_media::HostMediaRunner;
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
+use nndesk_session_core::AppError;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
@@ -43,10 +43,10 @@ pub(super) fn run_headless_primary_video_bridge_loop<R, F>(
     R: FnMut(
         Duration,
     ) -> Result<
-        nndesk_application::ports::media::EncodedFrame,
+        nndesk_session_core::ports::media::EncodedFrame,
         std::sync::mpsc::RecvTimeoutError,
     >,
-    F: FnMut(nndesk_application::ports::media::EncodedFrame) -> Result<(), AppError>,
+    F: FnMut(nndesk_session_core::ports::media::EncodedFrame) -> Result<(), AppError>,
 {
     while !video_cancel.is_cancelled() {
         match recv_next(Duration::from_millis(25)) {

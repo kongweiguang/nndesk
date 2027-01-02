@@ -1,11 +1,11 @@
 //! 部署端通告和端点绑定之间的兼容性回归。@author kongweiguang
 
-use nndesk_application::ports::transport::{PeerTransport, RelayPolicy};
 use nndesk_desktop::account_sync::extract_startup_custom_relay_hint;
 use nndesk_desktop::server_client::ServerHealthResponse;
+use nndesk_session_core::ports::transport::{PeerTransport, RelayPolicy};
 use serde_json::json;
 
-#[path = "../../../transport/tests/it/support/punch_proxy.rs"]
+#[path = "../../../net/tests/it/support/punch_proxy.rs"]
 mod punch_proxy;
 
 /// 覆盖旧服缺省与双栈字面地址，防止使用中继 HTTP 端口代替 STUN 端口。
@@ -64,7 +64,7 @@ async fn exercise_closure(end: End) {
     use nndesk_desktop::{
         host_net_diag::build_host_peer_capabilities_ext, shared_peer::SharedPeerTransport,
     };
-    use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+    use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
     use std::{
         sync::Arc,
         time::{Duration, Instant},
@@ -89,11 +89,11 @@ async fn exercise_closure(end: End) {
     let caps = build_host_peer_capabilities_ext(
         false,
         "test",
-        &nndesk_protocol::CodecCapabilities::default(),
+        &nndesk_proto::CodecCapabilities::default(),
     );
     assert_eq!(
         viewer.p2p_upgrade_phase(),
-        nndesk_domain::P2pUpgradePhase::Unavailable
+        nndesk_proto::P2pUpgradePhase::Unavailable
     );
     assert!(!viewer.trigger_p2p_upgrade());
     for (sender, receiver) in [(&viewer, &host), (&host, &viewer)] {
@@ -111,7 +111,7 @@ async fn exercise_closure(end: End) {
         let proxy = proxy.clone();
         pumps.spawn(async move {
             while let Ok(Some(mut msg)) = peer.recv_control().await {
-                if let nndesk_protocol::ControlMessage::P2pUpgradeSignal(signal) = &mut msg {
+                if let nndesk_proto::ControlMessage::P2pUpgradeSignal(signal) = &mut msg {
                     proxy.redirect(signal);
                 }
                 assert!(peer.route_p2p_control(&msg));
@@ -122,7 +122,7 @@ async fn exercise_closure(end: End) {
         while [
             viewer.stats().p2p_upgrade_phase,
             host.stats().p2p_upgrade_phase,
-        ] != [nndesk_domain::P2pUpgradePhase::UpgradedDirect; 2]
+        ] != [nndesk_proto::P2pUpgradePhase::UpgradedDirect; 2]
         {
             tokio::task::yield_now().await;
         }
@@ -136,7 +136,7 @@ async fn exercise_closure(end: End) {
             proxy.blackhole();
             tokio::time::sleep(Duration::from_millis(150)).await;
             proxy.resume();
-            let packet = nndesk_protocol::DatagramPacket::TelemetryPing {
+            let packet = nndesk_proto::DatagramPacket::TelemetryPing {
                 seq: 1,
                 client_ts_us: 0,
             };
@@ -150,7 +150,7 @@ async fn exercise_closure(end: End) {
             );
             assert_eq!(
                 [viewer.p2p_upgrade_phase(), host.p2p_upgrade_phase()],
-                [nndesk_domain::P2pUpgradePhase::UpgradedDirect; 2]
+                [nndesk_proto::P2pUpgradePhase::UpgradedDirect; 2]
             );
             viewer
                 .close("done", Instant::now() + Duration::from_secs(2))
@@ -161,7 +161,7 @@ async fn exercise_closure(end: End) {
     }
     tokio::time::timeout(Duration::from_millis(250), async {
         while [viewer.p2p_upgrade_phase(), host.p2p_upgrade_phase()]
-            .contains(&nndesk_domain::P2pUpgradePhase::UpgradedDirect)
+            .contains(&nndesk_proto::P2pUpgradePhase::UpgradedDirect)
         {
             tokio::task::yield_now().await;
         }
@@ -215,7 +215,7 @@ fn stun_only_server_discovery_survives_default_n0_without_relay_url() {
     // 纯局域网模式不探测 STUN，提示必须严格为空。
     assert_eq!(
         extract_startup_custom_relay_hint(Some(&stored), &RelayPolicy::Disabled),
-        nndesk_transport::CustomRelayHint::default()
+        nndesk_net::CustomRelayHint::default()
     );
 }
 
@@ -244,14 +244,14 @@ fn per_relay_qad_is_scoped_and_explicit_disable_is_preserved() {
     let hint = extract_startup_custom_relay_hint(Some(&stored), &policy);
     assert_eq!(
         hint.qad_state("https://relay-a.example/relay"),
-        nndesk_transport::QadState::Configured {
+        nndesk_net::QadState::Configured {
             host: "relay-a.example".to_owned(),
             port: 17_842,
         }
     );
     assert_eq!(
         hint.qad_state("https://relay-b.example/relay"),
-        nndesk_transport::QadState::Unknown,
+        nndesk_net::QadState::Unknown,
         "另一条中继绝不能被邻居的 QAD 端口污染"
     );
 
@@ -267,7 +267,7 @@ fn per_relay_qad_is_scoped_and_explicit_disable_is_preserved() {
     let hint = extract_startup_custom_relay_hint(Some(&disabled), &policy);
     assert_eq!(
         hint.qad_state("https://relay-a.example/relay"),
-        nndesk_transport::QadState::Disabled,
+        nndesk_net::QadState::Disabled,
         "服务器显式关闭 QAD 时必须保留 Disabled 状态"
     );
 }

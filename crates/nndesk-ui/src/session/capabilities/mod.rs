@@ -9,10 +9,10 @@ mod permissions;
 use permissions::format_missing_permission_hint;
 pub use permissions::localize_permission_label;
 
-use nndesk_application::{
+use nndesk_proto::{AccessMode, CursorMode, DeviceOs, SessionPhase};
+use nndesk_session_core::{
     HostPlatformCapabilities, ViewerSessionSnapshot, ports::media::VirtualDisplaySpec,
 };
-use nndesk_domain::{AccessMode, CursorMode, DeviceOs, SessionPhase};
 
 use crate::{
     bridge::SessionCommandBridge,

@@ -11,12 +11,6 @@ use std::{
 use crate::common::{CountingInjector, RecordingSystemControl, h264_software_caps};
 use async_trait::async_trait;
 use chrono::Utc;
-use nndesk_application::{
-    AppError, BulkChannelKind, DefaultHostAuthVerifier, FileTransferService, HostSessionConfig,
-    HostSessionOrchestrator, PersistentTerminalPort, ShutdownDeadline, TerminalOutputChunk,
-    ViewerConnectRequest, ViewerSessionOrchestrator,
-    ports::transport::{BulkStream, TransportEndpoint},
-};
 use nndesk_desktop::{
     file_browser_client::remote_list_roots,
     host_file_transfer_io::send_file_for_download_request,
@@ -26,15 +20,21 @@ use nndesk_desktop::{
     transfer_manager::{TransferFlowControl, download_file_streaming_controlled},
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
-use nndesk_domain::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::SystemControlAdapter;
+use nndesk_proto::{
     AccessMode, AccessPolicy, DeviceId, PortForwardDirection, PortMappingRule, PortProtocol,
     SessionId, StreamProfile, TerminalSessionInfo, TransferId,
 };
-use nndesk_infrastructure::SystemControlAdapter;
-use nndesk_protocol::{
+use nndesk_proto::{
     AuthMethod, BulkFrame, CodecCapabilities, FileTransferFrame, RemoteTerminalFrame,
 };
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_session_core::{
+    AppError, BulkChannelKind, DefaultHostAuthVerifier, FileTransferService, HostSessionConfig,
+    HostSessionOrchestrator, PersistentTerminalPort, ShutdownDeadline, TerminalOutputChunk,
+    ViewerConnectRequest, ViewerSessionOrchestrator,
+    ports::transport::{BulkStream, TransportEndpoint},
+};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

@@ -15,10 +15,10 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use nndesk_infrastructure::platform::virtual_file_source::{
+use nndesk_platform::platform::virtual_file_source::{
     VirtualFileChunkSource, VirtualFileDescriptor,
 };
-use nndesk_protocol::OfferedRemoteFile;
+use nndesk_proto::OfferedRemoteFile;
 use nndesk_ui::OfferedRemoteFilesSummary;
 
 pub(crate) type ClipboardPlacedSeqHook = Box<dyn FnOnce(Option<u64>) + Send + 'static>;
@@ -38,7 +38,7 @@ mod imp {
     };
 
     use crossbeam_channel::{Sender, unbounded};
-    use nndesk_infrastructure::platform::{
+    use nndesk_platform::platform::{
         virtual_file_source::{VirtualFileChunkSource, VirtualFileDescriptor},
         win_virtual_file_drop::{VirtualFileClipboardSession, place_virtual_files_on_clipboard},
     };
@@ -266,8 +266,8 @@ impl crate::session_bridge::DesktopSessionBridge {
     /// - 不信任历史游标：即使本会话曾“发送成功”却被宿主因非归属丢弃，粘贴时也会重新读取并重发；
     /// - 只在真正成功入队/发送后才推进 `last_synced_clipboard_seq`。
     pub(crate) async fn paste_sync_now(&self) {
-        use nndesk_application::ControlMessage;
-        use nndesk_infrastructure::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
+        use nndesk_platform::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
+        use nndesk_session_core::ControlMessage;
         use std::sync::atomic::Ordering;
 
         if !self.session.clipboard_sync.load(Ordering::Relaxed) {
@@ -335,9 +335,9 @@ impl crate::session_bridge::DesktopSessionBridge {
         let Some(payload) = maybe_payload else {
             return;
         };
-        if !nndesk_infrastructure::clipboard_payload_fits_control_frame(&payload) {
+        if !nndesk_platform::clipboard_payload_fits_control_frame(&payload) {
             tracing::warn!(
-                bytes = nndesk_application::clipboard_payload_len(&payload),
+                bytes = nndesk_session_core::clipboard_payload_len(&payload),
                 "粘贴前剪贴板载荷超过单帧预算，本轮不同步"
             );
             return;
@@ -449,14 +449,10 @@ impl crate::session_bridge::DesktopSessionBridge {
         let source: Arc<dyn VirtualFileChunkSource> = Arc::new(
             super::Plane3VirtualFileChunkSource::for_session(&self.session, valid_offers),
         );
-        let owner_tid = nndesk_infrastructure::current_os_thread_id();
-        let handle = nndesk_infrastructure::spawn_virtual_file_drag_out(
-            descriptors,
-            source,
-            owner_tid,
-            None,
-        )
-        .map_err(|err| format!("启动虚拟文件流式拖出失败：{err}"))?;
+        let owner_tid = nndesk_platform::current_os_thread_id();
+        let handle =
+            nndesk_platform::spawn_virtual_file_drag_out(descriptors, source, owner_tid, None)
+                .map_err(|err| format!("启动虚拟文件流式拖出失败：{err}"))?;
         *self
             .session
             .active_drag_out
@@ -487,7 +483,7 @@ impl crate::session_bridge::DesktopSessionBridge {
         );
         let mut last_saved = None;
         for (idx, desc) in descriptors.iter().enumerate() {
-            let path = nndesk_infrastructure::platform::mac_file_promise_drop::write_promised_file(
+            let path = nndesk_platform::platform::mac_file_promise_drop::write_promised_file(
                 &dest_dir,
                 idx,
                 desc,

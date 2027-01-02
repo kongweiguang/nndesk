@@ -8,12 +8,12 @@ use crate::{
     runtime::DesktopRuntime, viewer_pumps::LatestClipboardWriter,
     virtual_clip_bridge::DesktopVirtualClipboardMount,
 };
-use nndesk_application::{
+use nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE;
+use nndesk_session_core::{
     ControlMessage,
     ports::{system::ClipboardPort, transport::PeerTransport},
     tools::VirtualClipboardShelf,
 };
-use nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -28,7 +28,7 @@ struct ActiveClipboard {
     writer: LatestClipboardWriter,
     shelf: Arc<VirtualClipboardShelf>,
     /// 出站去重代次：远端覆写本机剪贴板后作废旧摘要，否则 `A → B → A` 的第二次 `A` 会被静默丢弃。
-    outbound: nndesk_infrastructure::ClipboardOutboundGuard,
+    outbound: nndesk_platform::ClipboardOutboundGuard,
 }
 
 pub(crate) struct StandaloneClipboard {
@@ -159,7 +159,7 @@ impl StandaloneClipboard {
             shelf.clone(),
             token.clone(),
         );
-        let outbound = nndesk_infrastructure::ClipboardOutboundGuard::new();
+        let outbound = nndesk_platform::ClipboardOutboundGuard::new();
         let poll = spawn_poll(ClipboardPollArgs {
             clipboard: self.runtime.clipboard.clone(),
             transport: self.transport.clone(),
@@ -238,11 +238,11 @@ async fn send_clipboard_control(
     cancel: &CancellationToken,
 ) -> bool {
     let (outcome, error) =
-        nndesk_application::deliver_clipboard_control(transport.as_ref(), cancel, message).await;
+        nndesk_session_core::deliver_clipboard_control(transport.as_ref(), cancel, message).await;
     if let Some(error) = error {
         tracing::warn!(%error, "单应用剪贴板发送失败，保留轮询等待下一拍重试");
     }
-    outcome == nndesk_application::ClipboardDelivery::Sent
+    outcome == nndesk_session_core::ClipboardDelivery::Sent
 }
 
 #[cfg(test)]

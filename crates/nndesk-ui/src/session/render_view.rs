@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, IntoElement, Render, Window, deferred, div, prelude::*, px};
-use nndesk_domain::SessionPhase;
+use nndesk_proto::SessionPhase;
 
 use crate::{
     session::{

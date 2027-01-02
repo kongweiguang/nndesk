@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use windows::Win32::{
     Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HANDLE, HWND, POINT},
     System::Threading::{

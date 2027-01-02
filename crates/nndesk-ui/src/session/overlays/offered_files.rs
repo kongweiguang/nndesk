@@ -22,7 +22,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
 
 use crate::{
     bridge::OfferedRemoteFilesSummary,

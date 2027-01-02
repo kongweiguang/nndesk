@@ -2,12 +2,12 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::ports::{
+use nndesk_proto::VideoCodecKind;
+use nndesk_proto::{VideoFrameHeader, WireVideoCodec};
+use nndesk_session_core::ports::{
     media::{PixelFormat, VideoDecoder},
     transport::IncomingVideoFrame,
 };
-use nndesk_domain::VideoCodecKind;
-use nndesk_protocol::{VideoFrameHeader, WireVideoCodec};
 use std::sync::mpsc as standard_channel;
 
 struct RecordingDecoder(standard_channel::Sender<u64>);

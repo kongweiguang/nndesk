@@ -19,17 +19,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, BulkChannelKind, ControlMessage,
-    ports::transport::{BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerTransport},
-};
 use nndesk_desktop::viewer_virtual_files::Plane3VirtualFileChunkSource;
-use nndesk_domain::{EndpointIdentity, TransferId};
-use nndesk_infrastructure::platform::virtual_file_source::{
+use nndesk_platform::platform::virtual_file_source::{
     DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, VirtualFileChunkSource, VirtualFileError,
 };
-use nndesk_protocol::{
+use nndesk_proto::{
     BulkFrame, DatagramPacket, FileTransferFrame, OfferedRemoteFile, VideoFrameHeader,
+};
+use nndesk_proto::{EndpointIdentity, TransferId};
+use nndesk_session_core::{
+    AppError, BulkChannelKind, ControlMessage,
+    ports::transport::{BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerTransport},
 };
 use tokio::sync::Notify;
 

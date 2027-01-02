@@ -8,7 +8,7 @@ use nndesk_media::{
     decode_hardware_scancode, decode_pcm16_le_to_f32, map_normalized_to_virtual_desktop,
     resample_and_remix_f32, samples_per_frame,
 };
-use nndesk_protocol::{CursorShapeUpdate, DatagramPacket, MAX_DATAGRAM_BYTES};
+use nndesk_proto::{CursorShapeUpdate, DatagramPacket, MAX_DATAGRAM_BYTES};
 
 /// 验证双屏（含主屏左侧负坐标副屏）下 `0..=65535` 归一化绝对坐标精确映射，绝不越界或漂移。
 #[test]
@@ -101,11 +101,11 @@ fn scancode_and_hid_decoding_preserves_extended_flag() {
 }
 
 /// 不变量回归测试：`nndesk_media::input::hid_usage_to_ps2_scancode` 必须与
-/// `nndesk_protocol::hid::HID_KEY_TABLE` 中所有具备非零 Set-1 扫描码的键位 100% 严格一致，
+/// `nndesk_proto::protocol::hid::HID_KEY_TABLE` 中所有具备非零 Set-1 扫描码的键位 100% 严格一致，
 /// 从源头杜绝后续新增 HID 键位时两张扫描码表再次漂移。
 #[test]
 fn hid_usage_to_ps2_scancode_matches_protocol_hid_table_completely() {
-    for entry in nndesk_protocol::hid::HID_KEY_TABLE {
+    for entry in nndesk_proto::protocol::hid::HID_KEY_TABLE {
         let Some(win) = entry.win else {
             continue;
         };

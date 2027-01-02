@@ -13,7 +13,7 @@
 
 /// NNDesk `CGVirtualDisplay` 描述的 EDID 厂商号。
 ///
-/// 与 `nndesk-infrastructure` 创建虚拟屏时写入的 `MAC_VIRTUAL_DISPLAY_VENDOR_ID` 必须严格一致：
+/// 与 `nndesk-platform` 创建虚拟屏时写入的 `MAC_VIRTUAL_DISPLAY_VENDOR_ID` 必须严格一致：
 /// 采集端只凭它识别“本应用创建的虚拟屏”，其它外接屏与内建屏保持物理身份。媒体层不能依赖
 /// infrastructure（依赖方向相反），因此这里保留同值常量而不是跨层引用。
 pub const MAC_VIRTUAL_DISPLAY_VENDOR_ID: u32 = 0x4E4E;

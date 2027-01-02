@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 use super::{AdaptiveJitterBuffer, JitterPacketDecoder, MAX_CONSECUTIVE_PLC};
 

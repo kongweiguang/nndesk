@@ -9,10 +9,10 @@ mod snapshot_eq;
 use std::{sync::Arc, time::Instant};
 
 use gpui_kit::Context;
-use nndesk_application::{
+use nndesk_proto::{AccessMode, SessionPhase};
+use nndesk_session_core::{
     CursorShapeUpdate, MacKeyMapping, ViewerSessionSnapshot, ports::media::DecodedFrame,
 };
-use nndesk_domain::{AccessMode, SessionPhase};
 
 pub(crate) use snapshot_eq::resolve_window_local_display_spec;
 pub use snapshot_eq::viewer_snapshot_visibly_equal;
@@ -331,7 +331,7 @@ impl RemoteSessionView {
         if let Some(host_name) = next.remote_host_name.as_deref()
             && !host_name.is_empty()
             && self.device_name != host_name
-            && (nndesk_application::is_placeholder_device_name(&self.device_name)
+            && (nndesk_session_core::is_placeholder_device_name(&self.device_name)
                 || self.device_name == self.snapshot.target_endpoint.short_label())
         {
             self.device_name = host_name.to_owned();

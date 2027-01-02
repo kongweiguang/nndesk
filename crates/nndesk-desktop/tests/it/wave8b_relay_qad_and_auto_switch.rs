@@ -11,12 +11,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use nndesk_application::ports::{storage::SettingsStore, transport::RelayPolicy};
 use nndesk_desktop::{
     runtime::DesktopRuntime,
     server_client::{ServerHealthResponse, parse_pem_certs_to_der},
 };
-use nndesk_infrastructure::DataDirLayout;
+use nndesk_platform::DataDirLayout;
+use nndesk_session_core::ports::{storage::SettingsStore, transport::RelayPolicy};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{
@@ -277,7 +277,7 @@ fn login_auto_switches_default_n0_to_custom_relay_and_apply_custom_relay_persist
         .custom_relay_hint_for(&[ADVERTISED_RELAY_URL.to_owned()]);
     assert_eq!(
         hint.qad_state(ADVERTISED_RELAY_URL),
-        nndesk_transport::QadState::Configured {
+        nndesk_net::QadState::Configured {
             host: "relay.example.internal".to_owned(),
             port: 7842,
         }
@@ -345,7 +345,7 @@ fn login_auto_switches_default_n0_to_custom_relay_and_apply_custom_relay_persist
 
     tokio_rt
         .block_on(
-            desktop_rt.shutdown(nndesk_application::ShutdownDeadline::from_timeout(
+            desktop_rt.shutdown(nndesk_session_core::ShutdownDeadline::from_timeout(
                 std::time::Duration::from_secs(5),
             )),
         )

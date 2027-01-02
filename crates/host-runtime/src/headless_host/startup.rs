@@ -12,26 +12,26 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_media::{
+    CaptureFactory, InputInjectorFactory, has_audio_capture_endpoint, has_audio_playback_endpoint,
+    has_paired_virtual_mic_endpoint,
+};
+use nndesk_net::{
+    EndpointConfig, IrohTransportEndpoint, LanDiscoveryConfig, MdnsLanDiscovery,
+    VideoDisplayBackpressureHub,
+};
+use nndesk_platform::{
+    EncryptedSecretVault, NodeIdentityStore, OwnerKind, SqliteDeviceRepository,
+    SystemClipboardPort, SystemVirtualDisplayPort, TomlSettingsStore, UnattendedPasswordStore,
+    create_permission_checker,
+};
+use nndesk_session_core::{
     AppError, DefaultHostAuthVerifier, FileTransferService, HostSessionConfig,
     HostSessionOrchestrator,
     ports::{
         media::{DisplayInfo, VirtualDisplayPort},
         storage::{AppSettings, SecretVault, SettingsStore},
     },
-};
-use nndesk_infrastructure::{
-    EncryptedSecretVault, NodeIdentityStore, OwnerKind, SqliteDeviceRepository,
-    SystemClipboardPort, SystemVirtualDisplayPort, TomlSettingsStore, UnattendedPasswordStore,
-    create_permission_checker,
-};
-use nndesk_media::{
-    CaptureFactory, InputInjectorFactory, has_audio_capture_endpoint, has_audio_playback_endpoint,
-    has_paired_virtual_mic_endpoint,
-};
-use nndesk_transport::{
-    EndpointConfig, IrohTransportEndpoint, LanDiscoveryConfig, MdnsLanDiscovery,
-    VideoDisplayBackpressureHub,
 };
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
@@ -109,7 +109,7 @@ impl HeadlessHostRuntime {
             }
             (None, None) => {
                 let sys_vdisp = Arc::new(SystemVirtualDisplayPort::with_state_file(
-                    nndesk_infrastructure::virtual_display_state_path(config.layout.root()),
+                    nndesk_platform::virtual_display_state_path(config.layout.root()),
                 ));
                 if !config.loopback_only
                     && let Err(err) = sys_vdisp.startup_self_heal()
@@ -124,13 +124,11 @@ impl HeadlessHostRuntime {
             sys_vdisp.set_preferred_driver(persisted_prefs.preferred_virtual_display.clone());
         }
         if !config.loopback_only {
-            nndesk_infrastructure::configure_global_state_watchdog_dir(
+            nndesk_platform::configure_global_state_watchdog_dir(
                 config.layout.root().to_path_buf(),
             );
             if let Some(ref sys_vdisp) = system_virtual_display {
-                nndesk_infrastructure::bind_privacy_virtual_display_port(Some(Arc::clone(
-                    sys_vdisp,
-                )));
+                nndesk_platform::bind_privacy_virtual_display_port(Some(Arc::clone(sys_vdisp)));
             }
         }
         let clipboard: Option<Arc<SystemClipboardPort>> = Some(
@@ -172,7 +170,7 @@ impl HeadlessHostRuntime {
         let display_descriptors = display_infos_to_descriptors(&displays);
 
         let startup_relay_hint = if config.loopback_only {
-            nndesk_transport::CustomRelayHint::default()
+            nndesk_net::CustomRelayHint::default()
         } else {
             let saved_session_raw = vault
                 .load_secret(crate::cloud_sync::HOST_ACCOUNT_SESSION_VAULT_KEY)
@@ -310,14 +308,13 @@ impl HeadlessHostRuntime {
             Arc::new(AtomicU32::new(settings.custom_relay_cap_bitrate_kbps));
         let endpoint_for_cap = Arc::clone(&endpoint);
         let custom_cap_for_provider = Arc::clone(&custom_relay_cap_bitrate_kbps);
-        let relay_cap_policy_provider: Arc<
-            dyn Fn() -> nndesk_transport::RelayCapPolicy + Send + Sync,
-        > = Arc::new(move || {
-            nndesk_transport::resolve_relay_cap_policy(
-                &endpoint_for_cap.relay_policy(),
-                custom_cap_for_provider.load(std::sync::atomic::Ordering::Acquire),
-            )
-        });
+        let relay_cap_policy_provider: Arc<dyn Fn() -> nndesk_net::RelayCapPolicy + Send + Sync> =
+            Arc::new(move || {
+                nndesk_net::resolve_relay_cap_policy(
+                    &endpoint_for_cap.relay_policy(),
+                    custom_cap_for_provider.load(std::sync::atomic::Ordering::Acquire),
+                )
+            });
         let has_elevated_input_privilege = config
             .input_elevation_privilege_override
             .unwrap_or_else(detect_has_elevated_input_privilege);

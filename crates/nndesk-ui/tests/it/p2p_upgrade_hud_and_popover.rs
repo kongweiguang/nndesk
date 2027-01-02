@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{DeviceOs, P2pUpgradePhase, TelemetrySnapshot, TransportPathKind};
+use nndesk_proto::{DeviceOs, P2pUpgradePhase, TelemetrySnapshot, TransportPathKind};
 use nndesk_ui::session::{
     NetworkPopoverInput, NetworkPopoverModel, telemetry_hud::format_hud_path_badge,
 };

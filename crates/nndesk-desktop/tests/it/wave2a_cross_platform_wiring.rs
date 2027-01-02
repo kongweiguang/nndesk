@@ -16,7 +16,14 @@ use std::{
 
 use chrono::Utc;
 use crossbeam_channel::{TryRecvError, unbounded};
-use nndesk_application::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::DataDirLayout;
+use nndesk_proto::{
+    AccessMode, AccessPolicy, Device, DeviceOs, EndpointIdentity, StreamProfile, TransferState,
+    VideoCodecKind,
+};
+use nndesk_proto::{DisplayDescriptor, HostPlatformCapabilities, KeyState, ModifierFlags};
+use nndesk_session_core::{
     AppError, AssistAuthMode as AppAssistAuthMode, AuthMethod, CodecCapabilities,
     DefaultHostAuthVerifier, FileTransferService, HostSessionConfig, HostSessionOrchestrator,
     ReliableInputEvent, RemotePowerAction, ShutdownDeadline, SystemControlKind,
@@ -31,13 +38,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_domain::{
-    AccessMode, AccessPolicy, Device, DeviceOs, EndpointIdentity, StreamProfile, TransferState,
-    VideoCodecKind,
-};
-use nndesk_infrastructure::DataDirLayout;
-use nndesk_protocol::{DisplayDescriptor, HostPlatformCapabilities, KeyState, ModifierFlags};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use nndesk_ui::{
     AssistAuthMode as UiAssistAuthMode, IncomingControllerSession, SessionCommandBridge,
 };

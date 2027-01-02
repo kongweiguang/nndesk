@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{AppError, ports::media::DirtyRect};
+use nndesk_session_core::{AppError, ports::media::DirtyRect};
 use tracing::{debug, info, warn};
 use windows::{
     Win32::Graphics::{

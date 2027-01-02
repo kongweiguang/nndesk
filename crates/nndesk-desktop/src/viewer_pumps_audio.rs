@@ -14,11 +14,11 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
-use nndesk_application::ports::media::{AudioFrame, AudioPlayer};
 use nndesk_media::{
     CpalAudioPlayer,
     audio::{AudioRenderReferenceTap, monotonic_now_us},
 };
+use nndesk_session_core::ports::media::{AudioFrame, AudioPlayer};
 use tracing::warn;
 
 /// 控制命令通道容量（设备切换/兼容 Frame 指令，绝不被高频音频帧挤占）。

@@ -8,7 +8,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::{Device, DeviceId, DeviceStatus, QuickAppLaunchMode, QuickLaunchApp};
+use nndesk_proto::{Device, DeviceId, DeviceStatus, QuickAppLaunchMode, QuickLaunchApp};
 
 use super::{MainConsoleView, NoticeKind, modals::ConsoleModal, quick_apps_state::Picker};
 use crate::theme::ThemeTokens;

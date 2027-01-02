@@ -11,11 +11,11 @@ pub(crate) use device::{
 
 use std::{ffi::c_void, ptr, sync::OnceLock};
 
-use nndesk_application::{
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{
     AppError,
     ports::media::{EncoderConfig, H264ProfileHint},
 };
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use windows::{
     Win32::Graphics::{
         Direct3D11::{

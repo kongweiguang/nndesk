@@ -10,8 +10,8 @@ mod sync_error;
 use std::sync::Arc;
 
 use gpui_kit::{Context, Focusable as _, Window};
-use nndesk_application::ports::{storage::AppSettings, transport::RelayPolicy};
-use nndesk_domain::{DeviceId, TransferId};
+use nndesk_proto::{DeviceId, TransferId};
+use nndesk_session_core::ports::{storage::AppSettings, transport::RelayPolicy};
 
 use crate::{
     bridge::UiExtraPreferences,

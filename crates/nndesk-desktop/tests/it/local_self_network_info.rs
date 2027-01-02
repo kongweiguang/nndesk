@@ -3,9 +3,9 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::transport::PeerAddress;
 use nndesk_desktop::account_sync::resolve_local_self_network_info;
-use nndesk_domain::EndpointIdentity;
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::ports::transport::PeerAddress;
 
 /// 构造测试用 `PeerAddress`，复用领域端点校验规则。
 fn peer_addr(id: &str, relay_url: Option<&str>, direct_addrs: &[&str]) -> PeerAddress {

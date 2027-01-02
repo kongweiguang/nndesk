@@ -168,7 +168,7 @@ pub(super) fn collect_gdi_adapter_map() -> HashMap<String, GdiAdapterMeta> {
 /// 设计原因与约束：
 /// - Windows 同一 `\\.\DISPLAYx` 下可能残留 `StateFlags` 未置 `DISPLAY_DEVICE_ACTIVE`（`0x0000_0001`）的旧监视器记录；
 ///   因此必须遍历 `0..16` 收集全部子监视器并交由 `evaluate_output_virtual_and_fallback_label` 优先选取真实活跃条目，
-///   使用 `nndesk_domain::classify_virtual_driver` 精确判定 `is_virtual`，杜绝物理笔记本内屏被误判为超级屏。
+///   使用 `nndesk_proto::classify_virtual_driver` 精确判定 `is_virtual`，杜绝物理笔记本内屏被误判为超级屏。
 pub(super) fn inspect_output_virtual_and_label(
     device_name: &str,
     device_name_wide: &[u16],
@@ -195,7 +195,7 @@ pub(super) fn inspect_output_virtual_and_label(
         if !has_monitor {
             break;
         }
-        monitors.push(nndesk_domain::GdiMonitorRecord {
+        monitors.push(nndesk_proto::GdiMonitorRecord {
             device_string: utf16_null_terminated(&monitor_dev.DeviceString),
             device_id: utf16_null_terminated(&monitor_dev.DeviceID),
             state_flags: monitor_dev.StateFlags.0,

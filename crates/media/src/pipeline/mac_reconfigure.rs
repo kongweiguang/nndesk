@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use nndesk_application::{AppError, ports::media::EncoderConfig};
+use nndesk_session_core::{AppError, ports::media::EncoderConfig};
 
 use crate::pipeline::still_keepalive::{
     EncoderPipelineShape, pin_reconfigure_to_captured_dimensions, target_frame_interval,
@@ -96,8 +96,8 @@ mod tests {
 
     use std::time::Duration;
 
-    use nndesk_application::{AppError, ports::media::EncoderConfig};
-    use nndesk_domain::{ChromaSubsampling, ColorDepth};
+    use nndesk_proto::{ChromaSubsampling, ColorDepth};
+    use nndesk_session_core::{AppError, ports::media::EncoderConfig};
 
     use super::{MacReconfigurePlan, plan_mac_reconfigure};
     use crate::pipeline::still_keepalive::EncoderPipelineShape;

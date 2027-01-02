@@ -10,8 +10,8 @@ use std::{
     net::{IpAddr, SocketAddr},
 };
 
-use nndesk_application::is_placeholder_device_name;
-use nndesk_domain::{Device, DeviceOs, DeviceStatus, EndpointIdentity};
+use nndesk_proto::{Device, DeviceOs, DeviceStatus, EndpointIdentity};
+use nndesk_session_core::is_placeholder_device_name;
 
 /// 解析 `"ip:port"` 或裸 `"ip"` 字符串中的主机 `IpAddr`。
 pub fn parse_host_ip(raw: &str) -> Option<IpAddr> {

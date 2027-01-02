@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use nndesk_protocol::{ModifierFlags, hid::usage};
+use nndesk_proto::{ModifierFlags, protocol::hid::usage};
 
 /// Apple `CGEventFlags` 权威修饰键位掩码常量。
 pub const CG_EVENT_FLAG_ALPHA_SHIFT: u64 = 0x0001_0000;

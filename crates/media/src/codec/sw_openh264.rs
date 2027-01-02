@@ -5,14 +5,14 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_application::{
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
     AppError,
     ports::media::{
         CapturedFrame, DecodedFrame, EncodedFrame, EncodedPacketMeta, EncoderConfig,
         H264ProfileHint, PixelFormat, VideoDecoder, VideoEncoder,
     },
 };
-use nndesk_domain::VideoCodecKind;
 use openh264::{
     OpenH264API, Timestamp,
     decoder::{Decoder, DecoderConfig, Flush},

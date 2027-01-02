@@ -4,8 +4,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::media::{EncoderConfig, H264ProfileHint};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::ports::media::{EncoderConfig, H264ProfileHint};
 
 use super::{
     EffectiveVideoFormat, EncoderBackendChoice, EncoderCandidate, EncoderFallbackReason,
@@ -188,13 +188,13 @@ pub fn describe_fallback_reason(
 
 /// 将权威生效格式写入协商结果并追加去重原因；保留原有音频/分辨率/显示/既有提示字段。
 pub fn apply_effective_format_to_negotiation(
-    negotiation: &nndesk_protocol::StreamNegotiation,
+    negotiation: &nndesk_proto::StreamNegotiation,
     requested_codec: VideoCodecKind,
     requested_chroma: ChromaSubsampling,
     requested_color_depth: ColorDepth,
     effective: &EffectiveVideoFormat,
     runtime_recovered: bool,
-) -> nndesk_protocol::StreamNegotiation {
+) -> nndesk_proto::StreamNegotiation {
     let mut next = negotiation.clone();
     next.selected_codec = effective.codec;
     next.chroma = effective.chroma;

@@ -7,17 +7,17 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use nndesk_application::{
+use nndesk_net::{
+    AbrConfig, AbrController, IrohPeerTransport, initial_bitrate_for_path_with_relay,
+};
+use nndesk_proto::AccessMode;
+use nndesk_session_core::{
     AppError, ControlMessage, HostSessionRecord, InputUipiBlockTracker,
     ports::{
         media::{AudioPlayer, EncoderConfig},
         transport::PeerTransport,
     },
     tools::VirtualClipboardShelf,
-};
-use nndesk_domain::AccessMode;
-use nndesk_transport::{
-    AbrConfig, AbrController, IrohPeerTransport, initial_bitrate_for_path_with_relay,
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio_util::sync::CancellationToken;
@@ -59,7 +59,7 @@ pub(crate) async fn spawn_session_pumps_with_loopback(
         warm_local_net_env_async(&tokio::runtime::Handle::current());
     }
     let standalone = record.connection_purpose
-        == nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp;
+        == nndesk_session_core::ports::transport::ConnectionPurpose::StandaloneApp;
     let interactive = record.owns_interactive_slot();
     let video_free = !record.is_desktop_video_session();
     if interactive && !deps.prefer_hardware_encoder {
@@ -234,7 +234,7 @@ pub(crate) async fn spawn_session_pumps_with_loopback(
     let input_uipi_blocked = Arc::new(InputUipiBlockTracker::new());
     let virtual_clip_shelf = Arc::new(VirtualClipboardShelf::new());
     // 出站去重与入站覆写共享同一代次：远端写入本机剪贴板后必须作废旧出站摘要。
-    let clipboard_outbound = nndesk_infrastructure::ClipboardOutboundGuard::new();
+    let clipboard_outbound = nndesk_platform::ClipboardOutboundGuard::new();
     let clip_gate = Arc::new(clip_bulk::ClipGate::new(
         clipboard_sync_enabled.load(Ordering::SeqCst),
     ));
@@ -374,7 +374,7 @@ pub(crate) async fn spawn_session_pumps_with_loopback(
             peer_supports_resolved_path: Some(Arc::new(move || {
                 orch_bulk
                     .peer_capabilities_ext(sid_bulk)
-                    .is_some_and(|c| c.supports(nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH))
+                    .is_some_and(|c| c.supports(nndesk_proto::FEAT_TRANSFER_RESOLVED_PATH))
             })),
             cancel: session_cancel.clone(),
         }));

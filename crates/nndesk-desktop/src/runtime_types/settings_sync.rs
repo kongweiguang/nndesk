@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-use nndesk_application::ports::{
+use nndesk_session_core::ports::{
     storage::{AppSettings, SettingsStore},
     system::AutoStartMode,
 };
@@ -403,7 +403,7 @@ impl DesktopRuntime {
                         warn!("异步应用自定义中继策略失败：{err}");
                     }
                     if let Some(ref svc) = self.service_host {
-                        svc.push_config_async(nndesk_infrastructure::HostServiceConfigPatch {
+                        svc.push_config_async(nndesk_platform::HostServiceConfigPatch {
                             device_name: Some(saved.device_name.clone()),
                             relay_policy: Some(saved.relay_policy.clone()),
                             custom_relay_cap_bitrate_kbps: Some(
@@ -411,7 +411,7 @@ impl DesktopRuntime {
                             ),
                             access_policy: Some(saved.access_policy.clone()),
                             enable_lan_discovery: Some(saved.enable_lan_discovery),
-                            ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                            ..nndesk_platform::HostServiceConfigPatch::default()
                         });
                     } else if let Some(mdns) = &self.lan_discovery
                         && let Err(err) = sync_lan_advertising(

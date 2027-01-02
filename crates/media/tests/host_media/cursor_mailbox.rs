@@ -4,10 +4,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::ports::media::{CursorInfo, CursorObservation};
-use nndesk_domain::CursorCaptureMode;
 use nndesk_media::{CursorMailbox, cursor_observation_from_info};
-use nndesk_protocol::CursorShapeUpdate;
+use nndesk_proto::CursorCaptureMode;
+use nndesk_proto::CursorShapeUpdate;
+use nndesk_session_core::ports::media::{CursorInfo, CursorObservation};
 
 /// 构造最小合法 RGBA 光标，像素内容同时用于区分不同形状身份。
 fn shape(shape_id: u64, visible: bool) -> CursorShapeUpdate {
@@ -30,7 +30,7 @@ fn observation(x_norm: u16, visible: bool, shape_id: u64, with_shape: bool) -> C
         visible,
         shape_id,
         shape: with_shape.then(|| {
-            Arc::new(nndesk_protocol::CursorBitmap {
+            Arc::new(nndesk_proto::CursorBitmap {
                 width: 1,
                 height: 1,
                 hotspot_x: 0,

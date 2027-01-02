@@ -44,17 +44,17 @@ pub use subordinate::{SubscribeDisplayRequest, SyncSubordinatesRequest};
 
 use std::{path::PathBuf, sync::Arc};
 
-use nndesk_application::{
+use nndesk_media::FrameBufferPool;
+use nndesk_net::{IrohPeerTransport, RelayCapPolicy};
+use nndesk_platform::SystemClipboardPort;
+use nndesk_proto::StreamProfile;
+use nndesk_session_core::{
     AppError, FileTransferService, HostSessionOrchestrator, HostSessionRecord,
     ports::{
         media::{DisplayInfo, InputInjector, ScreenCapturer},
         system::HostPowerControlPort,
     },
 };
-use nndesk_domain::StreamProfile;
-use nndesk_infrastructure::SystemClipboardPort;
-use nndesk_media::FrameBufferPool;
-use nndesk_transport::{IrohPeerTransport, RelayCapPolicy};
 use tokio_util::sync::CancellationToken;
 
 use crate::terminal_ipc::RemoteTerminalBackend;
@@ -74,12 +74,12 @@ pub struct SessionPumpDeps {
     pub is_system_service: bool,
     /// 当前无头宿主进程是否真实具备 `SYSTEM` 或 `uiAccess=true` 高权限输入注入能力。
     pub has_elevated_input_privilege: bool,
-    pub viewport_fit: Option<Arc<nndesk_infrastructure::HostViewportFitController>>,
+    pub viewport_fit: Option<Arc<nndesk_platform::HostViewportFitController>>,
     pub orchestrator: Arc<HostSessionOrchestrator>,
     pub file_transfer: Arc<FileTransferService>,
     pub clipboard: Option<Arc<SystemClipboardPort>>,
     pub system_control: Arc<dyn HostPowerControlPort>,
-    pub audio_endpoint: Option<Arc<dyn nndesk_application::AudioEndpointPort>>,
+    pub audio_endpoint: Option<Arc<dyn nndesk_session_core::AudioEndpointPort>>,
     pub preferred_virtual_mic: Arc<std::sync::RwLock<Option<String>>>,
     pub terminal_backend: RemoteTerminalBackend,
     pub default_profile: StreamProfile,

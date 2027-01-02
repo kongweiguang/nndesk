@@ -4,12 +4,12 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::ports::transport::TransportEndpoint;
-use nndesk_domain::EndpointIdentity;
-use nndesk_infrastructure::cloud::{
+use nndesk_platform::cloud::{
     is_device_unbound_error,
     server_client::{RegisterDeviceRequest, device_os_to_api, is_host_device_view_for_endpoint},
 };
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::ports::transport::TransportEndpoint;
 use tracing::{debug, warn};
 
 use super::{
@@ -368,7 +368,7 @@ impl HostCloudSyncManager {
         expected_gen: u64,
     ) -> bool {
         let trimmed = server_name.trim();
-        if trimmed.is_empty() || nndesk_application::is_placeholder_device_name(trimmed) {
+        if trimmed.is_empty() || nndesk_session_core::is_placeholder_device_name(trimmed) {
             return false;
         }
         let clean: String = trimmed.chars().take(64).collect();

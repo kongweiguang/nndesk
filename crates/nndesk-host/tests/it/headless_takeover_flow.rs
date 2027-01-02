@@ -20,22 +20,22 @@ use exclusive_capture::{
     ExclusiveCaptureTracker, ExclusiveMockCapturer, NoopInjector, NoopSystemControl,
     physical_display_info,
 };
-use nndesk_application::{
-    AppError, AuthMethod, ShutdownDeadline, ViewerConnectOptions, ViewerConnectRequest,
-    ViewerSessionOrchestrator,
-    ports::transport::{PeerAddress, TransportEndpoint},
-};
-use nndesk_domain::{
-    AccessMode, DeviceOs, EndpointIdentity, SAME_ACCOUNT_HOST_TRUST_LABEL,
-    SAME_ACCOUNT_MOBILE_TRUST_LABEL, StreamProfile, TrustRecord, VideoCodecKind,
-};
 use nndesk_host::{
     HeadlessHostConfig, HeadlessHostRuntime,
     session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
 };
-use nndesk_infrastructure::{DataDirLayout, MemoryMasterKeyProvider, SystemControlAdapter};
-use nndesk_protocol::{CodecCapabilities, ControlMessage, FEAT_SAME_ACCOUNT_TAKEOVER};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{DataDirLayout, MemoryMasterKeyProvider, SystemControlAdapter};
+use nndesk_proto::{
+    AccessMode, DeviceOs, EndpointIdentity, SAME_ACCOUNT_HOST_TRUST_LABEL,
+    SAME_ACCOUNT_MOBILE_TRUST_LABEL, StreamProfile, TrustRecord, VideoCodecKind,
+};
+use nndesk_proto::{CodecCapabilities, ControlMessage, FEAT_SAME_ACCOUNT_TAKEOVER};
+use nndesk_session_core::{
+    AppError, AuthMethod, ShutdownDeadline, ViewerConnectOptions, ViewerConnectRequest,
+    ViewerSessionOrchestrator,
+    ports::transport::{PeerAddress, TransportEndpoint},
+};
 use uuid::Uuid;
 
 struct TempDirGuard(PathBuf);
@@ -201,7 +201,7 @@ async fn headless_desktop_media_gate_serializes_takeover_and_allows_tool_session
         .active_transport()
         .expect("t")
         .send_control(&ControlMessage::PeerCapabilitiesExt {
-            feature_bits: nndesk_protocol::KNOWN_FEATURE_BITS | FEAT_SAME_ACCOUNT_TAKEOVER,
+            feature_bits: nndesk_proto::KNOWN_FEATURE_BITS | FEAT_SAME_ACCOUNT_TAKEOVER,
             hw_encode: false,
             capture_backend: String::new(),
         })

@@ -39,7 +39,15 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender};
-use nndesk_application::{
+use nndesk_media::CodecProbeReport;
+use nndesk_net::{IrohTransportEndpoint, MdnsLanDiscovery};
+use nndesk_platform::{
+    DataDirLayout, DriverHealthReport, EncryptedSecretVault, NodeIdentityStore,
+    SqliteDeviceRepository, SystemClipboardPort, SystemVirtualDisplayPort, TomlSettingsStore,
+    UdpWakeOnLanPort, UnattendedPasswordStore,
+};
+use nndesk_proto::{DeviceId, EndpointIdentity};
+use nndesk_session_core::{
     DeviceDirectoryService, FileTransferService, HostSessionOrchestrator, PortForwardService,
     TokioTaskExecutor,
     ports::{
@@ -51,14 +59,6 @@ use nndesk_application::{
         transport::PeerTransport,
     },
 };
-use nndesk_domain::{DeviceId, EndpointIdentity};
-use nndesk_infrastructure::{
-    DataDirLayout, DriverHealthReport, EncryptedSecretVault, NodeIdentityStore,
-    SqliteDeviceRepository, SystemClipboardPort, SystemVirtualDisplayPort, TomlSettingsStore,
-    UdpWakeOnLanPort, UnattendedPasswordStore,
-};
-use nndesk_media::CodecProbeReport;
-use nndesk_transport::{IrohTransportEndpoint, MdnsLanDiscovery};
 use nndesk_ui::{HardwareCodecStatusSnapshot, HostServiceStatusSnapshot, PeripheralDriverSnapshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;

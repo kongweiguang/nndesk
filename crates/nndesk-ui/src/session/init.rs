@@ -16,8 +16,8 @@ use gpui_kit::{
         slider::{SliderEvent, SliderState},
     },
 };
-use nndesk_application::{IdrReason, ViewerSessionSnapshot};
-use nndesk_domain::{AccessMode, CursorMode};
+use nndesk_proto::{AccessMode, CursorMode};
+use nndesk_session_core::{IdrReason, ViewerSessionSnapshot};
 
 use crate::{
     bridge::{SessionCommandBridge, ViewerCursorSnapshot},
@@ -258,8 +258,8 @@ impl RemoteSessionView {
             cursor_snapshot: ViewerCursorSnapshot::default(),
             cursor_overlay_shape_key: 0,
             native_hide_failed: false,
-            last_cursor_decision: nndesk_application::CursorRenderDecision {
-                presentation: nndesk_domain::CursorPresentation::NativeLocal,
+            last_cursor_decision: nndesk_session_core::CursorRenderDecision {
+                presentation: nndesk_proto::CursorPresentation::NativeLocal,
                 hide_native: false,
                 overlay: None,
             },

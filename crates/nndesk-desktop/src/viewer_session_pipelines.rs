@@ -8,14 +8,14 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::ShutdownDeadline;
 use nndesk_media::ViewerMediaRunner;
+use nndesk_session_core::ShutdownDeadline;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 /// 主控端活跃会话内部运行任务与主/副屏解码线程集合。
 pub struct ActiveViewerPipelines {
-    pub(crate) local_clip_shelf: Arc<nndesk_application::tools::VirtualClipboardShelf>,
+    pub(crate) local_clip_shelf: Arc<nndesk_session_core::tools::VirtualClipboardShelf>,
     pub(crate) cancel: CancellationToken,
     pub(crate) decoder_runner: Arc<Mutex<Option<ViewerMediaRunner>>>,
     pub(crate) secondary_decoders: Arc<Mutex<HashMap<u16, ViewerMediaRunner>>>,

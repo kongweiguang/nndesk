@@ -1,4 +1,4 @@
-﻿//! Windows UIPI 静默拦截判定矩阵与主控端解码器 post-IDR 静默 `Ok(None)` 卡死自愈回归测试。
+//! Windows UIPI 静默拦截判定矩阵与主控端解码器 post-IDR 静默 `Ok(None)` 卡死自愈回归测试。
 //!
 //! @author kongweiguang
 
@@ -10,13 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_media::ViewerMediaRunner;
+use nndesk_proto::VideoCodecKind;
+use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_session_core::{
     AppError, ShutdownDeadline,
     ports::media::{DecodedFrame, EncodedFrame, PixelFormat, VideoDecoder},
 };
-use nndesk_domain::VideoCodecKind;
-use nndesk_media::ViewerMediaRunner;
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 
 #[cfg(windows)]
 use nndesk_media::input::win_sendinput::{

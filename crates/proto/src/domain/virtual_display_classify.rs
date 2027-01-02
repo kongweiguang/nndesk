@@ -3,7 +3,7 @@
 //! 设计背景与根因约束：
 //! - 物理笔记本内屏与外接显示器的 PnP 硬件实例 ID（如 `DISPLAY\BOE0A5F\4&1a2b3idd&0&UID265988`、
 //!   `MONITOR\SDD2240\...`、`MONITOR\MTT1400\...`）中经常偶然包含 `idd`、`vdd`、`sdd`、`mtt` 等短子串；
-//! - 本模块作为跨 `nndesk-domain` / `nndesk-media` / `nndesk-infrastructure` 的全局唯一真值，
+//! - 本模块作为跨 `nndesk-proto` / `nndesk-media` / `nndesk-platform` 的全局唯一真值，
 //!   严禁对硬件 `device_id` 做 3 字母宽泛子串匹配，仅精确匹配已知虚拟屏驱动家族签名与明确的虚拟显示器描述词组；
 //! - 同时统一封装 GDI `DISPLAY_DEVICE_ACTIVE` 活跃监视器过滤及 DXGI Pass 0（硬件）+ Pass 1（软件标志虚拟屏）
 //!   双遍枚举排序去重算法，彻底消除抓屏端与分辨率/DPI 控制端之间的 `display_id` 错位。
@@ -337,7 +337,7 @@ pub struct ResolvedWindowsDisplay {
 
 /// 将真实 DXGI 输出候选与真实 GDI 显示器候选归并为全局唯一的规范 Windows 显示拓扑。
 ///
-/// 排序、准入与编号单一真值契约（供 `nndesk-media` 采集/输入与 `nndesk-infrastructure` 分辨率/DPI 共享）：
+/// 排序、准入与编号单一真值契约（供 `nndesk-media` 采集/输入与 `nndesk-platform` 分辨率/DPI 共享）：
 /// 1. Pass 0 保留硬件 DXGI 适配器输出顺序；
 /// 2. Pass 1 保留软件/IddCx DXGI 适配器输出顺序；
 /// 3. 按去首尾空白后的小写 Windows `DeviceName` 全局去重；

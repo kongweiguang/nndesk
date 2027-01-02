@@ -23,12 +23,12 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::{
+use nndesk_media::ViewerMediaRunner;
+use nndesk_net::VideoRecvEvent;
+use nndesk_proto::AccessMode;
+use nndesk_session_core::{
     AppError, IdrReason, ViewerSessionSnapshot, tools::VirtualClipboardShelf,
 };
-use nndesk_domain::AccessMode;
-use nndesk_media::ViewerMediaRunner;
-use nndesk_transport::VideoRecvEvent;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use control::{LatestClipboardWriter, barrier_clipboard_before_paste};

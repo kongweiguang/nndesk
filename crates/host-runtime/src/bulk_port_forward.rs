@@ -4,9 +4,9 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::ports::transport::BulkStream;
-use nndesk_domain::PortProtocol;
-use nndesk_protocol::{BulkFrame, PortForwardFrame};
+use nndesk_proto::PortProtocol;
+use nndesk_proto::{BulkFrame, PortForwardFrame};
+use nndesk_session_core::ports::transport::BulkStream;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,

@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{AppError, ports::media::ScreenCapturer};
+use nndesk_session_core::{AppError, ports::media::ScreenCapturer};
 
 use super::{
     VramHostLoopContext,

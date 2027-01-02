@@ -1,7 +1,7 @@
 //! 桌面端扩展偏好、最近协助记录、按设备端口映射规则持久化与跨平台系统集成（开机自启 + 防休眠）：
 //! - 扩展偏好（`ui_preferences.json`）、最近连接（`recent_assist.json`）与端口映射规则（`port_forward_rules.json`）
 //!   均采用同目录原子临时文件重命名落盘；
-//! - 开机自启与防休眠统一委托 `nndesk_infrastructure::{create_auto_start, create_sleep_inhibitor}` 跨平台端口，
+//! - 开机自启与防休眠统一委托 `nndesk_platform::{create_auto_start, create_sleep_inhibitor}` 跨平台端口，
 //!   并在失败时向 UI 真实回报错误，杜绝静默吞错或非 Windows 假成功；
 //! - 隔离测试环境（`isolated = true` 或设置 `NNDESK_CONFIG_ROOT`）绝不改写宿主机真实注册表/LaunchAgent/电源状态。
 //!
@@ -23,9 +23,9 @@ use std::{
     },
 };
 
-use nndesk_application::ports::system::{AutoStartPort, SleepInhibitPort};
-use nndesk_domain::{DeviceId, PortMappingRule};
-use nndesk_infrastructure::{create_auto_start, create_sleep_inhibitor};
+use nndesk_platform::{create_auto_start, create_sleep_inhibitor};
+use nndesk_proto::{DeviceId, PortMappingRule};
+use nndesk_session_core::ports::system::{AutoStartPort, SleepInhibitPort};
 use nndesk_ui::UiExtraPreferences;
 use serde::{Deserialize, Serialize};
 use tracing::warn;

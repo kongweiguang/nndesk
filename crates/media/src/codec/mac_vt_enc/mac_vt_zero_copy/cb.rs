@@ -9,7 +9,7 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::{AppError, ports::media::EncodedPacketMeta};
+use nndesk_session_core::{AppError, ports::media::EncodedPacketMeta};
 
 use crate::codec::{
     mac_vt_ffi::{

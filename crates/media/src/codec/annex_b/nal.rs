@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::AppError;
-use nndesk_domain::VideoCodecKind;
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::AppError;
 
 use super::{ANNEX_B_START_CODE, AnnexBNal, is_parameter_set_nal};
 

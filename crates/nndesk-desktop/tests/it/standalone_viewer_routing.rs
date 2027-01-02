@@ -4,7 +4,7 @@
 #[path = "../../src/standalone_viewer/routing.rs"]
 mod routing;
 
-use nndesk_protocol::{RemoteAppWindowDescriptor, RemoteAppWindowKind, RemoteAppWindowState};
+use nndesk_proto::{RemoteAppWindowDescriptor, RemoteAppWindowKind, RemoteAppWindowState};
 use routing::{Binding, Router};
 
 /// 构造一条最小可用目录记录，其他视觉元数据不参与路由判定。
@@ -282,8 +282,10 @@ fn standalone_keyboard_hook_preserves_held_ctrl_across_same_epoch_rebind_and_rel
         HookPhysicalModifiers, KeyboardCaptureMode, hook_processing_required,
         register_keyboard_capture_hook, route_physical_key,
     };
-    use nndesk_domain::SessionId;
-    use nndesk_protocol::{KeyState, MouseButton, NormalizedCoord, ReliableInputEvent, hid::usage};
+    use nndesk_proto::SessionId;
+    use nndesk_proto::{
+        KeyState, MouseButton, NormalizedCoord, ReliableInputEvent, protocol::hid::usage,
+    };
     use nndesk_ui::{
         AppWindowInputEvent, AppWindowPauseReason, StandaloneAppWindowBridge,
         StandaloneAppWindowStatus as Status, app_window::WindowInteraction,

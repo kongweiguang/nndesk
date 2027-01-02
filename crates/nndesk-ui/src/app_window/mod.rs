@@ -17,7 +17,7 @@ use std::{rc::Rc, sync::Arc, time::Duration};
 use gpui_kit::{
     Bounds, Context, FocusHandle, Pixels, RenderImage, ScrollHandle, Subscription, Task, Window,
 };
-use nndesk_application::ports::media::DecodedFrame;
+use nndesk_session_core::ports::media::DecodedFrame;
 
 use crate::{InputBridge, VideoFrameStore, WheelDeltaAccumulator};
 pub use bridge::{AppWindowInputEvent, StandaloneAppWindowBridge};
@@ -28,7 +28,7 @@ pub use topbar::decode_app_icon_png;
 #[derive(Clone, Copy)]
 struct PressedMouse {
     button: gpui_kit::MouseButton,
-    pos: nndesk_application::NormalizedCoord,
+    pos: nndesk_session_core::NormalizedCoord,
 }
 
 pub struct StandaloneAppWindowView {

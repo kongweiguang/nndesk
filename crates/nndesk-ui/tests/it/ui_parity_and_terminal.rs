@@ -7,12 +7,12 @@
 
 use crate::support::InMemoryUiBridge;
 use chrono::Utc;
-use nndesk_application::{
-    DEFAULT_SCROLLBACK_LINES, DisplayDescriptor, TerminalScreenGrid, ports::storage::AppSettings,
-};
-use nndesk_domain::{
+use nndesk_proto::{
     ChromaSubsampling, ColorDepth, CursorMode, Device, DeviceOs, EndpointIdentity, StreamProfile,
     TelemetrySnapshot, VideoCodecKind,
+};
+use nndesk_session_core::{
+    DEFAULT_SCROLLBACK_LINES, DisplayDescriptor, TerminalScreenGrid, ports::storage::AppSettings,
 };
 use nndesk_ui::UiAppBridgeTools;
 use nndesk_ui::{
@@ -49,8 +49,8 @@ use nndesk_ui::{
 /// 构造两台独立设备的内存桥接夹具，用于验证按设备隔离的端口映射规则与冲突推荐。
 fn make_two_device_bridge() -> (
     InMemoryUiBridge,
-    nndesk_domain::DeviceId,
-    nndesk_domain::DeviceId,
+    nndesk_proto::DeviceId,
+    nndesk_proto::DeviceId,
 ) {
     let now = Utc::now();
     let local = EndpointIdentity::parse("nnd1local00001").expect("local");
@@ -423,7 +423,7 @@ fn remote_terminal_bridge_quota_replay_selection_copy_and_theme_contrast_work() 
     assert!(rows >= 25 && cols >= 100);
 
     // 终端平台能力门控与深浅双主题 WCAG AA 对比度校验
-    let caps = nndesk_application::HostPlatformCapabilities {
+    let caps = nndesk_session_core::HostPlatformCapabilities {
         supports_remote_terminal: false,
         ..Default::default()
     };
@@ -484,7 +484,7 @@ fn overlay_z_priority_opaque_popups_and_virtual_display_driver_badge_work() {
     }
 
     // 4. 虚拟屏置灰文案：Windows 缺少 IddCx 驱动显示 `"需虚拟屏驱动"`，非 Windows 平台显示 `"不支持"`
-    let no_vd_caps = nndesk_application::HostPlatformCapabilities {
+    let no_vd_caps = nndesk_session_core::HostPlatformCapabilities {
         supports_virtual_display: false,
         ..Default::default()
     };

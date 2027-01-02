@@ -14,12 +14,12 @@ pub(super) enum VirtualFilePollOutcome {
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn poll_virtual_file_offer_step(
     args: &ClipboardTxArgs,
-    sys_clip: &Arc<nndesk_infrastructure::SystemClipboardPort>,
-    peer_ext: &nndesk_protocol::PeerCapabilitiesExtInfo,
+    sys_clip: &Arc<nndesk_platform::SystemClipboardPort>,
+    peer_ext: &nndesk_proto::PeerCapabilitiesExtInfo,
     epoch: Option<&CancellationToken>,
     seq_before: Option<u64>,
     sys_seq_before: Option<u64>,
-    last_files_cursor: &mut nndesk_infrastructure::ClipboardFilesCursor,
+    last_files_cursor: &mut nndesk_platform::ClipboardFilesCursor,
     last_polled_seq: &mut Option<u64>,
     last_sent: &mut Option<(u64, blake3::Hash)>,
 ) -> VirtualFilePollOutcome {
@@ -40,10 +40,8 @@ pub(super) async fn poll_virtual_file_offer_step(
         use crate::host_net_diag::{ClipboardPostReadGate, evaluate_clipboard_slow_read_gate};
         let mut cursor = files_cursor;
         let raw = match sc.poll_changed_files_state_since(&mut cursor) {
-            Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(paths)) if !paths.is_empty() => {
-                paths
-            }
-            Ok(nndesk_infrastructure::ClipboardFilesPoll::UnchangedActive) => {
+            Ok(nndesk_platform::ClipboardFilesPoll::Changed(paths)) if !paths.is_empty() => paths,
+            Ok(nndesk_platform::ClipboardFilesPoll::UnchangedActive) => {
                 let live_ok = !cancel_bg.is_cancelled()
                     && sync_bg.load(Ordering::Acquire)
                     && orch_bg.owns_clipboard_sync(sid_bg)
@@ -60,8 +58,8 @@ pub(super) async fn poll_virtual_file_offer_step(
                     (files_cursor, HostFileOfferStep::Skip)
                 };
             }
-            Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(_))
-            | Ok(nndesk_infrastructure::ClipboardFilesPoll::Absent) => {
+            Ok(nndesk_platform::ClipboardFilesPoll::Changed(_))
+            | Ok(nndesk_platform::ClipboardFilesPoll::Absent) => {
                 let live_ok = !cancel_bg.is_cancelled()
                     && sync_bg.load(Ordering::Acquire)
                     && orch_bg.owns_clipboard_sync(sid_bg)

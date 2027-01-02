@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use gpui_kit::{Context, FocusHandle, Focusable as _, Window};
-use nndesk_application::RemotePowerAction;
-use nndesk_domain::{DeviceId, DeviceOs};
+use nndesk_proto::{DeviceId, DeviceOs};
+use nndesk_session_core::RemotePowerAction;
 
 use crate::{
     DeviceActionContext,
@@ -76,8 +76,8 @@ pub(crate) enum ConsoleModal {
         peer_name: String,
         peer_os: DeviceOs,
         target_input: String,
-        access_mode: nndesk_domain::AccessMode,
-        profile: nndesk_domain::StreamProfile,
+        access_mode: nndesk_proto::AccessMode,
+        profile: nndesk_proto::StreamProfile,
         preferred_display_id: Option<u16>,
     },
     /// 停用并卸载 Windows 后台系统服务二次确认弹层。

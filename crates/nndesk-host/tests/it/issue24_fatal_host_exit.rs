@@ -15,7 +15,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_host::{
+    HeadlessHostConfig, HeadlessHostRuntime,
+    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    DataDirLayout, InfraError, MemoryClipboardBackend, MemoryMasterKeyProvider,
+    SystemClipboardPort, SystemControlAdapter, SystemControlBackend,
+};
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::{AccessMode, DeviceOs, SessionPhase, StreamProfile, VideoCodecKind};
+use nndesk_session_core::{
     AppError, AuthMethod, ControlMessage, ReliableInputEvent, ShutdownDeadline,
     ViewerConnectRequest, ViewerSessionOrchestrator,
     ports::{
@@ -25,17 +36,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_domain::{AccessMode, DeviceOs, SessionPhase, StreamProfile, VideoCodecKind};
-use nndesk_host::{
-    HeadlessHostConfig, HeadlessHostRuntime,
-    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
-};
-use nndesk_infrastructure::{
-    DataDirLayout, InfraError, MemoryClipboardBackend, MemoryMasterKeyProvider,
-    SystemClipboardPort, SystemControlAdapter, SystemControlBackend,
-};
-use nndesk_protocol::CodecCapabilities;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use uuid::Uuid;
 
 /// RAII 临时隔离数据目录。
@@ -165,7 +165,7 @@ impl SystemControlBackend for NoopSystemControl {
 
 /// 在限定时间内等待控制流返回 `SessionClosing` 并返回其可读原因。
 async fn wait_for_session_closing(
-    transport: &Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+    transport: &Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
     timeout: Duration,
 ) -> Result<String, Box<dyn Error>> {
     let deadline = Instant::now() + timeout;

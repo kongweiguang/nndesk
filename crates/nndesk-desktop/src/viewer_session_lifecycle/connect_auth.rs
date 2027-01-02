@@ -3,10 +3,10 @@
 
 use std::sync::atomic::Ordering;
 
-use nndesk_application::{
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{
     AppError, ControlMessage, ShutdownDeadline, ViewerConnectOptions, ViewerSessionSnapshot,
 };
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use tracing::warn;
 
 use super::super::LiveViewerSession;
@@ -139,7 +139,7 @@ impl LiveViewerSession {
             .fallback_auth_method
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        if req.auth_method == nndesk_application::AuthMethod::TrustedPeerKey
+        if req.auth_method == nndesk_session_core::AuthMethod::TrustedPeerKey
             && req.credential == b"trusted-peer"
         {
             let resolved = crate::peer_credentials::resolve_peer_auth_with_store(
@@ -316,7 +316,7 @@ impl LiveViewerSession {
     /// 仅在握手收到 `AuthResult { accepted: true }` 后将待记忆密码写入加密 `SecretVault` 并立即清零内存缓冲。
     pub(super) async fn commit_remembered_password_on_auth_success(
         &self,
-        endpoint_id: &nndesk_domain::EndpointIdentity,
+        endpoint_id: &nndesk_proto::EndpointIdentity,
     ) {
         let should_remember = self.remember_password_on_auth.swap(false, Ordering::AcqRel);
         let pending = self
@@ -335,7 +335,7 @@ impl LiveViewerSession {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .auth_method;
-        if accepted_method != nndesk_application::AuthMethod::UnattendedPassword {
+        if accepted_method != nndesk_session_core::AuthMethod::UnattendedPassword {
             return;
         }
         let store = self

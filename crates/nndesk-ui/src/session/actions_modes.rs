@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, KeyDownEvent, Window};
-use nndesk_application::RemotePowerAction;
-use nndesk_domain::AccessMode;
+use nndesk_proto::AccessMode;
+use nndesk_session_core::RemotePowerAction;
 
 use crate::session::{
     RemoteSessionView,

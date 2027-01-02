@@ -8,7 +8,7 @@
 //! @author kongweiguang
 use super::*;
 use gpui_kit::{MouseButton, Point, point, px};
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
 
 /// 统一的拖动区按下原点（逻辑像素）。
 fn origin() -> Point<Pixels> {

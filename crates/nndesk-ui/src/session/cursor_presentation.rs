@@ -4,10 +4,10 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_proto::{CursorCaptureMode, CursorFallbackReason, CursorMode, CursorPresentation};
+use nndesk_session_core::{
     CursorRenderDecision, ViewerCursorDecisionInput, resolve_viewer_cursor_decision,
 };
-use nndesk_domain::{CursorCaptureMode, CursorFallbackReason, CursorMode, CursorPresentation};
 
 use crate::bridge::ViewerCursorSnapshot;
 

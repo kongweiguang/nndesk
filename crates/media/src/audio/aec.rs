@@ -11,7 +11,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use sonora::{
     AudioProcessing, Config, StreamConfig,
     config::{EchoCanceller, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel},

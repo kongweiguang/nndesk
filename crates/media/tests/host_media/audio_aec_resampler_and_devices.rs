@@ -494,7 +494,7 @@ fn paired_virtual_mic_resolver_prevents_cross_family_mute_and_single_sided_false
     assert_eq!(matched_second_pref.render_device_id, "todesk-r");
     assert_eq!(matched_second_pref.capture_device_id, "todesk-c");
 
-    // 对齐 nndesk-infrastructure：通用虚拟声卡家族同时存在虚拟扬声器与虚拟麦克风渲染端时，
+    // 对齐 nndesk-platform：通用虚拟声卡家族同时存在虚拟扬声器与虚拟麦克风渲染端时，
     // 必须优先选中虚拟麦克风渲染端而非排在前面的虚拟扬声器端。
     let generic_renders = vec![
         AudioDeviceBrief {
@@ -528,8 +528,8 @@ fn paired_virtual_mic_resolver_prevents_cross_family_mute_and_single_sided_false
 #[cfg(windows)]
 #[test]
 fn windows_wasapi_loopback_emits_continuous_10ms_opus_frames_even_when_silent() {
-    use nndesk_application::ports::media::AudioCapturer;
     use nndesk_media::{CpalAudioCapturer, audio::has_audio_capture_endpoint};
+    use nndesk_session_core::ports::media::AudioCapturer;
 
     if !has_audio_capture_endpoint() {
         eprintln!(

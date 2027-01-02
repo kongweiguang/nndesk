@@ -8,17 +8,17 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use nndesk_application::{
-    AppError,
-    ports::media::{
-        CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, PixelFormat, VideoEncoder,
-    },
-};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_media::{
     CodecBackendKind, EncoderBackendChoice, EncoderCandidate, EncoderSelectionOverride,
     EncoderSelectionRequest, describe_fallback_reason, plan_encoder_candidates, select_encoder,
     set_hardware_codec_user_enabled,
+};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{
+    AppError,
+    ports::media::{
+        CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, PixelFormat, VideoEncoder,
+    },
 };
 
 use crate::GLOBAL_CODEC_STATE_LOCK as GUARD_LOCK;
@@ -471,7 +471,7 @@ fn cancelled_start_does_not_attempt_remaining_candidates() {
 /// 权威生效格式写入协商时，启动降级与运行期恢复各自只追加一条推荐中文提示并去重。
 #[test]
 fn effective_format_negotiation_has_one_concise_reason() {
-    let base = nndesk_protocol::StreamNegotiation {
+    let base = nndesk_proto::StreamNegotiation {
         selected_codec: VideoCodecKind::Hevc,
         chroma: ChromaSubsampling::Yuv420,
         color_depth: ColorDepth::Bit8,

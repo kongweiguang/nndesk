@@ -10,9 +10,9 @@
 
 use std::{collections::BTreeSet, net::IpAddr, sync::Arc, time::Duration};
 
-use nndesk_application::ports::transport::RelayPolicy;
-use nndesk_domain::{LinkDiagReport, PeerNetEnvSnapshot, TransportPathKind};
-use nndesk_transport::{LinkDiagExecConfig, run_live_session_diagnostics};
+use nndesk_net::{LinkDiagExecConfig, run_live_session_diagnostics};
+use nndesk_proto::{LinkDiagReport, PeerNetEnvSnapshot, TransportPathKind};
+use nndesk_session_core::ports::transport::RelayPolicy;
 use nndesk_ui::{ConsoleLinkDiagOutcome, LocalNetProbeSnapshot};
 
 use crate::{

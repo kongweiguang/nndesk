@@ -6,11 +6,11 @@ mod connect;
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{
+use nndesk_proto::{DeviceId, EndpointIdentity};
+use nndesk_session_core::{
     InstalledAppDescriptor, ShutdownDeadline,
     ports::{system::RemoteAppCatalogEntry, transport::PeerTransport},
 };
-use nndesk_domain::{DeviceId, EndpointIdentity};
 
 use super::{CachedFileTransport, DesktopRuntime};
 
@@ -39,7 +39,7 @@ impl DesktopRuntime {
     pub fn reclaim_idle_file_transport(&self, device_id: DeviceId) {
         let has_active_pf_listener = self
             .port_forward_runtime
-            .active_count_for_session(nndesk_domain::SessionId(device_id.0), Some(device_id))
+            .active_count_for_session(nndesk_proto::SessionId(device_id.0), Some(device_id))
             > 0;
         if has_active_pf_listener {
             return;

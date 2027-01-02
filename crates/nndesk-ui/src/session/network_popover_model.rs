@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::StreamNegotiation;
-use nndesk_domain::{DeviceOs, P2pUpgradePhase, TelemetrySnapshot, TransportPathKind};
+use nndesk_proto::{DeviceOs, P2pUpgradePhase, TelemetrySnapshot, TransportPathKind};
+use nndesk_session_core::StreamNegotiation;
 
 use crate::session::telemetry_hud::{
     FrameDelaySeverity, classify_frame_delay_severity, compute_frame_delay_ms,

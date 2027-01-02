@@ -24,7 +24,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::TelemetrySnapshot;
+use nndesk_proto::TelemetrySnapshot;
 
 use crate::{
     link_diagnostics_panel::{LinkDiagSectionSpec, render_link_diagnostics_section},

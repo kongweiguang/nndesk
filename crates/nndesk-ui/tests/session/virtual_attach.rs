@@ -4,7 +4,7 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use nndesk_application::SystemControlKind;
+use nndesk_session_core::SystemControlKind;
 
 use super::{
     BannerTone, DisplayDescriptor, Instant, SYSTEM_CONTROL_ACK_TIMEOUT, SystemControlAckTracker,

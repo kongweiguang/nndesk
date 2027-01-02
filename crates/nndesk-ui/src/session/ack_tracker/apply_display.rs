@@ -9,7 +9,7 @@ use crate::{
     bridge::SystemControlAck,
     session::ack_tracker::{AckOutcome, BannerTone, SystemControlAckTracker},
 };
-use nndesk_application::{RemotePowerAction, SystemControlKind};
+use nndesk_session_core::{RemotePowerAction, SystemControlKind};
 
 impl SystemControlAckTracker {
     /// 处理虚拟显示、拓扑恢复、订阅、显示参数、音频端点、中转、应用启动、提权与电源指令回执。

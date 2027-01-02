@@ -7,9 +7,9 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::ControlMessage;
-use nndesk_infrastructure::PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE;
-use nndesk_protocol::SystemControlKind;
+use nndesk_platform::PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE;
+use nndesk_proto::SystemControlKind;
+use nndesk_session_core::ControlMessage;
 use tracing::warn;
 
 use super::{
@@ -46,7 +46,7 @@ async fn commit_physical_display_mutation<F>(
     ack_kind: SystemControlKind,
     patch_override: F,
 ) where
-    F: FnOnce(&mut nndesk_application::ports::media::DisplayInfo),
+    F: FnOnce(&mut nndesk_session_core::ports::media::DisplayInfo),
 {
     ctx.control_state
         .display_mode_modified

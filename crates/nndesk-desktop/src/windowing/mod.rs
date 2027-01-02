@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_domain::{AccessMode, StreamProfile};
+use nndesk_proto::{AccessMode, StreamProfile};
 use nndesk_ui::SessionLaunchRequest;
 use tracing::warn;
 

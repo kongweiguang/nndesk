@@ -11,7 +11,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::ScrollDelta;
-use nndesk_application::ReliableInputEvent;
+use nndesk_session_core::ReliableInputEvent;
 
 /// 触控板/高精度像素滚动换算为 1 个标准滚轮刻度（120 微步）的逻辑像素基准。
 pub const WHEEL_PIXELS_PER_NOTCH: f32 = 40.0;

@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nndesk_domain::SessionId;
-use nndesk_protocol::RemoteAppWindowDescriptor;
+use nndesk_proto::RemoteAppWindowDescriptor;
+use nndesk_proto::SessionId;
 
 /// 单应用远控流与窗口代次的完整绑定凭证。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

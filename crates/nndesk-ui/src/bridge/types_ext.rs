@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{LinkDiagReport, PeerNetEnvSnapshot};
+use nndesk_session_core::{LinkDiagReport, PeerNetEnvSnapshot};
 
 /// 硬件编解码设置失败；服务同步错误保留原操作 revision，本机落盘错误则明确为 None。
 #[derive(Clone, Debug, Eq, PartialEq)]

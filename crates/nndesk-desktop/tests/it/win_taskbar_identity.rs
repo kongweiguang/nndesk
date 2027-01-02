@@ -14,7 +14,7 @@ use nndesk_desktop::{
     },
     win_window_ops::SessionWindowTarget,
 };
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
 
 #[test]
 fn console_and_session_taskbar_app_ids_satisfy_windows_shell_constraints() {

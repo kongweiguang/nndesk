@@ -16,11 +16,11 @@ use nndesk_host::fs_browser::{
     create_directory_with_guard_blocking, list_directory_with_guard_blocking,
     list_roots_with_guard_blocking,
 };
-use nndesk_infrastructure::{
+use nndesk_platform::{
     ActiveConsoleUserDirs, ConsoleIdentityProbe, FileSessionTrust, HostFileAccessGuard,
     HostFileAccessPolicy, canonical_compare_key,
 };
-use nndesk_protocol::{FileBrowserFrame, RemoteFsEntry, RemoteFsEntryKind};
+use nndesk_proto::{FileBrowserFrame, RemoteFsEntry, RemoteFsEntryKind};
 
 const TEST_SID: &str = "S-1-5-21-111-222-333-1001";
 type TestResult = Result<(), Box<dyn Error>>;

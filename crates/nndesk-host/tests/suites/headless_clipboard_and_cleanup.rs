@@ -262,7 +262,7 @@ impl InputInjector for OrderedInjector {
 /// 无头被控端在注入粘贴按键前必须等待异步剪贴板写入落盘，避免 `Ctrl+V` 抢跑旧剪贴板。
 #[tokio::test]
 async fn headless_host_waits_for_pending_clipboard_write_before_paste_input() -> TestResult {
-    use nndesk_protocol::{KeyState, ModifierFlags};
+    use nndesk_proto::{KeyState, ModifierFlags};
 
     let tmp = TempDirGuard::new("clipboard-order")?;
     let layout = DataDirLayout::from_root(tmp.path().to_path_buf())?;

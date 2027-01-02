@@ -1,7 +1,7 @@
 //! 选择器输入、异步目录与写事务；弹窗代次阻断迟到的回调。@author kongweiguang
 
 use gpui_kit::{Context, Focusable as _, KeyDownEvent, ScrollStrategy, Window};
-use nndesk_domain::{Device, DeviceId, QuickAppLaunchMode, QuickLaunchApp};
+use nndesk_proto::{Device, DeviceId, QuickAppLaunchMode, QuickLaunchApp};
 use uuid::Uuid;
 
 use super::{

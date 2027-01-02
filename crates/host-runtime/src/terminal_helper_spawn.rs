@@ -8,11 +8,11 @@
 use std::{path::Path, time::Duration};
 
 #[cfg(windows)]
-use nndesk_application::AppError;
-#[cfg(windows)]
-use nndesk_infrastructure::{
+use nndesk_platform::{
     InfraError, ManagedWorkerProcess, WINDOWS_DEFAULT_DESKTOP, build_worker_command_line,
 };
+#[cfg(windows)]
+use nndesk_session_core::AppError;
 
 #[cfg(windows)]
 use super::is_non_system_interactive_user_sid;
@@ -150,20 +150,19 @@ pub(super) fn spawn_strict_user_terminal_helper(
     let _ = build_worker_command_line(exe_path, &args)?;
     // 由基础设施层统一创建登录用户环境块、解析用户 Profile 工作目录与 `CREATE_UNICODE_ENVIRONMENT` 启动，
     // 保留上方严格非 SYSTEM SID 校验与一次性令牌复制边界。
-    let launched =
-        nndesk_infrastructure::platform::win_user_process::spawn_process_with_primary_token(
-            primary_token.0,
-            exe_path,
-            &args,
-            None,
-            true,
-            false,
-        )
-        .map_err(|err| {
-            AppError::Internal(format!(
-                "在用户会话 {session_id} 派生 --terminal-helper 失败：{err}"
-            ))
-        })?;
+    let launched = nndesk_platform::platform::win_user_process::spawn_process_with_primary_token(
+        primary_token.0,
+        exe_path,
+        &args,
+        None,
+        true,
+        false,
+    )
+    .map_err(|err| {
+        AppError::Internal(format!(
+            "在用户会话 {session_id} 派生 --terminal-helper 失败：{err}"
+        ))
+    })?;
     let (pid, process_raw, thread_raw) = launched.into_raw_handles();
     let _thread_guard = WinHandleGuard(thread_raw);
     Ok(Box::new(HelperProcessHandle {

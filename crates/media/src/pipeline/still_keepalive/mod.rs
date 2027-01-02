@@ -9,7 +9,7 @@ mod dispatch;
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nndesk_application::ports::media::{CapturedFrame, DisplayInfo, PixelFormat, ScreenCapturer};
+use nndesk_session_core::ports::media::{CapturedFrame, DisplayInfo, PixelFormat, ScreenCapturer};
 
 pub(crate) use self::core::HostMediaCore;
 pub use self::counters::HostMediaStats;

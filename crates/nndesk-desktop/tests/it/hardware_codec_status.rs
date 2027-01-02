@@ -5,8 +5,8 @@
 //! @author kongweiguang
 
 use nndesk_desktop::runtime::service_host_codec::merge_hardware_codec_status;
-use nndesk_domain::EndpointIdentity;
-use nndesk_infrastructure::{HostHardwareCodecDto, HostHardwareCodecModeDto, HostServiceSnapshot};
+use nndesk_platform::{HostHardwareCodecDto, HostHardwareCodecModeDto, HostServiceSnapshot};
+use nndesk_proto::EndpointIdentity;
 use nndesk_ui::{HardwareCodecMode, HardwareCodecStatusSnapshot, bridge::HardwareCodecSource};
 
 fn local_snapshot(

@@ -11,7 +11,16 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_desktop::{
+    host_service::{HostRuntimeDeps, HostRuntimeService},
+    session_bridge::DesktopSessionBridge,
+    shared_peer::current_device_os,
+    viewer_session::{LiveViewerSession, ViewerSessionInit},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{InfraError, SystemControlAdapter, SystemControlBackend};
+use nndesk_proto::{AccessMode, AccessPolicy, DeviceOs, PrivacyScreenMode, StreamProfile};
+use nndesk_session_core::{
     AppError, AuthMethod, DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService,
     HostSessionConfig, HostSessionOrchestrator, ReliableInputEvent, ShutdownDeadline,
     SystemControlKind, ViewerConnectRequest,
@@ -22,15 +31,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_desktop::{
-    host_service::{HostRuntimeDeps, HostRuntimeService},
-    session_bridge::DesktopSessionBridge,
-    shared_peer::current_device_os,
-    viewer_session::{LiveViewerSession, ViewerSessionInit},
-};
-use nndesk_domain::{AccessMode, AccessPolicy, DeviceOs, PrivacyScreenMode, StreamProfile};
-use nndesk_infrastructure::{InfraError, SystemControlAdapter, SystemControlBackend};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use nndesk_ui::{BannerTone, SessionCommandBridge, SystemControlAck};
 use tempfile::TempDir;
 
@@ -124,9 +124,9 @@ impl InputInjector for CountingInjector {
 }
 
 /// 轻量软编能力集合，确保多用例并行快速执行且无硬件槽位争用。
-fn h264_software_caps() -> nndesk_protocol::CodecCapabilities {
-    nndesk_protocol::CodecCapabilities {
-        supported_codecs: vec![nndesk_domain::VideoCodecKind::H264],
+fn h264_software_caps() -> nndesk_proto::CodecCapabilities {
+    nndesk_proto::CodecCapabilities {
+        supported_codecs: vec![nndesk_proto::VideoCodecKind::H264],
         supports_yuv444: false,
         supports_hdr10: false,
         max_width: 1920,
@@ -135,7 +135,7 @@ fn h264_software_caps() -> nndesk_protocol::CodecCapabilities {
         supports_virtual_display: false,
         supports_opus_audio: false,
         prefers_constrained_baseline: true,
-        ..nndesk_protocol::CodecCapabilities::default()
+        ..nndesk_proto::CodecCapabilities::default()
     }
 }
 

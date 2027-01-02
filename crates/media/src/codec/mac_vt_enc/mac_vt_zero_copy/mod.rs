@@ -10,11 +10,11 @@ mod cb;
 
 use std::{ffi::c_void, ptr, sync::Mutex, time::Instant};
 
-use nndesk_application::{
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
     AppError,
     ports::media::{EncoderConfig, H264ProfileHint},
 };
-use nndesk_domain::VideoCodecKind;
 use tracing::info;
 
 use cb::{
@@ -111,14 +111,14 @@ impl MacVtZeroCopyEncoder {
     pub fn negotiated_config(&self) -> EncoderConfig {
         let mut cfg = self.config.clone();
         cfg.chroma = if self.actual_chroma_444 {
-            nndesk_domain::ChromaSubsampling::Yuv444
+            nndesk_proto::ChromaSubsampling::Yuv444
         } else {
-            nndesk_domain::ChromaSubsampling::Yuv420
+            nndesk_proto::ChromaSubsampling::Yuv420
         };
         cfg.color_depth = if self.is_hdr10 {
-            nndesk_domain::ColorDepth::Bit10
+            nndesk_proto::ColorDepth::Bit10
         } else {
-            nndesk_domain::ColorDepth::Bit8
+            nndesk_proto::ColorDepth::Bit8
         };
         cfg
     }

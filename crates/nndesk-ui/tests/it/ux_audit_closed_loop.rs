@@ -9,13 +9,13 @@
 //! @author kongweiguang
 
 use gpui_kit::{Keystroke, Modifiers, MouseButton as GpuiMouseButton};
-use nndesk_application::{
-    HostPlatformCapabilities, KeyState, MacKeyMapping, MouseButton as ProtocolMouseButton,
-    NormalizedCoord, ReliableInputEvent,
-};
-use nndesk_domain::{
+use nndesk_proto::{
     AccessMode, ChromaSubsampling, DeviceOs, PrivacyScreenMode, TelemetrySnapshot,
     TransportPathKind, VideoCodecKind,
+};
+use nndesk_session_core::{
+    HostPlatformCapabilities, KeyState, MacKeyMapping, MouseButton as ProtocolMouseButton,
+    NormalizedCoord, ReliableInputEvent,
 };
 use nndesk_ui::{
     InputBridge, OfferedRemoteFilesSummary, SessionFeature, evaluate_feature_capability,

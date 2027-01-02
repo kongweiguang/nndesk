@@ -12,7 +12,8 @@ pub(crate) use settings_sync::{
 
 use std::sync::Arc;
 
-use nndesk_application::{
+use nndesk_proto::{AccountScope, Device, DeviceId, SessionId};
+use nndesk_session_core::{
     AppError, AssistAuthMode as AppAssistAuthMode, AuthMethod,
     ports::{
         media::{DisplayInfo, VirtualDisplaySpec},
@@ -21,7 +22,6 @@ use nndesk_application::{
         transport::LanDiscovery,
     },
 };
-use nndesk_domain::{AccountScope, Device, DeviceId, SessionId};
 use nndesk_ui::AssistAuthMode as UiAssistAuthMode;
 
 use crate::{shared_peer::current_device_os, viewer_session::LiveViewerSession};

@@ -4,12 +4,12 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::media::{DecodedFrame, PixelFormat};
 use nndesk_desktop::viewer_session::{
     SNAPSHOT_POLL_INTERVAL_MS, SnapshotSyncInput, should_sync_snapshot_before_frame,
     should_sync_snapshot_for_event,
 };
-use nndesk_domain::{SessionGeneration, SessionPhase};
+use nndesk_proto::{SessionGeneration, SessionPhase};
+use nndesk_session_core::ports::media::{DecodedFrame, PixelFormat};
 use nndesk_ui::{VideoFrameStore, session::should_clear_frame_store_for_snapshot};
 
 fn test_frame(frame_seq: u64, fill: u8) -> DecodedFrame {

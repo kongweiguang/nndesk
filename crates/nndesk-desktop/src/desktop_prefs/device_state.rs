@@ -7,8 +7,8 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-use nndesk_application::ports::system::{AutoStartMode, AutoStartPort};
-use nndesk_domain::{DeviceId, EndpointIdentity, PortMappingRule};
+use nndesk_proto::{DeviceId, EndpointIdentity, PortMappingRule};
+use nndesk_session_core::ports::system::{AutoStartMode, AutoStartPort};
 
 use super::{
     DesktopPrefsManager, PORT_FORWARD_RULES_FILE, PersistedPortForwardRule, RECENT_ASSIST_FILE,
@@ -28,7 +28,7 @@ impl DesktopPrefsManager {
         if self.skip_os_side_effects || is_isolated_config_root() {
             return fallback;
         }
-        nndesk_infrastructure::resolve_system_default_drop_dir(&fallback)
+        nndesk_platform::resolve_system_default_drop_dir(&fallback)
     }
 
     /// 读取持久化保存的最近协助目标列表。
@@ -367,7 +367,7 @@ impl DesktopPrefsManager {
     pub fn resolve_session_desired_profile(
         &self,
         endpoint_id: Option<&EndpointIdentity>,
-    ) -> Option<nndesk_domain::StreamProfile> {
+    ) -> Option<nndesk_proto::StreamProfile> {
         self.session_device_prefs
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -378,7 +378,7 @@ impl DesktopPrefsManager {
     pub fn save_session_desired_profile(
         &self,
         endpoint_id: Option<&EndpointIdentity>,
-        profile: nndesk_domain::StreamProfile,
+        profile: nndesk_proto::StreamProfile,
     ) -> Result<(), String> {
         let snapshot = {
             let mut store = self
@@ -392,7 +392,7 @@ impl DesktopPrefsManager {
     }
 
     /// 读取无 `DeviceId` 临时协助会话的全局期望串流配置兜底。
-    pub fn resolve_last_desired_profile(&self) -> Option<nndesk_domain::StreamProfile> {
+    pub fn resolve_last_desired_profile(&self) -> Option<nndesk_proto::StreamProfile> {
         self.session_device_prefs
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -402,7 +402,7 @@ impl DesktopPrefsManager {
     /// 保存无 `DeviceId` 临时协助会话的全局期望串流配置兜底。
     pub fn save_last_desired_profile(
         &self,
-        profile: nndesk_domain::StreamProfile,
+        profile: nndesk_proto::StreamProfile,
     ) -> Result<(), String> {
         let snapshot = {
             let mut store = self

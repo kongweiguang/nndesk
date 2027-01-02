@@ -6,12 +6,12 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::{
+use nndesk_proto::EndpointIdentity;
+use nndesk_proto::{BulkChannelKind, DatagramPacket, VideoFrameHeader};
+use nndesk_session_core::{
     AppError,
     ports::{system::ClipboardPayload, transport::*},
 };
-use nndesk_domain::EndpointIdentity;
-use nndesk_protocol::{BulkChannelKind, DatagramPacket, VideoFrameHeader};
 use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::Instant,
@@ -184,11 +184,11 @@ async fn remote_app_paste_sync_precedes_app_window_input() {
         window_id: 7,
         stream_slot: 1,
         generation: 3,
-        event: nndesk_protocol::AppWindowInputEvent::Key {
+        event: nndesk_proto::AppWindowInputEvent::Key {
             scancode: 0x2f,
             hid_usage: Some(0x19),
-            state: nndesk_protocol::KeyState::Pressed,
-            modifiers: nndesk_protocol::ModifierFlags(nndesk_protocol::ModifierFlags::CTRL),
+            state: nndesk_proto::KeyState::Pressed,
+            modifiers: nndesk_proto::ModifierFlags(nndesk_proto::ModifierFlags::CTRL),
         },
     };
     let transport_for_sync = Arc::clone(&transport);
@@ -222,11 +222,11 @@ async fn plain_key_does_not_sync_clipboard() {
         window_id: 7,
         stream_slot: 1,
         generation: 3,
-        event: nndesk_protocol::AppWindowInputEvent::Key {
+        event: nndesk_proto::AppWindowInputEvent::Key {
             scancode: 0x2f,
             hid_usage: Some(0x19),
-            state: nndesk_protocol::KeyState::Pressed,
-            modifiers: nndesk_protocol::ModifierFlags::default(),
+            state: nndesk_proto::KeyState::Pressed,
+            modifiers: nndesk_proto::ModifierFlags::default(),
         },
     };
     super::super::intent::send_input_with_paste_sync(&transport, false, async {}, &input)
@@ -242,20 +242,20 @@ fn paste_key_classification_matches_desktop_hook() {
     let ctrl_v = nndesk_ui::AppWindowInputEvent::Key {
         scancode: 0x2f,
         hid_usage: Some(0x19),
-        state: nndesk_protocol::KeyState::Pressed,
-        modifiers: nndesk_protocol::ModifierFlags(nndesk_protocol::ModifierFlags::CTRL),
+        state: nndesk_proto::KeyState::Pressed,
+        modifiers: nndesk_proto::ModifierFlags(nndesk_proto::ModifierFlags::CTRL),
     };
     let plain_v = nndesk_ui::AppWindowInputEvent::Key {
         scancode: 0x2f,
         hid_usage: Some(0x19),
-        state: nndesk_protocol::KeyState::Pressed,
-        modifiers: nndesk_protocol::ModifierFlags::default(),
+        state: nndesk_proto::KeyState::Pressed,
+        modifiers: nndesk_proto::ModifierFlags::default(),
     };
     let ctrl_v_released = nndesk_ui::AppWindowInputEvent::Key {
         scancode: 0x2f,
         hid_usage: Some(0x19),
-        state: nndesk_protocol::KeyState::Released,
-        modifiers: nndesk_protocol::ModifierFlags(nndesk_protocol::ModifierFlags::CTRL),
+        state: nndesk_proto::KeyState::Released,
+        modifiers: nndesk_proto::ModifierFlags(nndesk_proto::ModifierFlags::CTRL),
     };
     assert!(is_paste_input(&ctrl_v));
     assert!(!is_paste_input(&plain_v));
@@ -295,16 +295,13 @@ impl MixedFormatClipboardBackend {
     }
 }
 
-impl nndesk_infrastructure::ClipboardBackend for MixedFormatClipboardBackend {
-    fn read_raw(&self) -> Result<Option<ClipboardPayload>, nndesk_infrastructure::InfraError> {
+impl nndesk_platform::ClipboardBackend for MixedFormatClipboardBackend {
+    fn read_raw(&self) -> Result<Option<ClipboardPayload>, nndesk_platform::InfraError> {
         self.text_reads.fetch_add(1, Ordering::SeqCst);
         Ok(self.text.lock().unwrap_or_else(|p| p.into_inner()).clone())
     }
 
-    fn write_raw(
-        &self,
-        payload: &ClipboardPayload,
-    ) -> Result<(), nndesk_infrastructure::InfraError> {
+    fn write_raw(&self, payload: &ClipboardPayload) -> Result<(), nndesk_platform::InfraError> {
         *self.text.lock().unwrap_or_else(|p| p.into_inner()) = Some(payload.clone());
         self.seq.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -314,7 +311,7 @@ impl nndesk_infrastructure::ClipboardBackend for MixedFormatClipboardBackend {
         Some(self.seq.load(Ordering::SeqCst))
     }
 
-    fn read_files_raw(&self) -> Result<Vec<std::path::PathBuf>, nndesk_infrastructure::InfraError> {
+    fn read_files_raw(&self) -> Result<Vec<std::path::PathBuf>, nndesk_platform::InfraError> {
         self.file_reads.fetch_add(1, Ordering::SeqCst);
         Ok(self.files.lock().unwrap_or_else(|p| p.into_inner()).clone())
     }
@@ -335,7 +332,7 @@ async fn standalone_mixed_format_poll_and_prepaste_preserve_file_offer() {
         ClipboardPayload::Text(file_a.to_string_lossy().into_owned()),
         vec![file_a.clone()],
     ));
-    let clipboard = Arc::new(nndesk_infrastructure::SystemClipboardPort::with_backend(
+    let clipboard = Arc::new(nndesk_platform::SystemClipboardPort::with_backend(
         backend.clone(),
     ));
     let peer = Arc::new(RecordingPeer::new(0));
@@ -344,7 +341,7 @@ async fn standalone_mixed_format_poll_and_prepaste_preserve_file_offer() {
     let features = Arc::new(AtomicU64::new(FEAT_BIDIR_VIRTUAL_FILE_TREE));
     let last_offered_file_seq = Arc::new(AtomicU64::new(0));
     let clipboard_send_arbiter = Arc::new(tokio::sync::Mutex::new(()));
-    let outbound = nndesk_infrastructure::ClipboardOutboundGuard::new();
+    let outbound = nndesk_platform::ClipboardOutboundGuard::new();
     let cancel = CancellationToken::new();
 
     let poll = spawn_poll(ClipboardPollArgs {
@@ -521,16 +518,13 @@ struct BarrierMixedStandaloneBackend {
     prepaste_barrier: Arc<OneShotBarrier>,
 }
 
-impl nndesk_infrastructure::ClipboardBackend for BarrierMixedStandaloneBackend {
-    fn read_raw(&self) -> Result<Option<ClipboardPayload>, nndesk_infrastructure::InfraError> {
+impl nndesk_platform::ClipboardBackend for BarrierMixedStandaloneBackend {
+    fn read_raw(&self) -> Result<Option<ClipboardPayload>, nndesk_platform::InfraError> {
         self.prepaste_barrier.pause_once();
         Ok(Some(self.text.clone()))
     }
 
-    fn write_raw(
-        &self,
-        _payload: &ClipboardPayload,
-    ) -> Result<(), nndesk_infrastructure::InfraError> {
+    fn write_raw(&self, _payload: &ClipboardPayload) -> Result<(), nndesk_platform::InfraError> {
         Ok(())
     }
 
@@ -555,7 +549,7 @@ impl nndesk_infrastructure::ClipboardBackend for BarrierMixedStandaloneBackend {
         Some(self.seq.load(Ordering::SeqCst))
     }
 
-    fn read_files_raw(&self) -> Result<Vec<std::path::PathBuf>, nndesk_infrastructure::InfraError> {
+    fn read_files_raw(&self) -> Result<Vec<std::path::PathBuf>, nndesk_platform::InfraError> {
         if !self.files.is_empty() && self.file_barrier.is_armed() {
             self.skip_poll_seq_calls.store(1, Ordering::Release);
             *self.poll_thread.lock().unwrap_or_else(|p| p.into_inner()) =
@@ -570,7 +564,7 @@ impl nndesk_infrastructure::ClipboardBackend for BarrierMixedStandaloneBackend {
 /// `last_offered_file_seq = 10`；释放抢同步屏障后，仲裁锁必须拦截 `ClipboardUpdate`，绝不撤销挂载。
 #[tokio::test]
 async fn standalone_prepaste_arbiter_blocks_stale_text_after_concurrent_file_offer() {
-    use nndesk_infrastructure::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
+    use nndesk_platform::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
 
     let temp = tempfile::tempdir().expect("tempdir");
     let file_a = temp.path().join("raced.txt");
@@ -586,16 +580,14 @@ async fn standalone_prepaste_arbiter_blocks_stale_text_after_concurrent_file_off
         file_barrier: file_barrier.clone(),
         prepaste_barrier: prepaste_barrier.clone(),
     });
-    let clipboard = Arc::new(nndesk_infrastructure::SystemClipboardPort::with_backend(
-        backend,
-    ));
+    let clipboard = Arc::new(nndesk_platform::SystemClipboardPort::with_backend(backend));
     let peer = Arc::new(RecordingPeer::new(0));
     let transport: Arc<dyn PeerTransport> = peer.clone();
     let shelf = Arc::new(VirtualClipboardShelf::new());
     let features = Arc::new(AtomicU64::new(FEAT_BIDIR_VIRTUAL_FILE_TREE));
     let last_offered_file_seq = Arc::new(AtomicU64::new(0));
     let clipboard_send_arbiter = Arc::new(tokio::sync::Mutex::new(()));
-    let outbound = nndesk_infrastructure::ClipboardOutboundGuard::new();
+    let outbound = nndesk_platform::ClipboardOutboundGuard::new();
     let cancel = CancellationToken::new();
 
     let poll = spawn_poll(ClipboardPollArgs {
@@ -796,7 +788,7 @@ async fn standalone_offer_confirm_failure_keeps_cursors_and_reoffers_same_seq() 
         ClipboardPayload::Text(file_a_str.clone()),
         vec![file_a.clone()],
     ));
-    let clipboard = Arc::new(nndesk_infrastructure::SystemClipboardPort::with_backend(
+    let clipboard = Arc::new(nndesk_platform::SystemClipboardPort::with_backend(
         backend.clone(),
     ));
     let shelf = Arc::new(VirtualClipboardShelf::new());
@@ -805,7 +797,7 @@ async fn standalone_offer_confirm_failure_keeps_cursors_and_reoffers_same_seq() 
     let clipboard_send_arbiter = Arc::new(tokio::sync::Mutex::new(()));
     let peer = Arc::new(GatedOfferPeer::new(last_offered_file_seq.clone()));
     let transport: Arc<dyn PeerTransport> = peer.clone();
-    let outbound = nndesk_infrastructure::ClipboardOutboundGuard::new();
+    let outbound = nndesk_platform::ClipboardOutboundGuard::new();
     let cancel = CancellationToken::new();
 
     let poll = spawn_poll(ClipboardPollArgs {
@@ -904,21 +896,18 @@ struct NoSeqMixedStandaloneBackend {
     text_reads: AtomicUsize,
 }
 
-impl nndesk_infrastructure::ClipboardBackend for NoSeqMixedStandaloneBackend {
-    fn read_raw(&self) -> Result<Option<ClipboardPayload>, nndesk_infrastructure::InfraError> {
+impl nndesk_platform::ClipboardBackend for NoSeqMixedStandaloneBackend {
+    fn read_raw(&self) -> Result<Option<ClipboardPayload>, nndesk_platform::InfraError> {
         self.text_reads.fetch_add(1, Ordering::SeqCst);
         Ok(self.text.lock().unwrap_or_else(|p| p.into_inner()).clone())
     }
 
-    fn write_raw(
-        &self,
-        payload: &ClipboardPayload,
-    ) -> Result<(), nndesk_infrastructure::InfraError> {
+    fn write_raw(&self, payload: &ClipboardPayload) -> Result<(), nndesk_platform::InfraError> {
         *self.text.lock().unwrap_or_else(|p| p.into_inner()) = Some(payload.clone());
         Ok(())
     }
 
-    fn read_files_raw(&self) -> Result<Vec<std::path::PathBuf>, nndesk_infrastructure::InfraError> {
+    fn read_files_raw(&self) -> Result<Vec<std::path::PathBuf>, nndesk_platform::InfraError> {
         Ok(self.files.lock().unwrap_or_else(|p| p.into_inner()).clone())
     }
 }
@@ -938,7 +927,7 @@ async fn standalone_no_seq_mixed_format_suppresses_text_and_withdraws_on_plain_t
         files: std::sync::Mutex::new(vec![file_a.clone()]),
         text_reads: AtomicUsize::new(0),
     });
-    let clipboard = Arc::new(nndesk_infrastructure::SystemClipboardPort::with_backend(
+    let clipboard = Arc::new(nndesk_platform::SystemClipboardPort::with_backend(
         backend.clone(),
     ));
     let peer = Arc::new(RecordingPeer::new(0));
@@ -947,7 +936,7 @@ async fn standalone_no_seq_mixed_format_suppresses_text_and_withdraws_on_plain_t
     let features = Arc::new(AtomicU64::new(FEAT_BIDIR_VIRTUAL_FILE_TREE));
     let last_offered_file_seq = Arc::new(AtomicU64::new(0));
     let clipboard_send_arbiter = Arc::new(tokio::sync::Mutex::new(()));
-    let outbound = nndesk_infrastructure::ClipboardOutboundGuard::new();
+    let outbound = nndesk_platform::ClipboardOutboundGuard::new();
     let cancel = CancellationToken::new();
 
     let poll = spawn_poll(ClipboardPollArgs {

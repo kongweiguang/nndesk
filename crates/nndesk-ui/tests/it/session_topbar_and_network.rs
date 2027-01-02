@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{ChromaSubsampling, ColorDepth, DeviceOs};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, DeviceOs};
 
 #[test]
 fn control_center_panel_geometry_respects_topbar_in_short_and_narrow_viewports() {
@@ -31,7 +31,7 @@ fn control_center_panel_geometry_respects_topbar_in_short_and_narrow_viewports()
 /// 回归测试：顶缘 UIPI/UAC 告警横幅仅在 `SessionPhase::Streaming` 展示，绝不与终态 `Failed`/`Closed` 卡片重叠。
 #[test]
 fn uac_warning_bar_suppressed_outside_streaming_phase() {
-    use nndesk_domain::SessionPhase;
+    use nndesk_proto::SessionPhase;
     use nndesk_ui::session::should_show_uac_warning_bar_for_phase;
 
     assert!(should_show_uac_warning_bar_for_phase(
@@ -179,8 +179,8 @@ fn security_status_is_single_source_of_truth_across_platforms_and_protection_sta
 /// 回归测试：顶栏信号格语义色与网络详情浮层模型如实反映延迟、丢包、中继、带宽单位、IP、编解码与采集方式。
 #[test]
 fn network_popover_signal_quality_and_model_format_truthfully() {
-    use nndesk_application::StreamNegotiation;
-    use nndesk_domain::{TelemetrySnapshot, TransportPathKind, VideoCodecKind};
+    use nndesk_proto::{TelemetrySnapshot, TransportPathKind, VideoCodecKind};
+    use nndesk_session_core::StreamNegotiation;
     use nndesk_ui::session::{
         MetricSeverity, NetworkPopoverInput, NetworkPopoverModel, SignalQualityTone,
         evaluate_signal_quality, format_bandwidth_label, telemetry_hud::FrameDelaySeverity,
@@ -397,7 +397,7 @@ fn local_os_label_distinguishes_macos_intel_and_preserves_64bit_labels() {
 /// 请求在途时按钮保留为禁用加载态而非消失。
 #[test]
 fn waiting_first_frame_card_shows_elevation_button_only_for_eligible_windows_sessions() {
-    use nndesk_domain::AccessMode;
+    use nndesk_proto::AccessMode;
     use nndesk_ui::session::{
         WAITING_FIRST_FRAME_COPY, should_show_waiting_frame_elevation_button,
     };
@@ -436,7 +436,7 @@ fn waiting_first_frame_card_shows_elevation_button_only_for_eligible_windows_ses
 /// 隐藏未探测的「对端：」行，绝不拿全空 `PeerNetEnvSnapshot::default()` 伪造「运营商大内网」黄灯结论。
 #[test]
 fn passive_session_link_diag_model_never_fabricates_remote_peer_or_cgnat_warning() {
-    use nndesk_domain::{PeerNetEnvSnapshot, TelemetrySnapshot, TransportPathKind};
+    use nndesk_proto::{PeerNetEnvSnapshot, TelemetrySnapshot, TransportPathKind};
     use nndesk_ui::link_diagnostics_panel::{
         DiagVisualTone, LinkDiagPanelModel, synthesize_passive_link_report,
     };
@@ -459,7 +459,7 @@ fn passive_session_link_diag_model_never_fabricates_remote_peer_or_cgnat_warning
 /// 回归测试：终态阶段（`Failed` / `Closed`）严禁通过顶栏角标或门禁入口打开端口映射管理模态框。
 #[test]
 fn topbar_popovers_and_port_forward_modal_block_terminal_phases() {
-    use nndesk_domain::SessionPhase;
+    use nndesk_proto::SessionPhase;
     use nndesk_ui::session::capture_policy::can_open_session_topbar_popovers;
 
     assert!(can_open_session_topbar_popovers(SessionPhase::Streaming));

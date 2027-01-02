@@ -7,8 +7,11 @@ use super::*;
 impl SubordinateDisplayMap {
     pub fn primary_config(&self, mut cfg: EncoderConfig) -> EncoderConfig {
         let count = self.inner.lock().unwrap_or_else(|p| p.into_inner()).len() + 1;
-        let plan =
-            nndesk_domain::stream::plan_display_budgets(cfg.bitrate_kbps, count, cfg.target_fps);
+        let plan = nndesk_proto::domain::stream::plan_display_budgets(
+            cfg.bitrate_kbps,
+            count,
+            cfg.target_fps,
+        );
         cfg.bitrate_kbps = plan.primary_bitrate_kbps;
         cfg.target_fps = plan.primary_fps;
         cfg
@@ -117,7 +120,7 @@ impl SubordinateDisplayMap {
                 .primary_display_id
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            let plan = nndesk_domain::stream::plan_display_budgets(
+            let plan = nndesk_proto::domain::stream::plan_display_budgets(
                 total.bitrate_kbps,
                 entries.len() + 1,
                 total.target_fps,
@@ -222,7 +225,7 @@ impl SubordinateDisplayMap {
     /// 绑定同一会话的直连桥，保证多屏共享传输路径。
     pub fn attach_webrtc_bridge_slot(
         &mut self,
-        slot: Arc<Mutex<Option<nndesk_transport::WebRtcHostBridge>>>,
+        slot: Arc<Mutex<Option<nndesk_net::WebRtcHostBridge>>>,
     ) {
         self.webrtc_bridge = slot;
     }
@@ -231,7 +234,7 @@ impl SubordinateDisplayMap {
     pub fn send_sequenced_video_frame_owned(
         &self,
         peer: &IrohPeerTransport,
-        mut header: nndesk_protocol::VideoFrameHeader,
+        mut header: nndesk_proto::VideoFrameHeader,
         payload: Vec<u8>,
         runner_generation: u64,
     ) -> Result<(), AppError> {
@@ -258,7 +261,7 @@ impl SubordinateDisplayMap {
         {
             return Ok(());
         }
-        let is_lossless_still = (header.flags & nndesk_protocol::FrameFlags::LOSSLESS_STILL) != 0;
+        let is_lossless_still = (header.flags & nndesk_proto::FrameFlags::LOSSLESS_STILL) != 0;
         if is_lossless_still {
             // 非参考无损静帧：不递增 `wire_seqs`、不推进光标迁移边界、不走 WebRTC 通道，
             // 使丢包/抢占时后续运动帧序号仍严格连续不触发误报缺口。
@@ -294,14 +297,13 @@ impl SubordinateDisplayMap {
                 Ok(true) => Ok(()),
                 Ok(false) => {
                     let is_keepalive =
-                        (header.flags & nndesk_protocol::FrameFlags::STILL_KEEPALIVE) != 0;
+                        (header.flags & nndesk_proto::FrameFlags::STILL_KEEPALIVE) != 0;
                     peer.try_enqueue_video_frame_owned(header, payload, is_keepalive)
                 }
                 Err(err) => Err(err),
             },
             None => {
-                let is_keepalive =
-                    (header.flags & nndesk_protocol::FrameFlags::STILL_KEEPALIVE) != 0;
+                let is_keepalive = (header.flags & nndesk_proto::FrameFlags::STILL_KEEPALIVE) != 0;
                 peer.try_enqueue_video_frame_owned(header, payload, is_keepalive)
             }
         };

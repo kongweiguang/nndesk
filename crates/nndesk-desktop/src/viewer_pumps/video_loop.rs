@@ -10,10 +10,10 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::{IdrReason, StreamNegotiation, ports::media::EncodedFrame};
 use nndesk_media::ViewerMediaRunner;
-use nndesk_protocol::FrameFlags;
-use nndesk_transport::{IrohPeerTransport, VideoRecvEvent};
+use nndesk_net::{IrohPeerTransport, VideoRecvEvent};
+use nndesk_proto::FrameFlags;
+use nndesk_session_core::{IdrReason, StreamNegotiation, ports::media::EncodedFrame};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -33,7 +33,7 @@ use crate::{
 
 /// 视频帧接收与多屏解码分流任务共享上下文。
 pub(super) struct ViewerVideoRxArgs {
-    pub(super) transport: Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+    pub(super) transport: Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
     pub(super) iroh_peer: Option<Arc<IrohPeerTransport>>,
     pub(super) session: Arc<LiveViewerSession>,
     pub(super) initial_display_id: u16,

@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use gpui_kit::{AppContext as _, test::TestWindowExt};
-use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::{
+use nndesk_proto::{
     Device, DeviceInfoItem, DeviceInfoKind, EndpointIdentity, MacAddress, WakeOnLanConfig,
 };
+use nndesk_session_core::ports::storage::AppSettings;
 use nndesk_ui::{MainConsoleView, UiAppBridge};
 
 #[path = "../suites/device_action_session_regressions.rs"]

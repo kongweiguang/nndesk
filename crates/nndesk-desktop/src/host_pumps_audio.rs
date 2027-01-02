@@ -16,10 +16,10 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError, bounded};
-use nndesk_application::ports::media::AudioFrame;
 use nndesk_media::{AudioCapturerFactory, has_audio_capture_endpoint};
-use nndesk_protocol::DatagramPacket;
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::DatagramPacket;
+use nndesk_session_core::ports::media::AudioFrame;
 use tokio::{sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tracing::debug;

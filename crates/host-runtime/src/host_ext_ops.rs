@@ -10,12 +10,12 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{BulkChannelKind, ControlMessage, ports::system::HostPowerControlPort};
-use nndesk_protocol::{
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::{
     BulkFrame, FileBrowserFrame, FileTransferFrame, MobileViewportFitParams, PortForwardFrame,
     RemoteTerminalFrame,
 };
-use nndesk_transport::IrohPeerTransport;
+use nndesk_session_core::{BulkChannelKind, ControlMessage, ports::system::HostPowerControlPort};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 

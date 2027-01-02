@@ -17,16 +17,16 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{AssistAuthMode, ShutdownDeadline};
 use nndesk_host::{
     HeadlessHostConfig, HeadlessHostRuntime,
     control_ipc::{IDENTITY_ADOPTED_MARKER_FILENAME, execute_control_request},
 };
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DataDirLayout, HostAssistAuthModeDto, HostHardwareCodecModeDto, HostServiceAdoptPayload,
     HostServiceConfigPatch, HostServiceRequest, HostServiceResponse, LocalSealedKeyFileProvider,
     encode_host_secret_b64,
 };
+use nndesk_session_core::{AssistAuthMode, ShutdownDeadline};
 use tempfile::tempdir;
 
 /// 控制面用例共享进程级硬编护盾；锁守卫复用 `it.rs` 全局互斥锁并在获取和释放时均复位，
@@ -112,7 +112,7 @@ async fn control_ipc_handles_snapshot_rotate_pin_update_config_and_adopt_restart
             device_name: Some("Adopted-Workstation".to_owned()),
             assist_auth_mode: Some(HostAssistAuthModeDto::Both),
             allow_file_transfer: Some(false),
-            unattended_secret_b64: nndesk_infrastructure::PatchValue::Set(encode_host_secret_b64(
+            unattended_secret_b64: nndesk_platform::PatchValue::Set(encode_host_secret_b64(
                 b"secret-pass-999",
             )),
             ..HostServiceConfigPatch::default()
@@ -178,7 +178,7 @@ async fn control_ipc_handles_snapshot_rotate_pin_update_config_and_adopt_restart
 
     // 模拟 Session0Supervisor 用已落盘种子冷重启 Worker 后，幂等重复 AdoptAndSync 不再触发重启。
     let expected_ep =
-        nndesk_infrastructure::endpoint_id_from_ed25519_seed(&adopted_seed).expect("expected ep");
+        nndesk_platform::endpoint_id_from_ed25519_seed(&adopted_seed).expect("expected ep");
     let mut restarted_cfg = HeadlessHostConfig::production(layout.clone(), true);
     restarted_cfg.master_key_provider = Some(Arc::new(LocalSealedKeyFileProvider::new(
         layout.local_vault_key_path(),
@@ -236,10 +236,10 @@ async fn control_ipc_preserves_security_prefs_across_partial_patches_and_cold_re
             assist_auth_mode: Some(HostAssistAuthModeDto::UnattendedOnly),
             allow_file_transfer: Some(false),
             allow_same_account: Some(false),
-            unattended_secret_b64: nndesk_infrastructure::PatchValue::Set(encode_host_secret_b64(
+            unattended_secret_b64: nndesk_platform::PatchValue::Set(encode_host_secret_b64(
                 b"strict-pass-42",
             )),
-            preferred_virtual_display: nndesk_infrastructure::PatchValue::Set("mtt_vdd".to_owned()),
+            preferred_virtual_display: nndesk_platform::PatchValue::Set("mtt_vdd".to_owned()),
             hardware_codec_enabled: Some(false),
             keep_virtual_displays_on_disconnect: Some(true),
             ..HostServiceConfigPatch::default()
@@ -308,9 +308,7 @@ async fn control_ipc_preserves_security_prefs_across_partial_patches_and_cold_re
         .expect("shutdown host #2");
 }
 
-async fn receive_snapshot(
-    host: &Arc<HeadlessHostRuntime>,
-) -> nndesk_infrastructure::HostServiceSnapshot {
+async fn receive_snapshot(host: &Arc<HeadlessHostRuntime>) -> nndesk_platform::HostServiceSnapshot {
     let (resp, restart) = execute_control_request(host, HostServiceRequest::GetSnapshot).await;
     assert!(!restart);
     match resp {
@@ -326,9 +324,9 @@ async fn receive_snapshot(
 #[cfg(any(windows, target_os = "macos"))]
 async fn wait_for_codec_state(
     host: &Arc<HeadlessHostRuntime>,
-    predicate: impl Fn(&nndesk_infrastructure::HostHardwareCodecDto) -> bool,
+    predicate: impl Fn(&nndesk_platform::HostHardwareCodecDto) -> bool,
     timeout: Duration,
-) -> nndesk_infrastructure::HostHardwareCodecDto {
+) -> nndesk_platform::HostHardwareCodecDto {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         let snap = receive_snapshot(host).await;
@@ -764,7 +762,7 @@ async fn explicit_enable_on_already_enabled_probe_unavailable_service_triggers_r
 async fn control_ipc_named_pipe_end_to_end_triggers_restart_cancel() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
     use nndesk_host::control_ipc::run_host_control_pipe_server;
-    use nndesk_infrastructure::send_host_control_request;
+    use nndesk_platform::send_host_control_request;
     use tokio_util::sync::CancellationToken;
 
     let dir = tempdir().expect("tempdir");
@@ -913,8 +911,8 @@ async fn build_snapshot_and_hardware_codec_publishing_never_deadlocks_under_conc
 #[tokio::test]
 async fn update_config_serializes_concurrent_versioned_writes_and_prevents_partial_commit() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_application::ports::storage::SettingsStore;
-    use nndesk_domain::AccessPolicy;
+    use nndesk_proto::AccessPolicy;
+    use nndesk_session_core::ports::storage::SettingsStore;
 
     let dir = tempdir().expect("tempdir");
     let layout = DataDirLayout::from_root(dir.path().to_path_buf()).expect("layout");
@@ -930,16 +928,16 @@ async fn update_config_serializes_concurrent_versioned_writes_and_prevents_parti
 
     let build_full = |name: &str, rev: u64, secret_b64: String| HostServiceConfigPatch {
         device_name: Some(name.to_owned()),
-        relay_policy: Some(nndesk_application::ports::transport::RelayPolicy::Disabled),
+        relay_policy: Some(nndesk_session_core::ports::transport::RelayPolicy::Disabled),
         access_policy: Some(AccessPolicy::default()),
         enable_lan_discovery: Some(false),
         assist_auth_mode: Some(HostAssistAuthModeDto::Both),
         allow_file_transfer: Some(true),
         allow_same_account: Some(true),
-        unattended_secret_b64: nndesk_infrastructure::PatchValue::Set(secret_b64),
-        account_session_json: nndesk_infrastructure::PatchValue::Clear,
-        preferred_virtual_display: nndesk_infrastructure::PatchValue::Clear,
-        preferred_virtual_audio: nndesk_infrastructure::PatchValue::Clear,
+        unattended_secret_b64: nndesk_platform::PatchValue::Set(secret_b64),
+        account_session_json: nndesk_platform::PatchValue::Clear,
+        preferred_virtual_display: nndesk_platform::PatchValue::Clear,
+        preferred_virtual_audio: nndesk_platform::PatchValue::Clear,
         hardware_codec_enabled: Some(false),
         keep_virtual_displays_on_disconnect: Some(false),
         config_revision: Some(rev),
@@ -1066,16 +1064,16 @@ async fn signed_in_cloud_sync_does_not_block_ipc_when_cloud_http_hangs() {
 
     let patch1 = HostServiceConfigPatch {
         device_name: Some("Cloud-Host-1".to_owned()),
-        relay_policy: Some(nndesk_application::ports::transport::RelayPolicy::Disabled),
-        access_policy: Some(nndesk_domain::AccessPolicy::default()),
+        relay_policy: Some(nndesk_session_core::ports::transport::RelayPolicy::Disabled),
+        access_policy: Some(nndesk_proto::AccessPolicy::default()),
         enable_lan_discovery: Some(false),
         assist_auth_mode: Some(HostAssistAuthModeDto::Both),
         allow_file_transfer: Some(true),
         allow_same_account: Some(true),
-        unattended_secret_b64: nndesk_infrastructure::PatchValue::Clear,
-        account_session_json: nndesk_infrastructure::PatchValue::Set(session_json.clone()),
-        preferred_virtual_display: nndesk_infrastructure::PatchValue::Clear,
-        preferred_virtual_audio: nndesk_infrastructure::PatchValue::Clear,
+        unattended_secret_b64: nndesk_platform::PatchValue::Clear,
+        account_session_json: nndesk_platform::PatchValue::Set(session_json.clone()),
+        preferred_virtual_display: nndesk_platform::PatchValue::Clear,
+        preferred_virtual_audio: nndesk_platform::PatchValue::Clear,
         hardware_codec_enabled: Some(false),
         keep_virtual_displays_on_disconnect: Some(false),
         config_revision: Some(1),
@@ -1119,7 +1117,7 @@ async fn signed_in_cloud_sync_does_not_block_ipc_when_cloud_http_hangs() {
 #[tokio::test]
 async fn get_snapshot_reports_assist_auth_mode_allow_same_account_and_unattended_configured() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_infrastructure::PatchValue;
+    use nndesk_platform::PatchValue;
 
     let dir = tempdir().expect("tempdir");
     let layout = DataDirLayout::from_root(dir.path().to_path_buf()).expect("layout");
@@ -1214,11 +1212,11 @@ async fn get_snapshot_reports_assist_auth_mode_allow_same_account_and_unattended
 #[tokio::test]
 async fn host_cloud_sync_restore_saved_session_does_not_resurrect_session_after_concurrent_clear() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_application::ports::storage::SecretVault;
-    use nndesk_domain::AccessPolicy;
     use nndesk_host::cloud_sync::{
         HOST_ACCOUNT_SESSION_VAULT_KEY, HostCloudSyncManager, StoredHostAccountSession,
     };
+    use nndesk_proto::AccessPolicy;
+    use nndesk_session_core::ports::storage::SecretVault;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -1367,12 +1365,12 @@ async fn host_cloud_sync_restore_saved_session_does_not_resurrect_session_after_
 #[tokio::test]
 async fn uninstall_cleanup_resets_persisted_config_revision_so_reinstall_rev1_adopt_succeeds() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_application::ports::storage::SecretVault;
-    use nndesk_domain::AccessPolicy;
     use nndesk_host::{
         UNATTENDED_CHALLENGE_SECRET_VAULT_KEY, cloud_sync::HOST_ACCOUNT_SESSION_VAULT_KEY,
         host_prefs::HostRuntimePrefs, service_runner::cleanup_service_state_for_layout,
     };
+    use nndesk_proto::AccessPolicy;
+    use nndesk_session_core::ports::storage::SecretVault;
 
     let dir = tempdir().expect("tempdir");
     let layout = DataDirLayout::from_root(dir.path().to_path_buf()).expect("layout");
@@ -1388,18 +1386,18 @@ async fn uninstall_cleanup_resets_persisted_config_revision_so_reinstall_rev1_ad
 
     let build_full = |rev: u64| HostServiceConfigPatch {
         device_name: Some("Reinstall-Test".to_owned()),
-        relay_policy: Some(nndesk_application::ports::transport::RelayPolicy::Disabled),
+        relay_policy: Some(nndesk_session_core::ports::transport::RelayPolicy::Disabled),
         access_policy: Some(AccessPolicy::default()),
         enable_lan_discovery: Some(false),
         assist_auth_mode: Some(HostAssistAuthModeDto::Both),
         allow_file_transfer: Some(true),
         allow_same_account: Some(true),
-        unattended_secret_b64: nndesk_infrastructure::PatchValue::Set(encode_host_secret_b64(
+        unattended_secret_b64: nndesk_platform::PatchValue::Set(encode_host_secret_b64(
             b"secret-before-uninstall",
         )),
-        account_session_json: nndesk_infrastructure::PatchValue::Clear,
-        preferred_virtual_display: nndesk_infrastructure::PatchValue::Clear,
-        preferred_virtual_audio: nndesk_infrastructure::PatchValue::Clear,
+        account_session_json: nndesk_platform::PatchValue::Clear,
+        preferred_virtual_display: nndesk_platform::PatchValue::Clear,
+        preferred_virtual_audio: nndesk_platform::PatchValue::Clear,
         hardware_codec_enabled: Some(true),
         keep_virtual_displays_on_disconnect: Some(false),
         config_revision: Some(rev),
@@ -1487,8 +1485,8 @@ async fn uninstall_cleanup_resets_persisted_config_revision_so_reinstall_rev1_ad
 #[tokio::test]
 async fn update_config_rejects_invalid_relay_policy_before_persisting_or_bumping_revision() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_application::ports::{storage::SettingsStore, transport::RelayPolicy};
-    use nndesk_domain::AccessPolicy;
+    use nndesk_proto::AccessPolicy;
+    use nndesk_session_core::ports::{storage::SettingsStore, transport::RelayPolicy};
 
     let dir = tempdir().expect("tempdir");
     let layout = DataDirLayout::from_root(dir.path().to_path_buf()).expect("layout");
@@ -1516,10 +1514,10 @@ async fn update_config_rejects_invalid_relay_policy_before_persisting_or_bumping
                 assist_auth_mode: Some(HostAssistAuthModeDto::PinOnly),
                 allow_file_transfer: Some(true),
                 allow_same_account: Some(true),
-                unattended_secret_b64: nndesk_infrastructure::PatchValue::Clear,
-                account_session_json: nndesk_infrastructure::PatchValue::Clear,
-                preferred_virtual_display: nndesk_infrastructure::PatchValue::Clear,
-                preferred_virtual_audio: nndesk_infrastructure::PatchValue::Clear,
+                unattended_secret_b64: nndesk_platform::PatchValue::Clear,
+                account_session_json: nndesk_platform::PatchValue::Clear,
+                preferred_virtual_display: nndesk_platform::PatchValue::Clear,
+                preferred_virtual_audio: nndesk_platform::PatchValue::Clear,
                 hardware_codec_enabled: Some(true),
                 keep_virtual_displays_on_disconnect: Some(false),
                 config_revision: Some(1),
@@ -1550,8 +1548,8 @@ async fn update_config_rejects_invalid_relay_policy_before_persisting_or_bumping
 #[tokio::test]
 async fn relay_policy_switch_acks_within_ipc_budget_without_blocking_on_old_endpoint_close() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_application::ports::{storage::SettingsStore, transport::RelayPolicy};
-    use nndesk_domain::AccessPolicy;
+    use nndesk_proto::AccessPolicy;
+    use nndesk_session_core::ports::{storage::SettingsStore, transport::RelayPolicy};
 
     let dir = tempdir().expect("tempdir");
     let layout = DataDirLayout::from_root(dir.path().to_path_buf()).expect("layout");
@@ -1579,10 +1577,10 @@ async fn relay_policy_switch_acks_within_ipc_budget_without_blocking_on_old_endp
                 assist_auth_mode: Some(HostAssistAuthModeDto::PinOnly),
                 allow_file_transfer: Some(true),
                 allow_same_account: Some(true),
-                unattended_secret_b64: nndesk_infrastructure::PatchValue::Clear,
-                account_session_json: nndesk_infrastructure::PatchValue::Clear,
-                preferred_virtual_display: nndesk_infrastructure::PatchValue::Clear,
-                preferred_virtual_audio: nndesk_infrastructure::PatchValue::Clear,
+                unattended_secret_b64: nndesk_platform::PatchValue::Clear,
+                account_session_json: nndesk_platform::PatchValue::Clear,
+                preferred_virtual_display: nndesk_platform::PatchValue::Clear,
+                preferred_virtual_audio: nndesk_platform::PatchValue::Clear,
                 hardware_codec_enabled: Some(false),
                 keep_virtual_displays_on_disconnect: Some(false),
                 config_revision: Some(1),
@@ -1936,7 +1934,7 @@ fn cloud_session_json(server_url: &str, username: &str, user_id: Option<&str>) -
 #[tokio::test]
 async fn update_config_legacy_explicit_rebind_json_does_not_trigger_rebind() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_infrastructure::HostCloudBindingStateDto;
+    use nndesk_platform::HostCloudBindingStateDto;
 
     let (url, state, server_task) = spawn_host_cloud_mock(host_cloud_mock("Legacy-Host")).await;
     let (_dir, host) = start_cloud_test_host().await;
@@ -1952,7 +1950,7 @@ async fn update_config_legacy_explicit_rebind_json_does_not_trigger_rebind() {
     let (resp, _) = execute_control_request(
         &host,
         HostServiceRequest::UpdateConfig(HostServiceConfigPatch {
-            account_session_json: nndesk_infrastructure::PatchValue::Set(legacy_session),
+            account_session_json: nndesk_platform::PatchValue::Set(legacy_session),
             ..HostServiceConfigPatch::default()
         }),
     )
@@ -1987,14 +1985,14 @@ async fn update_config_legacy_explicit_rebind_json_does_not_trigger_rebind() {
 #[tokio::test]
 async fn rebind_local_host_ipc_validates_target_and_returns_bound_snapshot_or_error() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_infrastructure::HostCloudBindingStateDto;
+    use nndesk_platform::HostCloudBindingStateDto;
 
     let (url, state, server_task) = spawn_host_cloud_mock(host_cloud_mock("Bound-Host")).await;
     let (_dir, host) = start_cloud_test_host().await;
     let (resp, _) = execute_control_request(
         &host,
         HostServiceRequest::UpdateConfig(HostServiceConfigPatch {
-            account_session_json: nndesk_infrastructure::PatchValue::Set(cloud_session_json(
+            account_session_json: nndesk_platform::PatchValue::Set(cloud_session_json(
                 &url,
                 "bound-user",
                 Some("user-1"),
@@ -2116,10 +2114,10 @@ async fn rebind_local_host_ipc_validates_target_and_returns_bound_snapshot_or_er
 #[tokio::test]
 async fn cloud_session_switch_logout_and_stale_list_do_not_leak_binding_or_name() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_application::ports::transport::TransportEndpoint;
-    use nndesk_domain::AccessPolicy;
     use nndesk_host::cloud_sync::{HostCloudSyncManager, StoredHostAccountSession};
-    use nndesk_infrastructure::HostCloudBindingStateDto;
+    use nndesk_platform::HostCloudBindingStateDto;
+    use nndesk_proto::AccessPolicy;
+    use nndesk_session_core::ports::transport::TransportEndpoint;
     use std::sync::Arc;
 
     let (url_a, state_a, task_a) = spawn_host_cloud_mock(HostCloudMockState {
@@ -2271,9 +2269,9 @@ async fn cloud_session_switch_logout_and_stale_list_do_not_leak_binding_or_name(
 #[tokio::test]
 async fn stale_generation_rebind_returns_error_and_does_not_apply_old_account_name() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_domain::AccessPolicy;
     use nndesk_host::cloud_sync::{HostCloudSyncManager, StoredHostAccountSession};
-    use nndesk_infrastructure::HostCloudBindingStateDto;
+    use nndesk_platform::HostCloudBindingStateDto;
+    use nndesk_proto::AccessPolicy;
     use std::sync::Arc;
 
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
@@ -2367,8 +2365,8 @@ async fn stale_generation_rebind_returns_error_and_does_not_apply_old_account_na
 #[tokio::test]
 async fn queued_rebind_behind_session_switch_is_rejected_under_sync_lock() {
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
-    use nndesk_domain::AccessPolicy;
     use nndesk_host::cloud_sync::{HostCloudSyncManager, StoredHostAccountSession};
+    use nndesk_proto::AccessPolicy;
     use std::sync::Arc;
 
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();

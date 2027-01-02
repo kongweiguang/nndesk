@@ -2,19 +2,19 @@
 //! @author kongweiguang
 
 use crate::viewer_pumps::ViewerFrameRecoveryGate;
-use nndesk_application::{
+use nndesk_media::{
+    AtomicLatestFrameSlot, DEFAULT_FRAME_POOL_MAX_BYTES, DecoderFactory, FrameBufferPool,
+    ViewerMediaRunner,
+};
+use nndesk_net::{IrohPeerTransport, VideoRecvEvent};
+use nndesk_proto::{FrameFlags, RemoteAppWindowCommand};
+use nndesk_session_core::{
     AppError, ControlMessage, StreamNegotiation,
     ports::{
         media::{DecodedFrame, EncodedFrame},
         transport::PeerTransport,
     },
 };
-use nndesk_media::{
-    AtomicLatestFrameSlot, DEFAULT_FRAME_POOL_MAX_BYTES, DecoderFactory, FrameBufferPool,
-    ViewerMediaRunner,
-};
-use nndesk_protocol::{FrameFlags, RemoteAppWindowCommand};
-use nndesk_transport::{IrohPeerTransport, VideoRecvEvent};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex},

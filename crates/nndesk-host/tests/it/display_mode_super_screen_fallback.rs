@@ -11,7 +11,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_host::{
+    HeadlessHostConfig, HeadlessHostRuntime,
+    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    DataDirLayout, InfraError, MemoryClipboardBackend, MemoryMasterKeyProvider,
+    PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE, SystemClipboardPort,
+};
+use nndesk_proto::{
+    AccessMode, DeviceOs, PrivacyScreenMode, StreamProfile, VideoCodecKind, VirtualDisplayMode,
+};
+use nndesk_proto::{
+    CodecCapabilities, ControlMessage, DisplayDescriptor, HostPlatformCapabilities,
+    ReliableInputEvent, SystemControlKind,
+};
+use nndesk_session_core::{
     AppError, AuthMethod, RemotePowerAction, ShutdownDeadline, ViewerConnectRequest,
     ViewerSessionOrchestrator,
     ports::{
@@ -23,22 +39,6 @@ use nndesk_application::{
         transport::{PeerTransport, TransportEndpoint},
     },
 };
-use nndesk_domain::{
-    AccessMode, DeviceOs, PrivacyScreenMode, StreamProfile, VideoCodecKind, VirtualDisplayMode,
-};
-use nndesk_host::{
-    HeadlessHostConfig, HeadlessHostRuntime,
-    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
-};
-use nndesk_infrastructure::{
-    DataDirLayout, InfraError, MemoryClipboardBackend, MemoryMasterKeyProvider,
-    PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE, SystemClipboardPort,
-};
-use nndesk_protocol::{
-    CodecCapabilities, ControlMessage, DisplayDescriptor, HostPlatformCapabilities,
-    ReliableInputEvent, SystemControlKind,
-};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -542,7 +542,7 @@ async fn headless_host_set_display_mode_without_vdd_returns_clean_chinese_guidan
 #[tokio::test]
 async fn headless_host_uipi_tracker_ignores_release_move_and_undispatched_and_force_clears()
 -> TestResult {
-    use nndesk_protocol::{DatagramPacket, KeyState, MouseButton};
+    use nndesk_proto::{DatagramPacket, KeyState, MouseButton};
 
     let tmp = TempDir::new()?;
     let layout = DataDirLayout::from_root(tmp.path())?;
@@ -741,8 +741,10 @@ async fn headless_host_uipi_tracker_ignores_release_move_and_undispatched_and_fo
 /// 且会话级 `in_flight` 守卫在超时后拒绝并发堆积并在原阻塞线程迟到完成后自动复位自愈。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn headless_virtual_display_timeout_budget_and_in_flight_reentry_guard() -> TestResult {
-    use nndesk_application::{DefaultHostAuthVerifier, HostSessionConfig, HostSessionOrchestrator};
     use nndesk_host::{VIRTUAL_DISPLAY_OP_TIMEOUT, run_virtual_display_blocking_bounded};
+    use nndesk_session_core::{
+        DefaultHostAuthVerifier, HostSessionConfig, HostSessionOrchestrator,
+    };
     use std::sync::Condvar;
     use std::sync::atomic::AtomicBool;
 
@@ -750,7 +752,7 @@ async fn headless_virtual_display_timeout_budget_and_in_flight_reentry_guard() -
     assert!(VIRTUAL_DISPLAY_OP_TIMEOUT >= Duration::from_secs(20));
 
     let orch = Arc::new(HostSessionOrchestrator::new(
-        nndesk_domain::AccessPolicy::default(),
+        nndesk_proto::AccessPolicy::default(),
         HostSessionConfig {
             host_name: "vdd-timeout-host".to_owned(),
             host_os: DeviceOs::Windows,
@@ -870,7 +872,7 @@ fn evaluate_headless_input_elevation_request_matrix() {
 #[tokio::test]
 async fn headless_host_without_elevation_privilege_rejects_request_and_keeps_uipi_blocked()
 -> TestResult {
-    use nndesk_protocol::{KeyState, MouseButton};
+    use nndesk_proto::{KeyState, MouseButton};
 
     let tmp = TempDir::new()?;
     let layout = DataDirLayout::from_root(tmp.path())?;

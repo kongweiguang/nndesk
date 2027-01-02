@@ -10,8 +10,8 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use nndesk_application::{AppError, AuthMethod, ports::storage::SecretVault};
-use nndesk_domain::EndpointIdentity;
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::{AppError, AuthMethod, ports::storage::SecretVault};
 use zeroize::Zeroizing;
 
 /// 统一的对端连接鉴权凭据解析结果（覆盖主桌面会话、免视频轻量通道与独立应用通道）。

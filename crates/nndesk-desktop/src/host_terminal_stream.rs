@@ -6,11 +6,11 @@
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
-use nndesk_application::{
+use nndesk_proto::{BulkFrame, RemoteTerminalFrame};
+use nndesk_session_core::{
     MAX_PERSISTENT_TERMINAL_SESSIONS, PersistentTerminalPort, TerminalOutputChunk,
     ports::transport::BulkStream,
 };
-use nndesk_protocol::{BulkFrame, RemoteTerminalFrame};
 use tokio_util::sync::CancellationToken;
 
 /// 在权限不足或终端未启用时回发明确 v3 `RemoteTerminalFrame::Exit` 拒绝帧。

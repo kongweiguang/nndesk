@@ -3,13 +3,13 @@
 //! @author kongweiguang
 #![cfg(feature = "desktop")]
 
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     AdmittedMfEncoderInfo, CodecBackendKind, CodecDescriptor, CodecProbeReport,
     PreprobedFormatSupport, admit_validated_hardware_encoders,
     admit_validated_hardware_encoders_dedup, build_capabilities_from_descriptors,
     probe_local_codecs,
 };
+use nndesk_proto::VideoCodecKind;
 
 /// 验证启动期探测报告结构合法、排序严格单调，并始终包含 OpenH264 软件兜底。
 #[test]

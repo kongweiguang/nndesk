@@ -9,17 +9,17 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use nndesk_application::{
+use nndesk_media::{HostMediaRunner, STREAM_AUDIO_SAMPLE_RATE};
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::AccessMode;
+use nndesk_proto::DatagramPacket;
+use nndesk_session_core::{
     AppError, ControlMessage, InputUipiBlockTracker, SystemControlKind,
     ports::{
         media::{AudioFrame, AudioPlayer, InputInjector},
         transport::PeerTransport,
     },
 };
-use nndesk_domain::AccessMode;
-use nndesk_media::{HostMediaRunner, STREAM_AUDIO_SAMPLE_RATE};
-use nndesk_protocol::DatagramPacket;
-use nndesk_transport::IrohPeerTransport;
 use tokio::{sync::mpsc, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
@@ -38,8 +38,8 @@ pub(crate) struct DatagramRxArgs {
     pub input_uipi_blocked: Arc<InputUipiBlockTracker>,
     pub granted_mode: AccessMode,
     /// 编排器与会话身份：已获接受的前台指针交互才能转移剪贴板归属。
-    pub orchestrator: Arc<nndesk_application::HostSessionOrchestrator>,
-    pub session_id: nndesk_domain::SessionId,
+    pub orchestrator: Arc<nndesk_session_core::HostSessionOrchestrator>,
+    pub session_id: nndesk_proto::SessionId,
     pub cancel: CancellationToken,
 }
 

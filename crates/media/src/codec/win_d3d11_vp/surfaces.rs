@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use windows::{
     Win32::{
         Graphics::{

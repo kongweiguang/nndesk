@@ -8,7 +8,7 @@ use gpui_kit::{
     Context, Window,
     component::input::{InputEvent, InputState},
 };
-use nndesk_application::ports::storage::ThemePreference;
+use nndesk_session_core::ports::storage::ThemePreference;
 
 use crate::{
     bridge::{RegistrationMode, UiAppBridge},
@@ -187,10 +187,10 @@ impl MainConsoleView {
 
         let editing_custom_relay = matches!(
             settings.relay_policy,
-            nndesk_application::ports::transport::RelayPolicy::Custom(_)
+            nndesk_session_core::ports::transport::RelayPolicy::Custom(_)
         );
         let custom_relay_default = match &settings.relay_policy {
-            nndesk_application::ports::transport::RelayPolicy::Custom(urls) => urls.join(", "),
+            nndesk_session_core::ports::transport::RelayPolicy::Custom(urls) => urls.join(", "),
             _ => String::new(),
         };
         let custom_relay_input = cx.new(|cx| {

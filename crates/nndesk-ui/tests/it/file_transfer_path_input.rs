@@ -4,8 +4,8 @@
 
 use crate::support::InMemoryUiBridge;
 use chrono::Utc;
-use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::{Device, DeviceOs, EndpointIdentity};
+use nndesk_proto::{Device, DeviceOs, EndpointIdentity};
+use nndesk_session_core::ports::storage::AppSettings;
 use nndesk_ui::UiAppBridgeTools;
 use nndesk_ui::{
     bridge::{FsDirectoryListing, RemoteFsEntry, RemoteFsEntryKind},

@@ -62,7 +62,7 @@ pub(super) struct PendingSubordinateSync {
     pub(super) prefer_hw: bool,
     pub(super) enc_cfg: EncoderConfig,
     pub(super) peer_caps: CodecCapabilities,
-    pub(super) displays: Vec<nndesk_protocol::DisplayDescriptor>,
+    pub(super) displays: Vec<nndesk_proto::DisplayDescriptor>,
     /// 是否必须构造新编码器；运行期编码故障不得降级成原地 Reconfigure。
     pub(super) requires_rebuild: bool,
 }
@@ -74,7 +74,7 @@ impl PendingSubordinateSync {
         prefer_hw: bool,
         enc_cfg: EncoderConfig,
         peer_caps: CodecCapabilities,
-        displays: Vec<nndesk_protocol::DisplayDescriptor>,
+        displays: Vec<nndesk_proto::DisplayDescriptor>,
     ) -> Self {
         Self {
             codec,
@@ -98,8 +98,8 @@ pub(super) struct SubordinateEntry {
     /// 用户/主会话请求的编码标准，用于判断是否需要因显式切换重建。
     pub(super) requested_codec: VideoCodecKind,
     /// 用户显式请求的色度/色深，与有效降级格式分离以识别同编码色彩变更。
-    pub(super) requested_chroma: nndesk_domain::ChromaSubsampling,
-    pub(super) requested_color_depth: nndesk_domain::ColorDepth,
+    pub(super) requested_chroma: nndesk_proto::ChromaSubsampling,
+    pub(super) requested_color_depth: nndesk_proto::ColorDepth,
     /// 实际生效编码标准，可能因硬件会话耗尽独立降级。
     pub(super) codec: VideoCodecKind,
     pub(super) effective: EffectiveVideoFormat,
@@ -116,7 +116,7 @@ pub(super) struct SubordinateEntry {
     pub(super) next_rebuild_retry_at: Option<Instant>,
     pub(super) rebuild_retry_attempts: u32,
     pub(super) peer_caps: CodecCapabilities,
-    pub(super) displays: Vec<nndesk_protocol::DisplayDescriptor>,
+    pub(super) displays: Vec<nndesk_proto::DisplayDescriptor>,
     pub(super) cancel: CancellationToken,
     pub(super) tasks: Vec<JoinHandle<()>>,
 }
@@ -126,13 +126,13 @@ pub(super) struct SubordinateRecoverySnapshot {
     pub(super) pending_sync: Option<PendingSubordinateSync>,
     pub(super) config_generation: u64,
     pub(super) requested_codec: VideoCodecKind,
-    pub(super) requested_chroma: nndesk_domain::ChromaSubsampling,
-    pub(super) requested_color_depth: nndesk_domain::ColorDepth,
+    pub(super) requested_chroma: nndesk_proto::ChromaSubsampling,
+    pub(super) requested_color_depth: nndesk_proto::ColorDepth,
     pub(super) effective: EffectiveVideoFormat,
     pub(super) prefer_hw: bool,
     pub(super) enc_cfg: EncoderConfig,
     pub(super) peer_caps: CodecCapabilities,
-    pub(super) displays: Vec<nndesk_protocol::DisplayDescriptor>,
+    pub(super) displays: Vec<nndesk_proto::DisplayDescriptor>,
 }
 
 /// 副屏独立恢复所需组合根依赖集合，避免恢复任务参数列表膨胀。
@@ -282,12 +282,12 @@ pub(super) fn reset_rebuild_retry(entry: &mut SubordinateEntry) {
 /// 选择副屏同步码率：活跃流使用 plan 份额，暂停流固定使用编码器最低待命码率。
 pub(super) fn secondary_sync_bitrate(
     active_secondary: bool,
-    plan: &nndesk_domain::stream::DisplayBudgetPlan,
+    plan: &nndesk_proto::domain::stream::DisplayBudgetPlan,
 ) -> u32 {
     if active_secondary {
         plan.secondary_bitrate_kbps
     } else {
-        nndesk_domain::stream::MIN_ENCODER_BITRATE_KBPS
+        nndesk_proto::domain::stream::MIN_ENCODER_BITRATE_KBPS
     }
 }
 
@@ -297,7 +297,7 @@ pub(super) fn secondary_sync_bitrate(
 pub(super) fn retry_pending_inplace(
     entries: &mut HashMap<u16, SubordinateEntry>,
     active_secondary_ids: &HashSet<u16>,
-    plan: &nndesk_domain::stream::DisplayBudgetPlan,
+    plan: &nndesk_proto::domain::stream::DisplayBudgetPlan,
 ) {
     for (display_id, entry) in entries.iter_mut() {
         // 重建 owner 已持有替换权时禁止原地补偿，避免清空 in-flight 并提前恢复故障 runner。

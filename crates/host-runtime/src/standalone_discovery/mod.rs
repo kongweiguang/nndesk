@@ -2,10 +2,8 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::ports::system::stable_app_id;
-use nndesk_infrastructure::platform::win_apps::{
-    running::normalize_win_path, standalone_target_path,
-};
+use nndesk_platform::platform::win_apps::{running::normalize_win_path, standalone_target_path};
+use nndesk_session_core::ports::system::stable_app_id;
 
 const NOTEPAD_PACKAGE: &str = "Microsoft.WindowsNotepad_8wekyb3d8bbwe";
 

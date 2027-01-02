@@ -10,8 +10,8 @@ use gpui_kit::{
     component::{Theme as KitTheme, ThemeMode as KitThemeMode},
     px,
 };
-use nndesk_application::ports::storage::ThemePreference;
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
+use nndesk_session_core::ports::storage::ThemePreference;
 
 pub mod components;
 pub mod kit;

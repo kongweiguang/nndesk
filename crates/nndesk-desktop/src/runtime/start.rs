@@ -14,7 +14,14 @@ use std::{
 
 use chrono::Utc;
 use crossbeam_channel::unbounded;
-use nndesk_application::{
+use nndesk_net::IrohTransportEndpoint;
+use nndesk_platform::{
+    DataDirLayout, SqliteDeviceRepository, SystemClipboardPort, SystemVirtualDisplayPort,
+    TomlSettingsStore, UdpWakeOnLanPort, create_audio_endpoint_port, create_permission_checker,
+    create_persistent_terminal_port, virtual_display_state_path,
+};
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::{
     AppError, DefaultHostAuthVerifier, DeviceDirectoryService, HostSessionConfig,
     HostSessionOrchestrator, TokioTaskExecutor,
     ports::{
@@ -22,13 +29,6 @@ use nndesk_application::{
         transport::LanDiscovery,
     },
 };
-use nndesk_domain::EndpointIdentity;
-use nndesk_infrastructure::{
-    DataDirLayout, SqliteDeviceRepository, SystemClipboardPort, SystemVirtualDisplayPort,
-    TomlSettingsStore, UdpWakeOnLanPort, create_audio_endpoint_port, create_permission_checker,
-    create_persistent_terminal_port, virtual_display_state_path,
-};
-use nndesk_transport::IrohTransportEndpoint;
 use nndesk_ui::HostServiceStatusSnapshot;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -62,7 +62,7 @@ impl DesktopRuntime {
         loopback_only: bool,
     ) -> Result<Arc<Self>, AppError> {
         let isolated_env = loopback_only
-            || std::env::var_os(nndesk_infrastructure::CONFIG_ROOT_ENV_VAR)
+            || std::env::var_os(nndesk_platform::CONFIG_ROOT_ENV_VAR)
                 .is_some_and(|v| !v.is_empty());
         Self::start_with_isolation(runtime_handle, layout, loopback_only, isolated_env).await
     }
@@ -87,7 +87,7 @@ impl DesktopRuntime {
         service_host: Option<Arc<ServiceHostClient>>,
     ) -> Result<Arc<Self>, AppError> {
         let isolated_env = loopback_only
-            || std::env::var_os(nndesk_infrastructure::CONFIG_ROOT_ENV_VAR)
+            || std::env::var_os(nndesk_platform::CONFIG_ROOT_ENV_VAR)
                 .is_some_and(|v| !v.is_empty());
         Self::start_with_options(
             runtime_handle,
@@ -125,7 +125,7 @@ impl DesktopRuntime {
         let loaded_secrets = bootstrap::load_vault_service_secrets(vault.as_ref()).await;
         let has_saved_account_session = loaded_secrets.account_session_json.is_some();
         let startup_relay_hint = if isolated_env {
-            nndesk_transport::CustomRelayHint::default()
+            nndesk_net::CustomRelayHint::default()
         } else {
             crate::account_sync::extract_startup_custom_relay_hint(
                 loaded_secrets.account_session_json.as_deref(),
@@ -367,7 +367,7 @@ impl DesktopRuntime {
             settings_store,
             vault,
             peer_credentials: Arc::new(crate::peer_credentials::PeerCredentialStore::new(
-                vault_for_creds as Arc<dyn nndesk_application::ports::storage::SecretVault>,
+                vault_for_creds as Arc<dyn nndesk_session_core::ports::storage::SecretVault>,
             )),
             identity_store,
             password_store,

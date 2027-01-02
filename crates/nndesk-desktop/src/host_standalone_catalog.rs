@@ -5,8 +5,8 @@ mod permission;
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{AppError, ControlMessage, ports::system::HostPowerControlPort};
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
+use nndesk_session_core::{AppError, ControlMessage, ports::system::HostPowerControlPort};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 

@@ -4,10 +4,6 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::media::{
-    CapturedFrame, EncodedFrame, EncoderConfig, PixelFormat, VideoDecoder, VideoEncoder,
-};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_media::{
     D3d11AyuvToBgraConverter, D3d11Yuv444ShaderConverter, DecoderFactory, DecoderPixelFormat,
     GPU_COPY_TEXTURE_RING_SLOTS, GpuCopyTextureCache, MfHardwareDecoder, MfHardwareEncoder,
@@ -17,7 +13,11 @@ use nndesk_media::{
     probe_d3d11va_hevc_support, probe_local_codecs, probe_native_nvenc_capabilities,
     sniff_packet_stream_format,
 };
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_session_core::ports::media::{
+    CapturedFrame, EncodedFrame, EncoderConfig, PixelFormat, VideoDecoder, VideoEncoder,
+};
 use windows::{
     Win32::Graphics::{
         Direct3D::D3D_DRIVER_TYPE_HARDWARE,

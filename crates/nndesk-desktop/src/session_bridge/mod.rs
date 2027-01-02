@@ -31,7 +31,7 @@ use std::sync::{
 
 use builder::SessionBridgeBuildSpec;
 use crossbeam_channel::Sender;
-use nndesk_application::{ControlMessage, ReliableInputEvent};
+use nndesk_session_core::{ControlMessage, ReliableInputEvent};
 use nndesk_ui::{SystemControlAck, UiAppBridge};
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -352,11 +352,11 @@ impl DesktopSessionBridge {
         let ack_kind = control_message_to_system_kind(&message);
         let tracked_failure = match &message {
             ControlMessage::TrackedSetPrivacyMode { request_seq, .. } => Some((
-                nndesk_application::SystemControlKind::PrivacyScreen,
+                nndesk_session_core::SystemControlKind::PrivacyScreen,
                 *request_seq,
             )),
             ControlMessage::TrackedLockRemoteInput { request_seq, .. } => Some((
-                nndesk_application::SystemControlKind::LockRemoteInput,
+                nndesk_session_core::SystemControlKind::LockRemoteInput,
                 *request_seq,
             )),
             _ => None,

@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::{DiscoveredWindow, DiscoveredWindowKind, NativeWindowHandle};
+use nndesk_session_core::{DiscoveredWindow, DiscoveredWindowKind, NativeWindowHandle};
 use std::sync::{Arc, Mutex, mpsc};
 
 struct FakeBackend {

@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::DeviceInfoItem;
+use nndesk_proto::DeviceInfoItem;
 
 use super::device_info_view::header::style_copy_button;
 

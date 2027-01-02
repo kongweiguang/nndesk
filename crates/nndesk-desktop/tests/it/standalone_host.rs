@@ -1,7 +1,7 @@
 //! @author kongweiguang
 
 use nndesk_desktop::host_net_diag::{build_host_peer_capabilities_ext, interactive_app_desktop};
-use nndesk_protocol::{
+use nndesk_proto::{
     FEAT_APP_ICONS, FEAT_STANDALONE_APP, FEAT_STANDALONE_INPUT_EPOCH, FEAT_STANDALONE_LIVE_PREVIEW,
     PeerCapabilitiesExtInfo,
 };
@@ -20,11 +20,8 @@ fn supported_protocol_does_not_authorize_locked_desktop() {
 /// 图标与视频能力独立，不能因桌面被锁而禁用目录图标。
 #[test]
 fn desktop_capabilities_follow_desktop_availability() {
-    let message = build_host_peer_capabilities_ext(
-        false,
-        "WGC",
-        &nndesk_protocol::CodecCapabilities::default(),
-    );
+    let message =
+        build_host_peer_capabilities_ext(false, "WGC", &nndesk_proto::CodecCapabilities::default());
     let info = PeerCapabilitiesExtInfo::from_message(&message).unwrap();
     assert!(info.supports(FEAT_APP_ICONS));
     assert_eq!(

@@ -9,9 +9,9 @@ use std::{
 };
 
 use async_trait::async_trait;
-use nndesk_application::{AppError, ports::storage::SecretVault};
 use nndesk_desktop::peer_credentials::{PeerCredentialStore, peer_unattended_vault_key};
-use nndesk_domain::EndpointIdentity;
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::{AppError, ports::storage::SecretVault};
 
 #[derive(Default)]
 struct MemoryVault {

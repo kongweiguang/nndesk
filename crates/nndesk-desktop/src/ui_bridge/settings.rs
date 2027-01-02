@@ -4,7 +4,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::ports::{
+use nndesk_net::validate_relay_policy;
+use nndesk_session_core::ports::{
     storage::{
         AppSettings, MAX_CUSTOM_RELAY_CAP_BITRATE_KBPS, MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS,
         SettingsStore,
@@ -12,7 +13,6 @@ use nndesk_application::ports::{
     system::AutoStartMode,
     transport::RelayPolicy,
 };
-use nndesk_transport::validate_relay_policy;
 use nndesk_ui::i18n::{t, tf};
 use tracing::warn;
 
@@ -220,13 +220,13 @@ impl DesktopUiBridge {
                         false,
                     )?;
                 if let Some(ref svc) = rt.service_host {
-                    svc.update_config(nndesk_infrastructure::HostServiceConfigPatch {
+                    svc.update_config(nndesk_platform::HostServiceConfigPatch {
                         device_name: Some(saved.device_name.clone()),
                         relay_policy: Some(saved.relay_policy.clone()),
                         custom_relay_cap_bitrate_kbps: Some(saved.custom_relay_cap_bitrate_kbps),
                         access_policy: Some(saved.access_policy.clone()),
                         enable_lan_discovery: Some(saved.enable_lan_discovery),
-                        ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                        ..nndesk_platform::HostServiceConfigPatch::default()
                     })
                     .await?;
                 } else if let Some(mdns) = &rt.lan_discovery

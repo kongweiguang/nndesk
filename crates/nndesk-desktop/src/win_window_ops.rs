@@ -8,7 +8,7 @@
 #[path = "win_window_ops_chrome.rs"]
 mod chrome;
 
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub(crate) use chrome::focus_session;

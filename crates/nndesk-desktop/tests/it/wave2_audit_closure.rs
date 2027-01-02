@@ -14,11 +14,6 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
-    AppError, DefaultHostAuthVerifier, FileTransferService, HostSessionConfig,
-    HostSessionOrchestrator, InstalledAppDescriptor, ShutdownDeadline,
-    ports::{storage::DeviceRepository, system::HostPowerControlPort},
-};
 use nndesk_desktop::{
     host_service::{HostRuntimeDeps, HostRuntimeService},
     runtime::{DesktopRuntime, WindowCommand},
@@ -26,16 +21,21 @@ use nndesk_desktop::{
     shared_peer::current_device_os,
     terminal_client::DesktopTerminalBridge,
 };
-use nndesk_domain::{
-    AccessMode, AccessPolicy, Device, DeviceId, DeviceOs, SessionPhase, StreamProfile, TrustRecord,
-    VideoCodecKind,
-};
-use nndesk_infrastructure::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint, TransportEndpoint};
+use nndesk_platform::{
     DataDirLayout, HostPlatformCapabilities, create_host_power_control,
     create_persistent_terminal_port,
 };
-use nndesk_protocol::CodecCapabilities;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint, TransportEndpoint};
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::{
+    AccessMode, AccessPolicy, Device, DeviceId, DeviceOs, SessionPhase, StreamProfile, TrustRecord,
+    VideoCodecKind,
+};
+use nndesk_session_core::{
+    AppError, DefaultHostAuthVerifier, FileTransferService, HostSessionConfig,
+    HostSessionOrchestrator, InstalledAppDescriptor, ShutdownDeadline,
+    ports::{storage::DeviceRepository, system::HostPowerControlPort},
+};
 use nndesk_ui::{SessionCommandBridge, SessionLaunchRequest};
 use tempfile::TempDir;
 use tokio::{
@@ -71,7 +71,7 @@ impl HostPowerControlPort for AppListingPowerControl {
     }
     fn execute_power_action(
         &self,
-        action: nndesk_application::RemotePowerAction,
+        action: nndesk_session_core::RemotePowerAction,
     ) -> Result<(), AppError> {
         self.inner.execute_power_action(action)
     }
@@ -81,7 +81,7 @@ impl HostPowerControlPort for AppListingPowerControl {
     fn set_privacy_screen(&self, enabled: bool) -> Result<(), AppError> {
         self.inner.set_privacy_screen(enabled)
     }
-    fn set_privacy_mode(&self, mode: nndesk_domain::PrivacyScreenMode) -> Result<(), AppError> {
+    fn set_privacy_mode(&self, mode: nndesk_proto::PrivacyScreenMode) -> Result<(), AppError> {
         self.inner.set_privacy_mode(mode)
     }
     fn set_host_audio_muted(&self, muted: bool) -> Result<(), AppError> {
@@ -93,7 +93,7 @@ impl HostPowerControlPort for AppListingPowerControl {
     fn list_display_modes(
         &self,
         display_id: u16,
-    ) -> Result<Vec<nndesk_application::DisplayModeDescriptor>, AppError> {
+    ) -> Result<Vec<nndesk_session_core::DisplayModeDescriptor>, AppError> {
         self.inner.list_display_modes(display_id)
     }
     fn set_display_mode(
@@ -291,8 +291,8 @@ fn port_forward_dials_lightweight_and_wakes_session_badge_and_adhoc_tools_work()
     assert!(offline_view.active_local_addr.is_none());
 
     // 2. 发起一次性远程协助会话（`device_id == None`，`effective_device_id()` 不在设备簿）：验证工具路由与 0ms 徽章唤醒
-    let ticket = nndesk_transport::build_share_ticket(host_addr, Some("adhoc".into()), None)
-        .expect("ticket");
+    let ticket =
+        nndesk_net::build_share_ticket(host_addr, Some("adhoc".into()), None).expect("ticket");
     let adhoc_session = viewer_rt
         .launch_viewer_session(SessionLaunchRequest {
             device_id: None,

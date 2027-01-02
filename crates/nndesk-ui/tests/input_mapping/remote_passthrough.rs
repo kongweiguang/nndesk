@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{KeyState, ModifierFlags, ReliableInputEvent};
-use nndesk_domain::AccessMode;
+use nndesk_proto::AccessMode;
+use nndesk_session_core::{KeyState, ModifierFlags, ReliableInputEvent};
 use nndesk_ui::{
     InputBridge, KeyDispatchOutcome, LOCAL_CAPTURE_KEY_CONTEXT, REMOTE_APP_CAPTURED_KEY_CONTEXT,
     REMOTE_APP_KEY_CONTEXT, REMOTE_CANVAS_CAPTURED_KEY_CONTEXT, REMOTE_CANVAS_KEY_CONTEXT,

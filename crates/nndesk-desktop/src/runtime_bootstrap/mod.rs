@@ -15,23 +15,23 @@ use std::{
 
 use chrono::Utc;
 use crossbeam_channel::Sender;
-use nndesk_application::{
+use nndesk_media::{
+    has_audio_capture_endpoint, has_audio_playback_endpoint, has_paired_virtual_mic_endpoint,
+};
+use nndesk_net::{
+    CustomRelayHint, EndpointConfig, IrohTransportEndpoint, LanDiscoveryConfig, MdnsLanDiscovery,
+};
+use nndesk_platform::{
+    DriverHealthReport, EncryptedSecretVault, HostServiceConfigPatch, NNDESK_SERVICE_NAME,
+    encode_host_secret_b64, probe_driver_health, query_windows_service_status,
+};
+use nndesk_proto::{DeviceId, PortMappingRule};
+use nndesk_session_core::{
     AppError, FileTransferService, HostSessionOrchestrator, PortForwardService,
     ports::{
         storage::{AppSettings, SecretVault},
         system::{HostPowerControlPort, PlatformPermissionPort},
     },
-};
-use nndesk_domain::{DeviceId, PortMappingRule};
-use nndesk_infrastructure::{
-    DriverHealthReport, EncryptedSecretVault, HostServiceConfigPatch, NNDESK_SERVICE_NAME,
-    encode_host_secret_b64, probe_driver_health, query_windows_service_status,
-};
-use nndesk_media::{
-    has_audio_capture_endpoint, has_audio_playback_endpoint, has_paired_virtual_mic_endpoint,
-};
-use nndesk_transport::{
-    CustomRelayHint, EndpointConfig, IrohTransportEndpoint, LanDiscoveryConfig, MdnsLanDiscovery,
 };
 use nndesk_ui::{PeripheralDriverSnapshot, UiExtraPreferences};
 use tokio_util::sync::CancellationToken;
@@ -55,9 +55,9 @@ use crate::{
 /// 读取异常时保持 `PatchValue::Unchanged` 并记录告警，绝不折叠为 `Clear` 误抹除服务密钥。
 pub struct LoadedVaultServiceSecrets {
     pub unattended_secret: Option<zeroize::Zeroizing<Vec<u8>>>,
-    pub unattended_secret_patch: nndesk_infrastructure::PatchValue<String>,
+    pub unattended_secret_patch: nndesk_platform::PatchValue<String>,
     pub account_session_json: Option<String>,
-    pub account_session_patch: nndesk_infrastructure::PatchValue<String>,
+    pub account_session_patch: nndesk_platform::PatchValue<String>,
 }
 
 /// 统一读取本地 Vault 中的无人值守密钥与云端账号会话并映射为精确三态补丁。
@@ -73,33 +73,29 @@ pub async fn load_vault_service_secrets(vault: &dyn SecretVault) -> LoadedVaultS
     {
         Ok(Some(raw)) if !raw.is_empty() => {
             let sec = zeroize::Zeroizing::new(raw);
-            let patch =
-                nndesk_infrastructure::PatchValue::Set(encode_host_secret_b64(sec.as_slice()));
+            let patch = nndesk_platform::PatchValue::Set(encode_host_secret_b64(sec.as_slice()));
             (Some(sec), patch)
         }
-        Ok(_) => (None, nndesk_infrastructure::PatchValue::Clear),
+        Ok(_) => (None, nndesk_platform::PatchValue::Clear),
         Err(err) => {
             warn!("读取加密 Vault 无人值守密钥失败，保留服务现有密钥不变：{err}");
-            (None, nndesk_infrastructure::PatchValue::Unchanged)
+            (None, nndesk_platform::PatchValue::Unchanged)
         }
     };
     let (account_session_json, account_session_patch) =
         match vault.load_secret(ACCOUNT_SESSION_VAULT_KEY).await {
             Ok(Some(raw)) => match decode_stored_account_session_json(&raw) {
-                Ok(Some(text)) => (
-                    Some(text.clone()),
-                    nndesk_infrastructure::PatchValue::Set(text),
-                ),
-                Ok(None) => (None, nndesk_infrastructure::PatchValue::Clear),
+                Ok(Some(text)) => (Some(text.clone()), nndesk_platform::PatchValue::Set(text)),
+                Ok(None) => (None, nndesk_platform::PatchValue::Clear),
                 Err(err) => {
                     warn!("解码加密 Vault 云端会话失败，保留服务现有会话不变：{err}");
-                    (None, nndesk_infrastructure::PatchValue::Unchanged)
+                    (None, nndesk_platform::PatchValue::Unchanged)
                 }
             },
-            Ok(None) => (None, nndesk_infrastructure::PatchValue::Clear),
+            Ok(None) => (None, nndesk_platform::PatchValue::Clear),
             Err(err) => {
                 warn!("读取加密 Vault 云端会话失败，保留服务现有会话不变：{err}");
-                (None, nndesk_infrastructure::PatchValue::Unchanged)
+                (None, nndesk_platform::PatchValue::Unchanged)
             }
         };
     LoadedVaultServiceSecrets {
@@ -139,8 +135,8 @@ pub(super) struct ServiceHostBootstrapArgs<'a> {
     pub(super) ui_prefs: &'a UiExtraPreferences,
     pub(super) has_explicit_assist_auth_mode: bool,
     pub(super) has_unattended_secret: bool,
-    pub(super) unattended_secret_patch: nndesk_infrastructure::PatchValue<String>,
-    pub(super) account_session_patch: nndesk_infrastructure::PatchValue<String>,
+    pub(super) unattended_secret_patch: nndesk_platform::PatchValue<String>,
+    pub(super) account_session_patch: nndesk_platform::PatchValue<String>,
     pub(super) window_cmd_tx: &'a Sender<WindowCommand>,
 }
 
@@ -175,10 +171,10 @@ pub(super) async fn connect_service_host_and_select_seed(
                 allow_same_account: Some(args.ui_prefs.allow_same_account_control),
                 unattended_secret_b64: args.unattended_secret_patch,
                 account_session_json: args.account_session_patch,
-                preferred_virtual_display: nndesk_infrastructure::PatchValue::from_clearable(
+                preferred_virtual_display: nndesk_platform::PatchValue::from_clearable(
                     args.ui_prefs.preferred_virtual_display_driver.clone(),
                 ),
-                preferred_virtual_audio: nndesk_infrastructure::PatchValue::from_clearable(
+                preferred_virtual_audio: nndesk_platform::PatchValue::from_clearable(
                     args.ui_prefs.preferred_virtual_audio_driver.clone(),
                 ),
                 hardware_codec_enabled: Some(args.ui_prefs.hardware_codec_enabled),
@@ -283,7 +279,7 @@ pub(super) fn interactive_app_desktop() -> bool {
 pub(super) fn build_startup_endpoint_config(
     loopback_only: bool,
     endpoint_seed: [u8; 32],
-    relay_policy: nndesk_application::ports::transport::RelayPolicy,
+    relay_policy: nndesk_session_core::ports::transport::RelayPolicy,
     startup_relay_hint: CustomRelayHint,
     is_service_delegated: bool,
 ) -> EndpointConfig {

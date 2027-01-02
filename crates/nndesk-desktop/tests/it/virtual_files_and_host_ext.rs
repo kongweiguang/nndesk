@@ -11,15 +11,6 @@ use std::{
     },
 };
 
-use nndesk_application::{
-    AppCatalogEntryV2, AppError, AuthMethod, BulkChannelKind, ControlMessage,
-    DisplayModeDescriptor, HostPlatformCapabilities, InstalledAppDescriptor,
-    MobileViewportFitOutcome, RemotePowerAction,
-    ports::{
-        system::HostPowerControlPort,
-        transport::{BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerTransport},
-    },
-};
 use nndesk_desktop::{
     host_control::HostPowerSessionGuard,
     host_file_security::build_desktop_file_access_guard,
@@ -29,19 +20,28 @@ use nndesk_desktop::{
     },
     viewer_virtual_files::{Plane3VirtualFileChunkSource, build_virtual_descriptors},
 };
-use nndesk_domain::{EndpointIdentity, PrivacyScreenMode, TransferId};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     FileAccessOperation,
     platform::virtual_file_source::{
         DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, VirtualFileChunkSource, VirtualFileError,
     },
 };
-use nndesk_protocol::{
+use nndesk_proto::{
     BulkFrame, DatagramPacket, FEAT_APPS_CATALOG_V2, FEAT_DIAG_PROBE, FEAT_MOBILE_VIEWPORT_FIT,
     FEAT_REMOTE_FILE_OFFER, FEAT_STANDALONE_APP, FEAT_STANDALONE_APP_CATALOG,
     FEAT_STANDALONE_INPUT_EPOCH, FEAT_STANDALONE_LIVE_PREVIEW, FEAT_WEBRTC_SIGNAL,
     FileTransferFrame, MobileViewportFitParams, OfferedRemoteFile, PeerCapabilitiesExtInfo,
     VideoFrameHeader,
+};
+use nndesk_proto::{EndpointIdentity, PrivacyScreenMode, TransferId};
+use nndesk_session_core::{
+    AppCatalogEntryV2, AppError, AuthMethod, BulkChannelKind, ControlMessage,
+    DisplayModeDescriptor, HostPlatformCapabilities, InstalledAppDescriptor,
+    MobileViewportFitOutcome, RemotePowerAction,
+    ports::{
+        system::HostPowerControlPort,
+        transport::{BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerTransport},
+    },
 };
 
 struct MockFileBulkStream {
@@ -297,24 +297,24 @@ fn virtual_descriptors_filter_unsafe_names_and_host_ext_declares_all_features() 
     assert_eq!(descs[1].name, "design-spec.pdf");
     assert_eq!(valid[1].remote_path, "C:/docs/design-spec.pdf");
 
-    let dynamic_mask = nndesk_protocol::FEAT_HOST_VIDEO_CAPS
-        | nndesk_protocol::FEAT_HOST_HEVC_ENCODE
-        | nndesk_protocol::FEAT_HOST_YUV444_ENCODE
-        | nndesk_protocol::FEAT_HOST_HDR10_ENCODE;
-    let h264_only_caps = nndesk_protocol::CodecCapabilities {
-        supported_codecs: vec![nndesk_domain::VideoCodecKind::H264],
+    let dynamic_mask = nndesk_proto::FEAT_HOST_VIDEO_CAPS
+        | nndesk_proto::FEAT_HOST_HEVC_ENCODE
+        | nndesk_proto::FEAT_HOST_YUV444_ENCODE
+        | nndesk_proto::FEAT_HOST_HDR10_ENCODE;
+    let h264_only_caps = nndesk_proto::CodecCapabilities {
+        supported_codecs: vec![nndesk_proto::VideoCodecKind::H264],
         supports_yuv444: false,
         supports_hdr10: false,
-        ..nndesk_protocol::CodecCapabilities::default()
+        ..nndesk_proto::CodecCapabilities::default()
     };
-    let full_caps = nndesk_protocol::CodecCapabilities {
+    let full_caps = nndesk_proto::CodecCapabilities {
         supported_codecs: vec![
-            nndesk_domain::VideoCodecKind::H264,
-            nndesk_domain::VideoCodecKind::Hevc,
+            nndesk_proto::VideoCodecKind::H264,
+            nndesk_proto::VideoCodecKind::Hevc,
         ],
         supports_yuv444: true,
         supports_hdr10: true,
-        ..nndesk_protocol::CodecCapabilities::default()
+        ..nndesk_proto::CodecCapabilities::default()
     };
     let msg = build_host_peer_capabilities_ext(
         false,
@@ -337,7 +337,7 @@ fn virtual_descriptors_filter_unsafe_names_and_host_ext_declares_all_features() 
     );
     assert_eq!(
         ext.host_video_capabilities(),
-        Some(nndesk_protocol::HostVideoCapabilities {
+        Some(nndesk_proto::HostVideoCapabilities {
             supports_hevc: false,
             supports_yuv444: false,
             supports_hdr10: false,
@@ -352,7 +352,7 @@ fn virtual_descriptors_filter_unsafe_names_and_host_ext_declares_all_features() 
         PeerCapabilitiesExtInfo::from_message(&full_sw_msg).expect("PeerCapabilitiesExt");
     assert_eq!(
         full_sw_ext.host_video_capabilities(),
-        Some(nndesk_protocol::HostVideoCapabilities {
+        Some(nndesk_proto::HostVideoCapabilities {
             supports_hevc: true,
             supports_yuv444: true,
             supports_hdr10: true,

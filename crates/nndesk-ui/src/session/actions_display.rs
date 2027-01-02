@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Window};
-use nndesk_domain::{MAX_EXTEND_VIRTUAL_DISPLAYS, MAX_TOTAL_DISPLAYS};
+use nndesk_proto::{MAX_EXTEND_VIRTUAL_DISPLAYS, MAX_TOTAL_DISPLAYS};
 
 pub use crate::session::topbar::find_next_available_virtual_slot;
 

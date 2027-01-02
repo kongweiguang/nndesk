@@ -15,11 +15,11 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::{
+use nndesk_proto::SessionPhase;
+use nndesk_session_core::{
     SessionTakeoverConflict, is_graphics_capture_unsupported_reason,
     is_windows_access_denied_reason, strip_redundant_media_error_prefix,
 };
-use nndesk_domain::SessionPhase;
 
 use crate::{session::RemoteSessionView, theme::ThemeTokens};
 

@@ -6,7 +6,7 @@
 
 mod pps;
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 use crate::codec::annex_b::iter_annex_b_nals;
 pub use crate::codec::win_hevc_dpb::{

@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::StreamProfile;
+use nndesk_proto::StreamProfile;
 use nndesk_ui::session::control_center_quality::BitrateChoice;
 
 #[test]

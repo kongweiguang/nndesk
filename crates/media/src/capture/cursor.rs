@@ -3,7 +3,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_protocol::CursorShapeUpdate;
+use nndesk_proto::CursorShapeUpdate;
 
 /// FNV-1a 64 位偏移基值，用于无外部依赖计算光标形状内容哈希。
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -254,9 +254,9 @@ pub fn convert_masked_color_pointer_to_rgba(
 /// 合并同一采集周期的旧版光标增量；新事件没有形状时保留尚未派发的位图，并同步最新可见标志。
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn merge_cursor_info_updates(
-    previous: Option<nndesk_application::ports::media::CursorInfo>,
-    mut latest: nndesk_application::ports::media::CursorInfo,
-) -> nndesk_application::ports::media::CursorInfo {
+    previous: Option<nndesk_session_core::ports::media::CursorInfo>,
+    mut latest: nndesk_session_core::ports::media::CursorInfo,
+) -> nndesk_session_core::ports::media::CursorInfo {
     if latest.shape_update.is_none()
         && let Some(previous) = previous
     {

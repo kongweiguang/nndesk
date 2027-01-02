@@ -19,9 +19,9 @@ use image::{
     ColorType, ImageDecoder, ImageEncoder, Limits,
     codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder},
 };
-use nndesk_application::{AppError, ports::media::CapturedFrame};
-use nndesk_domain::{ChromaSubsampling, ColorDepth};
-use nndesk_protocol::{LOSSLESS_STILL_SUBFORMAT_RGB24_PNG, MAX_LOSSLESS_STILL_BYTES};
+use nndesk_proto::{ChromaSubsampling, ColorDepth};
+use nndesk_proto::{LOSSLESS_STILL_SUBFORMAT_RGB24_PNG, MAX_LOSSLESS_STILL_BYTES};
+use nndesk_session_core::{AppError, ports::media::CapturedFrame};
 
 /// 动转静后触发无损 RGB24 Fast PNG 补帧的最小连续静止时长。
 pub const STILL_REFINEMENT_IDLE_DELAY: Duration = Duration::from_millis(400);

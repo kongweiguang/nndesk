@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 /// 独占超级屏或物理显示器热插拔切换期间，DXGI 旧输出消失后等待 `SwitchDisplay` 指令到达的上限。
 /// 同时限制重试次数（60 次）与总墙钟窗口（5 秒），避免单次 DXGI 采集阻塞较长时退避时间无限拉长。

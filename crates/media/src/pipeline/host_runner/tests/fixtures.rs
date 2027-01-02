@@ -11,14 +11,14 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, bounded};
-use nndesk_application::{
+use nndesk_proto::{CursorCaptureMode, VideoCodecKind};
+use nndesk_session_core::{
     AppError,
     ports::media::{
         CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig,
         ScreenCapturer, VideoEncoder,
     },
 };
-use nndesk_domain::{CursorCaptureMode, VideoCodecKind};
 use tokio::sync::watch;
 
 use crate::{

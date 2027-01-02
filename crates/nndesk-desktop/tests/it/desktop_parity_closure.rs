@@ -12,7 +12,21 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_desktop::{
+    host_service::{HostRuntimeDeps, HostRuntimeService},
+    runtime::{DesktopRuntime, WindowCommand},
+    session_bridge::DesktopSessionBridge,
+    shared_peer::{generate_pin_entropy, resolve_effective_device_name},
+    viewer_session::{LiveViewerSession, ViewerSessionInit},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::DataDirLayout;
+use nndesk_proto::{
+    AccessMode, AccessPolicy, Device, DeviceOs, EndpointIdentity, SessionPhase, StreamProfile,
+    TrustRecord, VideoCodecKind,
+};
+use nndesk_proto::{CodecCapabilities, ReliableInputEvent};
+use nndesk_session_core::{
     AppError, AuthMethod, DefaultHostAuthVerifier, FileTransferService, HostPlatformCapabilities,
     HostSessionConfig, HostSessionOrchestrator, ShareTicket, ShutdownDeadline,
     ViewerConnectRequest,
@@ -25,20 +39,6 @@ use nndesk_application::{
         transport::{PeerAddress, TransportEndpoint},
     },
 };
-use nndesk_desktop::{
-    host_service::{HostRuntimeDeps, HostRuntimeService},
-    runtime::{DesktopRuntime, WindowCommand},
-    session_bridge::DesktopSessionBridge,
-    shared_peer::{generate_pin_entropy, resolve_effective_device_name},
-    viewer_session::{LiveViewerSession, ViewerSessionInit},
-};
-use nndesk_domain::{
-    AccessMode, AccessPolicy, Device, DeviceOs, EndpointIdentity, SessionPhase, StreamProfile,
-    TrustRecord, VideoCodecKind,
-};
-use nndesk_infrastructure::DataDirLayout;
-use nndesk_protocol::{CodecCapabilities, ReliableInputEvent};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use nndesk_ui::SessionCommandBridge;
 
 struct TinyCapturer;

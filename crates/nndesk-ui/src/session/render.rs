@@ -5,7 +5,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use nndesk_domain::{CursorMode, SessionPhase};
+use nndesk_proto::{CursorMode, SessionPhase};
 
 use crate::{
     bridge::SessionPointerLockMode,

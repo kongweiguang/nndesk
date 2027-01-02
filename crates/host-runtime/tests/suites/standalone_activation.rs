@@ -395,7 +395,7 @@ fn restore_generation_bump_keeps_pending_and_resolves_current_generation() {
 #[test]
 fn transient_owned_popup_classification_excludes_modals() {
     let transient = |class, style: u32, ex: u32| {
-        nndesk_application::is_transient_popup(
+        nndesk_session_core::is_transient_popup(
             class,
             style & 0x8000_0000 != 0,
             ex & (0x0800_0000 | 0x0000_0080) != 0,
@@ -911,25 +911,25 @@ fn occlusion_sampling_clips_to_desktop_and_falls_back_on_ambiguity() {
 }
 
 /// 构造最小会话窗口，用于验证最小化恢复及目录代次变化。
-fn session_window() -> nndesk_application::DiscoveredWindow {
-    let rect = nndesk_application::DiscoveredWindowRect {
+fn session_window() -> nndesk_session_core::DiscoveredWindow {
+    let rect = nndesk_session_core::DiscoveredWindowRect {
         x: 0,
         y: 0,
         width: 800,
         height: 600,
     };
-    nndesk_application::DiscoveredWindow {
+    nndesk_session_core::DiscoveredWindow {
         window_id: 7,
         parent_window_id: None,
-        token: nndesk_application::WindowInstanceToken {
-            handle: nndesk_application::NativeWindowHandle(1001),
+        token: nndesk_session_core::WindowInstanceToken {
+            handle: nndesk_session_core::NativeWindowHandle(1001),
             pid: 30,
             process_create_time_100ns: 20,
             class_name: "App".into(),
         },
         app_id: "app".into(),
         title: "窗口".into(),
-        kind: nndesk_application::DiscoveredWindowKind::Main,
+        kind: nndesk_session_core::DiscoveredWindowKind::Main,
         rect,
         client_rect: rect,
         dpi_scale_percent: 100,

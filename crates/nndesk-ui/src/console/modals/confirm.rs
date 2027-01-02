@@ -19,8 +19,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::RemotePowerAction;
-use nndesk_domain::DeviceId;
+use nndesk_proto::DeviceId;
+use nndesk_session_core::RemotePowerAction;
 
 use super::ConsoleModal;
 use crate::{

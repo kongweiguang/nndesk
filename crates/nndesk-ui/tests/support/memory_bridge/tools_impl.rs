@@ -4,8 +4,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::system::PlatformPermissionState;
-use nndesk_domain::{Device, DeviceId, QuickAppLaunchMode, QuickLaunchApp, TransferDirection};
+use nndesk_proto::{Device, DeviceId, QuickAppLaunchMode, QuickLaunchApp, TransferDirection};
+use nndesk_session_core::ports::system::PlatformPermissionState;
 use nndesk_ui::bridge::{
     DriverChoiceOption, DriverReadiness, FsDirectoryListing, InstalledAppDescriptor,
     PeripheralDriverSnapshot, PortForwardRuleView, TransferProgressItem, UiAppBridgeTools,
@@ -418,7 +418,7 @@ impl UiAppBridgeTools for InMemoryUiBridge {
             } = &guard.update_status.phase
             {
                 let ver = version.clone();
-                let tag = nndesk_application::normalize_version_tag(&ver);
+                let tag = nndesk_session_core::normalize_version_tag(&ver);
                 let size = *total_bytes;
                 guard.update_status.phase = nndesk_ui::bridge::UpdatePhase::Available {
                     version: ver,

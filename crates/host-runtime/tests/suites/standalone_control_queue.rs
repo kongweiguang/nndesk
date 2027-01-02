@@ -5,14 +5,14 @@
 use super::*;
 
 /// 构造一条目录快照消息，只需要能被识别为 `AppWindowCatalogUpdate`。
-fn catalog(title: &str) -> nndesk_application::ControlMessage {
-    nndesk_application::ControlMessage::AppWindowCatalogUpdate {
-        windows: vec![nndesk_protocol::RemoteAppWindowDescriptor {
+fn catalog(title: &str) -> nndesk_session_core::ControlMessage {
+    nndesk_session_core::ControlMessage::AppWindowCatalogUpdate {
+        windows: vec![nndesk_proto::RemoteAppWindowDescriptor {
             window_id: 1,
             parent_window_id: None,
             app_id: "dbx".to_owned(),
             title: title.to_owned(),
-            kind: nndesk_protocol::RemoteAppWindowKind::Main,
+            kind: nndesk_proto::RemoteAppWindowKind::Main,
             x: 0,
             y: 0,
             width: 800,
@@ -23,14 +23,14 @@ fn catalog(title: &str) -> nndesk_application::ControlMessage {
             focused: true,
             stream_slot: Some(1),
             generation: 1,
-            state: nndesk_protocol::RemoteAppWindowState::Streaming,
+            state: nndesk_proto::RemoteAppWindowState::Streaming,
         }],
     }
 }
 
 /// 一段目录绑定消息，用于验证其相对目录的先后位置。
-fn bound() -> nndesk_application::ControlMessage {
-    nndesk_application::ControlMessage::AppWindowStreamBound {
+fn bound() -> nndesk_session_core::ControlMessage {
+    nndesk_session_core::ControlMessage::AppWindowStreamBound {
         window_id: 1,
         stream_slot: 1,
         generation: 1,
@@ -51,8 +51,8 @@ fn catalog_update_stays_before_binding_after_coalescing() {
     let kinds: Vec<&'static str> = queue
         .iter()
         .map(|message| match message {
-            nndesk_application::ControlMessage::AppWindowCatalogUpdate { .. } => "catalog",
-            nndesk_application::ControlMessage::AppWindowStreamBound { .. } => "bound",
+            nndesk_session_core::ControlMessage::AppWindowCatalogUpdate { .. } => "catalog",
+            nndesk_session_core::ControlMessage::AppWindowStreamBound { .. } => "bound",
             _ => "other",
         })
         .collect();
@@ -62,7 +62,7 @@ fn catalog_update_stays_before_binding_after_coalescing() {
         "目录必须原位替换并保持在绑定之前"
     );
     match &queue[0] {
-        nndesk_application::ControlMessage::AppWindowCatalogUpdate { windows } => {
+        nndesk_session_core::ControlMessage::AppWindowCatalogUpdate { windows } => {
             assert_eq!(windows[0].title, "新标题");
         }
         other => panic!("首项必须是刷新后的目录快照，实际为 {other:?}"),
@@ -75,26 +75,26 @@ fn pause_notice_replaces_in_place() {
     let mut queue = VecDeque::new();
     coalesce_pending_control(
         &mut queue,
-        nndesk_application::ControlMessage::AppWindowPauseNotice {
+        nndesk_session_core::ControlMessage::AppWindowPauseNotice {
             window_id: 7,
             generation: 1,
-            reason: nndesk_protocol::AppWindowPauseReason::FocusLost,
+            reason: nndesk_proto::AppWindowPauseReason::FocusLost,
         },
     );
     coalesce_pending_control(&mut queue, bound());
     coalesce_pending_control(
         &mut queue,
-        nndesk_application::ControlMessage::AppWindowPauseNotice {
+        nndesk_session_core::ControlMessage::AppWindowPauseNotice {
             window_id: 7,
             generation: 1,
-            reason: nndesk_protocol::AppWindowPauseReason::Minimized,
+            reason: nndesk_proto::AppWindowPauseReason::Minimized,
         },
     );
     assert_eq!(queue.len(), 2);
     assert!(matches!(
         queue[0],
-        nndesk_application::ControlMessage::AppWindowPauseNotice {
-            reason: nndesk_protocol::AppWindowPauseReason::Minimized,
+        nndesk_session_core::ControlMessage::AppWindowPauseNotice {
+            reason: nndesk_proto::AppWindowPauseReason::Minimized,
             ..
         }
     ));
@@ -104,32 +104,32 @@ fn pause_notice_replaces_in_place() {
 #[test]
 fn pause_notice_coalesces_only_within_same_generation() {
     let mut queue = VecDeque::new();
-    let notice = |generation, reason| nndesk_application::ControlMessage::AppWindowPauseNotice {
+    let notice = |generation, reason| nndesk_session_core::ControlMessage::AppWindowPauseNotice {
         window_id: 7,
         generation,
         reason,
     };
     coalesce_pending_control(
         &mut queue,
-        notice(1, nndesk_protocol::AppWindowPauseReason::Locked),
+        notice(1, nndesk_proto::AppWindowPauseReason::Locked),
     );
     coalesce_pending_control(&mut queue, catalog("旧标题"));
     coalesce_pending_control(
         &mut queue,
-        notice(2, nndesk_protocol::AppWindowPauseReason::FocusLost),
+        notice(2, nndesk_proto::AppWindowPauseReason::FocusLost),
     );
     assert_eq!(queue.len(), 3);
     assert!(matches!(
         &queue[0],
-        nndesk_application::ControlMessage::AppWindowPauseNotice { generation: 1, .. }
+        nndesk_session_core::ControlMessage::AppWindowPauseNotice { generation: 1, .. }
     ));
     assert!(matches!(
         &queue[1],
-        nndesk_application::ControlMessage::AppWindowCatalogUpdate { .. }
+        nndesk_session_core::ControlMessage::AppWindowCatalogUpdate { .. }
     ));
     assert!(matches!(
         &queue[2],
-        nndesk_application::ControlMessage::AppWindowPauseNotice { generation: 2, .. }
+        nndesk_session_core::ControlMessage::AppWindowPauseNotice { generation: 2, .. }
     ));
 }
 
@@ -139,24 +139,24 @@ fn soft_notice_never_overwrites_hard_notice() {
     let mut queue = VecDeque::new();
     coalesce_pending_control(
         &mut queue,
-        nndesk_application::ControlMessage::AppWindowPauseNotice {
+        nndesk_session_core::ControlMessage::AppWindowPauseNotice {
             window_id: 7,
             generation: 1,
-            reason: nndesk_protocol::AppWindowPauseReason::UacOrSecureDesktop,
+            reason: nndesk_proto::AppWindowPauseReason::UacOrSecureDesktop,
         },
     );
     coalesce_pending_control(
         &mut queue,
-        nndesk_application::ControlMessage::AppWindowPauseNotice {
+        nndesk_session_core::ControlMessage::AppWindowPauseNotice {
             window_id: 7,
             generation: 1,
-            reason: nndesk_protocol::AppWindowPauseReason::FocusLost,
+            reason: nndesk_proto::AppWindowPauseReason::FocusLost,
         },
     );
     assert!(matches!(
         queue[0],
-        nndesk_application::ControlMessage::AppWindowPauseNotice {
-            reason: nndesk_protocol::AppWindowPauseReason::UacOrSecureDesktop,
+        nndesk_session_core::ControlMessage::AppWindowPauseNotice {
+            reason: nndesk_proto::AppWindowPauseReason::UacOrSecureDesktop,
             ..
         }
     ));
@@ -166,23 +166,23 @@ fn soft_notice_never_overwrites_hard_notice() {
 #[test]
 fn invalidated_binding_keeps_sibling_clicks_and_release_barriers() {
     let press = |window_id: u64, stream_slot: u16, generation: u64| {
-        nndesk_application::ControlMessage::AppWindowInput {
+        nndesk_session_core::ControlMessage::AppWindowInput {
             window_id,
             stream_slot,
             generation,
-            event: nndesk_protocol::AppWindowInputEvent::Button {
-                pos: nndesk_protocol::NormalizedCoord::default(),
-                button: nndesk_protocol::MouseButton::Left,
-                state: nndesk_protocol::KeyState::Pressed,
+            event: nndesk_proto::AppWindowInputEvent::Button {
+                pos: nndesk_proto::NormalizedCoord::default(),
+                button: nndesk_proto::MouseButton::Left,
+                state: nndesk_proto::KeyState::Pressed,
             },
         }
     };
     let release = |window_id: u64, stream_slot: u16, generation: u64| {
-        nndesk_application::ControlMessage::AppWindowInput {
+        nndesk_session_core::ControlMessage::AppWindowInput {
             window_id,
             stream_slot,
             generation,
-            event: nndesk_protocol::AppWindowInputEvent::ReleaseAll,
+            event: nndesk_proto::AppWindowInputEvent::ReleaseAll,
         }
     };
     let queued = [
@@ -194,18 +194,18 @@ fn invalidated_binding_keeps_sibling_clicks_and_release_barriers() {
     let retained: Vec<_> = queued
         .into_iter()
         .filter(|message| {
-            !nndesk_application::host::standalone_app::input_matches_binding(message, 1, 1, 1)
+            !nndesk_session_core::host::standalone_app::input_matches_binding(message, 1, 1, 1)
         })
         .collect();
     assert_eq!(retained.len(), 2);
     assert!(retained.iter().all(|message| matches!(
         message,
-        nndesk_application::ControlMessage::AppWindowInput { window_id: 2, .. }
+        nndesk_session_core::ControlMessage::AppWindowInput { window_id: 2, .. }
     )));
     assert!(matches!(
         &retained[1],
-        nndesk_application::ControlMessage::AppWindowInput {
-            event: nndesk_protocol::AppWindowInputEvent::ReleaseAll,
+        nndesk_session_core::ControlMessage::AppWindowInput {
+            event: nndesk_proto::AppWindowInputEvent::ReleaseAll,
             ..
         }
     ));
@@ -225,24 +225,24 @@ fn media_denied_separates_interactive_capture_failure_from_desktop_barriers() {
 /// 同窗 resize 换代/换槽应改绑持键，关闭、暂停、丢槽与令牌失效一律立即释放。
 #[test]
 fn held_input_rebind_plan_preserves_resize_and_releases_terminal_states() {
-    let rect = nndesk_application::DiscoveredWindowRect {
+    let rect = nndesk_session_core::DiscoveredWindowRect {
         x: 0,
         y: 0,
         width: 800,
         height: 600,
     };
-    let window = nndesk_application::DiscoveredWindow {
+    let window = nndesk_session_core::DiscoveredWindow {
         window_id: 7,
         parent_window_id: None,
-        token: nndesk_application::WindowInstanceToken {
-            handle: nndesk_application::NativeWindowHandle(1007),
+        token: nndesk_session_core::WindowInstanceToken {
+            handle: nndesk_session_core::NativeWindowHandle(1007),
             pid: 30,
             process_create_time_100ns: 20,
             class_name: "App".into(),
         },
         app_id: "app".into(),
         title: "Window".into(),
-        kind: nndesk_application::DiscoveredWindowKind::Main,
+        kind: nndesk_session_core::DiscoveredWindowKind::Main,
         rect,
         client_rect: rect,
         dpi_scale_percent: 100,
@@ -305,7 +305,7 @@ fn held_input_rebind_plan_preserves_resize_and_releases_terminal_states() {
             let mut extra = window.clone();
             extra.window_id = id;
             extra.title = format!("Window {id}");
-            extra.token.handle = nndesk_application::NativeWindowHandle(1000 + id);
+            extra.token.handle = nndesk_session_core::NativeWindowHandle(1000 + id);
             extra
         })
         .collect();
@@ -321,7 +321,7 @@ fn held_input_rebind_plan_preserves_resize_and_releases_terminal_states() {
         .expect("窗口目录");
     assert_eq!(
         after.state,
-        nndesk_protocol::RemoteAppWindowState::PausedBudget
+        nndesk_proto::RemoteAppWindowState::PausedBudget
     );
     assert!(after.stream_slot.is_none());
     assert_eq!(
@@ -354,25 +354,25 @@ fn activation_catalog_fallback_prevents_duplicate_catalog_updates() {
 /// 预算暂停窗口收到 Focus 时先校准目录分配新流，不因激活被拒绝或仍在等待而丢失槽位。
 #[test]
 fn budget_suspended_focus_allocates_stream_before_activation_result() {
-    fn window(id: u64) -> nndesk_application::DiscoveredWindow {
-        let rect = nndesk_application::DiscoveredWindowRect {
+    fn window(id: u64) -> nndesk_session_core::DiscoveredWindow {
+        let rect = nndesk_session_core::DiscoveredWindowRect {
             x: 0,
             y: 0,
             width: 800,
             height: 600,
         };
-        nndesk_application::DiscoveredWindow {
+        nndesk_session_core::DiscoveredWindow {
             window_id: id,
             parent_window_id: None,
-            token: nndesk_application::WindowInstanceToken {
-                handle: nndesk_application::NativeWindowHandle(1000 + id),
+            token: nndesk_session_core::WindowInstanceToken {
+                handle: nndesk_session_core::NativeWindowHandle(1000 + id),
                 pid: 30,
                 process_create_time_100ns: 20,
                 class_name: "App".into(),
             },
             app_id: format!("app-{id}"),
             title: format!("Window {id}"),
-            kind: nndesk_application::DiscoveredWindowKind::Main,
+            kind: nndesk_session_core::DiscoveredWindowKind::Main,
             rect,
             client_rect: rect,
             dpi_scale_percent: 100,
@@ -450,25 +450,25 @@ fn budget_suspended_focus_allocates_stream_before_activation_result() {
 }
 
 /// 构造捕获恢复测试窗口，尺寸在最小化往返中保持完全不变。
-fn recovery_window() -> nndesk_application::DiscoveredWindow {
-    let rect = nndesk_application::DiscoveredWindowRect {
+fn recovery_window() -> nndesk_session_core::DiscoveredWindow {
+    let rect = nndesk_session_core::DiscoveredWindowRect {
         x: 0,
         y: 0,
         width: 800,
         height: 600,
     };
-    nndesk_application::DiscoveredWindow {
+    nndesk_session_core::DiscoveredWindow {
         window_id: 7,
         parent_window_id: None,
-        token: nndesk_application::WindowInstanceToken {
-            handle: nndesk_application::NativeWindowHandle(1007),
+        token: nndesk_session_core::WindowInstanceToken {
+            handle: nndesk_session_core::NativeWindowHandle(1007),
             pid: 30,
             process_create_time_100ns: 20,
             class_name: "App".into(),
         },
         app_id: "app".into(),
         title: "Window".into(),
-        kind: nndesk_application::DiscoveredWindowKind::Main,
+        kind: nndesk_session_core::DiscoveredWindowKind::Main,
         rect,
         client_rect: rect,
         dpi_scale_percent: 100,
@@ -506,40 +506,40 @@ fn stale_binding_press_is_rejected_but_same_epoch_release_rebinds() {
         generation: first.generation,
         input_epoch: Some(epoch),
     };
-    let press = nndesk_protocol::AppWindowInputEvent::Button {
-        pos: nndesk_protocol::NormalizedCoord::default(),
-        button: nndesk_protocol::MouseButton::Left,
-        state: nndesk_protocol::KeyState::Pressed,
+    let press = nndesk_proto::AppWindowInputEvent::Button {
+        pos: nndesk_proto::NormalizedCoord::default(),
+        button: nndesk_proto::MouseButton::Left,
+        state: nndesk_proto::KeyState::Pressed,
     };
     assert!(
         resolve_input_binding(&mut session, old_binding, false, &press, &resized).is_none(),
         "旧绑定按下不得绕过绑定复核注入新窗口"
     );
-    let key_press = nndesk_protocol::AppWindowInputEvent::Key {
+    let key_press = nndesk_proto::AppWindowInputEvent::Key {
         scancode: 0x1e,
         hid_usage: Some(0x04),
-        state: nndesk_protocol::KeyState::Pressed,
-        modifiers: nndesk_protocol::ModifierFlags::default(),
+        state: nndesk_proto::KeyState::Pressed,
+        modifiers: nndesk_proto::ModifierFlags::default(),
     };
     assert!(
         resolve_input_binding(&mut session, old_binding, false, &key_press, &resized).is_none(),
         "旧绑定按键按下同样不得跨绑定注入"
     );
 
-    let release = nndesk_protocol::AppWindowInputEvent::Button {
-        pos: nndesk_protocol::NormalizedCoord::default(),
-        button: nndesk_protocol::MouseButton::Left,
-        state: nndesk_protocol::KeyState::Released,
+    let release = nndesk_proto::AppWindowInputEvent::Button {
+        pos: nndesk_proto::NormalizedCoord::default(),
+        button: nndesk_proto::MouseButton::Left,
+        state: nndesk_proto::KeyState::Released,
     };
     assert_eq!(
         resolve_input_binding(&mut session, old_binding, true, &release, &resized),
         Some((second_slot, second.generation, epoch))
     );
-    let key_release = nndesk_protocol::AppWindowInputEvent::Key {
+    let key_release = nndesk_proto::AppWindowInputEvent::Key {
         scancode: 0x1e,
         hid_usage: Some(0x04),
-        state: nndesk_protocol::KeyState::Released,
-        modifiers: nndesk_protocol::ModifierFlags::default(),
+        state: nndesk_proto::KeyState::Released,
+        modifiers: nndesk_proto::ModifierFlags::default(),
     };
     assert_eq!(
         resolve_input_binding(&mut session, old_binding, true, &key_release, &resized),

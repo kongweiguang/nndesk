@@ -5,12 +5,12 @@
 
 use std::f32::consts::TAU;
 
-use nndesk_application::AppError;
 use nndesk_media::audio::{
     AdaptiveJitterBuffer, DECLICK_CROSSFADE_MS, JitterPacketDecoder, OPUS_AUDIO_FRAME_MS,
     OPUS_FRAME_SAMPLES_PER_CHANNEL, OPUS_MONO_DEFAULT_BITRATE_BPS, OPUS_STEREO_DEFAULT_BITRATE_BPS,
     OpusAudioDecoder, OpusAudioEncoder, STREAM_AUDIO_SAMPLE_RATE,
 };
+use nndesk_session_core::AppError;
 use opus1::Application;
 
 /// 计算浮点样本切片的均方根幅度（RMS）。

@@ -1,4 +1,4 @@
-//! 挑战响应鉴权证明摘要纯函数（自 `nndesk-application` 下沉，供桌面、移动端与浏览器 WASM 主控端共享）。
+//! 挑战响应鉴权证明摘要纯函数（自 `nndesk-session-core` 下沉，供桌面、移动端与浏览器 WASM 主控端共享）。
 //!
 //! @author kongweiguang
 

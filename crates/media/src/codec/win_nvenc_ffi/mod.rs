@@ -12,7 +12,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use windows::core::GUID;
 
 pub use self::abi::*;

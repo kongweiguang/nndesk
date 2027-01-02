@@ -28,16 +28,16 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError, ControlMessage, HostMediaProfileTransaction, ShutdownDeadline, SystemControlKind,
-    negotiate_stream_for_display, ports::media::EncoderConfig, resolve_h264_profile_hint,
-};
-use nndesk_domain::{
-    ChromaSubsampling, ColorDepth, CursorMode, StreamProfile, TransportPathKind, VideoCodecKind,
-};
 use nndesk_media::{
     DEFAULT_FRAME_POOL_MAX_BYTES, EffectiveVideoFormat, EncoderSelectionRequest, FrameBufferPool,
     HostEncoderRecoveryReceiver, HostMediaConfig,
+};
+use nndesk_proto::{
+    ChromaSubsampling, ColorDepth, CursorMode, StreamProfile, TransportPathKind, VideoCodecKind,
+};
+use nndesk_session_core::{
+    AppError, ControlMessage, HostMediaProfileTransaction, ShutdownDeadline, SystemControlKind,
+    negotiate_stream_for_display, ports::media::EncoderConfig, resolve_h264_profile_hint,
 };
 use tracing::{error, info, warn};
 
@@ -352,7 +352,7 @@ pub(super) fn spawn_hardware_codec_toggle_op(ctx: Arc<ControlRxContext>, enabled
 /// 而 Iroh 路径可能仍为 Relay；必须复用 ABR 泵同一采样源并调用 `reconfigure_for_path`，
 /// 确保 ABR 当前值与编码器配置完全一致且路径切换会清理旧基线，避免状态分叉或错误压回中继边界。
 fn reconfigure_hot_profile_abr(
-    abr: &mut nndesk_transport::AbrController,
+    abr: &mut nndesk_net::AbrController,
     profile: &StreamProfile,
     path: TransportPathKind,
     rtt_ms: u32,
@@ -368,7 +368,7 @@ fn commit_profile_non_runner_state(
     saved_hw_format: Option<(VideoCodecKind, ChromaSubsampling, ColorDepth)>,
     audio_enabled: bool,
     prev_audio: bool,
-    abr: nndesk_transport::AbrController,
+    abr: nndesk_net::AbrController,
 ) {
     *ctx.abr_for_ctrl.lock().unwrap_or_else(|p| p.into_inner()) = abr;
     ctx.peer_ctrl

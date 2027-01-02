@@ -19,13 +19,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_proto::CursorCaptureMode;
+use nndesk_session_core::{
     AppError,
     ports::media::{
         CaptureOutcome, CapturedFrame, CursorInfo, DisplayInfo, PixelFormat, ScreenCapturer,
     },
 };
-use nndesk_domain::CursorCaptureMode;
 use tracing::debug;
 use windows::Win32::Graphics::Gdi::{BitBlt, GetDC, HDC, SRCCOPY};
 

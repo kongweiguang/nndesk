@@ -10,8 +10,8 @@
 use std::time::Duration;
 
 use gpui_kit::{Context, Keystroke};
-use nndesk_application::IdrReason;
-use nndesk_domain::SessionPhase;
+use nndesk_proto::SessionPhase;
+use nndesk_session_core::IdrReason;
 
 use crate::{
     bridge::SessionCommandBridge,
@@ -184,12 +184,12 @@ pub fn dispatch_waiting_frame_recovery_action(
 /// 判定等待首帧覆盖层是否展示「启用高权限控制」按钮：
 /// 仅当远端为 Windows 且处于完全控制权限时展示；在途请求期间按钮保留为禁用加载态而非消失。
 pub const fn should_show_waiting_frame_elevation_button(
-    remote_os: Option<nndesk_domain::DeviceOs>,
-    access_mode: nndesk_domain::AccessMode,
+    remote_os: Option<nndesk_proto::DeviceOs>,
+    access_mode: nndesk_proto::AccessMode,
     _elevation_pending: bool,
 ) -> bool {
-    matches!(remote_os, Some(nndesk_domain::DeviceOs::Windows))
-        && matches!(access_mode, nndesk_domain::AccessMode::FullControl)
+    matches!(remote_os, Some(nndesk_proto::DeviceOs::Windows))
+        && matches!(access_mode, nndesk_proto::AccessMode::FullControl)
 }
 
 impl RemoteSessionView {

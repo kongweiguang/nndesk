@@ -40,11 +40,11 @@ pub mod win_wgc;
 mod win_wgc_d3d;
 pub mod win_wgc_popup;
 
-use nndesk_application::{
+use nndesk_proto::CursorCaptureMode;
+use nndesk_session_core::{
     AppError,
     ports::media::{DisplayInfo, InputInjector, ScreenCapturer},
 };
-use nndesk_domain::CursorCaptureMode;
 
 use crate::frame_pool::FrameBufferPool;
 
@@ -190,7 +190,7 @@ impl CaptureFactory {
             let resolved_target =
                 resolve_windows_capture_plan_for_target(&canonical_plan, display_id)?;
             if let Some((target_id, target_name, source)) = resolved_target
-                && source == nndesk_domain::WindowsDisplayCaptureSource::GdiOnly
+                && source == nndesk_proto::WindowsDisplayCaptureSource::GdiOnly
             {
                 tracing::info!(
                     display_id = target_id,

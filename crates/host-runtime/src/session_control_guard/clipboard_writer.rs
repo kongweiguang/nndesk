@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 
-use nndesk_infrastructure::SystemClipboardPort;
-use nndesk_protocol::ClipboardPayload;
+use nndesk_platform::SystemClipboardPort;
+use nndesk_proto::ClipboardPayload;
 use tokio::{sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
@@ -97,7 +97,7 @@ impl HostLatestClipboardWriter {
         let applied = Arc::clone(&self.applied_seq);
         let settled = Arc::clone(&self.settled);
         let idle = Arc::clone(&self.idle);
-        let token = nndesk_infrastructure::ClipboardWriteToken::acquire();
+        let token = nndesk_platform::ClipboardWriteToken::acquire();
         tokio::spawn(async move {
             loop {
                 let notified = notify.notified();
@@ -143,9 +143,7 @@ impl HostLatestClipboardWriter {
                 }
                 *settled.lock().unwrap_or_else(|p| p.into_inner()) = Some((seq, applied_now));
                 idle.notify_waiters();
-                if !applied_now
-                    && !nndesk_infrastructure::clipboard_write_token_is_active(token.id())
-                {
+                if !applied_now && !nndesk_platform::clipboard_write_token_is_active(token.id()) {
                     break;
                 }
             }

@@ -2,9 +2,9 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::host::auth::fit_dimensions_within_caps;
-use nndesk_application::ports::media::CursorInfo;
-use nndesk_protocol::CodecCapabilities;
+use nndesk_proto::CodecCapabilities;
+use nndesk_session_core::host::auth::fit_dimensions_within_caps;
+use nndesk_session_core::ports::media::CursorInfo;
 
 /// 只在测试里记录实际送入编码器的宽高，独立核对原始屏幕与输出码流的尺寸。
 struct SizeProbe;

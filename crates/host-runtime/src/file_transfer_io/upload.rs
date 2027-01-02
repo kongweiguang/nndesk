@@ -8,9 +8,9 @@ use std::{
     sync::Arc,
 };
 
-use nndesk_application::{AppError, ports::transport::BulkStream};
-use nndesk_infrastructure::{FileAccessOperation, HostFileAccessGuard};
-use nndesk_protocol::{BulkFrame, FileTransferFrame};
+use nndesk_platform::{FileAccessOperation, HostFileAccessGuard};
+use nndesk_proto::{BulkFrame, FileTransferFrame};
+use nndesk_session_core::{AppError, ports::transport::BulkStream};
 use tokio::{
     fs::{File, OpenOptions},
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufWriter},
@@ -93,15 +93,13 @@ pub async fn receive_file_from_offer_with_resolver(
                     .filter(|list| !list.is_empty());
                 if let Some(displays) = live_displays
                     && let Some((screen_x, screen_y)) =
-                        nndesk_infrastructure::normalized_drop_to_screen_point(
+                        nndesk_platform::normalized_drop_to_screen_point(
                             &displays, display_id, x_norm, y_norm,
                         )
                 {
-                    nndesk_infrastructure::resolve_drop_target_dir_at_point(
-                        screen_x, screen_y, &fallback,
-                    )
+                    nndesk_platform::resolve_drop_target_dir_at_point(screen_x, screen_y, &fallback)
                 } else {
-                    nndesk_infrastructure::resolve_system_default_drop_dir(&fallback)
+                    nndesk_platform::resolve_system_default_drop_dir(&fallback)
                 }
             })
             .await

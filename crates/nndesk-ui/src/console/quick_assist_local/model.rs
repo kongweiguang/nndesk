@@ -5,8 +5,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::system::PlatformPermissionState;
-use nndesk_domain::{DeviceOs, PinRotationPolicy};
+use nndesk_proto::{DeviceOs, PinRotationPolicy};
+use nndesk_session_core::ports::system::PlatformPermissionState;
 
 use crate::{
     bridge::{AssistAuthMode, HostServiceStatusSnapshot},

@@ -6,13 +6,13 @@
 
 use std::sync::Mutex;
 
-use nndesk_application::{
-    RemotePowerAction,
-    ports::{storage::AppSettings, transport::DiscoveredLanPeer},
-};
-use nndesk_domain::{
+use nndesk_proto::{
     Device, DeviceId, DeviceInfoItem, EndpointIdentity, QuickLaunchPreset, RegistrationError,
     SessionId, TransferDirection, TransferId, TransferState, WakeOnLanConfig,
+};
+use nndesk_session_core::{
+    RemotePowerAction,
+    ports::{storage::AppSettings, transport::DiscoveredLanPeer},
 };
 
 use nndesk_ui::bridge::{

@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::ports::media::AudioFrame;
+use nndesk_session_core::ports::media::AudioFrame;
 use tracing::warn;
 
 use super::{

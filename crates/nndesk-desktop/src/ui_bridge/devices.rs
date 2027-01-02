@@ -8,14 +8,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_proto::{AccountScope, Device, DeviceId};
+use nndesk_session_core::{
     clean_peer_display_name_for_os,
     ports::{
         storage::DeviceRepository,
         transport::{DiscoveredLanPeer, RelayPolicy, TransportEndpoint},
     },
 };
-use nndesk_domain::{AccountScope, Device, DeviceId};
 use nndesk_ui::{
     DeviceActionContext, LocalNodeStatus,
     i18n::{t, tf},

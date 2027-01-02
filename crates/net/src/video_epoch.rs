@@ -1,0 +1,45 @@
+//! 复用主连接时在新 GoP 前携带代次，迟到旧流仍保留原编号。
+//!
+//! 约束：16 位线缆 `route_epoch` 严禁编码为 `0`（`0` 保留作未协商/非法值）；
+//! 超过 `u16::MAX` 时按 `u16::MAX -> 1` 回绕，与 `VideoDeliveryFeedback` 协议契约完全一致。
+//!
+//! @author kongweiguang
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use nndesk_proto::VIDEO_FRAME_HEADER_SIZE;
+pub(crate) use nndesk_proto::protocol::frame::video_wire_epoch as to_wire_epoch;
+
+pub(crate) const STREAM_MASK: u64 = 0x0000_ffff_ffff_ffff;
+
+/// 以非零 16 位代次的半环顺序恢复内部单调代际，拒绝迟到旧流。
+///
+/// 同步 CAS 保证两条认证连接并发接收前导时不会倒退。
+pub(crate) fn advance_received_generation(limit: &AtomicU64, wire: u16) -> Option<u64> {
+    loop {
+        let current = limit.load(Ordering::Acquire);
+        let next = nndesk_proto::protocol::frame::video_generation_from_prefix(current, wire)?;
+        if next == current {
+            return Some(current);
+        }
+        match limit.compare_exchange(current, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return Some(next),
+            Err(_) => continue,
+        }
+    }
+}
+
+/// 非法 codec 位置上的哨兵保证前导块与合法业务帧头互斥；仅编码非零 16 位线缆代次。
+/// 当 `to_wire_epoch` 遇到异常零值时回退 `NonZeroU16::MIN`（1），彻底消除 panic（B06）。
+pub(crate) fn prefix(epoch: u64) -> [u8; VIDEO_FRAME_HEADER_SIZE] {
+    let wire = std::num::NonZeroU16::new(to_wire_epoch(epoch)).unwrap_or(std::num::NonZeroU16::MIN);
+    nndesk_proto::protocol::frame::video_epoch_prefix(wire)
+}
+
+/// 只接受对齐的完整前导块，直接使用线缆代次，不能再次映射。
+pub(crate) fn decode(bytes: &[u8; VIDEO_FRAME_HEADER_SIZE]) -> Option<u64> {
+    nndesk_proto::protocol::frame::decode_video_epoch_prefix(bytes).map(u64::from)
+}
+
+#[cfg(test)]
+mod tests;

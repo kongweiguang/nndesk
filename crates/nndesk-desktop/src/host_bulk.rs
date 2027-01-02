@@ -15,15 +15,15 @@ use std::{
     },
 };
 
-use nndesk_application::{
+use nndesk_net::IrohPeerTransport;
+use nndesk_platform::HostFileAccessGuard;
+use nndesk_proto::AccessMode;
+use nndesk_proto::{BulkFrame, FileTransferFrame, PortForwardFrame};
+use nndesk_session_core::{
     AppError, BulkChannelKind, FileTransferService, PersistentTerminalPort,
     ports::transport::{BulkStream, PeerTransport},
     tools::VirtualClipboardShelf,
 };
-use nndesk_domain::AccessMode;
-use nndesk_infrastructure::HostFileAccessGuard;
-use nndesk_protocol::{BulkFrame, FileTransferFrame, PortForwardFrame};
-use nndesk_transport::IrohPeerTransport;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;

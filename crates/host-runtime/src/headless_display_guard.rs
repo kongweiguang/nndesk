@@ -14,13 +14,13 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_media::CaptureFactory;
+use nndesk_platform::{HEADLESS_RECLAIM_GRACE, SystemVirtualDisplayPort};
+use nndesk_proto::SessionId;
+use nndesk_session_core::{
     AppError, ControlMessage, HostSessionOrchestrator,
     ports::{media::DisplayInfo, transport::PeerTransport},
 };
-use nndesk_domain::SessionId;
-use nndesk_infrastructure::{HEADLESS_RECLAIM_GRACE, SystemVirtualDisplayPort};
-use nndesk_media::CaptureFactory;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
@@ -33,7 +33,7 @@ const HEADLESS_DISPLAY_POLL_ATTEMPTS: usize = 30;
 /// 同时剥离内层“媒体管线错误：”前缀，防止经上层统一格式化后出现重复嵌套错误前缀。
 pub fn map_headless_mount_failure(err: &AppError) -> AppError {
     let raw = err.to_string();
-    let detail = nndesk_application::strip_redundant_media_error_prefix(&raw);
+    let detail = nndesk_session_core::strip_redundant_media_error_prefix(&raw);
     AppError::Media(format!("无头被控端自动挂载虚拟主屏失败：{detail}"))
 }
 

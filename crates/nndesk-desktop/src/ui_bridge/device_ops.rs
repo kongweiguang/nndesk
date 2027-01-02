@@ -4,11 +4,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{
-    ControlMessage, RemotePowerAction, ShutdownDeadline, ports::storage::DeviceRepository,
-};
-use nndesk_domain::{
+use nndesk_proto::{
     AccessMode, Device, DeviceId, LocalDeviceProvenance, QuickLaunchPreset, WakeOnLanConfig,
+};
+use nndesk_session_core::{
+    ControlMessage, RemotePowerAction, ShutdownDeadline, ports::storage::DeviceRepository,
 };
 use nndesk_ui::{DeviceActionContext, i18n::t};
 use tracing::warn;
@@ -354,7 +354,7 @@ impl DesktopUiBridge {
         let Some(dev) = self.runtime.resolve_device_record(*device_id) else {
             return false;
         };
-        if dev.discovery_source == nndesk_domain::DeviceDiscoverySource::LanMdns {
+        if dev.discovery_source == nndesk_proto::DeviceDiscoverySource::LanMdns {
             return false;
         }
         let account_state = self.runtime.account_sync.account_identity_state();

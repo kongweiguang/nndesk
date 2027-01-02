@@ -11,7 +11,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::ports::transport::RelayPolicy;
+use nndesk_session_core::ports::transport::RelayPolicy;
 
 use super::widgets::{choice_button, setting_row};
 use crate::{

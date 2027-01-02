@@ -4,18 +4,18 @@
 
 use std::{sync::Arc, time::Duration};
 
-#[cfg(any(windows, target_os = "macos"))]
-use nndesk_domain::VideoCodecKind;
 use nndesk_host::HeadlessHostRuntime;
-use nndesk_infrastructure::{
-    DataDirLayout, HostHardwareCodecModeDto, HostServiceConfigPatch, HostServiceRequest,
-    HostServiceResponse,
-};
 #[cfg(any(windows, target_os = "macos"))]
 use nndesk_media::{
     CodecBackendKind, CodecDescriptor, CodecProbeReport, build_capabilities_from_descriptors,
 };
 use nndesk_media::{HardwareCodecGuardState, IsolatedCodecProbeOutcome};
+use nndesk_platform::{
+    DataDirLayout, HostHardwareCodecModeDto, HostServiceConfigPatch, HostServiceRequest,
+    HostServiceResponse,
+};
+#[cfg(any(windows, target_os = "macos"))]
+use nndesk_proto::VideoCodecKind;
 use tempfile::tempdir;
 
 use super::{CONTROL_IPC_TEST_LOCK, execute_wire, shutdown, test_config};

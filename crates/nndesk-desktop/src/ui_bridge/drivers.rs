@@ -6,15 +6,15 @@
 //!
 //! @author kongweiguang
 
-use nndesk_infrastructure::{
+use nndesk_media::{
+    has_audio_capture_endpoint, has_audio_playback_endpoint, has_paired_virtual_mic_endpoint,
+};
+use nndesk_platform::{
     DriverHealthReport, DriverSetupAction, MTT_VDD_OFFICIAL_URL, VB_CABLE_OFFICIAL_URL,
     VirtualAudioDriverHealth, VirtualAudioFamily, VirtualDisplayDriverHealth,
     launch_elevated_host_driver_setup, probe_driver_health, updater::open_url_in_browser,
 };
-use nndesk_media::{
-    has_audio_capture_endpoint, has_audio_playback_endpoint, has_paired_virtual_mic_endpoint,
-};
-use nndesk_protocol::HostPlatformCapabilities;
+use nndesk_proto::HostPlatformCapabilities;
 use nndesk_ui::{
     DriverChoiceOption, DriverReadiness, PeripheralDriverSnapshot, VirtualAudioDriverSummary,
     VirtualDisplayDriverSummary,

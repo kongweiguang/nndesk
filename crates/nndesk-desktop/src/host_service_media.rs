@@ -7,15 +7,15 @@
 
 use std::sync::Arc;
 
-use nndesk_application::{
-    AppError, CodecCapabilities,
-    ports::media::{EncoderConfig, InputInjector},
-    resolve_h264_profile_hint,
-};
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     EffectiveVideoFormat, EncoderSelectionRequest, FrameBufferPool, HostMediaConfig,
     HostMediaRunner, SelectedEncoder,
+};
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
+    AppError, CodecCapabilities,
+    ports::media::{EncoderConfig, InputInjector},
+    resolve_h264_profile_hint,
 };
 #[cfg(any(windows, target_os = "macos"))]
 use tracing::info;
@@ -62,7 +62,7 @@ enum PreparedHostEncoderKind {
     MfVram(Box<nndesk_media::MfHardwareEncoder>),
     #[cfg(target_os = "macos")]
     MacZeroCopy {
-        h264_profile_hint: nndesk_application::ports::media::H264ProfileHint,
+        h264_profile_hint: nndesk_session_core::ports::media::H264ProfileHint,
     },
     Standard(Box<SelectedEncoder>),
 }
@@ -237,7 +237,7 @@ pub(crate) async fn spawn_prepared_host_media_runner(
         match kind {
             #[cfg(windows)]
             PreparedHostEncoderKind::NativeNvenc(native_encoder) => {
-                let negotiated_cfg = nndesk_application::ports::media::VideoEncoder::negotiated_config(
+                let negotiated_cfg = nndesk_session_core::ports::media::VideoEncoder::negotiated_config(
                     native_encoder.as_ref(),
                 );
                 let actual_cfg = negotiated_cfg
@@ -299,7 +299,7 @@ pub(crate) async fn spawn_prepared_host_media_runner(
             }
             #[cfg(windows)]
             PreparedHostEncoderKind::MfVram(hw_encoder) => {
-                let negotiated_cfg = nndesk_application::ports::media::VideoEncoder::negotiated_config(
+                let negotiated_cfg = nndesk_session_core::ports::media::VideoEncoder::negotiated_config(
                     hw_encoder.as_ref(),
                 );
                 let actual_cfg = negotiated_cfg

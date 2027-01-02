@@ -11,7 +11,26 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_desktop::{
+    acceptance_capturer::AcceptanceDesktopCapturer,
+    host_control_os::{
+        PHYSICAL_DISPLAY_FALLBACK_USER_HINT, execute_input_elevation_with,
+        is_physical_display_mode_mismatch,
+    },
+    host_service::{HostRuntimeDeps, HostRuntimeService},
+    session_bridge::{CoalescedMouseEvent, DesktopSessionBridge, MouseMoveCoalescer},
+    shared_peer::current_device_os,
+    viewer_pumps::should_activate_uac_warning_for_rejection,
+    viewer_session::{LiveViewerSession, ViewerSessionInit},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    HostServiceRuntimeState, InfraError, PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE,
+};
+use nndesk_proto::{
+    AccessMode, AccessPolicy, SessionPhase, StreamProfile, VideoCodecKind, VirtualDisplayMode,
+};
+use nndesk_session_core::{
     AUTO_VIRTUAL_DISPLAY_SLOT, AppError, AuthMethod, CodecCapabilities, DefaultHostAuthVerifier,
     DisplayDescriptor, FileTransferService, HostPlatformCapabilities, HostSessionConfig,
     HostSessionOrchestrator, KeyState, MouseButton, ReliableInputEvent, RemotePowerAction,
@@ -26,25 +45,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_desktop::{
-    acceptance_capturer::AcceptanceDesktopCapturer,
-    host_control_os::{
-        PHYSICAL_DISPLAY_FALLBACK_USER_HINT, execute_input_elevation_with,
-        is_physical_display_mode_mismatch,
-    },
-    host_service::{HostRuntimeDeps, HostRuntimeService},
-    session_bridge::{CoalescedMouseEvent, DesktopSessionBridge, MouseMoveCoalescer},
-    shared_peer::current_device_os,
-    viewer_pumps::should_activate_uac_warning_for_rejection,
-    viewer_session::{LiveViewerSession, ViewerSessionInit},
-};
-use nndesk_domain::{
-    AccessMode, AccessPolicy, SessionPhase, StreamProfile, VideoCodecKind, VirtualDisplayMode,
-};
-use nndesk_infrastructure::{
-    HostServiceRuntimeState, InfraError, PHYSICAL_MODE_FALLBACK_VIRTUAL_FEATURE,
-};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use nndesk_ui::{SessionCommandBridge, SystemControlAck};
 use tempfile::TempDir;
 

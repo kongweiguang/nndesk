@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 
-use nndesk_application::ports::system::{RemoteAppCatalogEntry, stable_app_id};
-use nndesk_domain::{
+use nndesk_proto::{
     Device, MAX_QUICK_LAUNCH_APPS, QuickAppLaunchMode, QuickLaunchApp, pinyin::matches_app_query,
 };
+use nndesk_session_core::ports::system::{RemoteAppCatalogEntry, stable_app_id};
 use uuid::Uuid;
 
 #[cfg(test)]

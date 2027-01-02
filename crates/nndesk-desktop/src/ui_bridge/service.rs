@@ -13,11 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_domain::DeviceId;
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DriverSetupAction, HostServiceRuntimeState, NNDESK_SERVICE_NAME,
     launch_elevated_host_driver_setup, query_windows_service_status,
 };
+use nndesk_proto::DeviceId;
 use nndesk_ui::{
     HostServiceStatusSnapshot,
     i18n::{t, tf},

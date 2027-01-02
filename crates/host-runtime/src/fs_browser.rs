@@ -16,13 +16,13 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use nndesk_application::ports::transport::BulkStream;
-use nndesk_domain::AccessMode;
-use nndesk_infrastructure::{
+use nndesk_platform::{
     AuthorizedRootDirectory, FileAccessOperation, HostFileAccessGuard, InfraError,
     collect_restricted_root_directories,
 };
-use nndesk_protocol::{BulkFrame, FileBrowserFrame, RemoteFsEntry, RemoteFsEntryKind};
+use nndesk_proto::AccessMode;
+use nndesk_proto::{BulkFrame, FileBrowserFrame, RemoteFsEntry, RemoteFsEntryKind};
+use nndesk_session_core::ports::transport::BulkStream;
 use tokio_util::sync::CancellationToken;
 
 use roots::{collect_root_entries, compare_fs_entries, compute_parent_path};

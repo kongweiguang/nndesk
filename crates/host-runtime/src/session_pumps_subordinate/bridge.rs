@@ -81,10 +81,10 @@ impl SubordinateDisplayMap {
         R: FnMut(
             Duration,
         ) -> Result<
-            nndesk_application::ports::media::EncodedFrame,
+            nndesk_session_core::ports::media::EncodedFrame,
             std::sync::mpsc::RecvTimeoutError,
         >,
-        F: FnMut(nndesk_protocol::VideoFrameHeader, Vec<u8>) -> Result<(), AppError>,
+        F: FnMut(nndesk_proto::VideoFrameHeader, Vec<u8>) -> Result<(), AppError>,
     {
         let mut budget_cursor =
             nndesk_media::pipeline::host_runner::HostBudgetGateCursor::new(&budget_gate);
@@ -99,7 +99,7 @@ impl SubordinateDisplayMap {
                         break;
                     }
                     let is_keyframe =
-                        (frame.header.flags & nndesk_protocol::FrameFlags::KEY_FRAME) != 0;
+                        (frame.header.flags & nndesk_proto::FrameFlags::KEY_FRAME) != 0;
                     if !budget_cursor.should_forward(
                         &budget_gate,
                         frame.header.frame_seq,

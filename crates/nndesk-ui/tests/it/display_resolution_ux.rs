@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{DisplayDescriptor, DisplayModeDescriptor, SystemControlKind};
+use nndesk_session_core::{DisplayDescriptor, DisplayModeDescriptor, SystemControlKind};
 use nndesk_ui::{
     BannerTone, SessionCommandBridge, SystemControlAck, SystemControlAckTracker,
     session::{

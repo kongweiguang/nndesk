@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::*,
     px, uniform_list,
 };
-use nndesk_domain::{DeviceId, QuickAppLaunchMode};
+use nndesk_proto::{DeviceId, QuickAppLaunchMode};
 
 use super::{MainConsoleView, quick_apps::mode_label};
 use crate::theme::{ThemeTokens, ui_popup::popup_surface};

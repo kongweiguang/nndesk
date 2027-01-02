@@ -13,7 +13,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::MAX_PERSISTENT_TERMINAL_SESSIONS;
+use nndesk_session_core::MAX_PERSISTENT_TERMINAL_SESSIONS;
 
 use crate::{
     session::input_bridge::current_local_os,

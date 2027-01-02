@@ -1,4 +1,4 @@
-﻿//! 主控端解码管线无锁统计计数器、指令队列追平合并与跨编解码器切换恢复状态（拆离自 `viewer_runner.rs` / `viewer_codec_switch.rs`）。
+//! 主控端解码管线无锁统计计数器、指令队列追平合并与跨编解码器切换恢复状态（拆离自 `viewer_runner.rs` / `viewer_codec_switch.rs`）。
 //!
 //! @author kongweiguang
 
@@ -8,9 +8,9 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::ports::media::EncodedFrame;
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_protocol::{FrameFlags, compute_frame_delay_ms};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{FrameFlags, compute_frame_delay_ms};
+use nndesk_session_core::ports::media::EncodedFrame;
 
 /// 主控端解码管线运行统计快照（含单帧编码+解码微秒耗时，供 HUD 计算 `ms frm.`）。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -4,11 +4,11 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_application::{HostVideoCapabilities, StreamNegotiation, ViewerSessionSnapshot};
-use nndesk_domain::{
+use nndesk_proto::{
     AccessMode, ChromaSubsampling, ColorDepth, EndpointIdentity, SessionGeneration, SessionId,
     SessionPhase, StreamProfile, TelemetrySnapshot, VideoCodecKind,
 };
+use nndesk_session_core::{HostVideoCapabilities, StreamNegotiation, ViewerSessionSnapshot};
 use nndesk_ui::session::{
     PendingQualityCodecChange, QualityCodecSettlement,
     capabilities::{BannerTone, SYSTEM_CONTROL_ACK_TIMEOUT},

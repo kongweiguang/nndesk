@@ -9,8 +9,8 @@ use crate::{
     bridge::SystemControlAck,
     session::ack_tracker::{AckOutcome, BannerTone, SystemControlAckTracker},
 };
-use nndesk_application::SystemControlKind;
-use nndesk_domain::PrivacyScreenMode;
+use nndesk_proto::PrivacyScreenMode;
+use nndesk_session_core::SystemControlKind;
 /// 将实际生效防窥模式转换为面向用户的中文标签，用于诚实展示被控端降级后的状态。
 pub(super) fn privacy_mode_label(mode: PrivacyScreenMode) -> &'static str {
     match mode {

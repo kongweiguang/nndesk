@@ -26,12 +26,12 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use nndesk_application::ports::transport::PeerAddress;
-use nndesk_domain::{EndpointIdentity, SessionId};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     HostAssistAuthModeDto, HostIncomingControllerDto, HostServiceAdoptPayload,
     HostServiceConfigPatch, HostServiceSnapshot,
 };
+use nndesk_proto::{EndpointIdentity, SessionId};
+use nndesk_session_core::ports::transport::PeerAddress;
 use nndesk_ui::{AssistAuthMode as UiAssistAuthMode, IncomingControllerSession};
 use tokio_util::sync::CancellationToken;
 

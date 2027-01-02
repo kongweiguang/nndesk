@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::SessionTakeoverConflict;
+use nndesk_session_core::SessionTakeoverConflict;
 use nndesk_ui::session::{
     build_failed_card_copy_text, build_failed_card_presentation, build_takeover_conflict_copy_text,
     build_takeover_conflict_presentation, classify_failed_card_guidance,

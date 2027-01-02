@@ -4,10 +4,10 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{
+use nndesk_proto::AccessMode;
+use nndesk_session_core::{
     ControlMessage, HostMediaProfileTransaction, SystemControlKind, ports::transport::PeerTransport,
 };
-use nndesk_domain::AccessMode;
 
 use super::{
     ControlRxContext,
@@ -63,7 +63,7 @@ pub(super) fn dispatch_authorized_side_effects(
         return;
     }
     if ctx.peer_ctrl.connection_purpose()
-        == nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp
+        == nndesk_session_core::ports::transport::ConnectionPurpose::StandaloneApp
         && !matches!(
             msg,
             ControlMessage::ClipboardUpdate(_) | ControlMessage::ClipboardVirtualFilesOffer { .. }
@@ -206,7 +206,7 @@ pub(super) fn dispatch_authorized_side_effects(
                     .orchestrator
                     .peer_capabilities_ext(ctx.session_id)
                     .is_some_and(|caps| {
-                        caps.supports(nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE)
+                        caps.supports(nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE)
                     })) =>
         {
             if withdrawn || entries.is_empty() {
@@ -217,7 +217,7 @@ pub(super) fn dispatch_authorized_side_effects(
                     Arc::new(move || {
                         weak_peer.upgrade().map(|peer| {
                             Arc::new(crate::shared_peer::SharedPeerTransport::new(peer))
-                                as Arc<dyn nndesk_application::ports::transport::PeerTransport>
+                                as Arc<dyn nndesk_session_core::ports::transport::PeerTransport>
                         })
                     });
                 ctx.vclip_mount.mount_tree(
@@ -339,7 +339,7 @@ pub(super) fn dispatch_authorized_side_effects(
         ControlMessage::MobileViewportFitRequest { .. }
             if ctx.granted_mode == AccessMode::FullControl =>
         {
-            if let Some(params) = nndesk_protocol::MobileViewportFitParams::from_message(&msg) {
+            if let Some(params) = nndesk_proto::MobileViewportFitParams::from_message(&msg) {
                 spawn_mobile_viewport_fit_op(
                     Arc::clone(&ctx.peer_ctrl),
                     ctx.webrtc_slot.clone(),

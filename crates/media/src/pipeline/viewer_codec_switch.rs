@@ -19,11 +19,11 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::{
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
     AppError,
     ports::media::{DecodedFrame, EncodedFrame},
 };
-use nndesk_domain::VideoCodecKind;
 use tracing::{error, info, warn};
 
 use crate::{
@@ -146,7 +146,7 @@ impl ViewerDecodeRuntime {
             width,
             height,
             stride: width * 4,
-            pixel_format: nndesk_application::ports::media::PixelFormat::Bgra8,
+            pixel_format: nndesk_session_core::ports::media::PixelFormat::Bgra8,
             capture_timestamp_us: packet.header.capture_timestamp_us,
             decode_time_us,
             data,

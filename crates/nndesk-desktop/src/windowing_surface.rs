@@ -18,7 +18,7 @@ pub(crate) use crate::viewer_session::LiveViewerSession;
 
 /// 非阻塞拉取指定 `(session_id, secondary_display_id)` 最新一帧零拷贝解码表面。
 pub(crate) fn take_latest_surface(
-    session_id: nndesk_domain::SessionId,
+    session_id: nndesk_proto::SessionId,
     secondary_display_id: Option<u16>,
 ) -> Option<DecodedSurface> {
     LiveViewerSession::take_latest_surface(session_id, secondary_display_id)
@@ -26,14 +26,14 @@ pub(crate) fn take_latest_surface(
 
 /// 在窗口关闭或流退订时注销对应帧槽，防止跨会话句柄或显存表面泄漏。
 pub(crate) fn remove_surface_slot(
-    session_id: nndesk_domain::SessionId,
+    session_id: nndesk_proto::SessionId,
     secondary_display_id: Option<u16>,
 ) {
     LiveViewerSession::remove_surface_slot(session_id, secondary_display_id);
 }
 
 /// 窗口关闭主会话时清理该会话下的全部零拷贝解码表面帧槽。
-pub(crate) fn remove_all_surface_slots_for_session(session_id: nndesk_domain::SessionId) {
+pub(crate) fn remove_all_surface_slots_for_session(session_id: nndesk_proto::SessionId) {
     LiveViewerSession::remove_all_surface_slots_for_session(session_id);
 }
 
@@ -58,7 +58,7 @@ pub(crate) enum SurfaceDispatchOutcome {
     #[cfg(target_os = "macos")]
     PresentedMac(nndesk_media::frame_pool::MacPixelBufferSurface),
     /// 需回退至既有 `DecodedFrame` BGRA8 `RenderImage` 路径（OpenH264 / 跨设备纹理 / 无头 / 截屏）。
-    FallbackCpu(nndesk_application::ports::media::DecodedFrame),
+    FallbackCpu(nndesk_session_core::ports::media::DecodedFrame),
     /// 原生表面拒绝当前帧且未携带 CPU 像素缓冲（如跨设备 GPU 纹理），等待下一帧或软解降级。
     SkippedNative { state_changed: bool },
 }
@@ -194,9 +194,9 @@ impl WindowNativeSurfaceState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nndesk_application::ports::media::{DecodedFrame, PixelFormat};
-    use nndesk_domain::SessionId;
     use nndesk_media::AtomicLatestFrameSlot;
+    use nndesk_proto::SessionId;
+    use nndesk_session_core::ports::media::{DecodedFrame, PixelFormat};
     use std::sync::Arc;
 
     /// 校验 `CpuBgra` 回退、主/副屏帧槽隔离、清理以及 `WindowNativeSurfaceState` 状态转换不变量。

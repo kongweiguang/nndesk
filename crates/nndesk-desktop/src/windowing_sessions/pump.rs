@@ -10,8 +10,8 @@ use std::{
 };
 
 use gpui_kit::{AnyWindowHandle, App, Entity};
-use nndesk_application::{ControlMessage, RemotePowerAction, ShutdownDeadline};
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
+use nndesk_session_core::{ControlMessage, RemotePowerAction, ShutdownDeadline};
 use nndesk_ui::RemoteSessionView;
 
 use super::super::WindowRegistry;
@@ -67,10 +67,10 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
         let mut last_cursor_revision =
             session_for_pump.cursor_revision_for_display(cursor_display_id);
         // 仅在 `(generation, uac_warning)` 变化时同步至视图，避免被动恢复已复位 UI 后被陈旧 `true` 再次弹回横幅。
-        let mut last_synced_uac_warning: Option<(nndesk_domain::SessionGeneration, bool)> = None;
+        let mut last_synced_uac_warning: Option<(nndesk_proto::SessionGeneration, bool)> = None;
         // P1：记录上次已应用的 chrome 修订号与会话代次，稳态视频帧到达时跳过快照克隆与整树 `cx.notify()`。
         let mut last_synced_chrome_revision = 0u64;
-        let mut last_synced_generation: Option<nndesk_domain::SessionGeneration> = None;
+        let mut last_synced_generation: Option<nndesk_proto::SessionGeneration> = None;
         let mut native_surface = crate::windowing::surface::WindowNativeSurfaceState::default();
         loop {
             let notified = ui_wakeup.notified();

@@ -6,10 +6,10 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_proto::{PrivacyScreenMode, StreamProfile};
+use nndesk_session_core::{
     AppError, ControlMessage, IdrReason, ReliableInputEvent, ShutdownDeadline,
 };
-use nndesk_domain::{PrivacyScreenMode, StreamProfile};
 use nndesk_ui::{AckOutcome, SystemControlAck, bridge::SessionPointerLockMode};
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -131,7 +131,7 @@ impl DesktopSessionBridge {
                 .session
                 .orchestrator
                 .remote_capabilities_ext()
-                .is_some_and(|ext| ext.supports(nndesk_protocol::FEAT_SYSTEM_CONTROL_TRACKED_ACK))
+                .is_some_and(|ext| ext.supports(nndesk_proto::FEAT_SYSTEM_CONTROL_TRACKED_ACK))
         {
             return self.spawn_control(
                 ControlMessage::TrackedSetPrivacyMode { mode, request_seq },
@@ -152,7 +152,7 @@ impl DesktopSessionBridge {
                 .session
                 .orchestrator
                 .remote_capabilities_ext()
-                .is_some_and(|ext| ext.supports(nndesk_protocol::FEAT_SYSTEM_CONTROL_TRACKED_ACK))
+                .is_some_and(|ext| ext.supports(nndesk_proto::FEAT_SYSTEM_CONTROL_TRACKED_ACK))
         {
             return self.spawn_control(
                 ControlMessage::TrackedLockRemoteInput {

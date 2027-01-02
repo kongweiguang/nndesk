@@ -7,10 +7,10 @@ mod exec;
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
-use nndesk_application::{AppError, PersistentTerminalPort, ports::transport::BulkStream};
 #[cfg(windows)]
-use nndesk_protocol::ProtocolError;
-use nndesk_protocol::{BulkFrame, RemoteTerminalFrame};
+use nndesk_proto::ProtocolError;
+use nndesk_proto::{BulkFrame, RemoteTerminalFrame};
+use nndesk_session_core::{AppError, PersistentTerminalPort, ports::transport::BulkStream};
 #[cfg(windows)]
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;

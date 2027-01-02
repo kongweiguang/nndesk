@@ -16,21 +16,18 @@ struct ScriptedBackend {
     slot: Mutex<Option<ClipboardPayload>>,
 }
 
-impl nndesk_infrastructure::ClipboardBackend for ScriptedBackend {
-    fn read_raw(&self) -> Result<Option<ClipboardPayload>, nndesk_infrastructure::InfraError> {
+impl nndesk_platform::ClipboardBackend for ScriptedBackend {
+    fn read_raw(&self) -> Result<Option<ClipboardPayload>, nndesk_platform::InfraError> {
         Ok(self.slot.lock().unwrap_or_else(|p| p.into_inner()).clone())
     }
 
-    fn write_raw(
-        &self,
-        payload: &ClipboardPayload,
-    ) -> Result<(), nndesk_infrastructure::InfraError> {
+    fn write_raw(&self, payload: &ClipboardPayload) -> Result<(), nndesk_platform::InfraError> {
         if !self.delay.is_zero() {
             std::thread::sleep(self.delay);
         }
         self.writes.fetch_add(1, Ordering::SeqCst);
         if self.fail {
-            return Err(nndesk_infrastructure::InfraError::Clipboard {
+            return Err(nndesk_platform::InfraError::Clipboard {
                 reason: "模拟被控端剪贴板写入失败".to_owned(),
             });
         }

@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
 };
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 use crate::audio::{
     AudioRenderReferenceTap, DECLICK_CROSSFADE_MS, LockFreeAudioRingBuffer, RingStats,

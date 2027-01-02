@@ -8,8 +8,8 @@ use std::{
     collections::HashMap, fs, future::poll_fn, os::fd::OwnedFd, pin::Pin, sync::Arc, time::Duration,
 };
 
-use nndesk_application::AppError;
-use nndesk_domain::CursorCaptureMode;
+use nndesk_proto::CursorCaptureMode;
+use nndesk_session_core::AppError;
 use tracing::{debug, info, warn};
 use zbus::{
     Connection, MatchRule, MessageStream, Proxy,

@@ -8,11 +8,11 @@
 
 use crate::support::InMemoryUiBridge;
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_proto::{AccessMode, Device, DeviceOs, EndpointIdentity, SessionId};
+use nndesk_session_core::{
     ShareTicket,
     ports::{storage::AppSettings, transport::PeerAddress},
 };
-use nndesk_domain::{AccessMode, Device, DeviceOs, EndpointIdentity, SessionId};
 use nndesk_ui::UiAppBridgeTools;
 use nndesk_ui::{
     ConsoleNav, IncomingControllerSession, PortForwardRuleView, SessionCommandBridge, UiAppBridge,
@@ -66,7 +66,7 @@ impl SessionCommandBridge for StubSessionPortBridge {
 }
 
 /// 构造包含单台远端设备的内存桥接夹具。
-fn make_bridge_fixture() -> (InMemoryUiBridge, nndesk_domain::DeviceId) {
+fn make_bridge_fixture() -> (InMemoryUiBridge, nndesk_proto::DeviceId) {
     let now = Utc::now();
     let local = EndpointIdentity::parse("nnd1localw4001").expect("valid local");
     let peer = EndpointIdentity::parse("nnd1peerw40001").expect("valid peer");

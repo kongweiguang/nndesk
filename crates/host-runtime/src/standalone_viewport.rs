@@ -1,11 +1,11 @@
 //! 单会话串行处理改窗，避免目标窗口无响应时阻塞输入泵。
 //! @author kongweiguang
 
-use nndesk_application::{
-    WindowDiscoveryPort, WindowInstanceToken, host::standalone_app::WindowSession,
-};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     HostViewportFitController, platform::win_window_discovery::WinWindowDiscoveryAdapter,
+};
+use nndesk_session_core::{
+    WindowDiscoveryPort, WindowInstanceToken, host::standalone_app::WindowSession,
 };
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},

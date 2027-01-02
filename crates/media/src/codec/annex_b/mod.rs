@@ -12,8 +12,8 @@ pub use nal::{
 };
 use nal::{strip_leading_start_code, update_cached_nal};
 
-use nndesk_application::AppError;
-use nndesk_domain::VideoCodecKind;
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::AppError;
 
 /// 标准 4 字节 Annex-B 起始码（`00 00 00 01`）。
 pub const ANNEX_B_START_CODE: [u8; 4] = [0x00, 0x00, 0x00, 0x01];

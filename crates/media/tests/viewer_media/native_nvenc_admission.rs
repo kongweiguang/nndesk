@@ -5,7 +5,6 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     AdmittedMfEncoderInfo, CodecBackendKind, CodecDescriptor, CodecProbeReport,
     admit_validated_hardware_encoders_dedup, build_capabilities_from_descriptors,
@@ -13,6 +12,7 @@ use nndesk_media::{
     should_try_native_nvenc, software_only_codec_probe_report, try_create_native_nvenc_if_admitted,
     try_native_nvenc_if_admitted, update_admitted_native_nvenc_codecs_from_report,
 };
+use nndesk_proto::VideoCodecKind;
 
 use crate::GLOBAL_CODEC_STATE_LOCK as ADMISSION_TEST_LOCK;
 

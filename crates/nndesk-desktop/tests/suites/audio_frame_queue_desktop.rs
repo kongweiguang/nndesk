@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossbeam_channel::bounded;
-use nndesk_application::ports::media::AudioFrame;
+use nndesk_session_core::ports::media::AudioFrame;
 use tokio::sync::Notify;
 
 use super::push_frame_drop_oldest;

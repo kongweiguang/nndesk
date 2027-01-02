@@ -11,11 +11,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_proto::FEAT_SYSTEM_CONTROL_TRACKED_ACK;
+use nndesk_proto::{PrivacyScreenMode, SessionId};
+use nndesk_session_core::{
     ControlMessage, HostSessionOrchestrator, SystemControlKind, ports::system::HostPowerControlPort,
 };
-use nndesk_domain::{PrivacyScreenMode, SessionId};
-use nndesk_protocol::FEAT_SYSTEM_CONTROL_TRACKED_ACK;
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify},
     task::JoinHandle,

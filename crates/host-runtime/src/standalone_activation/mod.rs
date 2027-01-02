@@ -5,8 +5,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::host::standalone_app::WindowSession;
-use nndesk_protocol::AppWindowPauseReason as Pause;
+use nndesk_proto::AppWindowPauseReason as Pause;
+use nndesk_session_core::host::standalone_app::WindowSession;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
@@ -39,7 +39,7 @@ pub(crate) struct ActivationWindowInstance {
 
 impl ActivationWindowInstance {
     /// 从已验证发现令牌构造任务身份，拒绝空句柄和空进程实例。
-    pub(crate) fn from_token(token: &nndesk_application::WindowInstanceToken) -> Option<Self> {
+    pub(crate) fn from_token(token: &nndesk_session_core::WindowInstanceToken) -> Option<Self> {
         (token.handle.0 != 0 && token.pid != 0 && token.process_create_time_100ns != 0).then_some(
             Self {
                 handle: token.handle.0,
@@ -410,13 +410,13 @@ pub(crate) fn cancel_activation_window(_handle: u64) {}
 
 /// 会话或窗口清理入口：先核对窗口实例身份再主动尝试清除残留置顶，失效则立即淘汰记录。
 #[cfg(windows)]
-pub(crate) fn cleanup_activation_window(token: &nndesk_application::WindowInstanceToken) {
+pub(crate) fn cleanup_activation_window(token: &nndesk_session_core::WindowInstanceToken) {
     let _ = system::topmost_recovery().cleanup_window_token(token);
 }
 
 /// 非 Windows 无需清理窗口置顶残留。
 #[cfg(not(windows))]
-pub(crate) fn cleanup_activation_window(_token: &nndesk_application::WindowInstanceToken) {}
+pub(crate) fn cleanup_activation_window(_token: &nndesk_session_core::WindowInstanceToken) {}
 
 #[cfg(test)]
 use std::sync::{Arc, atomic::AtomicBool};

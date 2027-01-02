@@ -33,8 +33,8 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{AppError, DEFAULT_CONTROLLED_TOPOLOGY_RESET_WINDOW};
-use nndesk_protocol::SystemControlKind;
+use nndesk_proto::SystemControlKind;
+use nndesk_session_core::{AppError, DEFAULT_CONTROLLED_TOPOLOGY_RESET_WINDOW};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::session_control::{ControlContext, SessionControlState};
@@ -63,7 +63,7 @@ pub async fn run_virtual_display_blocking_bounded<F, W, Fut>(
     op_label: &'static str,
     timeout: Duration,
     in_flight: Arc<AtomicBool>,
-    orchestrator: Arc<nndesk_application::HostSessionOrchestrator>,
+    orchestrator: Arc<nndesk_session_core::HostSessionOrchestrator>,
     op: F,
     on_late_ok: Option<W>,
 ) -> Result<(), String>

@@ -1,4 +1,4 @@
-﻿//! Linux 显示路由、Wayland 分数缩放坐标换算、KWin 滚轮倍率与 XDG Portal 恢复令牌自愈策略单测。
+//! Linux 显示路由、Wayland 分数缩放坐标换算、KWin 滚轮倍率与 XDG Portal 恢复令牌自愈策略单测。
 //!
 //! 全部测试基于纯跨平台逻辑，在 Windows / macOS / Linux 三端 CI 中均可 100% 确定性运行。
 //!
@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use nndesk_application::ports::media::DisplayInfo;
 use nndesk_media::capture::linux_session::{
     KWIN_FAKE_INPUT_UNITS_PER_STEP, LinuxDisplayBackend, LinuxSessionEnv,
     PORTAL_PERSIST_UNTIL_REVOKED, PortalRecoveryAction, PortalRestoreTokenStateMachine,
@@ -18,6 +17,7 @@ use nndesk_media::capture::linux_session::{
     resolve_portal_token_dir, sanitize_session_desktop_suffix, scale_portal_discrete_scroll,
     should_scale_wayland_pointer,
 };
+use nndesk_session_core::ports::media::DisplayInfo;
 
 /// 构造测试用 `DisplayInfo` 辅助函数。
 fn make_display(id: u16, x: i32, y: i32, width: u32, height: u32, primary: bool) -> DisplayInfo {

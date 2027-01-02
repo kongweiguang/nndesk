@@ -6,7 +6,7 @@
 //! @author kongweiguang
 
 use crate::support::InMemoryUiBridge;
-use nndesk_domain::{DeviceId, QuickLaunchApp, TransferDirection, TransferState};
+use nndesk_proto::{DeviceId, QuickLaunchApp, TransferDirection, TransferState};
 use nndesk_ui::UiAppBridgeTools;
 use nndesk_ui::{
     FsDirectoryListing, InstalledAppDescriptor, RemoteFsEntry, RemoteFsEntryKind, UiAppBridge,

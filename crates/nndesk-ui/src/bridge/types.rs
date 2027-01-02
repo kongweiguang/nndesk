@@ -5,11 +5,11 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{RemoteFsEntry, SystemControlKind};
-use nndesk_domain::{
+use nndesk_proto::{
     AccessMode, AccountScope, DeviceId, DeviceOs, EndpointIdentity, PortMappingRule, SessionId,
     StreamProfile, TransferTask, TransportPathKind,
 };
+use nndesk_session_core::{RemoteFsEntry, SystemControlKind};
 
 /// 发起远程桌面连接时的目标描述（支持已保存设备、mDNS 局域网节点或协助票据/EndpointId）。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -209,7 +209,7 @@ pub struct UiExtraPreferences {
     pub allow_same_account_control: bool,
     pub assist_auth_mode: AssistAuthMode,
     pub allow_assist_file_transfer: bool,
-    pub mac_key_mapping: nndesk_application::MacKeyMapping,
+    pub mac_key_mapping: nndesk_session_core::MacKeyMapping,
     pub server_url: String,
     /// 用户在「设置 → 驱动」选定的首选虚拟显示器驱动稳定标识（`None` 表示自动选择推荐驱动）。
     pub preferred_virtual_display_driver: Option<String>,
@@ -234,7 +234,7 @@ impl Default for UiExtraPreferences {
             allow_same_account_control: true,
             assist_auth_mode: AssistAuthMode::PinOnly,
             allow_assist_file_transfer: true,
-            mac_key_mapping: nndesk_application::MacKeyMapping::default(),
+            mac_key_mapping: nndesk_session_core::MacKeyMapping::default(),
             server_url: String::new(),
             preferred_virtual_display_driver: None,
             preferred_virtual_audio_driver: None,

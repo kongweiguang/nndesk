@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_session_core::{
     SECURITY_RESOURCE_INPUT_LOCK, SECURITY_RESOURCE_PRIVACY_SCREEN,
     clear_security_resource_ownership, ports::system::HostPowerControlPort,
     revoke_security_commands_for_owner, security_resource_has_owner, security_resource_owned_by,
@@ -146,11 +146,10 @@ pub(crate) async fn restore_system_control_bounded(
             if let Some(ref vf) = state.viewport_fit {
                 let _ = vf.on_session_disconnected(active_client_exit, None);
             } else if active_client_exit {
-                let _ =
-                    control.apply_mobile_viewport_fit(nndesk_protocol::MobileViewportFitParams {
-                        force_restore_all: true,
-                        ..Default::default()
-                    });
+                let _ = control.apply_mobile_viewport_fit(nndesk_proto::MobileViewportFitParams {
+                    force_restore_all: true,
+                    ..Default::default()
+                });
             }
         }
     });

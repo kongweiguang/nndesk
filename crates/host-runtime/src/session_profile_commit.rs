@@ -6,23 +6,23 @@
 #[derive(Clone)]
 pub struct HostProfileUpdate {
     pub generation: u64,
-    pub tx: nndesk_application::HostMediaProfileTransaction,
+    pub tx: nndesk_session_core::HostMediaProfileTransaction,
 }
 
 impl HostProfileUpdate {
     /// 在控制消息派遣瞬间绑定会话代次，后续重建不得重新推算候选 revision。
-    pub fn new(generation: u64, tx: nndesk_application::HostMediaProfileTransaction) -> Self {
+    pub fn new(generation: u64, tx: nndesk_session_core::HostMediaProfileTransaction) -> Self {
         Self { generation, tx }
     }
 }
 
 /// 以生效流提交为事务线性化点，过期候选在任何共享 runner 或线缆发布前失败返回。
 pub fn commit_profile_negotiation(
-    orchestrator: &nndesk_application::HostSessionOrchestrator,
-    session_id: nndesk_domain::SessionId,
+    orchestrator: &nndesk_session_core::HostSessionOrchestrator,
+    session_id: nndesk_proto::SessionId,
     update: &HostProfileUpdate,
-    negotiation: nndesk_application::StreamNegotiation,
-) -> Result<nndesk_application::StreamNegotiation, nndesk_application::AppError> {
+    negotiation: nndesk_session_core::StreamNegotiation,
+) -> Result<nndesk_session_core::StreamNegotiation, nndesk_session_core::AppError> {
     let committed = orchestrator.commit_effective_stream_for_revision(
         session_id,
         update.generation,
@@ -47,8 +47,8 @@ pub fn commit_profile_negotiation(
 
 /// 只回滚自己的原子候选；新候选已经推进 revision 时返回 false，调用方不得重发旧状态。
 pub fn rollback_profile_update(
-    orchestrator: &nndesk_application::HostSessionOrchestrator,
-    session_id: nndesk_domain::SessionId,
+    orchestrator: &nndesk_session_core::HostSessionOrchestrator,
+    session_id: nndesk_proto::SessionId,
     update: &HostProfileUpdate,
 ) -> bool {
     orchestrator.rollback_host_media_profile_transaction(session_id, &update.tx)
@@ -56,12 +56,12 @@ pub fn rollback_profile_update(
 
 /// 硬件切换和编码器恢复只更新已确认 Profile 的生效格式，绝不提升并发的 pending candidate。
 pub fn commit_recovery_negotiation(
-    orchestrator: &nndesk_application::HostSessionOrchestrator,
-    session_id: nndesk_domain::SessionId,
+    orchestrator: &nndesk_session_core::HostSessionOrchestrator,
+    session_id: nndesk_proto::SessionId,
     expected_generation: u64,
-    expected_committed_profile: &nndesk_domain::StreamProfile,
-    negotiation: nndesk_application::StreamNegotiation,
-) -> Result<nndesk_application::StreamNegotiation, nndesk_application::AppError> {
+    expected_committed_profile: &nndesk_proto::StreamProfile,
+    negotiation: nndesk_session_core::StreamNegotiation,
+) -> Result<nndesk_session_core::StreamNegotiation, nndesk_session_core::AppError> {
     orchestrator.update_effective_stream_without_promoting_profile(
         session_id,
         expected_generation,

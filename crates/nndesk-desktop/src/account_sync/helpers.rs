@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::transport::PeerAddress;
-use nndesk_domain::AccountScope;
+use nndesk_proto::AccountScope;
+use nndesk_session_core::ports::transport::PeerAddress;
 
 use super::StoredAccountSession;
 

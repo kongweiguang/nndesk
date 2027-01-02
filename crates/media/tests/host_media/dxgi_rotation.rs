@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::media::DirtyRect;
 use nndesk_media::capture::{
     cursor::{
         CursorVisibilityCheckInput, pointer_origin_to_hotspot,
@@ -13,6 +12,7 @@ use nndesk_media::capture::{
         rotate_dirty_rect, rotated_dimensions,
     },
 };
+use nndesk_session_core::ports::media::DirtyRect;
 
 const ROTATIONS: [DisplayRotation; 4] = [
     DisplayRotation::Identity,

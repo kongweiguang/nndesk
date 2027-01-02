@@ -9,12 +9,12 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{
+use nndesk_media::HostFatalExitReceiver;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::SessionId;
+use nndesk_session_core::{
     ControlMessage, HostSessionOrchestrator, ShutdownDeadline, ports::transport::PeerTransport,
 };
-use nndesk_domain::SessionId;
-use nndesk_media::HostFatalExitReceiver;
-use nndesk_transport::IrohPeerTransport;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};

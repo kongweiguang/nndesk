@@ -13,7 +13,7 @@ use nndesk_media::input::mac_cgevent::{
     NX_DEVICE_RCMD_MASK, NX_DEVICE_RCTL_MASK, NX_DEVICE_RSHIFT_MASK, build_authoritative_cg_flags,
     build_authoritative_cg_flags_for_tracker, compose_cg_flags, mouse_button_number,
 };
-use nndesk_protocol::{ModifierFlags, MouseButton, hid::usage};
+use nndesk_proto::{ModifierFlags, MouseButton, protocol::hid::usage};
 
 const FLAGS: u64 = CG_EVENT_FLAG_SHIFT;
 

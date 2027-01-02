@@ -11,8 +11,8 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     prelude::*,
 };
-use nndesk_application::ports::storage::ThemePreference;
-use nndesk_domain::{DeviceId, TransferDirection, TransferId, TransferState};
+use nndesk_proto::{DeviceId, TransferDirection, TransferId, TransferState};
+use nndesk_session_core::ports::storage::ThemePreference;
 
 use crate::{
     bridge::{RemoteFsEntry, TransferProgressItem, UiAppBridge},

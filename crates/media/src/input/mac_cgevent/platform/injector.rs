@@ -5,13 +5,13 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_proto::{
+    KeyState, MacKeyboardLayout, ModifierFlags, ReliableInputEvent,
+    protocol::hid::{hid_to_mac_keycode, hid_to_mac_keycode_for_layout, resolve_hid_usage},
+};
+use nndesk_session_core::{
     AppError,
     ports::media::{DisplayInfo, InputInjector},
-};
-use nndesk_protocol::{
-    KeyState, MacKeyboardLayout, ModifierFlags, ReliableInputEvent,
-    hid::{hid_to_mac_keycode, hid_to_mac_keycode_for_layout, resolve_hid_usage},
 };
 
 use super::{

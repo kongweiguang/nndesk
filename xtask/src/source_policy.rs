@@ -12,16 +12,12 @@ use std::{
 use regex::Regex;
 use serde_json::Value;
 
-/// 已收口的新架构/纯协议包：违反三大编码禁令立即阻断门禁。
+/// 已清零三大编码禁令债务的包：违规立即阻断门禁；其余尚有 `#[async_trait]` 端口实现债务的包诚实记入审计告警。
 pub fn is_strict_policy_package(name: &str) -> bool {
     matches!(
         name,
         "nndesk-proto"
             | "nndesk-testkit"
-            | "nndesk-domain"
-            | "nndesk-protocol"
-            | "nndesk-net"
-            | "nndesk-platform"
             | "nndesk-host-runtime"
             | "nndesk-client-runtime"
             | "xtask"

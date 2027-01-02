@@ -11,12 +11,12 @@
 
 use std::{path::Path, sync::Arc};
 
-use nndesk_application::{AuthMethod, ports::system::HostPowerControlPort};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DataDirLayout, FileSessionTrust, HostFileAccessGuard, HostFileAccessPolicy,
     HostViewportFitController, OwnerKind, collect_default_forbidden_roots,
     create_host_power_control, is_path_within_root, resolve_shared_viewport_ledger_path,
 };
+use nndesk_session_core::{AuthMethod, ports::system::HostPowerControlPort};
 use tracing::warn;
 
 /// 检测当前进程是否运行于 Windows `LocalSystem` 等系统特权服务令牌下。
@@ -131,7 +131,7 @@ pub fn create_headless_power_and_viewport_control(
             owner_kind,
             ledger_path,
         ));
-        let adapter = nndesk_infrastructure::SystemControlAdapter::system()
+        let adapter = nndesk_platform::SystemControlAdapter::system()
             .with_viewport_fit_controller(Arc::clone(&ctrl));
         (Arc::new(adapter), ctrl)
     };
@@ -145,13 +145,13 @@ pub fn create_headless_power_and_viewport_control(
             owner_kind,
             ledger_path,
         ));
-        let adapter = nndesk_infrastructure::MacPowerControl::new()
+        let adapter = nndesk_platform::MacPowerControl::new()
             .with_viewport_fit_controller(Arc::clone(&ctrl))
             .with_privacy_exclusion_synchronizer(
                 Arc::new(|window_ids| {
                     nndesk_media::set_global_excluded_windows(window_ids)
                         .map(|_| ())
-                        .map_err(|err| nndesk_infrastructure::InfraError::InvalidInput {
+                        .map_err(|err| nndesk_platform::InfraError::InvalidInput {
                             field: "privacy_exclusion",
                             reason: err.to_string(),
                         })
@@ -174,7 +174,7 @@ pub fn create_headless_power_and_viewport_control(
     };
 
     if !loopback_only {
-        nndesk_infrastructure::configure_global_state_watchdog_dir(config_root.to_path_buf());
+        nndesk_platform::configure_global_state_watchdog_dir(config_root.to_path_buf());
         if let Err(err) = controller.startup_self_heal() {
             warn!("无头被控端启动自检恢复活动窗口视口自适应账本失败：{err}");
         }

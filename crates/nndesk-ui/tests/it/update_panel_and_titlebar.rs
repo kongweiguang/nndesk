@@ -5,8 +5,8 @@
 //! @author kongweiguang
 
 use crate::support::InMemoryUiBridge;
-use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::EndpointIdentity;
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::ports::storage::AppSettings;
 use nndesk_ui::UiAppBridgeTools;
 use nndesk_ui::{UpdatePanelUiState, UpdatePhase, UpdateStatusSnapshot};
 

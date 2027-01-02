@@ -5,11 +5,11 @@
 use std::sync::{Arc, atomic::Ordering};
 
 use crossbeam_channel::{Receiver, Sender};
-use nndesk_application::ports::{
+use nndesk_proto::{DeviceId, EndpointIdentity};
+use nndesk_session_core::ports::{
     storage::{LanguagePreference, ThemePreference},
     transport::TransportEndpoint,
 };
-use nndesk_domain::{DeviceId, EndpointIdentity};
 use nndesk_ui::UiAppBridge;
 
 use super::super::DesktopRuntime;
@@ -91,14 +91,14 @@ impl DesktopRuntime {
         self.host_service
             .set_preferred_virtual_mic(preferred_audio.clone());
         if push_to_service && let Some(ref svc) = self.service_host {
-            svc.push_config_async(nndesk_infrastructure::HostServiceConfigPatch {
-                preferred_virtual_display: nndesk_infrastructure::PatchValue::from_clearable(
+            svc.push_config_async(nndesk_platform::HostServiceConfigPatch {
+                preferred_virtual_display: nndesk_platform::PatchValue::from_clearable(
                     preferred_display.clone(),
                 ),
-                preferred_virtual_audio: nndesk_infrastructure::PatchValue::from_clearable(
+                preferred_virtual_audio: nndesk_platform::PatchValue::from_clearable(
                     preferred_audio.clone(),
                 ),
-                ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                ..nndesk_platform::HostServiceConfigPatch::default()
             });
         }
         if let Some(report) = self

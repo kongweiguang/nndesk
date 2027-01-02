@@ -7,7 +7,7 @@
 
 use std::mem::size_of;
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 use crate::codec::{
     win_hevc_dpb::{HevcPictureRefs, HevcRefSlot, HevcSliceHeader},

@@ -22,7 +22,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, bounded};
-use nndesk_application::{
+use nndesk_session_core::{
     AppError,
     ports::media::{CursorInfo, EncodedFrame},
 };

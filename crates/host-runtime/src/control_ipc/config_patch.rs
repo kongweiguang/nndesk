@@ -4,7 +4,8 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{
+use nndesk_platform::HostServiceConfigPatch;
+use nndesk_session_core::{
     AssistAuthMode,
     ports::{
         storage::{
@@ -14,7 +15,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_infrastructure::HostServiceConfigPatch;
 use tracing::warn;
 
 use super::{
@@ -58,7 +58,7 @@ async fn apply_config_patch_inner(
             .map_err(|err| format!("服务访问策略无效：{err}"))?;
     }
     if let Some(ref relay_policy) = patch.relay_policy {
-        nndesk_transport::validate_relay_policy(relay_policy)
+        nndesk_net::validate_relay_policy(relay_policy)
             .map_err(|err| format!("服务中继策略无效：{err}"))?;
     }
     if let Some(cap_kbps) = patch.custom_relay_cap_bitrate_kbps
@@ -173,15 +173,15 @@ async fn apply_config_patch_inner(
     }
     // 三态驱动偏好：Unchanged 不动；Clear 显式恢复自动（None）；Set(val) 指定驱动。
     match patch.preferred_virtual_display.clone() {
-        nndesk_infrastructure::PatchValue::Unchanged => {}
-        nndesk_infrastructure::PatchValue::Clear => {
+        nndesk_platform::PatchValue::Unchanged => {}
+        nndesk_platform::PatchValue::Clear => {
             pending_preferred_virtual_display = Some(None);
             if candidate_prefs.preferred_virtual_display.is_some() {
                 candidate_prefs.preferred_virtual_display = None;
                 prefs_dirty = true;
             }
         }
-        nndesk_infrastructure::PatchValue::Set(val) => {
+        nndesk_platform::PatchValue::Set(val) => {
             let normalized = Some(val);
             pending_preferred_virtual_display = Some(normalized.clone());
             if candidate_prefs.preferred_virtual_display != normalized {
@@ -191,15 +191,15 @@ async fn apply_config_patch_inner(
         }
     }
     match patch.preferred_virtual_audio.clone() {
-        nndesk_infrastructure::PatchValue::Unchanged => {}
-        nndesk_infrastructure::PatchValue::Clear => {
+        nndesk_platform::PatchValue::Unchanged => {}
+        nndesk_platform::PatchValue::Clear => {
             pending_preferred_virtual_audio = Some(None);
             if candidate_prefs.preferred_virtual_audio.is_some() {
                 candidate_prefs.preferred_virtual_audio = None;
                 prefs_dirty = true;
             }
         }
-        nndesk_infrastructure::PatchValue::Set(val) => {
+        nndesk_platform::PatchValue::Set(val) => {
             let normalized = Some(val)
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"));

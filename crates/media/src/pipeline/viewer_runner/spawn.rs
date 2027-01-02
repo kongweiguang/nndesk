@@ -11,8 +11,8 @@ use std::{
 };
 
 use crossbeam_channel::bounded;
-use nndesk_application::{AppError, ports::media::VideoDecoder};
-use nndesk_domain::VideoCodecKind;
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{AppError, ports::media::VideoDecoder};
 
 use super::{
     DecoderRebuilder, SharedViewerCounters, SurfaceDecoderRebuilder, ViewerLoopContext,

@@ -4,7 +4,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::ports::storage::SecretVault;
+use nndesk_session_core::ports::storage::SecretVault;
 use nndesk_ui::i18n::{t, tf};
 use tracing::warn;
 use zeroize::Zeroizing;
@@ -177,20 +177,20 @@ impl DesktopUiBridge {
             let rollback_secret = checkpoint_secret_patch(&checkpoint);
             if let Some(ref svc) = rt.service_host {
                 let patch = if cleared {
-                    nndesk_infrastructure::HostServiceConfigPatch {
-                        unattended_secret_b64: nndesk_infrastructure::PatchValue::Clear,
+                    nndesk_platform::HostServiceConfigPatch {
+                        unattended_secret_b64: nndesk_platform::PatchValue::Clear,
                         assist_auth_mode: fallback_to_pin
-                            .then_some(nndesk_infrastructure::HostAssistAuthModeDto::PinOnly),
-                        ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                            .then_some(nndesk_platform::HostAssistAuthModeDto::PinOnly),
+                        ..nndesk_platform::HostServiceConfigPatch::default()
                     }
                 } else {
-                    nndesk_infrastructure::HostServiceConfigPatch {
-                        unattended_secret_b64: nndesk_infrastructure::PatchValue::Set(
-                            nndesk_infrastructure::encode_host_secret_b64(trimmed.as_bytes()),
+                    nndesk_platform::HostServiceConfigPatch {
+                        unattended_secret_b64: nndesk_platform::PatchValue::Set(
+                            nndesk_platform::encode_host_secret_b64(trimmed.as_bytes()),
                         ),
                         assist_auth_mode: auto_both
-                            .then_some(nndesk_infrastructure::HostAssistAuthModeDto::Both),
-                        ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                            .then_some(nndesk_platform::HostAssistAuthModeDto::Both),
+                        ..nndesk_platform::HostServiceConfigPatch::default()
                     }
                 };
                 let service_result = tokio::time::timeout_at(
@@ -248,7 +248,7 @@ impl DesktopUiBridge {
                         ));
                     }
                     rt.host_orchestrator
-                        .set_assist_auth_mode(nndesk_application::AssistAuthMode::TempPinOnly);
+                        .set_assist_auth_mode(nndesk_session_core::AssistAuthMode::TempPinOnly);
                 }
                 rt.host_orchestrator.set_unattended_secret(None);
             } else {
@@ -277,7 +277,7 @@ impl DesktopUiBridge {
                     .set_unattended_secret(Some(trimmed.as_bytes().to_vec()));
                 if auto_both {
                     rt.host_orchestrator
-                        .set_assist_auth_mode(nndesk_application::AssistAuthMode::Both);
+                        .set_assist_auth_mode(nndesk_session_core::AssistAuthMode::Both);
                 }
             }
             Ok(())

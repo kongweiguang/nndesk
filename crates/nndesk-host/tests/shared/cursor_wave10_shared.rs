@@ -5,8 +5,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{AppError, CursorCaptureMode, CursorMode};
 use nndesk_media::CursorMailbox;
+use nndesk_session_core::{AppError, CursorCaptureMode, CursorMode};
 
 use super::shared_contract::host_cursor::{CursorModeController, HostCursorRegistry};
 use super::shared_contract::{next_generation, registry, snapshot};

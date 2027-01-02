@@ -4,17 +4,17 @@
 
 use std::sync::Mutex;
 
-use nndesk_application::{
+use nndesk_host::{
+    control_ipc::{should_refresh_lan_advertising, sync_lan_advertising_after_config},
+    headless_host::{initialize_lan_advertising, should_advertise_lan, sync_lan_advertising},
+};
+use nndesk_proto::{AccessPolicy, DeviceOs};
+use nndesk_session_core::{
     AppError,
     ports::{
         storage::AppSettings,
         transport::{DiscoveredLanPeer, LanDiscovery},
     },
-};
-use nndesk_domain::{AccessPolicy, DeviceOs};
-use nndesk_host::{
-    control_ipc::{should_refresh_lan_advertising, sync_lan_advertising_after_config},
-    headless_host::{initialize_lan_advertising, should_advertise_lan, sync_lan_advertising},
 };
 
 #[derive(Default)]
@@ -154,9 +154,9 @@ async fn ipc_config_refresh_executes_stop_restore_and_rename_actions() {
     let discovery = RecordingLanDiscovery::default();
     let previous = AppSettings {
         enable_lan_discovery: true,
-        access_policy: nndesk_domain::AccessPolicy {
+        access_policy: nndesk_proto::AccessPolicy {
             allow_incoming: true,
-            ..nndesk_domain::AccessPolicy::default()
+            ..nndesk_proto::AccessPolicy::default()
         },
         device_name: "before".to_owned(),
         ..AppSettings::default()

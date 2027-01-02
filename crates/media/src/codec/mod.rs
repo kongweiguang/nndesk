@@ -74,7 +74,7 @@ pub(crate) mod win_shared_surface;
 pub const MIN_ENCODER_BITRATE_KBPS: u32 = 32;
 
 /// 编码器允许接收的最高目标码率上限（kbps），与领域层串流 500 Mbps 上限共享单一真值源。
-pub const MAX_ENCODER_BITRATE_KBPS: u32 = nndesk_domain::stream::MAX_STREAM_BITRATE_KBPS;
+pub const MAX_ENCODER_BITRATE_KBPS: u32 = nndesk_proto::domain::stream::MAX_STREAM_BITRATE_KBPS;
 
 /// 编码器 1.5x 突发码率上限（bps）：兼容 500 Mbps 自定义码率并封顶 600 Mbps。
 const MAX_ENCODER_MAX_BITRATE_BPS: u32 = 600_000_000;
@@ -135,8 +135,8 @@ const MAX_CANONICAL_ENCODER_VBV_BYTES: u32 = 16_000_000;
 #[cfg(feature = "desktop")]
 pub(crate) fn clamp_encoder_bitrate_kbps(bitrate_kbps: u32) -> u32 {
     bitrate_kbps.clamp(
-        nndesk_domain::stream::MIN_ENCODER_BITRATE_KBPS,
-        nndesk_domain::stream::MAX_STREAM_BITRATE_KBPS,
+        nndesk_proto::domain::stream::MIN_ENCODER_BITRATE_KBPS,
+        nndesk_proto::domain::stream::MAX_STREAM_BITRATE_KBPS,
     )
 }
 
@@ -212,12 +212,12 @@ pub use mac_vt_enc::{
 #[cfg(all(feature = "desktop", target_os = "macos"))]
 pub use mac_vt_ffi::mac_vt_ffi_pixel;
 #[cfg(feature = "desktop")]
-use nndesk_application::{
+use nndesk_proto::VideoCodecKind;
+#[cfg(feature = "desktop")]
+use nndesk_session_core::{
     AppError,
     ports::media::{EncoderConfig, H264ProfileHint, VideoDecoder, VideoEncoder},
 };
-#[cfg(feature = "desktop")]
-use nndesk_domain::VideoCodecKind;
 #[cfg(feature = "desktop")]
 pub use probe::{
     CodecBackendKind, CodecDescriptor, CodecProbeReport, PreprobedFormatSupport,

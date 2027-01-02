@@ -5,12 +5,12 @@
 //! @author kongweiguang
 
 use chrono::Utc;
-use nndesk_application::{
-    DisplayDescriptor, SystemControlKind, ViewerSessionSnapshot, ports::storage::AppSettings,
-};
-use nndesk_domain::{
+use nndesk_proto::{
     AccessMode, Device, DeviceOs, EndpointIdentity, PrivacyScreenMode, SessionGeneration,
     SessionId, SessionPhase, StreamProfile, TelemetrySnapshot,
+};
+use nndesk_session_core::{
+    DisplayDescriptor, SystemControlKind, ViewerSessionSnapshot, ports::storage::AppSettings,
 };
 use nndesk_ui::TrackedSystemControlAck;
 use nndesk_ui::bridge::{SessionCommandBridge, SystemControlAck};
@@ -28,7 +28,7 @@ macro_rules! stub_session_methods {
     (send_reliable_input) => {
         fn send_reliable_input(
             &self,
-            _event: nndesk_application::ReliableInputEvent,
+            _event: nndesk_session_core::ReliableInputEvent,
         ) -> Result<(), String> {
             Ok(())
         }
@@ -56,7 +56,7 @@ macro_rules! stub_session_methods {
     (request_virtual_display) => {
         fn request_virtual_display(
             &self,
-            _spec: nndesk_application::ports::media::VirtualDisplaySpec,
+            _spec: nndesk_session_core::ports::media::VirtualDisplaySpec,
         ) -> Result<(), String> {
             Ok(())
         }
@@ -67,12 +67,12 @@ macro_rules! stub_session_methods {
         }
     };
     (update_profile) => {
-        fn update_profile(&self, _profile: nndesk_domain::StreamProfile) -> Result<(), String> {
+        fn update_profile(&self, _profile: nndesk_proto::StreamProfile) -> Result<(), String> {
             Ok(())
         }
     };
     (request_idr) => {
-        fn request_idr(&self, _reason: nndesk_application::IdrReason) -> Result<(), String> {
+        fn request_idr(&self, _reason: nndesk_session_core::IdrReason) -> Result<(), String> {
             Ok(())
         }
     };
@@ -104,7 +104,7 @@ macro_rules! stub_session_methods {
     (send_power_action) => {
         fn send_power_action(
             &self,
-            _action: nndesk_application::RemotePowerAction,
+            _action: nndesk_session_core::RemotePowerAction,
         ) -> Result<(), String> {
             Ok(())
         }

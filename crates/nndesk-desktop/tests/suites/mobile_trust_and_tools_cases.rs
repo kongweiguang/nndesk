@@ -139,12 +139,12 @@ fn mobile_controller_pinless_trust_hygiene_prehandshake_and_revocation() {
     let more = bridge.more_devices();
     assert!(
         more.iter()
-            .any(|item| item.is_local && item.kind == nndesk_domain::DeviceInfoKind::LocalHost),
+            .any(|item| item.is_local && item.kind == nndesk_proto::DeviceInfoKind::LocalHost),
         "「更多」必须始终包含本机主机条目：{more:?}"
     );
     assert!(
         more.iter().any(|item| item.endpoint_id == ep_mobile_a
-            && item.kind == nndesk_domain::DeviceInfoKind::MobileController),
+            && item.kind == nndesk_proto::DeviceInfoKind::MobileController),
         "「更多」必须包含已同步的移动端主控：{more:?}"
     );
 
@@ -249,7 +249,7 @@ impl HostPowerControlPort for MockQuickLaunchPort {
 
     fn execute_power_action(
         &self,
-        _action: nndesk_application::RemotePowerAction,
+        _action: nndesk_session_core::RemotePowerAction,
     ) -> Result<(), AppError> {
         Ok(())
     }
@@ -309,7 +309,7 @@ async fn lightweight_mobile_quick_launch_and_http_half_close_port_forward() {
     );
 
     let mut policy = AccessPolicy::default();
-    policy.upsert_trust(nndesk_domain::TrustRecord {
+    policy.upsert_trust(nndesk_proto::TrustRecord {
         peer_endpoint: mobile_ep.local_endpoint_id(),
         display_name: "同账号信任移动设备".to_owned(),
         granted_mode: AccessMode::FullControl,

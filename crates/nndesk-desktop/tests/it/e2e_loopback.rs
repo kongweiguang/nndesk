@@ -11,7 +11,20 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_desktop::{
+    host_service::{HostRuntimeDeps, HostRuntimeService},
+    runtime::DesktopRuntime,
+    session_bridge::DesktopSessionBridge,
+    shared_peer::{current_device_os, now_unix_us},
+    viewer_session::{LiveViewerSession, ViewerSessionInit},
+};
+use nndesk_media::probe_local_codecs;
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    DataDirLayout, InfraError, SystemControlAdapter, SystemControlBackend, ThemePreference,
+};
+use nndesk_proto::{AccessMode, AccessPolicy, SessionPhase, StreamProfile};
+use nndesk_session_core::{
     AppError, AuthMethod, BulkChannelKind, DefaultHostAuthVerifier, DisplayDescriptor,
     FileTransferService, HostSessionConfig, HostSessionOrchestrator, KeyState, ModifierFlags,
     ReliableInputEvent, ShutdownDeadline, ViewerConnectRequest,
@@ -23,19 +36,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_desktop::{
-    host_service::{HostRuntimeDeps, HostRuntimeService},
-    runtime::DesktopRuntime,
-    session_bridge::DesktopSessionBridge,
-    shared_peer::{current_device_os, now_unix_us},
-    viewer_session::{LiveViewerSession, ViewerSessionInit},
-};
-use nndesk_domain::{AccessMode, AccessPolicy, SessionPhase, StreamProfile};
-use nndesk_infrastructure::{
-    DataDirLayout, InfraError, SystemControlAdapter, SystemControlBackend, ThemePreference,
-};
-use nndesk_media::probe_local_codecs;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use nndesk_ui::SessionCommandBridge;
 use tempfile::TempDir;
 
@@ -203,13 +203,13 @@ async fn desktop_runtime_persists_identity_and_settings_in_isolated_root() {
     let handle = tokio::runtime::Handle::current();
 
     // 预置空虚拟屏恢复状态文件，验证 DesktopRuntime 启动时正确绑定 state_path 并自动清理残留。
-    let vdisp_state_path = nndesk_infrastructure::virtual_display_state_path(layout.root());
+    let vdisp_state_path = nndesk_platform::virtual_display_state_path(layout.root());
     std::fs::create_dir_all(layout.root()).expect("create layout root");
     std::fs::write(
         &vdisp_state_path,
         format!(
             r#"{{"schema_version":{},"active_handles":[],"baseline_snapshot":null}}"#,
-            nndesk_infrastructure::VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION
+            nndesk_platform::VIRTUAL_DISPLAY_STATE_SCHEMA_VERSION
         ),
     )
     .expect("seed empty vdisp state");

@@ -131,9 +131,8 @@ fn unattended_password_persists_across_desktop_runtime_restart_and_authenticates
         .expect("build runtime");
     let host_dir = TempDir::new().expect("host_dir");
     let viewer_dir = TempDir::new().expect("viewer_dir");
-    let host_layout = nndesk_infrastructure::DataDirLayout::from_root(host_dir.path()).expect("hl");
-    let viewer_layout =
-        nndesk_infrastructure::DataDirLayout::from_root(viewer_dir.path()).expect("vl");
+    let host_layout = nndesk_platform::DataDirLayout::from_root(host_dir.path()).expect("hl");
+    let viewer_layout = nndesk_platform::DataDirLayout::from_root(viewer_dir.path()).expect("vl");
 
     // 1. 首次启动被控端，设置无人值守密码并允许无人值守访问策略后完整退出
     let host_rt1 = tokio_rt
@@ -177,7 +176,7 @@ fn unattended_password_persists_across_desktop_runtime_restart_and_authenticates
         .local_peer_address()
         .expect("host_rt2 addr");
     let ticket =
-        nndesk_transport::build_share_ticket(host_addr, Some("Host-Unattended".to_owned()), None)
+        nndesk_net::build_share_ticket(host_addr, Some("Host-Unattended".to_owned()), None)
             .expect("share ticket");
 
     let session = viewer_rt

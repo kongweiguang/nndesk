@@ -1,34 +1,29 @@
-//! NNDesk 工作区能力分层依赖白名单、禁令表与层间边校验规则。
+//! NNDesk 最终能力分层依赖白名单、禁令表与层间边校验规则（11 业务包 + `xtask`）。
+//!
+//! 设计原因：Wave 3B 已移除 `nndesk-domain` / `nndesk-protocol` 薄门面，并将
+//! `transport` / `infrastructure` / `application` 重命名为 `net` / `platform` / `session-core`。
+//! 此处锁定干净的 12 包单向能力 DAG，严防逆向依赖与旧机械分层回流。
 //!
 //! @author kongweiguang
 
 use std::collections::BTreeSet;
 
-pub(crate) const REQUIRED_WORKSPACE_PACKAGES: &[&str] = &["xtask", "nndesk-host", "nndesk-desktop"];
-
-pub(crate) const ALLOWED_WORKSPACE_PACKAGES: &[&str] = &[
-    // Layer 0 & 测试底座
+pub(crate) const REQUIRED_WORKSPACE_PACKAGES: &[&str] = &[
     "nndesk-proto",
     "nndesk-testkit",
-    // Layer 1 系统能力
+    "nndesk-session-core",
     "nndesk-net",
     "nndesk-media",
     "nndesk-platform",
-    // Layer 2 统一运行时
     "nndesk-host-runtime",
     "nndesk-client-runtime",
-    // Layer 3 纯界面与薄宿主壳
     "nndesk-ui",
     "nndesk-host",
     "nndesk-desktop",
     "xtask",
-    // Wave 1 过渡门面/旧包（Wave 2 收口后移除）
-    "nndesk-domain",
-    "nndesk-protocol",
-    "nndesk-application",
-    "nndesk-transport",
-    "nndesk-infrastructure",
 ];
+
+pub(crate) const ALLOWED_WORKSPACE_PACKAGES: &[&str] = REQUIRED_WORKSPACE_PACKAGES;
 
 const PROTO_ALLOWED_DEPENDENCIES: &[&str] = &[
     "base64",
@@ -42,24 +37,8 @@ const PROTO_ALLOWED_DEPENDENCIES: &[&str] = &[
     "uuid",
 ];
 
-const DOMAIN_ALLOWED_DEPENDENCIES: &[&str] =
-    &["nndesk-proto", "chrono", "serde", "thiserror", "uuid"];
-
-const PROTOCOL_ALLOWED_DEPENDENCIES: &[&str] = &[
-    "nndesk-proto",
-    "nndesk-domain",
-    "blake3",
-    "bytes",
-    "postcard",
-    "serde",
-    "thiserror",
-    "uuid",
-];
-
 const TESTKIT_ALLOWED_DEPENDENCIES: &[&str] = &[
     "nndesk-proto",
-    "nndesk-domain",
-    "nndesk-protocol",
     "bytes",
     "serde",
     "serde_json",
@@ -77,11 +56,8 @@ const GPUI_CRATES: &[&str] = &[
 ];
 
 const UI_FORBIDDEN_DEPENDENCIES: &[&str] = &[
-    "nndesk-protocol",
-    "nndesk-transport",
     "nndesk-net",
     "nndesk-media",
-    "nndesk-infrastructure",
     "nndesk-platform",
     "nndesk-host-runtime",
     "nndesk-client-runtime",
@@ -136,7 +112,7 @@ fn check_whitelist(
     }
 }
 
-/// 强制校验能力分层单向依赖矩阵（支持新 DAG 与 Wave 1 过渡门面并行校验）。
+/// 强制校验最终 12 包能力分层单向依赖矩阵。
 pub(crate) fn validate_layer_edges(
     name: &str,
     deps: &BTreeSet<String>,
@@ -149,26 +125,6 @@ pub(crate) fn validate_layer_edges(
                 deps,
                 PROTO_ALLOWED_DEPENDENCIES,
                 "zero I/O, zero async, zero C deps allowed",
-                violations,
-            );
-            return;
-        }
-        "nndesk-domain" => {
-            check_whitelist(
-                name,
-                deps,
-                DOMAIN_ALLOWED_DEPENDENCIES,
-                "only pure domain deps or nndesk-proto facade allowed",
-                violations,
-            );
-            return;
-        }
-        "nndesk-protocol" => {
-            check_whitelist(
-                name,
-                deps,
-                PROTOCOL_ALLOWED_DEPENDENCIES,
-                "zero I/O or runtime deps allowed",
                 violations,
             );
             return;
@@ -187,11 +143,9 @@ pub(crate) fn validate_layer_edges(
     }
 
     let forbidden: &[&str] = match name {
-        "nndesk-application" => &[
-            "nndesk-transport",
+        "nndesk-session-core" => &[
             "nndesk-net",
             "nndesk-media",
-            "nndesk-infrastructure",
             "nndesk-platform",
             "nndesk-host-runtime",
             "nndesk-client-runtime",
@@ -212,9 +166,8 @@ pub(crate) fn validate_layer_edges(
             "windows-sys",
             "yuvutils-rs",
         ],
-        "nndesk-net" | "nndesk-transport" => &[
+        "nndesk-net" => &[
             "nndesk-media",
-            "nndesk-infrastructure",
             "nndesk-platform",
             "nndesk-host-runtime",
             "nndesk-client-runtime",
@@ -231,9 +184,7 @@ pub(crate) fn validate_layer_edges(
             "yuvutils-rs",
         ],
         "nndesk-media" => &[
-            "nndesk-transport",
             "nndesk-net",
-            "nndesk-infrastructure",
             "nndesk-platform",
             "nndesk-host-runtime",
             "nndesk-client-runtime",
@@ -246,9 +197,7 @@ pub(crate) fn validate_layer_edges(
             "portable-pty",
             "rusqlite",
         ],
-        "nndesk-platform" | "nndesk-infrastructure" => &[
-            "nndesk-protocol",
-            "nndesk-transport",
+        "nndesk-platform" => &[
             "nndesk-net",
             "nndesk-media",
             "nndesk-host-runtime",
@@ -281,13 +230,9 @@ pub(crate) fn validate_layer_edges(
         "nndesk-desktop" => &["nndesk-host"],
         "xtask" => &[
             "nndesk-proto",
-            "nndesk-domain",
-            "nndesk-protocol",
-            "nndesk-application",
-            "nndesk-transport",
+            "nndesk-session-core",
             "nndesk-net",
             "nndesk-media",
-            "nndesk-infrastructure",
             "nndesk-platform",
             "nndesk-host-runtime",
             "nndesk-client-runtime",
@@ -300,12 +245,10 @@ pub(crate) fn validate_layer_edges(
 
     let forbids_gpui = matches!(
         name,
-        "nndesk-application"
+        "nndesk-session-core"
             | "nndesk-net"
-            | "nndesk-transport"
             | "nndesk-media"
             | "nndesk-platform"
-            | "nndesk-infrastructure"
             | "nndesk-host-runtime"
             | "nndesk-client-runtime"
             | "nndesk-host"

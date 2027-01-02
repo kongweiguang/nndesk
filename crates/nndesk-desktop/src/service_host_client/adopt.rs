@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use nndesk_infrastructure::{HostServiceRequest, HostServiceResponse, HostServiceSnapshot};
+use nndesk_platform::{HostServiceRequest, HostServiceResponse, HostServiceSnapshot};
 
 use super::{ServiceHostClient, ipc, lock_unpoison};
 

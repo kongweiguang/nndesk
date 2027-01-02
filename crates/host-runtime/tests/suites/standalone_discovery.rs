@@ -140,7 +140,7 @@ fn process_owner_preserves_existing_entry_and_rejects_alias() {
 /// 重连允许选择子窗和模态框，但拒绝瞬态弹层及无尺寸窗口。
 #[test]
 fn reconnect_accepts_secondary_and_modal_windows() {
-    use nndesk_application::{DiscoveredWindowRect, NativeWindowHandle, WindowInstanceToken};
+    use nndesk_session_core::{DiscoveredWindowRect, NativeWindowHandle, WindowInstanceToken};
     let rect = DiscoveredWindowRect {
         width: 100,
         height: 100,
@@ -236,7 +236,7 @@ fn launch_requires_successful_discovery_and_a_missing_main_window() {
 /// 模态对话框无论是否独立推流都不得进入父壳 owned 白名单，避免父窗口点击穿透到子模态。
 #[test]
 fn independent_modal_never_shares_parent_input_scope() {
-    use nndesk_application::{DiscoveredWindowRect, NativeWindowHandle, WindowInstanceToken};
+    use nndesk_session_core::{DiscoveredWindowRect, NativeWindowHandle, WindowInstanceToken};
     let rect = DiscoveredWindowRect {
         x: 0,
         y: 0,
@@ -303,7 +303,7 @@ fn independent_modal_never_shares_parent_input_scope() {
 /// 已选中的归属瞬态菜单仍允许父壳输入，而同进程兄弟与独立流模态都不能越过父壳白名单。
 #[test]
 fn selected_transient_popup_stays_in_parent_scope_but_siblings_and_modal_do_not() {
-    use nndesk_application::{DiscoveredWindowRect, NativeWindowHandle, WindowInstanceToken};
+    use nndesk_session_core::{DiscoveredWindowRect, NativeWindowHandle, WindowInstanceToken};
     let rect = DiscoveredWindowRect {
         x: 0,
         y: 0,

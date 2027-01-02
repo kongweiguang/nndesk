@@ -4,9 +4,9 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::ports::transport::PeerAddress;
-use nndesk_domain::{AccessPolicy, DeviceInfoItem, DeviceInfoKind, EndpointIdentity};
-use nndesk_infrastructure::HostCloudBindingStateDto;
+use nndesk_platform::HostCloudBindingStateDto;
+use nndesk_proto::{AccessPolicy, DeviceInfoItem, DeviceInfoKind, EndpointIdentity};
+use nndesk_session_core::ports::transport::PeerAddress;
 use nndesk_ui::AccountSessionSnapshot;
 
 use super::{
@@ -156,10 +156,10 @@ impl AccountSyncManager {
                 }
             };
             if push_to_service && let Some(ref svc) = self.service_host {
-                svc.push_config_async(nndesk_infrastructure::HostServiceConfigPatch {
+                svc.push_config_async(nndesk_platform::HostServiceConfigPatch {
                     device_name: name_changed.then_some(effective),
                     access_policy: Some(policy),
-                    ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                    ..nndesk_platform::HostServiceConfigPatch::default()
                 });
             }
         }
@@ -199,9 +199,9 @@ impl AccountSyncManager {
             return Err(err);
         }
         if push_to_service && let Some(ref svc) = self.service_host {
-            svc.push_config_async(nndesk_infrastructure::HostServiceConfigPatch {
+            svc.push_config_async(nndesk_platform::HostServiceConfigPatch {
                 allow_same_account: Some(allow),
-                ..nndesk_infrastructure::HostServiceConfigPatch::default()
+                ..nndesk_platform::HostServiceConfigPatch::default()
             });
         }
         Ok(())

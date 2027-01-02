@@ -2,8 +2,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, Window};
-use nndesk_application::ReliableInputEvent;
-use nndesk_domain::AccessMode;
+use nndesk_proto::AccessMode;
+use nndesk_session_core::ReliableInputEvent;
 
 use super::{AppWindowInputEvent, StandaloneAppLocalAction, StandaloneAppWindowView, menu::Action};
 use crate::{InputBridge, KeyDispatchOutcome, LocalShortcutAction};
@@ -64,7 +64,7 @@ impl StandaloneAppWindowView {
         if matches!(
             event,
             AppWindowInputEvent::Key {
-                state: nndesk_application::KeyState::Released,
+                state: nndesk_session_core::KeyState::Released,
                 ..
             }
         ) {

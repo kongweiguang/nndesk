@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use nndesk_domain::CursorCaptureMode;
+use nndesk_proto::CursorCaptureMode;
 use tokio::sync::Notify;
 
 /// 单个已编码帧对应的光标表示迁移边界。

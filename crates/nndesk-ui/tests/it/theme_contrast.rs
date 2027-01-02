@@ -10,8 +10,8 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{DisplayDescriptor, ports::storage::ThemePreference};
-use nndesk_domain::{Device, DeviceOs, EndpointIdentity};
+use nndesk_proto::{Device, DeviceOs, EndpointIdentity};
+use nndesk_session_core::{DisplayDescriptor, ports::storage::ThemePreference};
 use nndesk_ui::{
     ThemeTokens, UI_TRANSITION_DURATION,
     console::device_grid::device_spec_summary,
@@ -362,8 +362,8 @@ fn brand_logo_asset_and_assist_pin_formatting_meet_visual_contracts() {
 
 #[test]
 fn in_memory_bridge_tracks_active_sessions_recent_targets_and_account_lifecycle() {
-    use nndesk_application::ports::storage::AppSettings;
-    use nndesk_domain::{AccessMode, StreamProfile};
+    use nndesk_proto::{AccessMode, StreamProfile};
+    use nndesk_session_core::ports::storage::AppSettings;
     use nndesk_ui::{SessionLaunchRequest, UiAppBridge};
 
     let local_ep = EndpointIdentity::parse("b87e34129900aabbccddfaae").expect("valid endpoint");

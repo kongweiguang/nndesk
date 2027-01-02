@@ -10,18 +10,18 @@ use vfile::{VirtualFilePollOutcome, poll_virtual_file_offer_step};
 /// 被控端剪贴板变化轮询发送泵参数包。
 pub(crate) struct ClipboardTxArgs {
     pub clipboard: Arc<dyn ClipboardPort>,
-    pub system_clipboard: Option<Arc<nndesk_infrastructure::SystemClipboardPort>>,
-    pub file_guard: Arc<nndesk_infrastructure::HostFileAccessGuard>,
-    pub local_clip_shelf: Arc<nndesk_application::tools::VirtualClipboardShelf>,
-    pub orchestrator: Arc<nndesk_application::HostSessionOrchestrator>,
-    pub session_id: nndesk_domain::SessionId,
+    pub system_clipboard: Option<Arc<nndesk_platform::SystemClipboardPort>>,
+    pub file_guard: Arc<nndesk_platform::HostFileAccessGuard>,
+    pub local_clip_shelf: Arc<nndesk_session_core::tools::VirtualClipboardShelf>,
+    pub orchestrator: Arc<nndesk_session_core::HostSessionOrchestrator>,
+    pub session_id: nndesk_proto::SessionId,
     pub allow_file_transfer: Arc<AtomicBool>,
     pub peer_clip: Arc<IrohPeerTransport>,
     pub webrtc_slot: WebRtcSessionSlot,
     pub clip_enabled: Arc<AtomicBool>,
     pub clip_gate: Option<Arc<crate::host_pumps::clip_bulk::ClipGate>>,
     /// 出站剪贴板摘要去重代次：远端覆写本机剪贴板后必须作废旧摘要。
-    pub clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard,
+    pub clipboard_outbound: nndesk_platform::ClipboardOutboundGuard,
     pub cancel_clip: CancellationToken,
 }
 
@@ -30,11 +30,11 @@ enum HostFileOfferStep {
     Offer {
         offer_id: u64,
         message: ControlMessage,
-        rollback: Option<nndesk_infrastructure::ClipboardOfferRollback>,
+        rollback: Option<nndesk_platform::ClipboardOfferRollback>,
     },
     Legacy {
-        files: Vec<nndesk_protocol::OfferedRemoteFile>,
-        rollback: Option<nndesk_infrastructure::ClipboardOfferRollback>,
+        files: Vec<nndesk_proto::OfferedRemoteFile>,
+        rollback: Option<nndesk_platform::ClipboardOfferRollback>,
     },
     /// 当前文件批次仍活跃、全部被安全策略过滤，或处于回声/隐私/虚源跳过态；必须跳过文本/图像轮询。
     UnchangedActive,
@@ -44,10 +44,10 @@ enum HostFileOfferStep {
 
 /// 在当前启用代次内按修订号回滚失败/漂移候选的白名单提交；若代次已取消则放弃回滚，绝不复活旧授权。
 fn rollback_file_guard_if_live(
-    file_guard: &nndesk_infrastructure::HostFileAccessGuard,
+    file_guard: &nndesk_platform::HostFileAccessGuard,
     gate: Option<&Arc<crate::host_pumps::clip_bulk::ClipGate>>,
     epoch: Option<&CancellationToken>,
-    rollback: Option<nndesk_infrastructure::ClipboardOfferRollback>,
+    rollback: Option<nndesk_platform::ClipboardOfferRollback>,
 ) {
     let Some(rollback) = rollback else {
         return;
@@ -84,7 +84,7 @@ pub(crate) fn spawn_clipboard_tx_task(args: ClipboardTxArgs) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(250));
         let mut last_polled_seq: Option<u64> = None;
-        let mut last_files_cursor = nndesk_infrastructure::ClipboardFilesCursor::default();
+        let mut last_files_cursor = nndesk_platform::ClipboardFilesCursor::default();
         // 出站去重绑定远端覆写代次：远端写入本机剪贴板后，本地重新复制回原内容必须重发。
         let mut last_sent: Option<(u64, blake3::Hash)> = None;
         let mut next_offer_id = 1_u64;
@@ -109,7 +109,7 @@ pub(crate) fn spawn_clipboard_tx_task(args: ClipboardTxArgs) -> JoinHandle<()> {
                         && let Some(peer_ext) = args.orchestrator.peer_capabilities_ext(args.session_id)
                     {
                         let sys_seq_before = sys_clip.change_sequence();
-                        if peer_ext.supports(nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE) {
+                        if peer_ext.supports(nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE) {
                             match poll_virtual_file_offer_step(
                                 &args,
                                 sys_clip,
@@ -126,7 +126,7 @@ pub(crate) fn spawn_clipboard_tx_task(args: ClipboardTxArgs) -> JoinHandle<()> {
                                 VirtualFilePollOutcome::ContinueLoop => continue,
                                 VirtualFilePollOutcome::FallThrough => {}
                             }
-                        } else if peer_ext.supports(nndesk_protocol::FEAT_REMOTE_FILE_OFFER) {
+                        } else if peer_ext.supports(nndesk_proto::FEAT_REMOTE_FILE_OFFER) {
                             let sc = Arc::clone(sys_clip);
                             let fg = Arc::clone(&args.file_guard);
                             let gate = args.clip_gate.clone();
@@ -318,11 +318,11 @@ pub(crate) fn spawn_clipboard_tx_task(args: ClipboardTxArgs) -> JoinHandle<()> {
                             }
                             let mut hasher = blake3::Hasher::new();
                             match &payload {
-                                nndesk_application::ports::system::ClipboardPayload::Text(text) => {
+                                nndesk_session_core::ports::system::ClipboardPayload::Text(text) => {
                                     hasher.update(b"T:");
                                     hasher.update(text.as_bytes());
                                 }
-                                nndesk_application::ports::system::ClipboardPayload::ImagePng(
+                                nndesk_session_core::ports::system::ClipboardPayload::ImagePng(
                                     png,
                                 ) => {
                                     hasher.update(b"I:");
@@ -330,10 +330,10 @@ pub(crate) fn spawn_clipboard_tx_task(args: ClipboardTxArgs) -> JoinHandle<()> {
                                 }
                             }
                             let digest = Some(hasher.finalize());
-                            if !nndesk_infrastructure::clipboard_payload_fits_control_frame(&payload)
+                            if !nndesk_platform::clipboard_payload_fits_control_frame(&payload)
                             {
                                 tracing::warn!(
-                                    bytes = nndesk_application::clipboard_payload_len(&payload),
+                                    bytes = nndesk_session_core::clipboard_payload_len(&payload),
                                     "被控端剪贴板载荷超过单帧预算，本轮跳过同步"
                                 );
                                 last_polled_seq = seq_before;

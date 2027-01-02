@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::DiagHealthLevel;
+use nndesk_session_core::DiagHealthLevel;
 
 use super::{DiagVisualTone, LinkDiagPanelModel};
 use crate::theme::ThemeTokens;

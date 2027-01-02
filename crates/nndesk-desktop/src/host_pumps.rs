@@ -40,19 +40,19 @@ use std::{
 };
 
 use crossbeam_channel::bounded;
-use nndesk_application::{
+use nndesk_media::{DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool, HostMediaConfig};
+use nndesk_net::{
+    AbrConfig, AbrController, IrohPeerTransport, RelayCapPolicy,
+    initial_bitrate_for_path_with_relay, resolve_relay_cap_policy,
+};
+use nndesk_proto::{AccessMode, PrivacyScreenMode};
+use nndesk_session_core::{
     AppError, ControlMessage, HostSessionRecord, InputUipiBlockTracker,
     ports::{
         media::{AudioPlayer, EncoderConfig, InputInjector},
         transport::PeerTransport,
     },
     tools::VirtualClipboardShelf,
-};
-use nndesk_domain::{AccessMode, PrivacyScreenMode};
-use nndesk_media::{DEFAULT_FRAME_POOL_MAX_BYTES, FrameBufferPool, HostMediaConfig};
-use nndesk_transport::{
-    AbrConfig, AbrController, IrohPeerTransport, RelayCapPolicy,
-    initial_bitrate_for_path_with_relay, resolve_relay_cap_policy,
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio_util::sync::CancellationToken;
@@ -115,7 +115,7 @@ pub async fn spawn_session_pumps(
         warm_local_net_env_async(&tokio::runtime::Handle::current());
     }
     let standalone = record.connection_purpose
-        == nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp;
+        == nndesk_session_core::ports::transport::ConnectionPurpose::StandaloneApp;
     let interactive = record.owns_interactive_slot();
     let video_free = !record.is_desktop_video_session();
     // 仅当原始配置明确要求软编时才持久化会话请求偏好为 `false`；
@@ -245,7 +245,7 @@ pub async fn spawn_session_pumps(
         interactive && record.initial_profile.clipboard_sync,
     ));
     // 出站去重与入站覆写共享同一代次：远端写入本机剪贴板后必须作废旧出站摘要。
-    let clipboard_outbound = nndesk_infrastructure::ClipboardOutboundGuard::new();
+    let clipboard_outbound = nndesk_platform::ClipboardOutboundGuard::new();
     let (power_guard, file_guard) = build_session_power_and_file_guards(
         deps,
         &record,
@@ -393,7 +393,7 @@ pub async fn spawn_session_pumps(
             peer_supports_resolved_path: Some(Arc::new(move || {
                 orch_bulk
                     .peer_capabilities_ext(sid_bulk)
-                    .is_some_and(|c| c.supports(nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH))
+                    .is_some_and(|c| c.supports(nndesk_proto::FEAT_TRANSFER_RESOLVED_PATH))
             })),
             cancel: session_cancel.clone(),
         }));

@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::{
+use nndesk_session_core::{
     DEFAULT_SCROLLBACK_LINES, MAX_PERSISTENT_TERMINAL_SESSIONS, TerminalOutputChunk,
     TerminalScreenGrid, TerminalSessionInfo,
 };

@@ -7,11 +7,11 @@ mod helpers;
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{
+use nndesk_proto::{LinkDiagReport, PeerNetEnvSnapshot, PrivacyScreenMode, StreamProfile};
+use nndesk_session_core::{
     ControlMessage, DisplayModeDescriptor, IdrReason, ModifierMappingPolicy, ReliableInputEvent,
     RemotePowerAction, ports::media::VirtualDisplaySpec,
 };
-use nndesk_domain::{LinkDiagReport, PeerNetEnvSnapshot, PrivacyScreenMode, StreamProfile};
 use nndesk_ui::{
     AckOutcome, AudioDeviceItem, MacKeyMapping, OfferedRemoteFilesSummary, PortForwardRuleView,
     SessionCommandBridge, SystemControlAck, bridge::SessionPointerLockMode,
@@ -195,7 +195,7 @@ impl SessionCommandBridge for DesktopSessionBridge {
     fn reconnect(&self) -> Result<(), String> {
         self.reconnect_cmd()
     }
-    fn last_takeover_conflict(&self) -> Option<nndesk_application::SessionTakeoverConflict> {
+    fn last_takeover_conflict(&self) -> Option<nndesk_session_core::SessionTakeoverConflict> {
         self.session.last_takeover_conflict()
     }
     fn reconnect_with_takeover(&self) -> Result<(), String> {
@@ -260,7 +260,7 @@ impl SessionCommandBridge for DesktopSessionBridge {
         self.session
             .orchestrator
             .remote_capabilities_ext()
-            .is_some_and(|ext| ext.supports(nndesk_protocol::FEAT_SYSTEM_CONTROL_TRACKED_ACK))
+            .is_some_and(|ext| ext.supports(nndesk_proto::FEAT_SYSTEM_CONTROL_TRACKED_ACK))
     }
     fn set_privacy_mode_request(
         &self,

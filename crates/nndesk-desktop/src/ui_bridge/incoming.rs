@@ -7,7 +7,8 @@
 use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_proto::{Device, DeviceOs, LocalDeviceProvenance, SessionId};
+use nndesk_session_core::{
     clean_peer_display_name_for_os, default_device_display_name, is_placeholder_device_name,
     ports::{
         storage::DeviceRepository,
@@ -15,7 +16,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_domain::{Device, DeviceOs, LocalDeviceProvenance, SessionId};
 use nndesk_ui::{
     IncomingControllerSession,
     i18n::{t, tf},

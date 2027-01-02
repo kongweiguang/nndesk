@@ -8,7 +8,7 @@ use nndesk_media::{
     is_virtual_mic_render_endpoint_name, normalize_display_scale_percent, resample_and_remix_f32,
     samples_per_frame,
 };
-use nndesk_protocol::{DatagramPacket, MAX_DATAGRAM_BYTES};
+use nndesk_proto::{DatagramPacket, MAX_DATAGRAM_BYTES};
 
 /// 验证常见虚拟显示器驱动名称（含大小写变体）可被准确识别，物理 GPU 与物理显示器不会被误报。
 #[test]

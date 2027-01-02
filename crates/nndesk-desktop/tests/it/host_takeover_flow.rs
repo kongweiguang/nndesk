@@ -21,23 +21,23 @@ use exclusive_capture::{
     ExclusiveCaptureTracker, ExclusiveMockCapturer, NoopInjector, NoopSystemControl, TEST_HEIGHT,
     TEST_WIDTH, physical_display_info,
 };
-use nndesk_application::{
+use nndesk_desktop::{
+    host_service::{HostRuntimeDeps, HostRuntimeService},
+    shared_peer::current_device_os,
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::SystemControlAdapter;
+use nndesk_proto::{
+    AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, SAME_ACCOUNT_HOST_TRUST_LABEL,
+    SAME_ACCOUNT_MOBILE_TRUST_LABEL, StreamProfile, TrustRecord, VideoCodecKind,
+};
+use nndesk_proto::{ControlMessage, FEAT_SAME_ACCOUNT_TAKEOVER};
+use nndesk_session_core::{
     AppError, AuthMethod, CodecCapabilities, DefaultHostAuthVerifier, DisplayDescriptor,
     FileTransferService, HostSessionConfig, HostSessionOrchestrator, ShutdownDeadline,
     ViewerConnectOptions, ViewerConnectRequest, ViewerSessionOrchestrator,
     ports::transport::{PeerAddress, TransportEndpoint},
 };
-use nndesk_desktop::{
-    host_service::{HostRuntimeDeps, HostRuntimeService},
-    shared_peer::current_device_os,
-};
-use nndesk_domain::{
-    AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, SAME_ACCOUNT_HOST_TRUST_LABEL,
-    SAME_ACCOUNT_MOBILE_TRUST_LABEL, StreamProfile, TrustRecord, VideoCodecKind,
-};
-use nndesk_infrastructure::SystemControlAdapter;
-use nndesk_protocol::{ControlMessage, FEAT_SAME_ACCOUNT_TAKEOVER};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use tempfile::TempDir;
 
 fn physical_display_desc() -> DisplayDescriptor {
@@ -248,7 +248,7 @@ async fn desktop_media_gate_serializes_takeover_and_never_blocks_tool_sessions()
         .active_transport()
         .expect("t")
         .send_control(&ControlMessage::PeerCapabilitiesExt {
-            feature_bits: nndesk_protocol::KNOWN_FEATURE_BITS | FEAT_SAME_ACCOUNT_TAKEOVER,
+            feature_bits: nndesk_proto::KNOWN_FEATURE_BITS | FEAT_SAME_ACCOUNT_TAKEOVER,
             hw_encode: false,
             capture_backend: String::new(),
         })

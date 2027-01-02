@@ -8,11 +8,11 @@
 use self::clipboard_writer::ClipboardWriteOutcome;
 use super::*;
 use async_trait::async_trait;
-use nndesk_application::{
+use nndesk_platform::ClipboardBackend;
+use nndesk_session_core::{
     AppError,
     ports::system::{ClipboardPayload, ClipboardPort},
 };
-use nndesk_infrastructure::ClipboardBackend;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
@@ -108,15 +108,15 @@ async fn applied_write_reports_applied() {
 #[tokio::test]
 async fn retired_write_token_is_fenced_out() {
     let writes = Arc::new(AtomicUsize::new(0));
-    let backend = Arc::new(nndesk_infrastructure::MemoryClipboardBackend::new());
-    let port = nndesk_infrastructure::SystemClipboardPort::with_backend(backend.clone());
-    let token = nndesk_infrastructure::acquire_clipboard_write_token();
+    let backend = Arc::new(nndesk_platform::MemoryClipboardBackend::new());
+    let port = nndesk_platform::SystemClipboardPort::with_backend(backend.clone());
+    let token = nndesk_platform::acquire_clipboard_write_token();
     assert!(
         port.write_fenced(&ClipboardPayload::Text("live".into()), token)
             .await
             .expect("write")
     );
-    nndesk_infrastructure::retire_clipboard_write_token(token);
+    nndesk_platform::retire_clipboard_write_token(token);
     assert!(
         !port
             .write_fenced(&ClipboardPayload::Text("late".into()), token)

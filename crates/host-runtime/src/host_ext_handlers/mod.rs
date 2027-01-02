@@ -25,16 +25,16 @@ use substreams::{SubstreamCloseHook, WebRtcSubstreamBulkAdapter};
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{
-    AppError, BulkChannelKind, ControlMessage, ports::transport::PeerTransport,
-    tools::VirtualClipboardShelf,
-};
-use nndesk_infrastructure::HostFileAccessGuard;
 use nndesk_media::HostMediaRunner;
-use nndesk_protocol::{DatagramPacket, WebRtcSignalKind};
-use nndesk_transport::{
+use nndesk_net::{
     AbrLinkActivity, AbrSample, DisplayIdrNeededCallback, IrohPeerTransport, WebRtcHostBridge,
     WebRtcHostBridgeConfig, WebRtcInboundEvent,
+};
+use nndesk_platform::HostFileAccessGuard;
+use nndesk_proto::{DatagramPacket, WebRtcSignalKind};
+use nndesk_session_core::{
+    AppError, BulkChannelKind, ControlMessage, ports::transport::PeerTransport,
+    tools::VirtualClipboardShelf,
 };
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -49,7 +49,7 @@ use crate::{
 pub type WebRtcBulkSpawner = Arc<
     dyn Fn(
             BulkChannelKind,
-            Box<dyn nndesk_application::ports::transport::BulkStream>,
+            Box<dyn nndesk_session_core::ports::transport::BulkStream>,
             CancellationToken,
         ) + Send
         + Sync,
@@ -58,7 +58,7 @@ pub type WebRtcBulkSpawner = Arc<
 /// 跨宿主的 WebRTC `Offer` 接入参数包（解除桌面端与无头端的重复 `WebRtcSessionSlot` 定义）。
 pub struct GenericWebRtcOfferDeps {
     pub peer: Arc<IrohPeerTransport>,
-    pub session_id: nndesk_domain::SessionId,
+    pub session_id: nndesk_proto::SessionId,
     pub on_idr: DisplayIdrNeededCallback,
     pub on_fallback_to_relay: Arc<dyn Fn() + Send + Sync>,
     pub spawn_bulk: WebRtcBulkSpawner,
@@ -406,7 +406,7 @@ impl WebRtcSessionSlot {
                 peer_supports_resolved_path: Some(Arc::new(move || {
                     orch_webrtc
                         .peer_capabilities_ext(session_id)
-                        .is_some_and(|c| c.supports(nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH))
+                        .is_some_and(|c| c.supports(nndesk_proto::FEAT_TRANSFER_RESOLVED_PATH))
                 })),
                 cancel,
             };
@@ -431,12 +431,12 @@ impl WebRtcSessionSlot {
 
 pub(crate) struct WebRtcOfferDeps {
     pub peer: Arc<IrohPeerTransport>,
-    pub session_id: nndesk_domain::SessionId,
+    pub session_id: nndesk_proto::SessionId,
     pub host_deps: SessionPumpDeps,
     pub file_guard: Arc<HostFileAccessGuard>,
     pub virtual_clip_shelf: Arc<VirtualClipboardShelf>,
     pub primary_runner: Arc<Mutex<Option<HostMediaRunner>>>,
     pub subordinate_runners: SubordinateDisplayMap,
-    pub granted_mode: nndesk_domain::AccessMode,
+    pub granted_mode: nndesk_proto::AccessMode,
     pub cancel: CancellationToken,
 }

@@ -7,7 +7,7 @@
 
 use std::ffi::{c_char, c_void};
 
-use nndesk_protocol::MouseButton;
+use nndesk_proto::MouseButton;
 
 use super::super::{MacLogicalDisplayRect, MouseEventKind, MouseEventPlan};
 

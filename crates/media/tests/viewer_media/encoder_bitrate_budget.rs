@@ -5,14 +5,14 @@
 
 #![cfg(feature = "desktop")]
 
-use nndesk_application::ports::media::EncoderConfig;
-use nndesk_domain::stream::{MAX_STREAM_BITRATE_KBPS, display_bitrate_kbps};
-use nndesk_domain::{ChromaSubsampling, ColorDepth};
 use nndesk_media::codec::{
     MAX_ENCODER_BITRATE_KBPS, MIN_ENCODER_BITRATE_KBPS, resolve_encoder_bitrate_bps,
     resolve_encoder_bitrate_kbps, resolve_encoder_max_bitrate_bps, resolve_encoder_vbv_bits,
     resolve_encoder_vbv_bytes,
 };
+use nndesk_proto::domain::stream::{MAX_STREAM_BITRATE_KBPS, display_bitrate_kbps};
+use nndesk_proto::{ChromaSubsampling, ColorDepth};
+use nndesk_session_core::ports::media::EncoderConfig;
 
 /// 构造用于低码率回归的最小合法编码配置。
 fn low_rate_config(bitrate_kbps: u32) -> EncoderConfig {

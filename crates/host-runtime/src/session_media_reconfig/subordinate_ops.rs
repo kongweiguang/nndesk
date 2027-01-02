@@ -4,9 +4,9 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{ControlMessage, negotiate_stream_for_display};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
-use nndesk_protocol::SystemControlKind;
+use nndesk_proto::SystemControlKind;
+use nndesk_proto::{ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
+use nndesk_session_core::{ControlMessage, negotiate_stream_for_display};
 use tracing::warn;
 
 use super::rebuild::rebuild_media_runner;

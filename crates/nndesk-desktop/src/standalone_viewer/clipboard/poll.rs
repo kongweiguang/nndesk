@@ -2,12 +2,12 @@
 //! @author kongweiguang
 
 use super::send_clipboard_control;
-use nndesk_application::{
+use nndesk_proto::{FEAT_BIDIR_VIRTUAL_FILE_TREE, PeerCapabilitiesExtInfo};
+use nndesk_session_core::{
     ControlMessage,
     ports::{system::ClipboardPayload, transport::PeerTransport},
     tools::VirtualClipboardShelf,
 };
-use nndesk_protocol::{FEAT_BIDIR_VIRTUAL_FILE_TREE, PeerCapabilitiesExtInfo};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -19,13 +19,13 @@ use tokio_util::sync::CancellationToken;
 /// 执行单应用粘贴前抢同步：异步读取后持发送仲裁锁复核序列号与 `last_offered_file_seq`，
 /// 避免读取期间并发完成的文件供给被同序列混合文本撤回对端挂载。
 pub(super) async fn paste_sync_with_clipboard(
-    clipboard: &Arc<nndesk_infrastructure::SystemClipboardPort>,
+    clipboard: &Arc<nndesk_platform::SystemClipboardPort>,
     transport: &Arc<dyn PeerTransport>,
     last_offered_file_seq: &AtomicU64,
     clipboard_send_arbiter: &tokio::sync::Mutex<()>,
     cancel: &CancellationToken,
 ) {
-    use nndesk_infrastructure::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
+    use nndesk_platform::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
 
     let seq_before_read = clipboard.change_sequence();
     let offered_file_seq = last_offered_file_seq.load(Ordering::Acquire);
@@ -64,9 +64,9 @@ pub(super) async fn paste_sync_with_clipboard(
     let Some(payload) = payload else {
         return;
     };
-    if !nndesk_infrastructure::clipboard_payload_fits_control_frame(&payload) {
+    if !nndesk_platform::clipboard_payload_fits_control_frame(&payload) {
         tracing::warn!(
-            bytes = nndesk_application::clipboard_payload_len(&payload),
+            bytes = nndesk_session_core::clipboard_payload_len(&payload),
             "单应用粘贴前剪贴板载荷超过单帧预算，本轮不同步"
         );
         return;
@@ -124,13 +124,13 @@ pub(super) async fn paste_sync_with_clipboard(
 
 /// 单应用剪贴板轮询任务启动参数，收敛依赖字段以避免长参数列表。
 pub(super) struct ClipboardPollArgs {
-    pub(super) clipboard: Arc<nndesk_infrastructure::SystemClipboardPort>,
+    pub(super) clipboard: Arc<nndesk_platform::SystemClipboardPort>,
     pub(super) transport: Arc<dyn PeerTransport>,
     pub(super) shelf: Arc<VirtualClipboardShelf>,
     pub(super) features: Arc<AtomicU64>,
     pub(super) last_offered_file_seq: Arc<AtomicU64>,
     pub(super) clipboard_send_arbiter: Arc<tokio::sync::Mutex<()>>,
-    pub(super) outbound: nndesk_infrastructure::ClipboardOutboundGuard,
+    pub(super) outbound: nndesk_platform::ClipboardOutboundGuard,
     pub(super) cancel: CancellationToken,
 }
 
@@ -149,7 +149,7 @@ pub(super) fn spawn_poll(args: ClipboardPollArgs) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(250));
         // 文件游标与轮询序列号按会话独立：防止共享端口互相吞文件（含无序列号平台），并阻断混合格式同序列文本覆写货架。
-        let mut files_cursor = nndesk_infrastructure::ClipboardFilesCursor::default();
+        let mut files_cursor = nndesk_platform::ClipboardFilesCursor::default();
         let mut last_polled_seq: Option<u64> = None;
         let mut last_sent: Option<(u64, blake3::Hash)> = None;
         loop {
@@ -168,12 +168,12 @@ pub(super) fn spawn_poll(args: ClipboardPollArgs) -> JoinHandle<()> {
                     };
                     let mut cursor = prev_cursor;
                     let paths = match clipboard_bg.poll_changed_files_state_since(&mut cursor) {
-                        Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(paths))
+                        Ok(nndesk_platform::ClipboardFilesPoll::Changed(paths))
                             if !paths.is_empty() =>
                         {
                             paths
                         }
-                        Ok(nndesk_infrastructure::ClipboardFilesPoll::UnchangedActive) => {
+                        Ok(nndesk_platform::ClipboardFilesPoll::UnchangedActive) => {
                             let live_ok = !cancelled.is_cancelled()
                                 && features_bg.load(Ordering::Acquire)
                                     & FEAT_BIDIR_VIRTUAL_FILE_TREE
@@ -189,8 +189,8 @@ pub(super) fn spawn_poll(args: ClipboardPollArgs) -> JoinHandle<()> {
                                 StandaloneFilePollStep::Skip
                             };
                         }
-                        Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(_))
-                        | Ok(nndesk_infrastructure::ClipboardFilesPoll::Absent) => {
+                        Ok(nndesk_platform::ClipboardFilesPoll::Changed(_))
+                        | Ok(nndesk_platform::ClipboardFilesPoll::Absent) => {
                             let live_ok = !cancelled.is_cancelled()
                                 && features_bg.load(Ordering::Acquire)
                                     & FEAT_BIDIR_VIRTUAL_FILE_TREE
@@ -318,9 +318,9 @@ pub(super) fn spawn_poll(args: ClipboardPollArgs) -> JoinHandle<()> {
                     }
                     shelf.clear_and_withdraw();
                     last_offered_file_seq.store(0, Ordering::Release);
-                    if !nndesk_infrastructure::clipboard_payload_fits_control_frame(&payload) {
+                    if !nndesk_platform::clipboard_payload_fits_control_frame(&payload) {
                         tracing::warn!(
-                            bytes = nndesk_application::clipboard_payload_len(&payload),
+                            bytes = nndesk_session_core::clipboard_payload_len(&payload),
                             "单应用剪贴板载荷超过单帧预算，本轮跳过同步"
                         );
                         if text_seq_before.is_some_and(|seq| seq != 0) {
@@ -374,13 +374,9 @@ pub(super) fn spawn_poll(args: ClipboardPollArgs) -> JoinHandle<()> {
 
 /// 单应用剪贴板文件轮询单步裁决，显式区分仍活跃跳过与真正无文件回落文本通道。
 pub(super) enum StandaloneFilePollStep {
-    Offer(
-        nndesk_infrastructure::ClipboardFilesCursor,
-        u64,
-        ControlMessage,
-    ),
-    UnchangedActive(nndesk_infrastructure::ClipboardFilesCursor),
-    Absent(nndesk_infrastructure::ClipboardFilesCursor),
+    Offer(nndesk_platform::ClipboardFilesCursor, u64, ControlMessage),
+    UnchangedActive(nndesk_platform::ClipboardFilesCursor),
+    Absent(nndesk_platform::ClipboardFilesCursor),
     Skip,
 }
 

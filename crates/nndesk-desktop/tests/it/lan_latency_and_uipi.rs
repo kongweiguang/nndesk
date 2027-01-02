@@ -2,13 +2,13 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::transport::PeerAddress;
 use nndesk_desktop::{
     shared_peer::enrich_peer_address_with_hints,
     viewer_pumps::{resolve_measured_rtt_ms, update_telemetry_ewma_ms},
 };
-use nndesk_domain::EndpointIdentity;
-use nndesk_transport::has_lan_direct_addr;
+use nndesk_net::has_lan_direct_addr;
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::ports::transport::PeerAddress;
 
 /// 生成符合 Ed25519 公钥十六进制格式的确定性测试节点标识。
 fn sample_endpoint() -> EndpointIdentity {

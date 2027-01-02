@@ -2,12 +2,12 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{StreamNegotiation, ViewerSessionSnapshot};
-use nndesk_domain::{
+use nndesk_proto::{
     AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, EndpointIdentity, P2pUpgradePhase,
     SessionGeneration, SessionId, SessionPhase, StreamProfile, TelemetrySnapshot,
     TransportPathKind, VideoCodecKind,
 };
+use nndesk_session_core::{StreamNegotiation, ViewerSessionSnapshot};
 use nndesk_ui::session::{
     NetworkPopoverInput, NetworkPopoverModel, collect_unseen_adjustment_reasons,
     format_codec_accel_label, format_codec_mode_label,

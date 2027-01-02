@@ -13,19 +13,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, CodecCapabilities, ControlMessage, CursorCaptureMode, CursorMode, ReliableInputEvent,
-    ShutdownDeadline,
-    ports::media::{DisplayInfo, EncoderConfig, InputInjector},
-    resolve_h264_profile_hint,
-};
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     DEFAULT_FRAME_POOL_MAX_BYTES, EffectiveVideoFormat, EncoderSelectionRequest, FrameBufferPool,
     HostCursorCommandHandle, HostEncoderRecoveryReceiver, HostMediaConfig, HostMediaRunner,
     plan_encoder_candidates,
 };
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
+    AppError, CodecCapabilities, ControlMessage, CursorCaptureMode, CursorMode, ReliableInputEvent,
+    ShutdownDeadline,
+    ports::media::{DisplayInfo, EncoderConfig, InputInjector},
+    resolve_h264_profile_hint,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;

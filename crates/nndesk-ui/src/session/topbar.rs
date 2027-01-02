@@ -14,7 +14,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::AccessMode;
+use nndesk_proto::AccessMode;
 
 use crate::{
     session::{

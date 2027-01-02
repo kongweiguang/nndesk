@@ -12,7 +12,7 @@ use std::sync::{
 };
 
 use gpui_kit::{RenderImage, Window};
-use nndesk_application::{
+use nndesk_session_core::{
     CursorBitmap, CursorShapeUpdate,
     ports::media::{DecodedFrame, PixelFormat},
 };

@@ -1,4 +1,4 @@
-﻿//! Wave 1A 媒体层核心根因回归测试：
+//! Wave 1A 媒体层核心根因回归测试：
 //! 覆盖 Windows SendInput 滚轮 120×120 契约、USB HID 0x07 优先映射（含 Pause→VK_PAUSE 防混淆）、
 //! `release_all_modifiers` 抑制开始菜单掩码、`InputInjector::update_displays` 热更新、
 //! OpenH264 防 ABR 250ms 抖动重建、NVENC/MF H.264 Baseline 策略与协商分辨率上限缩放。
@@ -10,12 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::ports::media::{
-    CapturedFrame, EncoderConfig, H264ProfileHint, PixelFormat, VideoEncoder,
-};
-use nndesk_domain::{ChromaSubsampling, ColorDepth};
 use nndesk_media::codec::sw_openh264::{
     OPENH264_REBUILD_MIN_INTERVAL, OpenH264Encoder, should_rebuild_openh264,
+};
+use nndesk_proto::{ChromaSubsampling, ColorDepth};
+use nndesk_session_core::ports::media::{
+    CapturedFrame, EncoderConfig, H264ProfileHint, PixelFormat, VideoEncoder,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -161,9 +161,6 @@ fn openh264_encoder_defers_rebuild_without_sleep_and_keeps_encoding() -> TestRes
 
 #[cfg(windows)]
 mod windows_tests {
-    use nndesk_application::ports::media::{
-        DisplayInfo, H264ProfileHint, InputInjector, PixelFormat,
-    };
     use nndesk_media::{
         codec::{
             win_mf_tuning::{
@@ -188,7 +185,10 @@ mod windows_tests {
             },
         },
     };
-    use nndesk_protocol::hid::usage;
+    use nndesk_proto::protocol::hid::usage;
+    use nndesk_session_core::ports::media::{
+        DisplayInfo, H264ProfileHint, InputInjector, PixelFormat,
+    };
 
     use super::{TestResult, synthetic_bgra_frame};
 
@@ -205,7 +205,7 @@ mod windows_tests {
         assert_eq!(compute_wheel_mouse_data(-15, true), -15);
     }
 
-    /// 验证物理键优先经 `nndesk_protocol::hid::hid_to_win_scancode` 映射、`Pause/Break` 走 `VK_PAUSE` 且保留 `scancode` 兜底。
+    /// 验证物理键优先经 `nndesk_proto::protocol::hid::hid_to_win_scancode` 映射、`Pause/Break` 走 `VK_PAUSE` 且保留 `scancode` 兜底。
     #[test]
     fn win_sendinput_hid_priority_pause_vk_and_scancode_fallback() {
         // 1. HID 优先于可能错误的 scancode（如 macOS/Linux 客户端未填 Windows scancode 或填了错误值）。

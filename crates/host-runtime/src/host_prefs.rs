@@ -7,8 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
-use nndesk_application::AssistAuthMode;
-use nndesk_infrastructure::{HostAssistAuthModeDto, storage::atomic::atomic_write_file};
+use nndesk_platform::{HostAssistAuthModeDto, storage::atomic::atomic_write_file};
+use nndesk_session_core::AssistAuthMode;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 

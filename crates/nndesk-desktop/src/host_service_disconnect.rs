@@ -5,12 +5,12 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::SessionId;
+use nndesk_session_core::{
     AppError, AuthMethod, ControlMessage, ShutdownDeadline, clean_peer_display_name_for_os,
     ports::transport::PeerTransport,
 };
-use nndesk_domain::SessionId;
-use nndesk_transport::IrohPeerTransport;
 use nndesk_ui::IncomingControllerSession;
 
 use super::HostRuntimeService;
@@ -150,7 +150,7 @@ impl HostRuntimeService {
 }
 
 /// 桌面视频或独占交互槽的独立应用会话都视为入站远控，统一用于标记、快照与全量断开。
-pub(super) fn is_incoming_desktop_session(record: &nndesk_application::HostSessionRecord) -> bool {
+pub(super) fn is_incoming_desktop_session(record: &nndesk_session_core::HostSessionRecord) -> bool {
     record.owns_interactive_slot()
 }
 

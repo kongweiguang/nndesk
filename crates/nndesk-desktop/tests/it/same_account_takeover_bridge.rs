@@ -15,7 +15,17 @@ use std::{
 };
 
 use async_trait::async_trait;
-use nndesk_application::{
+use nndesk_desktop::{
+    session_bridge::DesktopSessionBridge,
+    shared_peer::current_device_os,
+    viewer_session::{LiveViewerSession, ViewerSessionInit},
+};
+use nndesk_proto::{
+    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, EndpointIdentity, SessionPhase,
+    StreamProfile, TransportPathKind, VideoCodecKind,
+};
+use nndesk_proto::{DatagramPacket, VideoFrameHeader};
+use nndesk_session_core::{
     AppError, AuthMethod, BulkChannelKind, BulkFrame, CodecCapabilities, ControlMessage,
     DisplayDescriptor, FileTransferService, HostPlatformCapabilities, SessionTakeoverConflict,
     ShutdownDeadline, StreamNegotiation, ViewerConnectRequest,
@@ -24,16 +34,6 @@ use nndesk_application::{
         RelayPolicy, TransportEndpoint,
     },
 };
-use nndesk_desktop::{
-    session_bridge::DesktopSessionBridge,
-    shared_peer::current_device_os,
-    viewer_session::{LiveViewerSession, ViewerSessionInit},
-};
-use nndesk_domain::{
-    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, EndpointIdentity, SessionPhase,
-    StreamProfile, TransportPathKind, VideoCodecKind,
-};
-use nndesk_protocol::{DatagramPacket, VideoFrameHeader};
 use nndesk_ui::SessionCommandBridge;
 use tempfile::TempDir;
 use tokio::{

@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use tokio::sync::watch;
 
 use super::try_degrade_vram_capture_failure;
@@ -201,7 +201,7 @@ fn vram_missing_display_transition_window_caps_elapsed_wall_clock_without_sleep(
 /// 验证显式切换独占虚拟屏时，`reset_and_update_displays` 允许新虚拟屏合法接管 `display_id = 0`。
 #[test]
 fn explicit_topology_reset_allows_exclusive_virtual_display_to_reuse_display_id_zero() {
-    use nndesk_application::ports::media::DisplayInfo;
+    use nndesk_session_core::ports::media::DisplayInfo;
 
     use crate::input::{DesktopRect, DisplayInputTopologyCache, VirtualDesktopBounds};
 

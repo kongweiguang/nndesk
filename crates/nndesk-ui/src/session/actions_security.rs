@@ -5,7 +5,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use nndesk_domain::{AccessMode, CursorMode, PrivacyScreenMode};
+use nndesk_proto::{AccessMode, CursorMode, PrivacyScreenMode};
 
 use crate::{
     console::NoticeKind,

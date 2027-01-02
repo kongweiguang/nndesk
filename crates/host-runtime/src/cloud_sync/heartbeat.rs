@@ -8,12 +8,8 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::ports::transport::{RelayPolicy, TransportEndpoint};
-use nndesk_domain::{
-    AccessMode, AccessPolicy, EndpointIdentity, SAME_ACCOUNT_HOST_CONTROLLER_TRUST_LABEL,
-    SAME_ACCOUNT_HOST_TRUST_LABEL, TrustRecord, is_dynamic_same_account_trust_label,
-};
-use nndesk_infrastructure::{
+use nndesk_net::CustomRelayHint;
+use nndesk_platform::{
     HostCloudBindingStateDto,
     cloud::{
         is_device_unbound_error,
@@ -22,7 +18,11 @@ use nndesk_infrastructure::{
         },
     },
 };
-use nndesk_transport::CustomRelayHint;
+use nndesk_proto::{
+    AccessMode, AccessPolicy, EndpointIdentity, SAME_ACCOUNT_HOST_CONTROLLER_TRUST_LABEL,
+    SAME_ACCOUNT_HOST_TRUST_LABEL, TrustRecord, is_dynamic_same_account_trust_label,
+};
+use nndesk_session_core::ports::transport::{RelayPolicy, TransportEndpoint};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 

@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{is_placeholder_device_name, ports::storage::DeviceRepository};
-use nndesk_domain::{AccountScope, Device, DeviceId, DeviceOs, EndpointIdentity};
+use nndesk_proto::{AccountScope, Device, DeviceId, DeviceOs, EndpointIdentity};
+use nndesk_session_core::{is_placeholder_device_name, ports::storage::DeviceRepository};
 
 use super::super::DesktopRuntime;
 use super::{AccountDeviceCacheSnapshot, WindowCommand};
@@ -44,7 +44,8 @@ impl DesktopRuntime {
                 continue;
             }
             if !signed_in {
-                let cleaned = nndesk_application::clean_peer_display_name_for_os(&dev.name, dev.os);
+                let cleaned =
+                    nndesk_session_core::clean_peer_display_name_for_os(&dev.name, dev.os);
                 if dev.name != cleaned {
                     dev.name = cleaned;
                     sanitized_legacy.push(dev.clone());

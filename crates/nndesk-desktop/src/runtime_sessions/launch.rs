@@ -10,12 +10,12 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::{
+use nndesk_client_runtime::DirectViewerEndpoint;
+use nndesk_proto::QuickLaunchApp;
+use nndesk_session_core::{
     AppError, ShutdownDeadline, ViewerConnectRequest,
     ports::{storage::DeviceRepository, system::ClipboardPort, transport::TransportEndpoint},
 };
-use nndesk_client_runtime::DirectViewerEndpoint;
-use nndesk_domain::QuickLaunchApp;
 use nndesk_ui::SessionLaunchRequest;
 use tracing::warn;
 
@@ -122,7 +122,7 @@ impl DesktopRuntime {
         let is_unsaved_or_lan = req.device_id.is_none()
             || self.cached_devices().iter().any(|d| {
                 req.device_id.is_some_and(|id| d.id == id)
-                    && d.discovery_source == nndesk_domain::DeviceDiscoverySource::LanMdns
+                    && d.discovery_source == nndesk_proto::DeviceDiscoverySource::LanMdns
             });
         let initial_profile = if is_unsaved_or_lan {
             self.prefs
@@ -209,7 +209,7 @@ impl DesktopRuntime {
         let endpoint_for_profile = target_endpoint_id;
         // 按会话合并并串行化画质配置写入，避免快速拖动滑块产生乱序覆写；
         // 使用单列原子 `update_device_default_profile`，未入库节点（未收藏 LanMdns / 快速协助）落盘至 `session_device_prefs.json`。
-        let pending_profile: Arc<Mutex<Option<nndesk_domain::StreamProfile>>> =
+        let pending_profile: Arc<Mutex<Option<nndesk_proto::StreamProfile>>> =
             Arc::new(Mutex::new(None));
         let profile_writer_active = Arc::new(AtomicBool::new(false));
         session.set_on_desired_profile_changed(Arc::new(move |device_id, profile| {

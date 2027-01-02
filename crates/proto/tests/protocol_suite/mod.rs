@@ -1,4 +1,4 @@
-//! 原 `nndesk-protocol` 全量线缆契约回归集（已收口至单一 `nndesk-proto` 测试二进制，剔除已由黄金向量覆盖的 `video_epoch.rs`）。
+//! 原 `nndesk-proto` 全量线缆契约回归集（已收口至单一 `nndesk-proto` 测试二进制，剔除已由黄金向量覆盖的 `video_epoch.rs`）。
 //!
 //! @author kongweiguang
 

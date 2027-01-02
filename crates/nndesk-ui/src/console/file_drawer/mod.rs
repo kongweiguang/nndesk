@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::TransferState;
+use nndesk_proto::TransferState;
 
 mod card;
 use card::render_transfer_card;

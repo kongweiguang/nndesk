@@ -13,7 +13,7 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use nndesk_domain::VideoCodecKind;
+use nndesk_proto::VideoCodecKind;
 
 use crate::codec::{
     hw_guard::is_hardware_codec_allowed,

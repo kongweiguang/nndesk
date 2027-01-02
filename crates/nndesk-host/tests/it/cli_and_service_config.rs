@@ -11,15 +11,15 @@ use std::{
     },
 };
 
-use nndesk_application::{
-    AppError,
-    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
-};
 use nndesk_host::{HostRunMode, VirtualDisplayRestoreGuard, format_usage, parse_cli_args};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DesktopKind, NNDESK_SERVICE_NAME, WINDOWS_DEFAULT_DESKTOP, WINDOWS_WINLOGON_DESKTOP,
     WindowsServiceConfig, build_worker_command_line, query_host_session_snapshot,
     quote_windows_command_arg, should_use_system_token_for_desktop, validate_service_name,
+};
+use nndesk_session_core::{
+    AppError,
+    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -38,7 +38,7 @@ impl VirtualDisplayPort for CountingRestorePort {
         Ok(VirtualDisplayHandle {
             display_id: 1,
             slot: 0,
-            mode: nndesk_domain::VirtualDisplayMode::Extend,
+            mode: nndesk_proto::VirtualDisplayMode::Extend,
             token: "mock-vdd".to_owned(),
         })
     }

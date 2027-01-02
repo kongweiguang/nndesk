@@ -13,14 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_host::bulk_handler::dispatch_file_transfer_with_shelf;
+use nndesk_proto::EndpointIdentity;
+use nndesk_proto::{BulkFrame, DatagramPacket, FileTransferFrame, VideoFrameHeader};
+use nndesk_session_core::{
     AppError, BulkChannelKind, ControlMessage, FileTransferService,
     ports::transport::{BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerTransport},
     tools::VirtualClipboardShelf,
 };
-use nndesk_domain::EndpointIdentity;
-use nndesk_host::bulk_handler::dispatch_file_transfer_with_shelf;
-use nndesk_protocol::{BulkFrame, DatagramPacket, FileTransferFrame, VideoFrameHeader};
 use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 

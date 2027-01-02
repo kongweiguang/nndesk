@@ -6,8 +6,10 @@ use std::sync::{Arc, mpsc as std_mpsc};
 use std::thread;
 use std::time::Duration;
 
-use nndesk_application::{ControlMessage, CursorCaptureMode, CursorMode, CursorPresentationUpdate};
 use nndesk_media::CursorMailbox;
+use nndesk_session_core::{
+    ControlMessage, CursorCaptureMode, CursorMode, CursorPresentationUpdate,
+};
 
 use super::shared_contract::host_cursor::{CursorPublisher, HostCursorRegistry};
 use super::shared_contract::{
@@ -242,7 +244,7 @@ fn saturated_switch_flushes_old_display_and_installs_new_binding() {
     assert_eq!(new_presentation.effective_from_frame_seq, 1);
     assert!(matches!(
         new_presentation.stream,
-        nndesk_application::CursorStreamScope::Display { display_id: 2, .. }
+        nndesk_session_core::CursorStreamScope::Display { display_id: 2, .. }
     ));
 }
 

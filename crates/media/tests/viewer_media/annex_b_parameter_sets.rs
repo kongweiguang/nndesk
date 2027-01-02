@@ -3,8 +3,8 @@
 //! @author kongweiguang
 #![cfg(feature = "desktop")]
 
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::codec::annex_b::{ANNEX_B_START_CODE, ParameterSetCache, iter_annex_b_nals};
+use nndesk_proto::VideoCodecKind;
 
 /// IDR 已内联部分参数集时必须补齐并重排为严格规范顺序，绝不能把缓存参数集插到已有参数集之前。
 #[test]

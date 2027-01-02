@@ -4,12 +4,12 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use nndesk_domain::SessionId;
 use nndesk_host_runtime::{
     BULK_SUBSTREAM_CHANNEL_CAPACITY, BoundedBulkSubstreams, BulkDispatchOutcome, DesktopMediaGate,
     MAX_ACTIVE_BULK_SUBSTREAMS, StartingPeerGuard,
 };
-use nndesk_protocol::{BulkFrame, FileBrowserFrame};
+use nndesk_proto::SessionId;
+use nndesk_proto::{BulkFrame, FileBrowserFrame};
 use parking_lot::Mutex as FastMutex;
 
 fn sample_open_frame() -> BulkFrame {

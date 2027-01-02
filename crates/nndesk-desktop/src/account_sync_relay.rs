@@ -13,8 +13,8 @@
 
 use super::{AccountSyncManager, StoredAccountSession, tasks::urls_contain_relay};
 use crate::server_client::{NatDiscovery, ServerHealthResponse, parse_pem_certs_to_der};
-use nndesk_application::ports::transport::RelayPolicy;
-use nndesk_transport::CustomRelayHint;
+use nndesk_net::CustomRelayHint;
+use nndesk_session_core::ports::transport::RelayPolicy;
 
 /// 组装一次发现结果对应的连接提示。
 ///

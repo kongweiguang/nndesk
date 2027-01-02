@@ -11,7 +11,7 @@ use std::{
 };
 
 use libloading::Library;
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 pub(super) const PA_SAMPLE_FLOAT32LE: c_int = 5;
 pub(super) const PA_CONTEXT_READY: c_int = 4;

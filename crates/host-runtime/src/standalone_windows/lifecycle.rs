@@ -8,9 +8,9 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::WindowInstanceToken;
 use nndesk_media::input::win_window_input::release_window_input_for_window;
-use nndesk_protocol::AppLaunchStatus as Launch;
+use nndesk_proto::AppLaunchStatus as Launch;
+use nndesk_session_core::WindowInstanceToken;
 
 use super::super::HostSessionRecord;
 use super::{
@@ -161,7 +161,7 @@ impl Session {
         for (id, _) in self
             .resolving
             .extract_if(.., |_, started| {
-                now >= *started + nndesk_application::host::standalone_app::LAUNCH_TIMEOUT_MS
+                now >= *started + nndesk_session_core::host::standalone_app::LAUNCH_TIMEOUT_MS
             })
             .collect::<Vec<_>>()
         {

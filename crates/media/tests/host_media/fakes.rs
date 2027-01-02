@@ -16,14 +16,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use nndesk_application::{
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{
     AppError,
     ports::media::{
         CaptureOutcome, CapturedFrame, DecodedFrame, DisplayInfo, EncodedFrame, EncodedPacketMeta,
         EncoderConfig, H264ProfileHint, PixelFormat, ScreenCapturer, VideoDecoder, VideoEncoder,
     },
 };
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 
 /// 可配置的轻量 `VideoEncoder` 测试桩：覆盖固定关键帧、IDR 请求响应与格式/档次记录。
 pub(crate) struct StubVideoEncoder {

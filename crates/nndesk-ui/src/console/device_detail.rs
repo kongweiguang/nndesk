@@ -9,8 +9,8 @@ use gpui_kit::{
     AnyElement, Context, MouseButton, SharedString, TestSupportExt as _, assets::IconName, div,
     prelude::*, px,
 };
-use nndesk_application::RemotePowerAction;
-use nndesk_domain::{DeviceId, DeviceStatus};
+use nndesk_proto::{DeviceId, DeviceStatus};
+use nndesk_session_core::RemotePowerAction;
 
 use crate::{
     console::{
@@ -119,7 +119,7 @@ pub(crate) struct DeviceContextMenuSpec {
     pub(crate) active_sessions: usize,
     pub(crate) online: bool,
     pub(crate) has_saved_password: bool,
-    pub(crate) default_profile: nndesk_domain::StreamProfile,
+    pub(crate) default_profile: nndesk_proto::StreamProfile,
 }
 
 /// 渲染设备指挥卡右上角 `⋮` 按钮的上下文菜单（`刷新状态` / `尝试直连` / `重命名` / `清除已存密码` / `删除设备`）。
@@ -186,7 +186,7 @@ pub(crate) fn render_device_context_menu(
                                 view.device_menu_open = false;
                                 view.launch_device_session_in(
                                     device_id,
-                                    nndesk_domain::AccessMode::FullControl,
+                                    nndesk_proto::AccessMode::FullControl,
                                     profile.clone(),
                                     None,
                                     window,

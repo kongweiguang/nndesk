@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, Div, ElementId, FontWeight, Hsla, Image, ImageFormat, ObjectFit, SharedString,
     Window, assets::IconName, base::SelectableText, component::Icon, div, img, prelude::*, px,
 };
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
 
 use crate::session::input_bridge::current_local_os;
 use crate::theme::ThemeTokens;

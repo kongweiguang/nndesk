@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::AuthMethod;
 use nndesk_host::{
     fs_browser::list_directory_with_guard_blocking,
     host_file_security::build_headless_file_access_guard,
@@ -12,19 +11,20 @@ use nndesk_host::{
         peer_supports_live_preview, read_local_net_env_fast,
     },
 };
-use nndesk_infrastructure::FileAccessOperation;
-use nndesk_protocol::{
+use nndesk_platform::FileAccessOperation;
+use nndesk_proto::{
     CodecCapabilities, FEAT_APPS_CATALOG_V2, FEAT_DIAG_PROBE, FEAT_HOST_HDR10_ENCODE,
     FEAT_HOST_HEVC_ENCODE, FEAT_HOST_VIDEO_CAPS, FEAT_HOST_YUV444_ENCODE, FEAT_MOBILE_VIEWPORT_FIT,
     FEAT_REMOTE_FILE_OFFER, FEAT_STANDALONE_APP, FEAT_STANDALONE_APP_CATALOG,
     FEAT_STANDALONE_INPUT_EPOCH, FEAT_STANDALONE_LIVE_PREVIEW, FEAT_WEBRTC_SIGNAL,
     FileBrowserFrame, HostVideoCapabilities, PeerCapabilitiesExtInfo,
 };
+use nndesk_session_core::AuthMethod;
 
 /// 仅 Windows 交互桌面可宣告独立应用与目录能力，其余位必须完整；动态视频能力位必须真实反映宿主能力矩阵。
 #[test]
 fn headless_host_capabilities_ext_and_fast_net_env_are_consistent() {
-    use nndesk_domain::VideoCodecKind;
+    use nndesk_proto::VideoCodecKind;
 
     let backend = default_platform_capture_backend_label();
     assert!(!backend.is_empty());
@@ -69,7 +69,7 @@ fn headless_host_capabilities_ext_and_fast_net_env_are_consistent() {
             supports_hdr10: true,
         })
     );
-    assert!(hw_info.supports(nndesk_protocol::FEAT_APP_ICONS));
+    assert!(hw_info.supports(nndesk_proto::FEAT_APP_ICONS));
     assert!(hw_info.hw_encode);
     assert_eq!(hw_info.capture_backend, backend);
     for bit in [
@@ -216,11 +216,11 @@ async fn video_capabilities_publisher_serializes_coalesces_and_retries_on_failur
         time::Duration,
     };
 
-    use nndesk_domain::VideoCodecKind;
     use nndesk_host::session_pumps::{
         PublishedPeerCapabilitiesState, run_video_capabilities_publisher,
     };
-    use nndesk_protocol::encode_host_video_capability_bits;
+    use nndesk_proto::VideoCodecKind;
+    use nndesk_proto::encode_host_video_capability_bits;
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
 

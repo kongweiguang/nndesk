@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use super::win_wgc_popup::{aligned_size, clip};
-use nndesk_application::DiscoveredWindowRect as Rect;
+use nndesk_session_core::DiscoveredWindowRect as Rect;
 use std::sync::Arc;
 use windows::{
     Graphics::{Capture::Direct3D11CaptureFrame, DirectX::Direct3D11::IDirect3DDevice, SizeInt32},

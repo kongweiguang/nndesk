@@ -32,11 +32,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::ports::transport::PeerTransport;
-use nndesk_infrastructure::platform::virtual_file_source::{
+use nndesk_platform::platform::virtual_file_source::{
     DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, VirtualFileChunkSource, VirtualFileError,
 };
-use nndesk_protocol::{BulkFrame, FileTransferFrame, OfferedRemoteFile};
+use nndesk_proto::{BulkFrame, FileTransferFrame, OfferedRemoteFile};
+use nndesk_session_core::ports::transport::PeerTransport;
 use tokio_util::sync::CancellationToken;
 
 use crate::viewer_session::LiveViewerSession;
@@ -389,7 +389,7 @@ pub fn mount_offered_remote_files(
 pub fn mount_offered_virtual_tree(
     session: &Arc<LiveViewerSession>,
     offer_id: u64,
-    entries: Vec<nndesk_protocol::VirtualClipboardTreeEntry>,
+    entries: Vec<nndesk_proto::VirtualClipboardTreeEntry>,
 ) {
     if entries.is_empty() {
         clear_offered_remote_files(session);

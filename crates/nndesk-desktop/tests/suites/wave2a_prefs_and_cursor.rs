@@ -13,7 +13,7 @@ use nndesk_desktop::session_bridge::{
 #[test]
 fn tray_tooltip_formats_unique_controller_devices() {
     let make_controller = |endpoint: &str, name: &str| IncomingControllerSession {
-        session_id: nndesk_domain::SessionId::new(),
+        session_id: nndesk_proto::SessionId::new(),
         peer_endpoint: EndpointIdentity::parse(endpoint).expect("valid endpoint identity"),
         client_name: name.to_owned(),
         client_os: DeviceOs::Windows,
@@ -62,7 +62,7 @@ fn controlled_tray_badge_rgba_composites_cleanly() {
 #[test]
 fn tray_tooltip_truncates_long_emoji_names_without_losing_suffixes() {
     let make_controller = |endpoint: &str, name: &str| IncomingControllerSession {
-        session_id: nndesk_domain::SessionId::new(),
+        session_id: nndesk_proto::SessionId::new(),
         peer_endpoint: EndpointIdentity::parse(endpoint).expect("valid endpoint identity"),
         client_name: name.to_owned(),
         client_os: DeviceOs::Windows,
@@ -123,7 +123,7 @@ async fn port_forward_persistence_auth_mode_hot_sync_and_pref_error_propagation(
         Arc::new(FailingAutoStartAndSleep),
     );
     // 仅当未设置外部 NNDESK_CONFIG_ROOT 时断言真实错误透传。
-    if std::env::var_os(nndesk_infrastructure::CONFIG_ROOT_ENV_VAR).is_none() {
+    if std::env::var_os(nndesk_platform::CONFIG_ROOT_ENV_VAR).is_none() {
         let auto_err = prefs_err_mgr
             .apply_auto_start(true)
             .expect_err("自启写入失败必须向 UI 返回真实错误，禁止静默吞错");
@@ -464,7 +464,7 @@ async fn multi_session_cursor_refcount_cross_thread_drop_and_display_spec_cache(
         height: 1440,
         refresh_hz: 120,
         make_primary: true,
-        mode: nndesk_domain::VirtualDisplayMode::SuperScreenExclusive,
+        mode: nndesk_proto::VirtualDisplayMode::SuperScreenExclusive,
     };
     session_b.set_local_display_spec(Some(custom_spec));
     assert_eq!(bridge_b.local_display_spec(), Some(custom_spec));

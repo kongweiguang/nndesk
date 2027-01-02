@@ -1,12 +1,12 @@
 //! 单应用会话的文件剪贴板专用接收器；拒绝其他批量通道和文件操作。
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::{BulkFrame, FileTransferFrame};
+use nndesk_session_core::{
     BulkChannelKind, FileTransferService, ports::transport::PeerTransport,
     tools::VirtualClipboardShelf,
 };
-use nndesk_protocol::{BulkFrame, FileTransferFrame};
-use nndesk_transport::IrohPeerTransport;
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -93,7 +93,7 @@ pub fn spawn_clipboard_bulk(
 
 /// 只有已授权供给架内的窗口读取会进入文件服务，其余请求立即结束。
 pub async fn handle_clipboard_stream(
-    stream: &dyn nndesk_application::ports::transport::BulkStream,
+    stream: &dyn nndesk_session_core::ports::transport::BulkStream,
     transfer: &FileTransferService,
     shelf: &VirtualClipboardShelf,
     epoch: CancellationToken,

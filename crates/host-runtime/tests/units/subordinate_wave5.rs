@@ -11,7 +11,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_media::{
+    CodecBackendKind, EffectiveVideoFormat, EncoderBackendChoice, EncoderFailureKind,
+    EncoderSelectionOverride, EncoderSelectionRequest, HostEncoderFailure, HostMediaConfig,
+    HostMediaRunner, plan_encoder_candidates,
+};
+use nndesk_net::{
+    EndpointConfig, IrohPeerTransport, IrohTransportEndpoint, PeerTransport, TransportEndpoint,
+};
+use nndesk_proto::{
+    AccessPolicy, ChromaSubsampling, ColorDepth, DeviceOs, StreamProfile, VideoCodecKind,
+};
+use nndesk_session_core::{
     AppError, CodecCapabilities, DefaultHostAuthVerifier, FileTransferService,
     HostPlatformCapabilities, HostSessionConfig, HostSessionOrchestrator, RemotePowerAction,
     ShutdownDeadline,
@@ -23,17 +34,6 @@ use nndesk_application::{
         system::HostPowerControlPort,
         transport::VideoSendBackpressureToken,
     },
-};
-use nndesk_domain::{
-    AccessPolicy, ChromaSubsampling, ColorDepth, DeviceOs, StreamProfile, VideoCodecKind,
-};
-use nndesk_media::{
-    CodecBackendKind, EffectiveVideoFormat, EncoderBackendChoice, EncoderFailureKind,
-    EncoderSelectionOverride, EncoderSelectionRequest, HostEncoderFailure, HostMediaConfig,
-    HostMediaRunner, plan_encoder_candidates,
-};
-use nndesk_transport::{
-    EndpointConfig, IrohPeerTransport, IrohTransportEndpoint, PeerTransport, TransportEndpoint,
 };
 use tokio::{
     sync::{Notify, watch},
@@ -844,8 +844,8 @@ async fn paused_bridge_drains_residual_frames_without_publishing() {
 }
 
 /// 构造测试显示器描述，统一提供同步请求和编排器初始拓扑使用的字段。
-fn test_descriptor(id: u16, width: u32, height: u32) -> nndesk_protocol::DisplayDescriptor {
-    nndesk_protocol::DisplayDescriptor {
+fn test_descriptor(id: u16, width: u32, height: u32) -> nndesk_proto::DisplayDescriptor {
+    nndesk_proto::DisplayDescriptor {
         id,
         name: format!("display-{id}"),
         model_name: None,
@@ -1076,7 +1076,7 @@ fn host_deps(
         }),
         injector_factory: Arc::new(|_| Ok(Box::new(NoopInputInjector))),
         encoder_override: Some(encoder_override),
-        relay_cap_policy_provider: Arc::new(|| nndesk_transport::RelayCapPolicy::PublicDefault),
+        relay_cap_policy_provider: Arc::new(|| nndesk_net::RelayCapPolicy::PublicDefault),
     }
 }
 
@@ -1311,7 +1311,7 @@ async fn effective_primary_prefers_confirmed_runner_over_desired_topology() {
 /// 300 kbps / 5 屏时活跃副屏为 75 kbps，但暂停待命副屏必须固定为 64 kbps。
 #[test]
 fn paused_secondary_standby_bitrate_is_64_at_300_over_5() {
-    let plan = nndesk_domain::stream::plan_display_budgets(300, 5, 60);
+    let plan = nndesk_proto::domain::stream::plan_display_budgets(300, 5, 60);
     assert_eq!(super::secondary_sync_bitrate(true, &plan), 75);
     assert_eq!(super::secondary_sync_bitrate(false, &plan), 64);
 }
@@ -1695,7 +1695,7 @@ async fn paused_subordinates_sync_full_format_and_resume_with_latest_config() {
         assert_eq!((entry.enc_cfg.width, entry.enc_cfg.height), (1_280, 720));
     }
     wait_for_config(&configurations, |cfg| {
-        cfg.bitrate_kbps == nndesk_domain::stream::MIN_ENCODER_BITRATE_KBPS
+        cfg.bitrate_kbps == nndesk_proto::domain::stream::MIN_ENCODER_BITRATE_KBPS
             && cfg.chroma == ChromaSubsampling::Yuv444
             && cfg.color_depth == ColorDepth::Bit10
             && (cfg.width, cfg.height) == (1_280, 720)
@@ -1754,7 +1754,7 @@ async fn paused_subordinates_sync_full_format_and_resume_with_latest_config() {
         assert_eq!((entry.enc_cfg.width, entry.enc_cfg.height), (640, 360));
     }
     wait_for_config(&configurations, |cfg| {
-        cfg.bitrate_kbps == nndesk_domain::stream::MIN_ENCODER_BITRATE_KBPS
+        cfg.bitrate_kbps == nndesk_proto::domain::stream::MIN_ENCODER_BITRATE_KBPS
             && cfg.chroma == ChromaSubsampling::Yuv420
             && (cfg.width, cfg.height) == (640, 360)
     })
@@ -3291,7 +3291,7 @@ async fn openh264_last_candidate_recovery_restarts_full_chain() {
         cfg,
         false,
         caps.supported_codecs.clone(),
-        nndesk_application::resolve_h264_profile_hint(&caps),
+        nndesk_session_core::resolve_h264_profile_hint(&caps),
     );
     let candidates = plan_encoder_candidates(&request);
     assert!(!candidates.is_empty(), "测试前置必须存在 OpenH264 基础候选");
@@ -3423,7 +3423,7 @@ async fn claim_recovery_pending_inplace_retry_cannot_release_in_flight() {
         super::retry_pending_inplace(
             &mut entries,
             &std::collections::HashSet::from([1]),
-            &nndesk_domain::stream::plan_display_budgets(500, 2, 60),
+            &nndesk_proto::domain::stream::plan_display_budgets(500, 2, 60),
         );
         let entry = entries.get(&1).expect("原地重试不得清除重建状态");
         assert_eq!(entry.enc_cfg, before);
@@ -3506,7 +3506,7 @@ async fn requires_rebuild_pending_is_never_downgraded_to_inplace() {
         super::retry_pending_inplace(
             &mut entries,
             &std::collections::HashSet::from([1]),
-            &nndesk_domain::stream::plan_display_budgets(500, 2, 60),
+            &nndesk_proto::domain::stream::plan_display_budgets(500, 2, 60),
         );
         let entry = entries.get(&1).expect("重建 pending 副屏");
         assert_eq!(entry.enc_cfg, before);
@@ -3824,9 +3824,9 @@ mod wave13_contract;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn orchestrator_reconcile_active_display_rolls_back_failed_target_without_clobbering_newer_switch()
  {
-    use nndesk_application::{ControlMessage, ViewerConnectRequest, ViewerSessionOrchestrator};
-    use nndesk_domain::{AccessMode, SessionId};
-    use nndesk_protocol::AuthMethod;
+    use nndesk_proto::AuthMethod;
+    use nndesk_proto::{AccessMode, SessionId};
+    use nndesk_session_core::{ControlMessage, ViewerConnectRequest, ViewerSessionOrchestrator};
 
     let orchestrator = test_orchestrator();
     orchestrator.update_displays(vec![
@@ -4007,9 +4007,9 @@ async fn orchestrator_reconcile_active_display_rolls_back_failed_target_without_
 /// 证明观看端最终确定性地收敛到 `Some(C)`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delayed_rollback_negotiate_is_overridden_by_ordered_confirmed_switch_negotiate() {
-    use nndesk_application::{ControlMessage, ViewerConnectRequest, ViewerSessionOrchestrator};
-    use nndesk_domain::{AccessMode, SessionId};
-    use nndesk_protocol::AuthMethod;
+    use nndesk_proto::AuthMethod;
+    use nndesk_proto::{AccessMode, SessionId};
+    use nndesk_session_core::{ControlMessage, ViewerConnectRequest, ViewerSessionOrchestrator};
 
     let orchestrator = test_orchestrator();
     orchestrator.update_displays(vec![
@@ -4309,13 +4309,13 @@ impl ScreenCapturer for RenumberingCapturer {
 /// 辅助创建与真实回环 endpoint 配对的编排器会话，复用 B2 测试夹具避免重复样板。
 async fn setup_b2_session_fixture() -> (
     Arc<HostSessionOrchestrator>,
-    nndesk_domain::SessionId,
+    nndesk_proto::SessionId,
     Arc<IrohTransportEndpoint>,
     Arc<IrohTransportEndpoint>,
     LoopbackPeers,
-    nndesk_application::ViewerSessionOrchestrator,
-    nndesk_domain::SessionGeneration,
-    nndesk_protocol::StreamNegotiation,
+    nndesk_session_core::ViewerSessionOrchestrator,
+    nndesk_proto::SessionGeneration,
+    nndesk_proto::StreamNegotiation,
 ) {
     setup_b2_session_fixture_with_enumerator(None).await
 }
@@ -4323,21 +4323,21 @@ async fn setup_b2_session_fixture() -> (
 /// 构造可选注入显示器枚举器的 B2/B8 会话夹具，避免触碰真实宿主机显示器。
 async fn setup_b2_session_fixture_with_enumerator(
     enumerator: Option<
-        Arc<dyn Fn() -> Vec<nndesk_application::ports::media::DisplayInfo> + Send + Sync>,
+        Arc<dyn Fn() -> Vec<nndesk_session_core::ports::media::DisplayInfo> + Send + Sync>,
     >,
 ) -> (
     Arc<HostSessionOrchestrator>,
-    nndesk_domain::SessionId,
+    nndesk_proto::SessionId,
     Arc<IrohTransportEndpoint>,
     Arc<IrohTransportEndpoint>,
     LoopbackPeers,
-    nndesk_application::ViewerSessionOrchestrator,
-    nndesk_domain::SessionGeneration,
-    nndesk_protocol::StreamNegotiation,
+    nndesk_session_core::ViewerSessionOrchestrator,
+    nndesk_proto::SessionGeneration,
+    nndesk_proto::StreamNegotiation,
 ) {
-    use nndesk_application::{ViewerConnectRequest, ViewerSessionOrchestrator};
-    use nndesk_domain::AccessMode;
-    use nndesk_protocol::AuthMethod;
+    use nndesk_proto::AccessMode;
+    use nndesk_proto::AuthMethod;
+    use nndesk_session_core::{ViewerConnectRequest, ViewerSessionOrchestrator};
 
     let mut orch = HostSessionOrchestrator::new(
         AccessPolicy::default(),
@@ -4435,7 +4435,7 @@ async fn setup_b2_session_fixture_with_enumerator(
 /// 才发射重编号帧 `actual=0`；编排器、运行器、光标路由与发出的 `NegotiateStream` 必须经确认路径全部收敛到 `0`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b2_confirm_switch_converges_to_renumbered_actual_display_id() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, peers, viewer, viewer_gen, _init_neg) =
         setup_b2_session_fixture().await;
@@ -4479,7 +4479,7 @@ async fn b2_confirm_switch_converges_to_renumbered_actual_display_id() {
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 3,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -4627,7 +4627,7 @@ async fn b2_confirm_switch_converges_to_renumbered_actual_display_id() {
 /// 被新目标 C(2) 取代或回滚至 A(0)，释放锁后必须完全跳过对 B(1) 的物理 `confirm_primary_display_switch`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b2_superseded_queued_switch_skips_physical_confirm_under_runner_op_lock() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture().await;
@@ -4656,7 +4656,7 @@ async fn b2_superseded_queued_switch_skips_physical_confirm_under_runner_op_lock
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -4795,7 +4795,7 @@ async fn b2_superseded_queued_switch_skips_physical_confirm_under_runner_op_lock
 /// 若编排器被更新目标 C(2) 取代，退订完成后二次复核必须拦截并跳过对 B(1) 的物理切屏。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b2_superseded_during_subordinate_teardown_skips_physical_switch() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture().await;
@@ -4824,7 +4824,7 @@ async fn b2_superseded_during_subordinate_teardown_skips_physical_switch() {
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -4985,7 +4985,7 @@ async fn b2_superseded_during_subordinate_teardown_skips_physical_switch() {
 /// 若在消费恢复事件前编排器已被更新切屏 `2` 取代，则恢复事件必须被丢弃而不覆写 `2`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_runtime_recovery_renumber_reconciles_abr_without_switching_back_to_reassigned_id() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     use crate::session_pumps::media::{
         DisplaySwitchAction, MAX_DISPLAY_SWITCH_RETRIES, display_switch_action,
@@ -5025,7 +5025,7 @@ async fn b8_runtime_recovery_renumber_reconciles_abr_without_switching_back_to_r
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -5099,8 +5099,8 @@ async fn b8_runtime_recovery_renumber_reconciles_abr_without_switching_back_to_r
     let mut pending_display_switch: Option<u16> = Some(0);
     let mut display_switch_retries = 1u8;
     let mut last_runner_instance_id: Option<u64> = None;
-    let mut sync_state = nndesk_application::SessionTopologySyncState::for_startup();
-    let rec_injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::for_startup();
+    let rec_injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel_token = CancellationToken::new();
     let mut pending_recovery_negotiation: Option<crate::session_pumps::PendingRecoveryNegotiation> =
@@ -5356,13 +5356,13 @@ async fn b8_runtime_recovery_renumber_reconciles_abr_without_switching_back_to_r
 
 /// 记录拓扑更新/重置事件的测试注入器，用于验证 B8.2 对账期间注入器收到交换后的新坐标/分辨率。
 struct RecordingTopologyInjector {
-    updates: Arc<Mutex<Vec<Vec<nndesk_application::ports::media::DisplayInfo>>>>,
+    updates: Arc<Mutex<Vec<Vec<nndesk_session_core::ports::media::DisplayInfo>>>>,
 }
 
-impl nndesk_application::ports::media::InputInjector for RecordingTopologyInjector {
+impl nndesk_session_core::ports::media::InputInjector for RecordingTopologyInjector {
     fn inject_reliable(
         &mut self,
-        _event: &nndesk_application::ReliableInputEvent,
+        _event: &nndesk_session_core::ReliableInputEvent,
     ) -> Result<(), AppError> {
         Ok(())
     }
@@ -5377,7 +5377,7 @@ impl nndesk_application::ports::media::InputInjector for RecordingTopologyInject
     fn inject_mouse_relative(&mut self, _dx: i16, _dy: i16) -> Result<(), AppError> {
         Ok(())
     }
-    fn update_displays(&mut self, displays: Vec<nndesk_application::ports::media::DisplayInfo>) {
+    fn update_displays(&mut self, displays: Vec<nndesk_session_core::ports::media::DisplayInfo>) {
         self.updates
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -5395,8 +5395,8 @@ fn make_named_descriptor(
     width: u32,
     height: u32,
     x: i32,
-) -> nndesk_protocol::DisplayDescriptor {
-    nndesk_protocol::DisplayDescriptor {
+) -> nndesk_proto::DisplayDescriptor {
+    nndesk_proto::DisplayDescriptor {
         id,
         name: name.to_owned(),
         model_name: None,
@@ -5419,8 +5419,8 @@ fn make_named_display_info(
     width: u32,
     height: u32,
     x: i32,
-) -> nndesk_application::ports::media::DisplayInfo {
-    nndesk_application::ports::media::DisplayInfo {
+) -> nndesk_session_core::ports::media::DisplayInfo {
+    nndesk_session_core::ports::media::DisplayInfo {
         id,
         name: name.to_owned(),
         model_name: None,
@@ -5443,7 +5443,7 @@ fn make_named_display_info(
 /// 随后下一拍 ABR 对账应干净收敛至 `1`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_1_abr_fences_stale_switch_when_runtime_recovery_advances_mid_tick() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture().await;
@@ -5477,7 +5477,7 @@ async fn b8_1_abr_fences_stale_switch_when_runtime_recovery_advances_mid_tick() 
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -5569,8 +5569,8 @@ async fn b8_1_abr_fences_stale_switch_when_runtime_recovery_advances_mid_tick() 
 
     // 3. 下一拍对账干净收敛至 1，无任何 select_display(0)。
     let mut last_active = orchestrator.active_display_id(sid);
-    let mut sync_state = nndesk_application::SessionTopologySyncState::for_startup();
-    let rec_injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::for_startup();
+    let rec_injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -5635,7 +5635,7 @@ async fn b8_1_abr_fences_stale_switch_when_runtime_recovery_advances_mid_tick() 
 /// 发送 `DisplayTopology`，且 `NegotiateStream(1)` 携带 A 的 `1920x1080`（而非旧 `2560x1440`）。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_2_runtime_recovery_refreshes_unequal_resolution_swapped_topology() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture_with_enumerator(Some(Arc::new(|| {
@@ -5674,7 +5674,7 @@ async fn b8_2_runtime_recovery_refreshes_unequal_resolution_swapped_topology() {
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -5693,12 +5693,12 @@ async fn b8_2_runtime_recovery_refreshes_unequal_resolution_swapped_topology() {
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let injector_updates = Arc::new(Mutex::new(Vec::new()));
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(RecordingTopologyInjector {
             updates: Arc::clone(&injector_updates),
         })));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
     let mut last_active = orchestrator.active_display_id(sid);
@@ -5796,7 +5796,7 @@ async fn b8_2_runtime_recovery_refreshes_unequal_resolution_swapped_topology() {
 /// 必须更新编排器拓扑、让注入器把 `id=1` 映射至 `x=0` (`\\.\DISPLAY1`)、发送 `DisplayTopology` 与 `NegotiateStream(1)`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_2_runtime_recovery_refreshes_equal_resolution_swapped_topology() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture_with_enumerator(Some(Arc::new(|| {
@@ -5835,7 +5835,7 @@ async fn b8_2_runtime_recovery_refreshes_equal_resolution_swapped_topology() {
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -5854,12 +5854,12 @@ async fn b8_2_runtime_recovery_refreshes_equal_resolution_swapped_topology() {
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let injector_updates = Arc::new(Mutex::new(Vec::new()));
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(RecordingTopologyInjector {
             updates: Arc::clone(&injector_updates),
         })));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
     let mut last_active = orchestrator.active_display_id(sid);
@@ -5952,7 +5952,7 @@ async fn b8_2_runtime_recovery_refreshes_equal_resolution_swapped_topology() {
 /// 待 `active_display_id = 1` 发布完成后的下一拍 ABR 必须干净收敛至 `1`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_1_in_progress_publication_retains_recovery_event_until_active_id_updates() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture_with_enumerator(Some(Arc::new(|| {
@@ -5991,7 +5991,7 @@ async fn b8_1_in_progress_publication_retains_recovery_event_until_active_id_upd
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -6010,8 +6010,8 @@ async fn b8_1_in_progress_publication_retains_recovery_event_until_active_id_upd
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -6150,7 +6150,7 @@ async fn b8_1_in_progress_publication_retains_recovery_event_until_active_id_upd
 /// B8.2 回归（空枚举 / 过期枚举 / 拓扑代次冲突均保留事件直到新拓扑提交成功）。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_2_topology_validation_failures_retain_event_until_fresh_topology_commits() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let enum_mode = Arc::new(AtomicUsize::new(0));
     let orch_slot: Arc<Mutex<Option<Arc<HostSessionOrchestrator>>>> = Arc::new(Mutex::new(None));
@@ -6222,7 +6222,7 @@ async fn b8_2_topology_validation_failures_retain_event_until_fresh_topology_com
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -6239,12 +6239,12 @@ async fn b8_2_topology_validation_failures_retain_event_until_fresh_topology_com
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let injector_updates = Arc::new(Mutex::new(Vec::new()));
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(RecordingTopologyInjector {
             updates: Arc::clone(&injector_updates),
         })));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
     let mut last_active = orchestrator.active_display_id(sid);
@@ -6384,7 +6384,7 @@ async fn b8_2_topology_validation_failures_retain_event_until_fresh_topology_com
 async fn b8_3_spontaneous_same_backend_renumber_reconciles_abr_without_corrective_switch() {
     use std::sync::atomic::AtomicU16;
 
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     use crate::session_pumps::media::{
         DisplaySwitchAction, display_switch_action, settle_display_switch, sync_runner_switch_state,
@@ -6395,7 +6395,9 @@ async fn b8_3_spontaneous_same_backend_renumber_reconciles_abr_without_correctiv
         current_id: Arc<AtomicU16>,
     }
     impl ScreenCapturer for SameDeviceRenumberCapturer {
-        fn displays(&self) -> Result<Vec<nndesk_application::ports::media::DisplayInfo>, AppError> {
+        fn displays(
+            &self,
+        ) -> Result<Vec<nndesk_session_core::ports::media::DisplayInfo>, AppError> {
             let id = self.current_id.load(Ordering::Acquire);
             Ok(vec![make_named_display_info(
                 id,
@@ -6429,18 +6431,18 @@ async fn b8_3_spontaneous_same_backend_renumber_reconciles_abr_without_correctiv
         fn capture_next(
             &mut self,
             _timeout_ms: u32,
-        ) -> Result<nndesk_application::ports::media::CaptureOutcome, AppError> {
+        ) -> Result<nndesk_session_core::ports::media::CaptureOutcome, AppError> {
             let id = self.current_id.load(Ordering::Acquire);
             let width = 64u32;
             let height = 64u32;
             let stride = width * 4;
-            Ok(nndesk_application::ports::media::CaptureOutcome::Frame(
-                nndesk_application::ports::media::CapturedFrame {
+            Ok(nndesk_session_core::ports::media::CaptureOutcome::Frame(
+                nndesk_session_core::ports::media::CapturedFrame {
                     display_id: id,
                     width,
                     height,
                     stride,
-                    pixel_format: nndesk_application::ports::media::PixelFormat::Bgra8,
+                    pixel_format: nndesk_session_core::ports::media::PixelFormat::Bgra8,
                     capture_timestamp_us: 1_000,
                     dirty_rects: Vec::new(),
                     data: vec![64; (stride * height) as usize],
@@ -6502,7 +6504,7 @@ async fn b8_3_spontaneous_same_backend_renumber_reconciles_abr_without_correctiv
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "GDI",
         view_only: false,
         peer_supported: true,
@@ -6535,8 +6537,8 @@ async fn b8_3_spontaneous_same_backend_renumber_reconciles_abr_without_correctiv
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -6637,7 +6639,7 @@ async fn b8_3_spontaneous_same_backend_renumber_reconciles_abr_without_correctiv
 /// 传输恢复后重试成功并清空；若运行器被替换（`runner_instance_id` 变化），必须直接清空过期重试项。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn n8_pending_recovery_negotiation_retries_and_clears_on_runner_replacement() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, dead_peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture_with_enumerator(Some(Arc::new(|| {
@@ -6678,7 +6680,7 @@ async fn n8_pending_recovery_negotiation_retries_and_clears_on_runner_replacemen
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -6693,8 +6695,8 @@ async fn n8_pending_recovery_negotiation_retries_and_clears_on_runner_replacemen
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -6853,7 +6855,7 @@ async fn n8_pending_recovery_negotiation_retries_and_clears_on_runner_replacemen
 struct MutatingTopologyInjector {
     orchestrator: Arc<HostSessionOrchestrator>,
     triggered: Arc<AtomicBool>,
-    replacement_displays: Vec<nndesk_protocol::DisplayDescriptor>,
+    replacement_displays: Vec<nndesk_proto::DisplayDescriptor>,
     updates: Arc<Mutex<Vec<Vec<DisplayInfo>>>>,
 }
 
@@ -6872,10 +6874,10 @@ impl MutatingTopologyInjector {
     }
 }
 
-impl nndesk_application::ports::media::InputInjector for MutatingTopologyInjector {
+impl nndesk_session_core::ports::media::InputInjector for MutatingTopologyInjector {
     fn inject_reliable(
         &mut self,
-        _event: &nndesk_application::ReliableInputEvent,
+        _event: &nndesk_session_core::ReliableInputEvent,
     ) -> Result<(), AppError> {
         Ok(())
     }
@@ -6905,7 +6907,7 @@ impl nndesk_application::ports::media::InputInjector for MutatingTopologyInjecto
 /// 均必须收敛至 `2`，不得因 gen 1 迟到误确认 `1`、误清 gen 2 或把 A 误切回 `0`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_4_consecutive_recoveries_0_1_2_converge_without_switch_back() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     // 子用例 A：跨拍延迟枚举使 gen 1 保留，随后合并 gen 2 (0->1->2, prior=[0, 1]) 一次性收敛至 2。
     let enum_mode = Arc::new(AtomicUsize::new(0));
@@ -6952,7 +6954,7 @@ async fn b8_4_consecutive_recoveries_0_1_2_converge_without_switch_back() {
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -6969,9 +6971,9 @@ async fn b8_4_consecutive_recoveries_0_1_2_converge_without_switch_back() {
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
     let injector_updates = Arc::new(Mutex::new(Vec::new()));
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(RecordingTopologyInjector {
             updates: Arc::clone(&injector_updates),
         })));
@@ -7147,7 +7149,7 @@ async fn b8_4_consecutive_recoveries_0_1_2_converge_without_switch_back() {
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -7164,8 +7166,8 @@ async fn b8_4_consecutive_recoveries_0_1_2_converge_without_switch_back() {
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -7292,7 +7294,7 @@ async fn b8_4_consecutive_recoveries_0_1_2_converge_without_switch_back() {
 /// 且槽位 `1` 被他屏取代时，必须返回 `StaleTopology`、保留恢复事件并拒绝确认，直到新鲜匹配拓扑 `G+2` 到达。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_2_concurrent_topology_replacement_during_delivery_retains_recovery_until_fresh_match() {
-    use nndesk_application::{ControlMessage, RuntimeDisplayRecoveryConfirmOutcome};
+    use nndesk_session_core::{ControlMessage, RuntimeDisplayRecoveryConfirmOutcome};
 
     let (orchestrator, sid, host_ep, viewer_ep, peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture_with_enumerator(Some(Arc::new(|| {
@@ -7341,7 +7343,7 @@ async fn b8_2_concurrent_topology_replacement_during_delivery_retains_recovery_u
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -7358,10 +7360,10 @@ async fn b8_2_concurrent_topology_replacement_during_delivery_retains_recovery_u
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
     let triggered = Arc::new(AtomicBool::new(false));
     let updates = Arc::new(Mutex::new(Vec::new()));
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(MutatingTopologyInjector {
             orchestrator: Arc::clone(&orchestrator),
             triggered: Arc::clone(&triggered),
@@ -7476,7 +7478,7 @@ async fn b8_2_concurrent_topology_replacement_during_delivery_retains_recovery_u
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_3_vram_handoff_reopened_before_first_frame_reconciles_abr_without_switch_back() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     use crate::session_pumps::media::{
         DisplaySwitchAction, display_switch_action, settle_display_switch, sync_runner_switch_state,
@@ -7518,7 +7520,7 @@ async fn b8_3_vram_handoff_reopened_before_first_frame_reconciles_abr_without_sw
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "GDI",
         view_only: false,
         peer_supported: true,
@@ -7543,8 +7545,8 @@ async fn b8_3_vram_handoff_reopened_before_first_frame_reconciles_abr_without_sw
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -7669,8 +7671,8 @@ async fn n10_no_enumerator_missing_or_blank_cached_descriptor_retains_recovery()
         assert_eq!(r.publish_runtime_display_recovery(0, 1, r"\\.\DISPLAY1"), 1);
     }
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
-    let mut sync_state = nndesk_application::SessionTopologySyncState::for_startup();
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::for_startup();
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -7790,8 +7792,8 @@ async fn n11_explicit_switch_back_to_previous_id_clears_obsolete_recovery() {
         Arc::new(Mutex::new(test_config(1500))),
     );
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
-    let mut sync_state = nndesk_application::SessionTopologySyncState::for_startup();
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::for_startup();
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -7844,7 +7846,7 @@ async fn n11_explicit_switch_back_to_previous_id_clears_obsolete_recovery() {
 /// 无论显式切屏是在恢复异步枚举期间到达（子用例 A）还是在恢复开始前已排队（子用例 B），显式切屏都必须胜出。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_5_explicit_selection_of_intermediate_prior_id_wins_over_coalesced_recovery() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     // 子用例 A：枚举阻塞期间处理真实 `SwitchDisplay(1)` 并排队 `run_locked_explicit_display_switch(..., 1)`。
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
@@ -7896,7 +7898,7 @@ async fn b8_5_explicit_selection_of_intermediate_prior_id_wins_over_coalesced_re
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -7917,7 +7919,7 @@ async fn b8_5_explicit_selection_of_intermediate_prior_id_wins_over_coalesced_re
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
 
@@ -7929,7 +7931,7 @@ async fn b8_5_explicit_selection_of_intermediate_prior_id_wins_over_coalesced_re
     let peer_rec = Arc::clone(&peers.host);
     let injector_rec = Arc::clone(&injector);
     let cancel_rec = cancel.clone();
-    let mut sync_rec = nndesk_application::SessionTopologySyncState::new(init_gen);
+    let mut sync_rec = nndesk_session_core::SessionTopologySyncState::new(init_gen);
     let recovery_task = tokio::spawn(async move {
         let mut p_neg = None;
         let mut last = orch_rec.active_display_id(sid);
@@ -8098,7 +8100,7 @@ async fn b8_5_explicit_selection_of_intermediate_prior_id_wins_over_coalesced_re
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -8126,8 +8128,8 @@ async fn b8_5_explicit_selection_of_intermediate_prior_id_wins_over_coalesced_re
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -8230,7 +8232,7 @@ async fn b8_5_explicit_selection_of_intermediate_prior_id_wins_over_coalesced_re
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_2_topology_replacement_during_subordinate_teardown_retains_recovery_without_stale_negotiation()
  {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture_with_enumerator(Some(Arc::new(|| {
@@ -8267,7 +8269,7 @@ async fn b8_2_topology_replacement_during_subordinate_teardown_retains_recovery_
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -8317,7 +8319,7 @@ async fn b8_2_topology_replacement_during_subordinate_teardown_retains_recovery_
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
 
@@ -8329,7 +8331,7 @@ async fn b8_2_topology_replacement_during_subordinate_teardown_retains_recovery_
     let peer_task = Arc::clone(&peers.host);
     let injector_task = Arc::clone(&injector);
     let cancel_task = cancel.clone();
-    let mut sync_task = nndesk_application::SessionTopologySyncState::new(init_gen);
+    let mut sync_task = nndesk_session_core::SessionTopologySyncState::new(init_gen);
     let first_task = tokio::spawn(async move {
         let mut p_neg = None;
         let mut last = orch_task.active_display_id(sid);
@@ -8404,7 +8406,7 @@ async fn b8_2_topology_replacement_during_subordinate_teardown_retains_recovery_
 
     // 下一拍新鲜匹配拓扑 G+2 提交后应正常收敛至 A at 1 (1920x1080)。
     let (latest_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(latest_gen);
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(latest_gen);
     let mut pending_neg = None;
     let mut last_active = orchestrator.active_display_id(sid);
     let mut pending = Some(0u16);
@@ -8480,7 +8482,7 @@ async fn b8_2_topology_replacement_during_subordinate_teardown_retains_recovery_
 /// 同时排队中的显式切屏必须围栏全部 ABR 确认/回退入口。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_6_older_explicit_switch_cannot_clear_or_rollback_newer_same_id_selection() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     struct BarrierFailFirstCapturer {
         selected: Arc<Mutex<Vec<u16>>>,
@@ -8602,7 +8604,7 @@ async fn b8_6_older_explicit_switch_cannot_clear_or_rollback_newer_same_id_selec
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -8816,7 +8818,7 @@ async fn b8_6_older_explicit_switch_cannot_clear_or_rollback_newer_same_id_selec
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_7_recovery_negotiation_retry_defers_on_reassigned_display_until_matching_device_returns()
  {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     let (orchestrator, sid, host_ep, viewer_ep, dead_peers, _viewer, _viewer_gen, _init_neg) =
         setup_b2_session_fixture_with_enumerator(Some(Arc::new(|| {
@@ -8857,7 +8859,7 @@ async fn b8_7_recovery_negotiation_retry_defers_on_reassigned_display_until_matc
     streams.configure_primary_cursor(super::PrimaryCursorConfig {
         display_id: 0,
         binding_generation: 1,
-        requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+        requested_mode: nndesk_proto::CursorMode::DesktopLocal,
         backend_label: "Stub",
         view_only: false,
         peer_supported: true,
@@ -8872,8 +8874,8 @@ async fn b8_7_recovery_negotiation_retry_defers_on_reassigned_display_until_matc
 
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let (init_gen, _) = orchestrator.displays_with_generation();
-    let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
-    let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+    let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
+    let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
         Arc::new(Mutex::new(Box::new(NoopInputInjector)));
     let cancel = CancellationToken::new();
     let mut pending_neg = None;
@@ -9014,12 +9016,12 @@ async fn b8_7_recovery_negotiation_retry_defers_on_reassigned_display_until_matc
 /// 使已排队的旧 `SwitchDisplay(old_virtual_id)` 任务安全跳过。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn n13_virtual_display_remap_retires_stale_pending_explicit_selection() {
-    use nndesk_application::{
+    use nndesk_proto::AuthMethod;
+    use nndesk_proto::{AccessMode, VirtualDisplayMode};
+    use nndesk_session_core::{
         ControlMessage, ViewerConnectRequest, ViewerSessionOrchestrator,
         ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
     };
-    use nndesk_domain::{AccessMode, VirtualDisplayMode};
-    use nndesk_protocol::AuthMethod;
 
     struct FakeVddPort {
         next_display_id: u16,
@@ -9226,7 +9228,7 @@ async fn n13_virtual_display_remap_retires_stale_pending_explicit_selection() {
 /// 若遇到运行期恢复重编号推进或运行器实例替换，必须放弃发布/回退并保留恢复事件 intact。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b8_8_abr_terminal_settlement_skips_when_runtime_recovery_or_runner_advances_behind_lock() {
-    use nndesk_application::ControlMessage;
+    use nndesk_session_core::ControlMessage;
 
     // 子用例 A：Confirmed + 锁内并发推进恢复 0 -> 1（A 从 0 变为 1，C 在 0）。
     {
@@ -9270,7 +9272,7 @@ async fn b8_8_abr_terminal_settlement_skips_when_runtime_recovery_or_runner_adva
         streams.configure_primary_cursor(super::PrimaryCursorConfig {
             display_id: 0,
             binding_generation: 1,
-            requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+            requested_mode: nndesk_proto::CursorMode::DesktopLocal,
             backend_label: "Stub",
             view_only: false,
             peer_supported: true,
@@ -9367,12 +9369,12 @@ async fn b8_8_abr_terminal_settlement_skips_when_runtime_recovery_or_runner_adva
 
         // 执行运行期恢复对账，验证编排器、注入器、光标路由与观看端协商干净收敛到 A(1, 1920x1080)。
         let injector_updates = Arc::new(Mutex::new(Vec::new()));
-        let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+        let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
             Arc::new(Mutex::new(Box::new(RecordingTopologyInjector {
                 updates: Arc::clone(&injector_updates),
             })));
         let (init_gen, _) = orchestrator.displays_with_generation();
-        let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
+        let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
         let cancel = CancellationToken::new();
         let mut pending_neg = None;
         let mut last_active = orchestrator.active_display_id(sid);
@@ -9512,7 +9514,7 @@ async fn b8_8_abr_terminal_settlement_skips_when_runtime_recovery_or_runner_adva
         streams.configure_primary_cursor(super::PrimaryCursorConfig {
             display_id: 0,
             binding_generation: 1,
-            requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+            requested_mode: nndesk_proto::CursorMode::DesktopLocal,
             backend_label: "Stub",
             view_only: false,
             peer_supported: true,
@@ -9631,12 +9633,12 @@ async fn b8_8_abr_terminal_settlement_skips_when_runtime_recovery_or_runner_adva
 
         // 不手动清理恢复事件，保持同一运行器直接执行下一拍恢复对账。
         let injector_updates = Arc::new(Mutex::new(Vec::new()));
-        let injector: Arc<Mutex<Box<dyn nndesk_application::ports::media::InputInjector>>> =
+        let injector: Arc<Mutex<Box<dyn nndesk_session_core::ports::media::InputInjector>>> =
             Arc::new(Mutex::new(Box::new(RecordingTopologyInjector {
                 updates: Arc::clone(&injector_updates),
             })));
         let (init_gen, _) = orchestrator.displays_with_generation();
-        let mut sync_state = nndesk_application::SessionTopologySyncState::new(init_gen);
+        let mut sync_state = nndesk_session_core::SessionTopologySyncState::new(init_gen);
         let cancel = CancellationToken::new();
         let mut pending_neg = None;
         let mut last_active = orchestrator.active_display_id(sid);
@@ -9808,7 +9810,7 @@ async fn b8_8_abr_terminal_settlement_skips_when_runtime_recovery_or_runner_adva
         streams.configure_primary_cursor(super::PrimaryCursorConfig {
             display_id: 0,
             binding_generation: 1,
-            requested_mode: nndesk_domain::CursorMode::DesktopLocal,
+            requested_mode: nndesk_proto::CursorMode::DesktopLocal,
             backend_label: "Stub",
             view_only: false,
             peer_supported: true,
@@ -10024,8 +10026,8 @@ async fn subordinate_entry_bridge_discards_inflight_frame_after_cancel() {
             |_timeout| {
                 entered_tx.send(()).unwrap();
                 release_rx.recv().unwrap();
-                Ok(nndesk_application::ports::media::EncodedFrame {
-                    header: nndesk_protocol::VideoFrameHeader {
+                Ok(nndesk_session_core::ports::media::EncodedFrame {
+                    header: nndesk_proto::VideoFrameHeader {
                         frame_seq: 99,
                         capture_timestamp_us: 99_000,
                         display_id: 1,

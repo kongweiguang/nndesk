@@ -34,7 +34,14 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_media::{
+    CaptureFactory, FrameBufferPool, InputInjectorFactory, has_audio_playback_endpoint,
+    has_paired_virtual_mic_endpoint,
+};
+use nndesk_net::{IrohPeerTransport, IrohTransportEndpoint, VideoDisplayBackpressureHub};
+use nndesk_platform::{HostServiceConfigPatch, create_host_power_control};
+use nndesk_proto::{EndpointIdentity, SessionId};
+use nndesk_session_core::{
     AppError, AudioEndpointPort, FileTransferService, HostSessionOrchestrator,
     PersistentTerminalPort, ShutdownDeadline,
     ports::{
@@ -42,13 +49,6 @@ use nndesk_application::{
         system::{ClipboardPort, HostPowerControlPort, SleepInhibitPort},
     },
 };
-use nndesk_domain::{EndpointIdentity, SessionId};
-use nndesk_infrastructure::{HostServiceConfigPatch, create_host_power_control};
-use nndesk_media::{
-    CaptureFactory, FrameBufferPool, InputInjectorFactory, has_audio_playback_endpoint,
-    has_paired_virtual_mic_endpoint,
-};
-use nndesk_transport::{IrohPeerTransport, IrohTransportEndpoint, VideoDisplayBackpressureHub};
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
@@ -256,10 +256,9 @@ pub struct HostRuntimeService {
     pub(super) disconnecting_ids: StdMutex<HashSet<SessionId>>,
     pub(super) pre_handshake_hook: StdMutex<Option<PreHandshakeHook>>,
     pub(super) config_root: StdMutex<Option<PathBuf>>,
-    pub(super) viewport_fit:
-        StdMutex<Option<Arc<nndesk_infrastructure::HostViewportFitController>>>,
+    pub(super) viewport_fit: StdMutex<Option<Arc<nndesk_platform::HostViewportFitController>>>,
     pub(super) drop_target_resolver: StdMutex<Option<DropTargetDirResolver>>,
-    pub(super) system_clipboard: StdMutex<Option<Arc<nndesk_infrastructure::SystemClipboardPort>>>,
+    pub(super) system_clipboard: StdMutex<Option<Arc<nndesk_platform::SystemClipboardPort>>>,
     pub(super) preferred_virtual_mic: Arc<StdRwLock<Option<String>>>,
     /// 运行期共享的自建私有中继码率上限（kbps），供内嵌宿主会话 ABR 每拍热读。
     pub(super) custom_relay_cap_bitrate_kbps: Arc<AtomicU32>,
@@ -274,7 +273,7 @@ pub struct HostRuntimeService {
 #[cfg(windows)]
 pub(crate) fn ensure_physical_input_executor_installed() -> Result<(), AppError> {
     let worker = nndesk_media::shared_win_sendinput_worker();
-    nndesk_infrastructure::install_global_physical_input_executor(worker).map_err(AppError::from)
+    nndesk_platform::install_global_physical_input_executor(worker).map_err(AppError::from)
 }
 
 #[cfg(not(windows))]
@@ -316,7 +315,7 @@ impl HostRuntimeService {
             system_clipboard: StdMutex::new(None),
             preferred_virtual_mic: Arc::new(StdRwLock::new(None)),
             custom_relay_cap_bitrate_kbps: Arc::new(AtomicU32::new(
-                nndesk_application::ports::storage::DEFAULT_CUSTOM_RELAY_CAP_BITRATE_KBPS,
+                nndesk_session_core::ports::storage::DEFAULT_CUSTOM_RELAY_CAP_BITRATE_KBPS,
             )),
             elevation_in_progress: Arc::new(AtomicBool::new(false)),
             window_cmd_tx: StdMutex::new(None),
@@ -359,7 +358,7 @@ impl HostRuntimeService {
             system_clipboard: StdMutex::new(None),
             preferred_virtual_mic: Arc::new(StdRwLock::new(None)),
             custom_relay_cap_bitrate_kbps: Arc::new(AtomicU32::new(
-                nndesk_application::ports::storage::DEFAULT_CUSTOM_RELAY_CAP_BITRATE_KBPS,
+                nndesk_session_core::ports::storage::DEFAULT_CUSTOM_RELAY_CAP_BITRATE_KBPS,
             )),
             elevation_in_progress: Arc::new(AtomicBool::new(false)),
             window_cmd_tx: StdMutex::new(None),

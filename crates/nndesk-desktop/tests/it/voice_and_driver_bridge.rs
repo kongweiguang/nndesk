@@ -7,10 +7,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use nndesk_application::{
-    AppError, AudioEndpointPort, ControlMessage, SystemControlKind,
-    ports::media::{AudioFrame, AudioPlayer},
-};
 use nndesk_desktop::{
     host_control::{
         HostPowerSessionGuard, cleanup_voice_state_on_disconnect,
@@ -25,15 +21,19 @@ use nndesk_desktop::{
         should_keep_local_mic_capture,
     },
 };
-use nndesk_domain::AudioDeviceBrief;
-use nndesk_infrastructure::{
+use nndesk_media::{PairedVirtualMicRoute, VirtualAudioFamily};
+use nndesk_platform::{
     DetectedVirtualDisplayDriver, DriverHealthReport, MTT_VDD_OFFICIAL_URL,
     PairedVirtualMicRoute as InfraPairedVirtualMicRoute, VB_CABLE_OFFICIAL_URL,
     VirtualAudioDriverHealth, VirtualAudioFamily as InfraVirtualAudioFamily,
     VirtualDisplayDriverHealth, create_host_power_control,
 };
-use nndesk_media::{PairedVirtualMicRoute, VirtualAudioFamily};
-use nndesk_protocol::HostPlatformCapabilities;
+use nndesk_proto::AudioDeviceBrief;
+use nndesk_proto::HostPlatformCapabilities;
+use nndesk_session_core::{
+    AppError, AudioEndpointPort, ControlMessage, SystemControlKind,
+    ports::media::{AudioFrame, AudioPlayer},
+};
 use nndesk_ui::DriverReadiness;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;

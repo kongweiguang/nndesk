@@ -4,7 +4,7 @@
 
 use std::sync::atomic::Ordering;
 
-use nndesk_application::{DisplayModeDescriptor, InstalledAppDescriptor};
+use nndesk_session_core::{DisplayModeDescriptor, InstalledAppDescriptor};
 use nndesk_ui::{AckOutcome, SystemControlAck, TrackedSystemControlAck};
 use tokio::sync::oneshot;
 
@@ -12,11 +12,11 @@ use super::super::{LiveViewerSession, MAX_PENDING_CONTROL_ACKS};
 
 impl LiveViewerSession {
     /// 安全动作由会话级状态机统一单次消费，不再进入多窗口共享的无序号回执队列。
-    const fn is_security_control_action(action: nndesk_application::SystemControlKind) -> bool {
+    const fn is_security_control_action(action: nndesk_session_core::SystemControlKind) -> bool {
         matches!(
             action,
-            nndesk_application::SystemControlKind::PrivacyScreen
-                | nndesk_application::SystemControlKind::LockRemoteInput
+            nndesk_session_core::SystemControlKind::PrivacyScreen
+                | nndesk_session_core::SystemControlKind::LockRemoteInput
         )
     }
 
@@ -42,9 +42,9 @@ impl LiveViewerSession {
         if !ack.accepted
             && matches!(
                 ack.action,
-                nndesk_application::SystemControlKind::VirtualDisplay
-                    | nndesk_application::SystemControlKind::AttachVirtualDisplay
-                    | nndesk_application::SystemControlKind::DetachVirtualDisplay
+                nndesk_session_core::SystemControlKind::VirtualDisplay
+                    | nndesk_session_core::SystemControlKind::AttachVirtualDisplay
+                    | nndesk_session_core::SystemControlKind::DetachVirtualDisplay
             )
         {
             let detail = ack
@@ -71,9 +71,9 @@ impl LiveViewerSession {
         if !ack.accepted
             && matches!(
                 ack.action,
-                nndesk_application::SystemControlKind::VirtualDisplay
-                    | nndesk_application::SystemControlKind::AttachVirtualDisplay
-                    | nndesk_application::SystemControlKind::DetachVirtualDisplay
+                nndesk_session_core::SystemControlKind::VirtualDisplay
+                    | nndesk_session_core::SystemControlKind::AttachVirtualDisplay
+                    | nndesk_session_core::SystemControlKind::DetachVirtualDisplay
             )
         {
             let detail = ack
@@ -94,7 +94,7 @@ impl LiveViewerSession {
     /// 本地发送失败立即按原 `request_seq` 走权威失败回执，撤销在途挂起而不等待 8 秒超时。
     pub fn push_local_tracked_send_failure(
         &self,
-        action: nndesk_application::SystemControlKind,
+        action: nndesk_session_core::SystemControlKind,
         request_seq: u64,
         detail: &str,
     ) {
@@ -250,7 +250,7 @@ impl LiveViewerSession {
     }
 
     /// 保留英文名、运行态和窗口标题，旧调用者只看到投影。
-    pub fn update_apps_catalog_v2(&self, apps: Vec<nndesk_application::AppCatalogEntryV2>) {
+    pub fn update_apps_catalog_v2(&self, apps: Vec<nndesk_session_core::AppCatalogEntryV2>) {
         self.catalog.publish(apps);
         self.notify_app_waiters();
     }
@@ -258,7 +258,7 @@ impl LiveViewerSession {
     /// 直接读取完整目录，避免从旧视图反推运行状态。
     pub fn cached_apps_catalog_v2(
         &self,
-    ) -> Vec<nndesk_application::ports::system::RemoteAppCatalogEntry> {
+    ) -> Vec<nndesk_session_core::ports::system::RemoteAppCatalogEntry> {
         self.catalog.cached()
     }
 
@@ -360,17 +360,17 @@ impl LiveViewerSession {
     /// 处理远端下发的 `HostInfo.host_name`：若当前会话标题仍为占位名或短码则即时自愈，并触发外部设备簿自愈钩子。
     pub(crate) fn notify_remote_host_name(
         &self,
-        remote_os: Option<nndesk_domain::DeviceOs>,
+        remote_os: Option<nndesk_proto::DeviceOs>,
         raw_host_name: &str,
     ) {
         let trimmed = raw_host_name.trim();
-        if nndesk_application::is_placeholder_device_name(trimmed) {
+        if nndesk_session_core::is_placeholder_device_name(trimmed) {
             return;
         }
         let clean_name: String = trimmed.chars().take(64).collect();
         let target_endpoint = self.orchestrator.snapshot().target_endpoint;
         let cur = self.device_name();
-        if (nndesk_application::is_placeholder_device_name(&cur)
+        if (nndesk_session_core::is_placeholder_device_name(&cur)
             || cur == target_endpoint.short_label())
             && self.update_device_name(clean_name.clone())
         {
@@ -408,7 +408,7 @@ impl LiveViewerSession {
 
     /// 为指定 `(session_id, secondary_display_id)` 登记零拷贝 `DecodedSurface` 最新帧槽。
     pub(crate) fn bind_surface_slot(
-        session_id: nndesk_domain::SessionId,
+        session_id: nndesk_proto::SessionId,
         secondary_display_id: Option<u16>,
         slot: std::sync::Arc<
             nndesk_media::AtomicLatestFrameSlot<nndesk_media::frame_pool::DecodedSurface>,
@@ -422,7 +422,7 @@ impl LiveViewerSession {
 
     /// 非阻塞拉取指定 `(session_id, secondary_display_id)` 最新一帧零拷贝解码表面。
     pub(crate) fn take_latest_surface(
-        session_id: nndesk_domain::SessionId,
+        session_id: nndesk_proto::SessionId,
         secondary_display_id: Option<u16>,
     ) -> Option<nndesk_media::frame_pool::DecodedSurface> {
         let slot = Self::surface_slot_registry()
@@ -435,7 +435,7 @@ impl LiveViewerSession {
 
     /// 在窗口关闭或流退订时注销对应零拷贝解码表面帧槽。
     pub(crate) fn remove_surface_slot(
-        session_id: nndesk_domain::SessionId,
+        session_id: nndesk_proto::SessionId,
         secondary_display_id: Option<u16>,
     ) {
         Self::surface_slot_registry()
@@ -445,7 +445,7 @@ impl LiveViewerSession {
     }
 
     /// 窗口关闭主会话时清理该会话下的全部零拷贝解码表面帧槽。
-    pub(crate) fn remove_all_surface_slots_for_session(session_id: nndesk_domain::SessionId) {
+    pub(crate) fn remove_all_surface_slots_for_session(session_id: nndesk_proto::SessionId) {
         Self::surface_slot_registry()
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -488,6 +488,6 @@ impl LiveViewerSession {
 }
 
 type SurfaceSlotMap = std::collections::HashMap<
-    (nndesk_domain::SessionId, Option<u16>),
+    (nndesk_proto::SessionId, Option<u16>),
     std::sync::Arc<nndesk_media::AtomicLatestFrameSlot<nndesk_media::frame_pool::DecodedSurface>>,
 >;

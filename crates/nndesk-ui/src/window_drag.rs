@@ -14,7 +14,7 @@ use gpui_kit::{
     Point, RenderOnce, StyleRefinement, Styled, Subscription, ViewElement, Window,
     WindowControlArea, canvas, div, prelude::*,
 };
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
 
 /// 触发窗口移动的最小指针位移（逻辑像素），对齐 GPUI 自身 `DRAG_THRESHOLD`。
 const DRAG_THRESHOLD_PX: f32 = 2.0;

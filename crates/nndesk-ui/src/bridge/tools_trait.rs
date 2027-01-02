@@ -8,11 +8,11 @@
 
 use std::collections::HashMap;
 
-use nndesk_application::{
+use nndesk_proto::{Device, DeviceId, QuickAppLaunchMode, QuickLaunchApp};
+use nndesk_session_core::{
     InstalledAppDescriptor, LinkDiagReport, PeerNetEnvSnapshot,
     ports::system::{PermissionStatus, PlatformPermissionState, RemoteAppCatalogEntry},
 };
-use nndesk_domain::{Device, DeviceId, QuickAppLaunchMode, QuickLaunchApp};
 use uuid::Uuid;
 
 use super::{

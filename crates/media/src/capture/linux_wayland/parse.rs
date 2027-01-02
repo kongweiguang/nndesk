@@ -11,7 +11,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use zbus::{
     Connection,
     zvariant::{Array, Dict, ObjectPath, OwnedValue, Structure, Value},

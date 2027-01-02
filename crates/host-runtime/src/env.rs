@@ -12,7 +12,7 @@
 
 use std::{collections::HashSet, future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
 use parking_lot::Mutex as FastMutex;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 

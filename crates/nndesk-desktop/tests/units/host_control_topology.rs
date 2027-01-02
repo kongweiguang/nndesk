@@ -13,7 +13,18 @@ use std::{
 
 use chrono::Utc;
 use crossbeam_channel::bounded;
-use nndesk_application::{
+use nndesk_media::{
+    HostMediaConfig, HostMediaRunner,
+    input::{DesktopRect, DisplayInputTopologyCache, VirtualDesktopBounds},
+};
+use nndesk_net::{AbrConfig, AbrController, EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    ClipboardOutboundGuard, FileSessionTrust, HostFileAccessGuard, HostFileAccessPolicy,
+};
+use nndesk_proto::{
+    AccessMode, AccessPolicy, DeviceOs, StreamProfile, VideoCodecKind, VirtualDisplayMode,
+};
+use nndesk_session_core::{
     AppError, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier, FileTransferService,
     HostPlatformCapabilities, HostSessionConfig, HostSessionOrchestrator, ReliableInputEvent,
     RemotePowerAction, ShutdownDeadline, SystemControlKind, ViewerConnectRequest,
@@ -29,17 +40,6 @@ use nndesk_application::{
     tools::VirtualClipboardShelf,
     viewer::handshake::execute_viewer_auth,
 };
-use nndesk_domain::{
-    AccessMode, AccessPolicy, DeviceOs, StreamProfile, VideoCodecKind, VirtualDisplayMode,
-};
-use nndesk_infrastructure::{
-    ClipboardOutboundGuard, FileSessionTrust, HostFileAccessGuard, HostFileAccessPolicy,
-};
-use nndesk_media::{
-    HostMediaConfig, HostMediaRunner,
-    input::{DesktopRect, DisplayInputTopologyCache, VirtualDesktopBounds},
-};
-use nndesk_transport::{AbrConfig, AbrController, EndpointConfig, IrohTransportEndpoint};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio_util::sync::CancellationToken;
 
@@ -303,7 +303,7 @@ struct TestHarness {
     fail_select: Arc<AtomicBool>,
     reported_display_id: Arc<Mutex<Option<u16>>>,
     enumerated_displays: Arc<Mutex<Vec<DisplayInfo>>>,
-    _viewer_peer: Arc<nndesk_transport::IrohPeerTransport>,
+    _viewer_peer: Arc<nndesk_net::IrohPeerTransport>,
     _host_ep: Arc<IrohTransportEndpoint>,
     _viewer_ep: Arc<IrohTransportEndpoint>,
 }
@@ -358,7 +358,7 @@ async fn build_harness() -> TestHarness {
     let accept_task = tokio::spawn(async move {
         let peer = host_ep_accept.accept_peer().await.expect("accept peer");
         let peer_arc = Arc::new(peer);
-        let transport: Box<dyn nndesk_application::ports::transport::PeerTransport> =
+        let transport: Box<dyn nndesk_session_core::ports::transport::PeerTransport> =
             Box::new(SharedPeerTransport::new(Arc::clone(&peer_arc)));
         let record = orch_accept
             .handle_incoming_peer(
@@ -376,14 +376,14 @@ async fn build_harness() -> TestHarness {
             .await
             .expect("connect peer"),
     );
-    let viewer_transport: Arc<dyn nndesk_application::ports::transport::PeerTransport> =
+    let viewer_transport: Arc<dyn nndesk_session_core::ports::transport::PeerTransport> =
         Arc::clone(&viewer_peer) as _;
     let req = ViewerConnectRequest {
         target: PeerAddress::from_endpoint(host_addr.endpoint_id),
         device_id: None,
         access_mode: AccessMode::FullControl,
         profile: StreamProfile::balanced(),
-        auth_method: nndesk_application::AuthMethod::TemporaryPin,
+        auth_method: nndesk_session_core::AuthMethod::TemporaryPin,
         credential: pin.into_bytes(),
         capabilities: caps.clone(),
         client_name: "parity-viewer".to_owned(),
@@ -424,8 +424,8 @@ async fn build_harness() -> TestHarness {
         height: 90,
         target_fps: 30,
         bitrate_kbps: 500,
-        chroma: nndesk_domain::ChromaSubsampling::Yuv420,
-        color_depth: nndesk_domain::ColorDepth::Bit8,
+        chroma: nndesk_proto::ChromaSubsampling::Yuv420,
+        color_depth: nndesk_proto::ColorDepth::Bit8,
         intra_refresh: true,
     }));
     let subordinate_runners =
@@ -494,7 +494,7 @@ async fn build_harness() -> TestHarness {
         abr_for_ctrl: Arc::new(Mutex::new(AbrController::new(AbrConfig::from_profile(
             &StreamProfile::balanced(),
         )))),
-        relay_cap_policy_provider: Arc::new(nndesk_transport::RelayCapPolicy::default),
+        relay_cap_policy_provider: Arc::new(nndesk_net::RelayCapPolicy::default),
         cfg_for_ctrl: enc_cfg,
         active_codec: Arc::new(Mutex::new(VideoCodecKind::H264)),
         active_hw_encode: Arc::new(AtomicBool::new(false)),
@@ -522,7 +522,7 @@ async fn build_harness() -> TestHarness {
         reclaim_notify: CancellationToken::new(),
         voice_op_lock: Arc::new(AsyncMutex::new(())),
         runner_op_lock: Arc::new(AsyncMutex::new(())),
-        input_uipi_blocked: Arc::new(nndesk_application::InputUipiBlockTracker::new()),
+        input_uipi_blocked: Arc::new(nndesk_session_core::InputUipiBlockTracker::new()),
         elevation_in_progress: Arc::new(AtomicBool::new(false)),
         window_cmd_tx: None,
         service_adopt_patch_builder: None,

@@ -6,7 +6,7 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, MouseButton, SharedString, Window, assets::IconName,
     component::Icon, div, prelude::*, px,
 };
-use nndesk_domain::AccessMode;
+use nndesk_proto::AccessMode;
 
 use crate::{
     session::{

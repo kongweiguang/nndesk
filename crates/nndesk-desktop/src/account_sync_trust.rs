@@ -14,14 +14,14 @@ use std::{
 };
 
 use chrono::{Local, Utc};
-use nndesk_application::ports::{
-    storage::DeviceRepository,
-    transport::{PeerAddress, TransportEndpoint},
-};
-use nndesk_domain::{
+use nndesk_proto::{
     AccessMode, AccessPolicy, AccountHostSnapshot, AccountScope, CloudControllerEntry,
     EndpointIdentity, SAME_ACCOUNT_HOST_TRUST_LABEL, SAME_ACCOUNT_MOBILE_TRUST_LABEL, TrustRecord,
     is_dynamic_same_account_trust_label,
+};
+use nndesk_session_core::ports::{
+    storage::DeviceRepository,
+    transport::{PeerAddress, TransportEndpoint},
 };
 use tracing::{debug, warn};
 
@@ -54,10 +54,10 @@ pub(super) struct PreparedCloudSync {
     pub(super) peer_hints: HashMap<String, PeerAddress>,
     pub(super) synced_endpoints: Vec<EndpointIdentity>,
     pub(super) controller_endpoints: Vec<EndpointIdentity>,
-    pub(super) more_devices: Vec<nndesk_domain::DeviceInfoItem>,
+    pub(super) more_devices: Vec<nndesk_proto::DeviceInfoItem>,
     pub(super) remote_count: usize,
     pub(super) pulled_host_name: Option<String>,
-    pub(super) reconciled_devices: Option<Vec<nndesk_domain::Device>>,
+    pub(super) reconciled_devices: Option<Vec<nndesk_proto::Device>>,
 }
 
 impl AccountSyncManager {
@@ -135,7 +135,8 @@ impl AccountSyncManager {
             if !cloud_host_endpoints.contains(&ep) {
                 cloud_host_endpoints.push(ep.clone());
             }
-            if ep == effective_host && !nndesk_application::is_placeholder_device_name(&item.name) {
+            if ep == effective_host && !nndesk_session_core::is_placeholder_device_name(&item.name)
+            {
                 let current_name = self
                     .device_name
                     .lock()
@@ -189,7 +190,7 @@ impl AccountSyncManager {
         if let Some(service) = &self.service_host {
             self_endpoints.push(service.endpoint_id());
         }
-        let more_devices = nndesk_application::build_more_device_info_items(
+        let more_devices = nndesk_session_core::build_more_device_info_items(
             self.local_self_device_info(),
             &self_endpoints,
             &cloud_host_endpoints,

@@ -8,7 +8,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::media::{CapturedFrame, PixelFormat};
+use nndesk_session_core::ports::media::{CapturedFrame, PixelFormat};
 
 /// 仅对真 `Bgra8` 4:4:4 采集源转换为紧凑 `Rgb8`（严格校验边界并忽略 stride 填充）。
 ///

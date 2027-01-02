@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::{DeviceId, MacAddress, WakeOnLanConfig};
+use nndesk_proto::{DeviceId, MacAddress, WakeOnLanConfig};
 
 use crate::{
     console::{MainConsoleView, modals::render_modal_header},

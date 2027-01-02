@@ -9,8 +9,8 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_application::ports::media::DisplayInfo;
-use nndesk_protocol::MouseButton;
+use nndesk_proto::MouseButton;
+use nndesk_session_core::ports::media::DisplayInfo;
 
 mod keyboard;
 mod mouse;

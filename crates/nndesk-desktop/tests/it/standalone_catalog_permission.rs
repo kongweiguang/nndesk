@@ -3,7 +3,7 @@
 #[path = "../../src/host_standalone_catalog_permission.rs"]
 mod permission;
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 /// 观看模式必须明确拒绝且不能调用枚举闭包；完全控制保留正常结果。
 #[test]

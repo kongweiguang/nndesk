@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{AppError, ports::media::AudioFrame};
+use nndesk_session_core::{AppError, ports::media::AudioFrame};
 
 use crate::audio::{
     AdaptiveJitterBuffer, JitterBufferStats, MAX_CATCHUP_DRIFT_PPM, MAX_STEADY_DRIFT_PPM,

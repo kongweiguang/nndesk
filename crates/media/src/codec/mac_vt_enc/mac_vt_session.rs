@@ -6,8 +6,8 @@
 
 use std::{ffi::c_void, ptr};
 
-use nndesk_application::{AppError, ports::media::EncoderConfig};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{AppError, ports::media::EncoderConfig};
 use tracing::{debug, info, warn};
 
 use crate::codec::{

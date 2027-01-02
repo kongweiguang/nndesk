@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, Bounds, Context, Corners, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, ScrollEvent, canvas, div, point, prelude::*, px, size,
 };
-use nndesk_application::{KeyState, NormalizedCoord, ReliableInputEvent};
+use nndesk_session_core::{KeyState, NormalizedCoord, ReliableInputEvent};
 
 use super::{AppWindowInputEvent, CanvasPressOutcome, StandaloneAppWindowView};
 use crate::{ScaleMode, ThemeTokens, ViewportGeometry, map_mouse_button};

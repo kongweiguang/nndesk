@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{AppError, ports::media::EncoderConfig};
+use nndesk_session_core::{AppError, ports::media::EncoderConfig};
 use windows::Win32::Graphics::{
     Direct3D11::{
         D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,

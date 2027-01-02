@@ -8,18 +8,18 @@ mod codec_generation;
 use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
-use nndesk_application::{AssistAuthMode, ShutdownDeadline, ports::storage::SecretVault};
-use nndesk_domain::{AccessPolicy, EndpointIdentity};
 use nndesk_host::{
     HeadlessHostConfig, HeadlessHostRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY,
     control_ipc::execute_control_request, host_prefs::HostRuntimePrefs,
 };
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DataDirLayout, HostAssistAuthModeDto, HostServiceConfigPatch, HostServiceRequest,
     HostServiceResponse, LocalSealedKeyFileProvider, PatchValue, SystemVirtualDisplayPort,
     decode_host_ipc_frame, encode_host_ipc_frame, encode_host_secret_b64,
 };
-use nndesk_protocol::{AuthMethod, AuthProof, compute_auth_proof_digest};
+use nndesk_proto::{AccessPolicy, EndpointIdentity};
+use nndesk_proto::{AuthMethod, AuthProof, compute_auth_proof_digest};
+use nndesk_session_core::{AssistAuthMode, ShutdownDeadline, ports::storage::SecretVault};
 use tempfile::tempdir;
 
 use super::CONTROL_IPC_TEST_LOCK;
@@ -404,7 +404,7 @@ async fn headless_host_runtime_applies_persisted_preferred_virtual_display_when_
 /// 且仅变更上限时不触发中继策略重绑。
 #[tokio::test]
 async fn wire_custom_relay_cap_validates_persists_applies_without_rebind() {
-    use nndesk_application::ports::storage::SettingsStore;
+    use nndesk_session_core::ports::storage::SettingsStore;
 
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
     let dir = tempdir().expect("tempdir");

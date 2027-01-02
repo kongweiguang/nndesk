@@ -15,13 +15,6 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError, SECURITY_RESOURCE_PRIVACY_SCREEN, SecurityCommandTicket,
-    clear_security_resource_ownership,
-    ports::system::{HostPlatformCapabilities, HostPowerControlPort, RemotePowerAction},
-    register_security_command, security_resource_has_owner, security_resource_owned_by,
-    security_resource_recovery_pending_for_owner,
-};
 use nndesk_desktop::{
     host_control::HostPowerSessionGuard,
     host_file_transfer_io::resolve_upload_target_path,
@@ -33,9 +26,16 @@ use nndesk_desktop::{
     },
     win_window_ops::scale_mini_window_size_for_dpi,
 };
-use nndesk_domain::{PrivacyScreenMode, SessionId};
-use nndesk_protocol::{
+use nndesk_proto::{
     FileBrowserFrame, KeyState, ModifierFlags, ReliableInputEvent, RemoteFsEntryKind,
+};
+use nndesk_proto::{PrivacyScreenMode, SessionId};
+use nndesk_session_core::{
+    AppError, SECURITY_RESOURCE_PRIVACY_SCREEN, SecurityCommandTicket,
+    clear_security_resource_ownership,
+    ports::system::{HostPlatformCapabilities, HostPowerControlPort, RemotePowerAction},
+    register_security_command, security_resource_has_owner, security_resource_owned_by,
+    security_resource_recovery_pending_for_owner,
 };
 use tempfile::TempDir;
 

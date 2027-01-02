@@ -181,13 +181,13 @@ pub use input::{
     CursorStateTracker, DesktopRect, HardwareScancode, InputInjectorFactory, VirtualDesktopBounds,
     decode_hardware_scancode, hid_usage_to_ps2_scancode, map_normalized_to_virtual_desktop,
 };
-pub use nndesk_application::ports::media::{
+pub use nndesk_proto::CursorCaptureMode;
+pub use nndesk_session_core::ports::media::{
     AudioCapturer, AudioFrame, AudioPlayer, CaptureOutcome, CapturedFrame, CursorInfo,
     CursorObservation, DecodedFrame, DirtyRect, DisplayInfo, EncodedFrame, EncodedPacketMeta,
     EncoderConfig, InputInjector, PixelFormat, ScreenCapturer, VideoDecoder, VideoEncoder,
     VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec,
 };
-pub use nndesk_domain::CursorCaptureMode;
 #[cfg(all(feature = "desktop", target_os = "macos"))]
 pub use pipeline::mac_vram_host::MacEncodeBackpressureProbe;
 #[cfg(feature = "desktop")]
@@ -210,6 +210,6 @@ pub use pipeline::{
 };
 
 /// 返回媒体层默认的推荐串流配置（均衡 60fps HEVC/H.264 模式），便于组合根初始化探针。
-pub fn default_stream_profile() -> nndesk_domain::StreamProfile {
-    nndesk_domain::StreamProfile::balanced()
+pub fn default_stream_profile() -> nndesk_proto::StreamProfile {
+    nndesk_proto::StreamProfile::balanced()
 }

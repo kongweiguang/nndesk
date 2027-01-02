@@ -5,15 +5,15 @@
 use std::time::Duration;
 
 use crossbeam_channel::unbounded;
-use nndesk_application::ports::transport::RelayPolicy;
 use nndesk_desktop::service_host_client::{ConvergenceState, ServiceHostClient};
-use nndesk_domain::{AccessPolicy, EndpointIdentity};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     HostAssistAuthModeDto, HostHardwareCodecDto, HostHardwareCodecModeDto, HostServiceAdoptPayload,
     HostServiceConfigPatch, HostServiceRequest, HostServiceResponse, HostServiceSnapshot,
     PatchValue, create_host_control_pipe_server, encode_host_secret_b64, read_host_ipc_frame,
     verify_host_control_pipe_client, write_host_ipc_frame,
 };
+use nndesk_proto::{AccessPolicy, EndpointIdentity};
+use nndesk_session_core::ports::transport::RelayPolicy;
 use tokio::sync::oneshot;
 
 fn endpoint(byte: char) -> EndpointIdentity {

@@ -8,7 +8,13 @@ use std::sync::{
 };
 
 use crossbeam_channel::Sender;
-use nndesk_application::{
+use nndesk_media::CaptureFactory;
+use nndesk_net::IrohTransportEndpoint;
+use nndesk_platform::{
+    EncryptedSecretVault, HostServiceConfigPatch, SystemClipboardPort, SystemVirtualDisplayPort,
+    create_sleep_inhibitor,
+};
+use nndesk_session_core::{
     FileTransferService, HostSessionOrchestrator,
     ports::{
         audio::AudioEndpointPort,
@@ -18,12 +24,6 @@ use nndesk_application::{
         terminal::PersistentTerminalPort,
     },
 };
-use nndesk_infrastructure::{
-    EncryptedSecretVault, HostServiceConfigPatch, SystemClipboardPort, SystemVirtualDisplayPort,
-    create_sleep_inhibitor,
-};
-use nndesk_media::CaptureFactory;
-use nndesk_transport::IrohTransportEndpoint;
 
 use super::super::WindowCommand;
 use super::{load_vault_service_secrets, resolve_startup_assist_auth_mode};
@@ -37,8 +37,7 @@ use crate::{
 pub(in crate::runtime) struct HostServiceStartParams {
     pub(in crate::runtime) config_root: std::path::PathBuf,
     pub(in crate::runtime) virtual_display: Arc<SystemVirtualDisplayPort>,
-    pub(in crate::runtime) viewport_fit_controller:
-        Arc<nndesk_infrastructure::HostViewportFitController>,
+    pub(in crate::runtime) viewport_fit_controller: Arc<nndesk_platform::HostViewportFitController>,
     pub(in crate::runtime) runtime_handle: tokio::runtime::Handle,
     pub(in crate::runtime) loopback_only: bool,
     pub(in crate::runtime) isolated_env: bool,
@@ -66,7 +65,7 @@ pub(in crate::runtime) fn build_and_start_host_service(
 ) -> Arc<HostRuntimeService> {
     let sys_clip = Arc::clone(&params.clipboard);
     if !params.isolated_env {
-        nndesk_infrastructure::bind_privacy_virtual_display_port(Some(Arc::clone(
+        nndesk_platform::bind_privacy_virtual_display_port(Some(Arc::clone(
             &params.virtual_display,
         )));
     }
@@ -148,10 +147,10 @@ pub(in crate::runtime) fn build_and_start_host_service(
                 allow_same_account: Some(ui_prefs.allow_same_account_control),
                 unattended_secret_b64: loaded_secrets.unattended_secret_patch,
                 account_session_json: loaded_secrets.account_session_patch,
-                preferred_virtual_display: nndesk_infrastructure::PatchValue::from_clearable(
+                preferred_virtual_display: nndesk_platform::PatchValue::from_clearable(
                     ui_prefs.preferred_virtual_display_driver.clone(),
                 ),
-                preferred_virtual_audio: nndesk_infrastructure::PatchValue::from_clearable(
+                preferred_virtual_audio: nndesk_platform::PatchValue::from_clearable(
                     ui_prefs.preferred_virtual_audio_driver.clone(),
                 ),
                 hardware_codec_enabled: Some(ui_prefs.hardware_codec_enabled),
@@ -172,20 +171,20 @@ pub(in crate::runtime) fn build_and_start_host_service(
                     .filter(|list| !list.is_empty())
                     .unwrap_or_else(|| fallback_displays.clone());
                 if let Some((screen_x, screen_y)) =
-                    nndesk_infrastructure::normalized_drop_to_screen_point(
+                    nndesk_platform::normalized_drop_to_screen_point(
                         &live_displays,
                         display_id,
                         x_norm,
                         y_norm,
                     )
                 {
-                    nndesk_infrastructure::resolve_drop_target_dir_at_point(
+                    nndesk_platform::resolve_drop_target_dir_at_point(
                         screen_x,
                         screen_y,
                         fallback_dir,
                     )
                 } else {
-                    nndesk_infrastructure::resolve_system_default_drop_dir(fallback_dir)
+                    nndesk_platform::resolve_system_default_drop_dir(fallback_dir)
                 }
             },
         ));

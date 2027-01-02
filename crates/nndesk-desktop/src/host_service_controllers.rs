@@ -11,11 +11,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::SessionId;
+use nndesk_session_core::{
     AppError, ControlMessage, ShutdownDeadline, ports::transport::PeerTransport,
 };
-use nndesk_domain::SessionId;
-use nndesk_transport::IrohPeerTransport;
 use tracing::warn;
 
 use super::{
@@ -38,17 +38,14 @@ impl HostRuntimeService {
     }
 
     /// 绑定具象 `SystemVirtualDisplayPort`，供无头主机入站鉴权通过后按需自动挂载并 15 秒延迟回收主虚拟屏。
-    pub fn set_system_virtual_display(
-        &self,
-        port: Arc<nndesk_infrastructure::SystemVirtualDisplayPort>,
-    ) {
+    pub fn set_system_virtual_display(&self, port: Arc<nndesk_platform::SystemVirtualDisplayPort>) {
         self.headless_display.set_port(port);
     }
 
     /// 仅在入站视频会话鉴权通过后核验是否存在活跃显示器；若为无头主机则自动挂载虚拟主屏并同步拓扑。
     pub(super) async fn prepare_headless_display_after_auth(
         &self,
-        record: &mut nndesk_application::HostSessionRecord,
+        record: &mut nndesk_session_core::HostSessionRecord,
         effective_deps: &mut super::HostRuntimeDeps,
         peer: &dyn PeerTransport,
     ) -> Result<(), AppError> {
@@ -148,13 +145,13 @@ impl HostRuntimeService {
     /// 绑定跨进程共享视口自适应控制器（支持网络闪断 120s 宽限期与提权移交系统服务平滑续接）。
     pub fn set_viewport_fit_controller(
         &self,
-        ctrl: Arc<nndesk_infrastructure::HostViewportFitController>,
+        ctrl: Arc<nndesk_platform::HostViewportFitController>,
     ) {
         *self.viewport_fit.lock().unwrap_or_else(|p| p.into_inner()) = Some(ctrl);
     }
 
     /// 绑定具象 `SystemClipboardPort`，供内嵌被控端检测文件剪贴板并下发 `RemoteFilesOffered`。
-    pub fn set_system_clipboard(&self, clip: Arc<nndesk_infrastructure::SystemClipboardPort>) {
+    pub fn set_system_clipboard(&self, clip: Arc<nndesk_platform::SystemClipboardPort>) {
         *self
             .system_clipboard
             .lock()
@@ -227,8 +224,8 @@ impl HostRuntimeService {
     /// 热更新内嵌被控端自建私有中继码率上限（kbps），活跃会话 ABR 在下一拍平滑应用且不重绑端点。
     pub fn set_custom_relay_cap_bitrate_kbps(&self, cap_kbps: u32) {
         let clamped = cap_kbps.clamp(
-            nndesk_application::ports::storage::MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS,
-            nndesk_application::ports::storage::MAX_CUSTOM_RELAY_CAP_BITRATE_KBPS,
+            nndesk_session_core::ports::storage::MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS,
+            nndesk_session_core::ports::storage::MAX_CUSTOM_RELAY_CAP_BITRATE_KBPS,
         );
         self.custom_relay_cap_bitrate_kbps
             .store(clamped, std::sync::atomic::Ordering::Release);

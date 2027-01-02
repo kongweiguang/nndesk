@@ -9,21 +9,21 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_desktop::{
+    host_service::{HostRuntimeDeps, HostRuntimeService},
+    shared_peer::{current_device_os, now_unix_us},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint, TransportEndpoint};
+use nndesk_platform::{InfraError, SystemControlAdapter, SystemControlBackend};
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::{AccessPolicy, StreamProfile, VideoCodecKind};
+use nndesk_session_core::{
     AppError, DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService, HostSessionConfig,
     HostSessionOrchestrator, ReliableInputEvent,
     ports::media::{
         CaptureOutcome, CapturedFrame, DisplayInfo, InputInjector, PixelFormat, ScreenCapturer,
     },
 };
-use nndesk_desktop::{
-    host_service::{HostRuntimeDeps, HostRuntimeService},
-    shared_peer::{current_device_os, now_unix_us},
-};
-use nndesk_domain::{AccessPolicy, StreamProfile, VideoCodecKind};
-use nndesk_infrastructure::{InfraError, SystemControlAdapter, SystemControlBackend};
-use nndesk_protocol::CodecCapabilities;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint, TransportEndpoint};
 
 pub const TEST_WIDTH: u32 = 640;
 pub const TEST_HEIGHT: u32 = 360;
@@ -212,7 +212,7 @@ impl RealHostHarness {
     /// 有界关闭被控端服务与双端 Iroh 端点，校验编排器活跃表归零并返回修饰键兜底释放次数。
     pub async fn shutdown(self) -> u32 {
         let sd =
-            nndesk_application::ShutdownDeadline::from_timeout(std::time::Duration::from_secs(3));
+            nndesk_session_core::ShutdownDeadline::from_timeout(std::time::Duration::from_secs(3));
         self.host_service.shutdown(sd).await.expect("host shutdown");
         assert!(
             self.host_orch.active_sessions().is_empty(),

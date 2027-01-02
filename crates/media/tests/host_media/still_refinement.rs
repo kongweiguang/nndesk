@@ -15,22 +15,22 @@ use image::{
     ColorType, ImageEncoder,
     codecs::png::{CompressionType, FilterType, PngEncoder},
 };
-use nndesk_application::{
-    AppError,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, CursorInfo, DecodedFrame, DisplayInfo, EncodedFrame,
-        PixelFormat, ScreenCapturer, VideoDecoder,
-    },
-};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, CursorCaptureMode, VideoCodecKind};
 use nndesk_media::{
     HostMediaConfig, StillRefinementLinkHealth, StillRefinementLinkProbe, ViewerMediaRunner,
     decode_lossless_still_to_bgra, encode_frame_to_lossless_still_png, frames_visually_identical,
     pipeline::HostMediaRunner, should_bypass_still_refinement,
 };
-use nndesk_protocol::{
+use nndesk_proto::{ChromaSubsampling, ColorDepth, CursorCaptureMode, VideoCodecKind};
+use nndesk_proto::{
     FrameFlags, LOSSLESS_STILL_SUBFORMAT_RGB24_PNG, MAX_LOSSLESS_STILL_BYTES, VideoFrameHeader,
     WireVideoCodec,
+};
+use nndesk_session_core::{
+    AppError,
+    ports::media::{
+        CaptureOutcome, CapturedFrame, CursorInfo, DecodedFrame, DisplayInfo, EncodedFrame,
+        PixelFormat, ScreenCapturer, VideoDecoder,
+    },
 };
 
 fn make_bgra_frame(

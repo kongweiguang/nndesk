@@ -1,4 +1,4 @@
-﻿//! macOS 原生视频编解码策略与 Annex-B 参数集引擎跨平台单元测试（可在 Windows/Linux/macOS 三端 100% 运行）：
+//! macOS 原生视频编解码策略与 Annex-B 参数集引擎跨平台单元测试（可在 Windows/Linux/macOS 三端 100% 运行）：
 //! 覆盖 `annex_b` Annex-B ↔ AVCC/HVCC 双向转换与参数集提取/剥离/变更检测/截断流防御、
 //! `mac_vt_policy` 全分支编码策略（H.264 `<=2560x1600` 低延迟码控、HEVC 禁用低延迟码控、`0.5s/1.35x` `DataRateLimits`）
 //! 以及 `-12903` 休眠恢复与在途序号门控状态机。
@@ -7,7 +7,6 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_domain::{ColorDepth, VideoCodecKind};
 use nndesk_media::codec::{
     annex_b::{
         ANNEX_B_START_CODE, ParameterSetCache, annex_b_to_length_prefixed,
@@ -21,6 +20,7 @@ use nndesk_media::codec::{
         should_apply_data_rate_limits, should_flush_each_frame, should_try_low_latency,
     },
 };
+use nndesk_proto::{ColorDepth, VideoCodecKind};
 
 /// 验证 Annex-B（3 字节与 4 字节起始码混合）↔ AVCC/HVCC 双向无损互转，覆盖 1/2/4 字节长度字段。
 #[test]

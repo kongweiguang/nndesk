@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
 use nndesk_ui::WheelSystemScrollScale;
 
 use super::WindowRegistry;

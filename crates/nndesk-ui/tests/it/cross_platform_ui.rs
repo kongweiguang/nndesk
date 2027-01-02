@@ -7,7 +7,8 @@ use crate::support::InMemoryUiBridge;
 use nndesk_ui::UiAppBridgeTools;
 use std::sync::Mutex;
 
-use nndesk_application::{
+use nndesk_proto::{AccessMode, CursorMode, DeviceOs, EndpointIdentity};
+use nndesk_session_core::{
     CursorShapeUpdate, HostPlatformCapabilities, KeyState, MacKeyMapping, MacModifierTarget,
     ModifierFlags, ReliableInputEvent, RemotePowerAction, SystemControlKind, ViewerSessionSnapshot,
     hid,
@@ -17,7 +18,6 @@ use nndesk_application::{
         system::{PermissionStatus, PlatformPermissionState},
     },
 };
-use nndesk_domain::{AccessMode, CursorMode, DeviceOs, EndpointIdentity};
 use nndesk_ui::{
     BannerTone, CursorOverlayStore, InputBridge, KeyDispatchOutcome, LocalShortcutAction,
     MACOS_TRAFFIC_LIGHT_INSET_PX, ScaleMode, SessionCommandBridge, SessionFeature,

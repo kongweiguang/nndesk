@@ -8,11 +8,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nndesk_infrastructure::{
+use nndesk_platform::{
     HostFileAccessGuard, InfraError, canonical_compare_key, dir_modified_unix_secs,
     normalize_display_path, resolve_authorized_root_directory,
 };
-use nndesk_protocol::{RemoteFsEntry, RemoteFsEntryKind};
+use nndesk_proto::{RemoteFsEntry, RemoteFsEntryKind};
 
 /// 计算目录浏览器的上级路径：盘符根或系统根返回 `Some("")` 以便跳转回“此电脑”根目录列表。
 pub(super) fn compute_parent_path(path: &Path) -> Option<String> {
@@ -63,7 +63,7 @@ pub(super) fn resolve_user_home_dir() -> Option<PathBuf> {
 /// 只读展开构造期快照中的真实 Known Folder；缺失字段保持缺失，绝不按 Profile 拼接猜测目录。
 #[cfg(windows)]
 pub(super) fn known_user_quick_dirs(
-    user_dirs: &nndesk_infrastructure::ActiveConsoleUserDirs,
+    user_dirs: &nndesk_platform::ActiveConsoleUserDirs,
 ) -> Vec<(&'static str, &Path)> {
     [
         ("桌面", user_dirs.desktop.as_deref()),
@@ -103,7 +103,7 @@ pub(super) fn collect_root_entries(
 
     #[cfg(windows)]
     {
-        if let Some(user_dirs) = nndesk_infrastructure::resolve_active_console_user_known_dirs() {
+        if let Some(user_dirs) = nndesk_platform::resolve_active_console_user_known_dirs() {
             for (label, path) in known_user_quick_dirs(&user_dirs) {
                 append_root_candidate(
                     guard,

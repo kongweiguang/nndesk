@@ -16,12 +16,12 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{AppError, ports::system::PlatformInputLockExecutor};
-use nndesk_infrastructure::{
+use nndesk_media::{InputInjectorFactory, WinSendInputWorker, shared_win_sendinput_worker};
+use nndesk_platform::{
     InfraError, PhysicalInputLockService, PhysicalInputOs, PrivacyStatePushRegistration,
     install_global_physical_input_executor,
 };
-use nndesk_media::{InputInjectorFactory, WinSendInputWorker, shared_win_sendinput_worker};
+use nndesk_session_core::{AppError, ports::system::PlatformInputLockExecutor};
 
 type TestResult = Result<(), Box<dyn Error>>;
 

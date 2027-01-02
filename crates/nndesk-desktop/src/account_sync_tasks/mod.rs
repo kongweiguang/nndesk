@@ -10,9 +10,9 @@ pub(in crate::account_sync) use relay_sync::urls_contain_relay;
 
 use std::sync::atomic::Ordering;
 
-use nndesk_application::ports::transport::TransportEndpoint;
-use nndesk_domain::{AccountScope, EndpointIdentity};
-use nndesk_infrastructure::cloud::is_device_unbound_error;
+use nndesk_platform::cloud::is_device_unbound_error;
+use nndesk_proto::{AccountScope, EndpointIdentity};
+use nndesk_session_core::ports::transport::TransportEndpoint;
 use tracing::debug;
 
 use super::{AccountSyncManager, account_scope_from_session};
@@ -285,7 +285,7 @@ impl AccountSyncManager {
             let list_has_authoritative_name = cloud_resp.devices.iter().any(|device| {
                 EndpointIdentity::parse(&device.endpoint_id).ok().as_ref() == Some(&endpoint)
                     && !device.name.trim().is_empty()
-                    && !nndesk_application::is_placeholder_device_name(&device.name)
+                    && !nndesk_session_core::is_placeholder_device_name(&device.name)
             });
             if !list_has_authoritative_name {
                 let _ = self

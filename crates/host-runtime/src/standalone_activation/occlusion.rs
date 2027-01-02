@@ -67,12 +67,12 @@ pub(super) fn is_verified_owned_transient(
     popup_style: bool,
     tool_or_no_activate: bool,
 ) -> bool {
-    nndesk_application::classify_window_relation(nndesk_application::WindowRelationFacts {
+    nndesk_session_core::classify_window_relation(nndesk_session_core::WindowRelationFacts {
         class_name,
         has_owner: true,
         owner_disabled,
         popup_style,
         tool_or_no_activate,
         visual_overlay_hint: false,
-    }) == nndesk_application::WindowRelationRole::VerifiedTransient
+    }) == nndesk_session_core::WindowRelationRole::VerifiedTransient
 }

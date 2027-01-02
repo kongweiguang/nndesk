@@ -10,21 +10,21 @@ use std::{
 
 use chrono::Utc;
 use crossbeam_channel::unbounded;
-use nndesk_application::{
+use nndesk_desktop::{runtime::DesktopRuntime, service_host_client::ServiceHostClient};
+use nndesk_platform::{
+    DataDirLayout, EncryptedSecretVault, HostServiceSnapshot, LocalSealedKeyFileProvider,
+    SqliteDeviceRepository,
+};
+use nndesk_proto::{
+    AccessMode, Device, DeviceOs, EndpointIdentity, LocalDeviceProvenance, MacAddress,
+    QuickAppLaunchMode, QuickLaunchApp, QuickLaunchPreset, StreamProfile, WakeOnLanConfig,
+};
+use nndesk_session_core::{
     ShutdownDeadline,
     ports::{
         storage::{DeviceRepository, SecretVault, SettingsStore},
         transport::TransportEndpoint,
     },
-};
-use nndesk_desktop::{runtime::DesktopRuntime, service_host_client::ServiceHostClient};
-use nndesk_domain::{
-    AccessMode, Device, DeviceOs, EndpointIdentity, LocalDeviceProvenance, MacAddress,
-    QuickAppLaunchMode, QuickLaunchApp, QuickLaunchPreset, StreamProfile, WakeOnLanConfig,
-};
-use nndesk_infrastructure::{
-    DataDirLayout, EncryptedSecretVault, HostServiceSnapshot, LocalSealedKeyFileProvider,
-    SqliteDeviceRepository,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -279,7 +279,7 @@ fn route(
                 .get(&ep)
                 .and_then(|view| view["name"].as_str())
                 .map(str::to_owned)
-                .filter(|name| !nndesk_application::is_placeholder_device_name(name));
+                .filter(|name| !nndesk_session_core::is_placeholder_device_name(name));
             let name = if let Some(override_name) = guard.register_name_override.clone() {
                 override_name
             } else if body["rebind"].as_bool().unwrap_or(false) {
@@ -828,7 +828,7 @@ fn delegated_desktop_controller_association_fold_and_account_switch_isolation() 
             .block_on(
                 desktop
                     .device_repo
-                    .list_account_devices(&nndesk_domain::AccountScope::new(&url_a, "u-alice"))
+                    .list_account_devices(&nndesk_proto::AccountScope::new(&url_a, "u-alice"))
             )
             .expect("list A scope")
             .iter()
@@ -839,7 +839,7 @@ fn delegated_desktop_controller_association_fold_and_account_switch_isolation() 
             .block_on(
                 desktop
                     .device_repo
-                    .list_account_devices(&nndesk_domain::AccountScope::new(&url_b, "u-bob"))
+                    .list_account_devices(&nndesk_proto::AccountScope::new(&url_b, "u-bob"))
             )
             .expect("list B scope")
             .iter()
@@ -1884,7 +1884,7 @@ fn slow_login_superseded_by_logout_is_discarded_before_any_writes() {
             .is_empty(),
         "被替代的登录不得发送设备注册请求"
     );
-    let scope_alice = nndesk_domain::AccountScope::new(&url, "u-alice");
+    let scope_alice = nndesk_proto::AccountScope::new(&url, "u-alice");
     assert!(
         rt_handle
             .block_on(desktop.device_repo.list_account_devices(&scope_alice))
@@ -1984,7 +1984,7 @@ fn slow_login_superseded_by_newer_login_is_discarded_before_any_writes() {
         .expect("vault session present");
     let stored: Value = serde_json::from_slice(&raw).expect("parse stored session");
     assert_eq!(stored["username"], json!("bob"));
-    let scope_alice = nndesk_domain::AccountScope::new(&url, "u-alice");
+    let scope_alice = nndesk_proto::AccountScope::new(&url, "u-alice");
     assert!(
         rt_handle
             .block_on(desktop.device_repo.list_account_devices(&scope_alice))
@@ -2002,7 +2002,7 @@ fn slow_login_superseded_by_newer_login_is_discarded_before_any_writes() {
 #[cfg(windows)]
 fn test_service_snapshot(
     host_ep: &EndpointIdentity,
-    binding: Option<nndesk_infrastructure::HostCloudBindingStateDto>,
+    binding: Option<nndesk_platform::HostCloudBindingStateDto>,
 ) -> HostServiceSnapshot {
     HostServiceSnapshot {
         config_revision: None,
@@ -2035,14 +2035,12 @@ fn spawn_service_pipe_responder<F>(
     tokio::task::JoinHandle<()>,
 )
 where
-    F: Fn(
-            nndesk_infrastructure::HostServiceRequest,
-        ) -> Option<nndesk_infrastructure::HostServiceResponse>
+    F: Fn(nndesk_platform::HostServiceRequest) -> Option<nndesk_platform::HostServiceResponse>
         + Send
         + Sync
         + 'static,
 {
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostServiceRequest, create_host_control_pipe_server, read_host_ipc_frame,
         verify_host_control_pipe_client, write_host_ipc_frame,
     };
@@ -2097,9 +2095,7 @@ where
 #[cfg(windows)]
 #[test]
 fn delegated_rebind_requires_service_confirmed_bound_snapshot() {
-    use nndesk_infrastructure::{
-        HostCloudBindingStateDto, HostServiceRequest, HostServiceResponse,
-    };
+    use nndesk_platform::{HostCloudBindingStateDto, HostServiceRequest, HostServiceResponse};
 
     let rt_handle = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -2362,7 +2358,7 @@ fn login_list_failure_leaves_settings_vault_session_devices_and_server_state_unt
             .is_none(),
         "列表失败不得留下 Vault 账号会话"
     );
-    let scope = nndesk_domain::AccountScope::new(&url, "u-alice");
+    let scope = nndesk_proto::AccountScope::new(&url, "u-alice");
     assert!(
         rt_handle
             .block_on(desktop.device_repo.list_account_devices(&scope))
@@ -2488,7 +2484,7 @@ fn login_register_new_name_not_applied_when_reconcile_fails() {
             .expect("load vault")
             .is_none()
     );
-    let scope = nndesk_domain::AccountScope::new(&url, "u-alice");
+    let scope = nndesk_proto::AccountScope::new(&url, "u-alice");
     assert!(
         rt_handle
             .block_on(desktop.device_repo.list_account_devices(&scope))
@@ -2590,9 +2586,7 @@ fn newer_post_register_list_host_name_wins_over_register_response() {
 #[cfg(windows)]
 #[test]
 fn delegated_rebind_rejects_when_session_generation_changes_during_ipc() {
-    use nndesk_infrastructure::{
-        HostCloudBindingStateDto, HostServiceRequest, HostServiceResponse,
-    };
+    use nndesk_platform::{HostCloudBindingStateDto, HostServiceRequest, HostServiceResponse};
 
     let rt_handle = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

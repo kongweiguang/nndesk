@@ -4,11 +4,11 @@
 
 use std::collections::HashMap;
 
-use nndesk_application::{WindowCaptureError as CaptureError, WindowInstanceToken};
-use nndesk_infrastructure::platform::win_apps::running::{
+use nndesk_media::input::win_window_input::Win32InputSystem;
+use nndesk_platform::platform::win_apps::running::{
     normalize_win_path, try_collect_windows_running_snapshot,
 };
-use nndesk_media::input::win_window_input::Win32InputSystem;
+use nndesk_session_core::{WindowCaptureError as CaptureError, WindowInstanceToken};
 
 use super::super::*;
 use super::{

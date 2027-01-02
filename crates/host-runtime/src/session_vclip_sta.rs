@@ -16,11 +16,11 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::ports::transport::PeerTransport;
-use nndesk_infrastructure::SystemClipboardPort;
+use nndesk_platform::SystemClipboardPort;
 #[cfg(any(windows, target_os = "macos"))]
-use nndesk_infrastructure::platform::virtual_file_source::VirtualFileChunkSource;
-use nndesk_protocol::VirtualClipboardTreeEntry;
+use nndesk_platform::platform::virtual_file_source::VirtualFileChunkSource;
+use nndesk_proto::VirtualClipboardTreeEntry;
+use nndesk_session_core::ports::transport::PeerTransport;
 #[cfg(windows)]
 use tracing::debug;
 
@@ -57,7 +57,7 @@ mod win_sta {
         sync::{Arc, Mutex, OnceLock, mpsc},
     };
 
-    use nndesk_infrastructure::platform::{
+    use nndesk_platform::platform::{
         virtual_file_source::{VirtualFileChunkSource, VirtualFileDescriptor},
         win_virtual_file_drop::{VirtualFileClipboardSession, place_virtual_files_on_clipboard},
     };
@@ -103,7 +103,7 @@ mod win_sta {
                     .name("nndesk-host-vfile-ole-sta".to_owned())
                     .spawn(move || {
                         // 在建立 Win32 消息队列前先附着至当前活动输入桌面，确保 `--worker` 的 OLE 剪贴板落在用户桌面上。
-                        let _ = nndesk_infrastructure::platform::win_session::sync_current_thread_to_active_input_desktop();
+                        let _ = nndesk_platform::platform::win_session::sync_current_thread_to_active_input_desktop();
                         // SAFETY: 首次 `PeekMessageW` 为当前线程创建 Win32 消息队列，保障后续 `PostThreadMessageW` 可靠唤醒。
                         unsafe {
                             let mut init_msg: MSG = std::mem::zeroed();
@@ -142,7 +142,7 @@ mod win_sta {
                             let _ = prev.clear();
                         }
                         // 锁屏/解锁/UAC 切换后重新附着当前活动输入桌面，避免 STA 线程停留在旧桌面句柄。
-                        let _ = nndesk_infrastructure::platform::win_session::sync_current_thread_to_active_input_desktop();
+                        let _ = nndesk_platform::platform::win_session::sync_current_thread_to_active_input_desktop();
                         match place_virtual_files_on_clipboard(descriptors, source) {
                             Ok(session) => {
                                 let seq = session.clipboard_sequence_after_place();
@@ -233,7 +233,7 @@ pub struct HostVirtualClipboardMount {
     clipboard: Option<Arc<SystemClipboardPort>>,
     active_source: Mutex<Option<Arc<WindowedBulkVirtualFileSource>>>,
     #[cfg(target_os = "macos")]
-    mac_promise: nndesk_infrastructure::MacPasteboardPromiseManager,
+    mac_promise: nndesk_platform::MacPasteboardPromiseManager,
 }
 
 impl HostVirtualClipboardMount {
@@ -247,7 +247,7 @@ impl HostVirtualClipboardMount {
             clipboard,
             active_source: Mutex::new(None),
             #[cfg(target_os = "macos")]
-            mac_promise: nndesk_infrastructure::MacPasteboardPromiseManager::new(
+            mac_promise: nndesk_platform::MacPasteboardPromiseManager::new(
                 std::env::temp_dir()
                     .join("nndesk-vclip-stage")
                     .join(format!("host-{}-{}", std::process::id(), session_token)),
@@ -315,7 +315,7 @@ impl HostVirtualClipboardMount {
                 {
                     top_names.push(top.to_owned());
                 }
-                mac_entries.push(nndesk_infrastructure::MacPasteboardTreeEntry {
+                mac_entries.push(nndesk_platform::MacPasteboardTreeEntry {
                     relative_path: rel,
                     is_dir: desc.is_directory(),
                     size_bytes: desc.size,

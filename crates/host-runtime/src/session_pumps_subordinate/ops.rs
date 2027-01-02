@@ -9,12 +9,12 @@
 
 use std::{any::Any, future::Future, pin::Pin, sync::Arc};
 
-use nndesk_application::{AppError, CodecCapabilities, ports::media::EncoderConfig};
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     EffectiveVideoFormat, EncoderSelectionRequest, FrameBufferPool, HostMediaConfig,
     HostMediaRunner,
 };
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{AppError, CodecCapabilities, ports::media::EncoderConfig};
 
 use super::{
     SessionPumpDeps, prepare_host_media_encoder, spawn_prepared_host_media_runner,

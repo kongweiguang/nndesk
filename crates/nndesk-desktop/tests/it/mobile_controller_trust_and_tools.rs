@@ -10,7 +10,23 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_desktop::{
+    host_service::{HostRuntimeDeps, HostRuntimeService},
+    port_forward_runtime::PortForwardRuntime,
+    runtime::DesktopRuntime,
+    server_client::{
+        ServerDeviceView, ServerDevicesListResponse, ServerMeResponse, is_controller_device_view,
+    },
+    shared_peer::{SharedPeerTransport, current_device_os},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::DataDirLayout;
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::{
+    AccessMode, AccessPolicy, DeviceOs, PortForwardDirection, PortMappingRule, PortProtocol,
+    PrivacyScreenMode, StreamProfile, VideoCodecKind,
+};
+use nndesk_session_core::{
     AppError, AuthMethod, ControlMessage, DefaultHostAuthVerifier, DisplayDescriptor,
     FileTransferService, HostSessionConfig, HostSessionOrchestrator, InstalledAppDescriptor,
     ReliableInputEvent, ShutdownDeadline, SystemControlKind, ViewerConnectRequest,
@@ -22,22 +38,6 @@ use nndesk_application::{
     },
     viewer::handshake::{execute_viewer_auth, execute_viewer_stream_negotiation},
 };
-use nndesk_desktop::{
-    host_service::{HostRuntimeDeps, HostRuntimeService},
-    port_forward_runtime::PortForwardRuntime,
-    runtime::DesktopRuntime,
-    server_client::{
-        ServerDeviceView, ServerDevicesListResponse, ServerMeResponse, is_controller_device_view,
-    },
-    shared_peer::{SharedPeerTransport, current_device_os},
-};
-use nndesk_domain::{
-    AccessMode, AccessPolicy, DeviceOs, PortForwardDirection, PortMappingRule, PortProtocol,
-    PrivacyScreenMode, StreamProfile, VideoCodecKind,
-};
-use nndesk_infrastructure::DataDirLayout;
-use nndesk_protocol::CodecCapabilities;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{

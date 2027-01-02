@@ -4,10 +4,10 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{ControlMessage, HostMediaProfileTransaction};
-use nndesk_domain::{
+use nndesk_proto::{
     ChromaSubsampling, ColorDepth, StreamProfile, TransportPathKind, VideoCodecKind,
 };
+use nndesk_session_core::{ControlMessage, HostMediaProfileTransaction};
 use tracing::warn;
 
 use super::{
@@ -25,7 +25,7 @@ use crate::{
 /// 而 Iroh 路径可能仍为 Relay；必须复用 ABR 泵同一采样源并调用 `reconfigure_for_path`，
 /// 确保 ABR 当前值与编码器配置完全一致且路径切换会清理旧基线，保持无头与桌面宿主语义一致。
 pub(super) fn reconfigure_hot_profile_abr(
-    abr: &mut nndesk_transport::AbrController,
+    abr: &mut nndesk_net::AbrController,
     profile: &StreamProfile,
     path: TransportPathKind,
     rtt_ms: u32,
@@ -41,7 +41,7 @@ fn commit_profile_non_runner_state(
     saved_hw_format: Option<(VideoCodecKind, ChromaSubsampling, ColorDepth)>,
     audio_enabled: bool,
     prev_audio: bool,
-    abr: nndesk_transport::AbrController,
+    abr: nndesk_net::AbrController,
 ) {
     *ctx.abr.lock().unwrap_or_else(|p| p.into_inner()) = abr;
     ctx.peer

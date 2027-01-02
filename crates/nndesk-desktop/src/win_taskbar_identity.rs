@@ -10,7 +10,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
 
 use crate::win_window_ops::SessionWindowTarget;
 

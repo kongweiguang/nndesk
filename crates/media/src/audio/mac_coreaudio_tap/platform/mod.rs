@@ -12,7 +12,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use nndesk_application::{
+use nndesk_session_core::{
     AppError,
     ports::media::{AudioCapturer, AudioFrame},
 };

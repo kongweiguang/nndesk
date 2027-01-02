@@ -8,16 +8,16 @@
 
 use std::path::{Path, PathBuf};
 
-use nndesk_application::{
-    AppError, FileTransferService, ports::transport::BulkStream, tools::VirtualClipboardShelf,
-};
 pub use nndesk_host_runtime::file_transfer_io::{
     DropTargetDirResolver, IncomingFileOffer, parse_drop_target_remote_path,
     receive_file_from_offer_with_resolver, resolve_upload_target_path,
     send_file_for_download_request, send_file_for_download_request_with_guard, send_file_reject,
 };
-use nndesk_infrastructure::HostFileAccessGuard;
-use nndesk_protocol::{BulkFrame, FileTransferFrame};
+use nndesk_platform::HostFileAccessGuard;
+use nndesk_proto::{BulkFrame, FileTransferFrame};
+use nndesk_session_core::{
+    AppError, FileTransferService, ports::transport::BulkStream, tools::VirtualClipboardShelf,
+};
 use tokio_util::sync::CancellationToken;
 
 /// 分流处理单条 `BulkChannelKind::FileTransfer` 流（无显式文件守卫兼容入口）。

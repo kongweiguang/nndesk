@@ -25,7 +25,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::ports::transport::RelayPolicy;
+use nndesk_session_core::ports::transport::RelayPolicy;
 
 use crate::{
     console::{MainConsoleView, NoticeKind, actions::relay_policy_matches_url},

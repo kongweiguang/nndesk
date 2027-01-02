@@ -13,7 +13,18 @@ use std::{
 
 use chrono::Utc;
 use crossbeam_channel::unbounded;
-use nndesk_application::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::DataDirLayout;
+use nndesk_proto::{
+    AccessMode, ChromaSubsampling, ColorDepth, DeviceId, DeviceOs, EndpointIdentity,
+    QuickLaunchApp, StreamProfile, TransferDirection, TransferState, TransferTask,
+    TransferTaskSpec, TransportPathKind, VideoCodecKind,
+};
+use nndesk_proto::{
+    BulkFrame, DatagramPacket, FileBrowserFrame, FileTransferFrame, RemoteFsEntryKind,
+    VideoFrameHeader,
+};
+use nndesk_session_core::{
     AppError, AuthMethod, BulkChannelKind, CodecCapabilities, ControlMessage,
     DisplayModeDescriptor, FileTransferService, InstalledAppDescriptor, StreamNegotiation,
     ViewerConnectRequest,
@@ -22,17 +33,6 @@ use nndesk_application::{
         TransportEndpoint,
     },
 };
-use nndesk_domain::{
-    AccessMode, ChromaSubsampling, ColorDepth, DeviceId, DeviceOs, EndpointIdentity,
-    QuickLaunchApp, StreamProfile, TransferDirection, TransferState, TransferTask,
-    TransferTaskSpec, TransportPathKind, VideoCodecKind,
-};
-use nndesk_infrastructure::DataDirLayout;
-use nndesk_protocol::{
-    BulkFrame, DatagramPacket, FileBrowserFrame, FileTransferFrame, RemoteFsEntryKind,
-    VideoFrameHeader,
-};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use nndesk_ui::{SessionCommandBridge, SystemControlAck};
 use tempfile::TempDir;
 use tokio::sync::Notify;
@@ -261,7 +261,7 @@ fn desktop_ui_bridge_persists_quick_apps_and_opens_file_transfer_window() {
     assert_eq!(reloaded.quick_apps.len(), 1);
     assert_eq!(reloaded.quick_apps[0].id, app_id);
 
-    let standalone = nndesk_domain::QuickAppLaunchMode::StandaloneApp;
+    let standalone = nndesk_proto::QuickAppLaunchMode::StandaloneApp;
     let first = QuickLaunchApp {
         id: Uuid::new_v4(),
         launch_mode: standalone,
@@ -307,14 +307,14 @@ fn desktop_ui_bridge_persists_quick_apps_and_opens_file_transfer_window() {
         .expect("remove quick app");
     assert!(after_remove.quick_apps.is_empty());
     assert!(bridge.remove_quick_app(device.id, app_id).is_err());
-    let mut lan = nndesk_domain::Device::new(
+    let mut lan = nndesk_proto::Device::new(
         "临时电脑",
         EndpointIdentity::parse("test-lan-12345").unwrap(),
         DeviceOs::Windows,
         Utc::now(),
     )
     .unwrap();
-    lan.discovery_source = nndesk_domain::DeviceDiscoverySource::LanMdns;
+    lan.discovery_source = nndesk_proto::DeviceDiscoverySource::LanMdns;
     desktop.set_cached_devices(vec![device.clone(), lan.clone()]);
     let saved = bridge
         .upsert_quick_app(lan.id, quick_app)
@@ -322,7 +322,7 @@ fn desktop_ui_bridge_persists_quick_apps_and_opens_file_transfer_window() {
     assert_eq!(saved.id, lan.id);
     assert_eq!(
         saved.discovery_source,
-        nndesk_domain::DeviceDiscoverySource::Saved
+        nndesk_proto::DeviceDiscoverySource::Saved
     );
     assert!(
         bridge
@@ -380,7 +380,7 @@ fn desktop_ui_bridge_persists_quick_apps_and_opens_file_transfer_window() {
     bridge.detach_and_close();
 
     rt.block_on(
-        desktop.shutdown(nndesk_application::ShutdownDeadline::from_timeout(
+        desktop.shutdown(nndesk_session_core::ShutdownDeadline::from_timeout(
             Duration::from_secs(4),
         )),
     )
@@ -461,7 +461,7 @@ async fn viewer_session_bridge_wiring_volume_lock_apps_and_close_window() {
     let apps = apps_rx.await.expect("installed apps waiter notified");
     assert_eq!(apps.len(), 1);
     assert_eq!(apps[0].name, "VS Code");
-    session.update_apps_catalog_v2(vec![nndesk_application::AppCatalogEntryV2 {
+    session.update_apps_catalog_v2(vec![nndesk_session_core::AppCatalogEntryV2 {
         name: "记事本".into(),
         english_name: Some("Notepad".into()),
         executable_path: "notepad.exe".into(),

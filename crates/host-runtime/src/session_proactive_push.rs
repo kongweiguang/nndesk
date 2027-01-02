@@ -11,9 +11,9 @@ pub(super) use crate::proactive_push::{
     ProactivePushDeps, ProactivePushTaskGuard, ProactiveSecurityMailbox, snapshot_from_port,
 };
 #[cfg(test)]
-use nndesk_application::SystemControlKind;
+use nndesk_proto::PrivacyScreenMode;
 #[cfg(test)]
-use nndesk_domain::PrivacyScreenMode;
+use nndesk_session_core::SystemControlKind;
 
 #[cfg(test)]
 #[path = "../tests/units/proactive_security_mailbox.rs"]

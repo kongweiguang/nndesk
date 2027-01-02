@@ -9,7 +9,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_protocol::VirtualClipboardTreeEntry;
+use nndesk_proto::VirtualClipboardTreeEntry;
 
 use super::{TransportProviderFn, WindowedVirtualFileChunkSource, submit_virtual_tree_for_owner};
 
@@ -46,7 +46,7 @@ impl DesktopVirtualClipboardMount {
         runtime: tokio::runtime::Handle,
         transport_provider: TransportProviderFn,
         entries: &[VirtualClipboardTreeEntry],
-        system_clipboard: Option<Arc<nndesk_infrastructure::SystemClipboardPort>>,
+        system_clipboard: Option<Arc<nndesk_platform::SystemClipboardPort>>,
     ) -> bool {
         if entries.is_empty() {
             self.withdraw();

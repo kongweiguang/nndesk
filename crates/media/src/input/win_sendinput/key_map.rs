@@ -5,7 +5,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_protocol::hid::{hid_to_win_scancode, usage as hid_usage};
+use nndesk_proto::protocol::hid::{hid_to_win_scancode, usage as hid_usage};
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{
         INPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
@@ -89,7 +89,7 @@ pub fn compute_wheel_mouse_data(delta: i16, high_resolution: bool) -> i32 {
     i32::from(delta).saturating_mul(scale)
 }
 
-/// 优先经 `nndesk_protocol::hid::hid_to_win_scancode` 解析 Windows 注入键位，缺失或未收录时回退到 `scancode`。
+/// 优先经 `nndesk_proto::protocol::hid::hid_to_win_scancode` 解析 Windows 注入键位，缺失或未收录时回退到 `scancode`。
 ///
 /// 设计原因与特殊键约束：
 /// - `PAUSE (0x48)` -> `VirtualKey { vk: VK_PAUSE (0x13), extended: false }`，避免单字节 `0x45` 误触 `NumLock`；

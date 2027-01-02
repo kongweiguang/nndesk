@@ -10,21 +10,21 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_desktop::{
+    runtime::DesktopRuntime,
+    shared_peer::current_device_os,
+    viewer_session::{LiveViewerSession, ViewerSessionInit},
+};
+use nndesk_net::build_share_ticket;
+use nndesk_platform::DataDirLayout;
+use nndesk_proto::{AccessMode, AccessPolicy, Device, DeviceOs, SessionPhase, StreamProfile};
+use nndesk_session_core::{
     AuthMethod, FileTransferService, RemotePowerAction, ShutdownDeadline, ViewerConnectRequest,
     ports::{
         storage::{DeviceRepository, SettingsStore},
         transport::{RelayPolicy, TransportEndpoint},
     },
 };
-use nndesk_desktop::{
-    runtime::DesktopRuntime,
-    shared_peer::current_device_os,
-    viewer_session::{LiveViewerSession, ViewerSessionInit},
-};
-use nndesk_domain::{AccessMode, AccessPolicy, Device, DeviceOs, SessionPhase, StreamProfile};
-use nndesk_infrastructure::DataDirLayout;
-use nndesk_transport::build_share_ticket;
 use nndesk_ui::SessionLaunchRequest;
 use tempfile::TempDir;
 
@@ -110,22 +110,22 @@ async fn viewer_leaves_streaming_and_stops_decoder_when_host_disconnects() {
 async fn host_capture_access_denied_propagates_failed_phase_and_uac_warning() {
     let temp = TempDir::new().expect("temp dir");
     let host_ep = Arc::new(
-        nndesk_transport::IrohTransportEndpoint::bind(nndesk_transport::EndpointConfig::loopback())
+        nndesk_net::IrohTransportEndpoint::bind(nndesk_net::EndpointConfig::loopback())
             .await
             .expect("bind host endpoint"),
     );
     let viewer_ep = Arc::new(
-        nndesk_transport::IrohTransportEndpoint::bind(nndesk_transport::EndpointConfig::loopback())
+        nndesk_net::IrohTransportEndpoint::bind(nndesk_net::EndpointConfig::loopback())
             .await
             .expect("bind viewer endpoint"),
     );
     let host_addr = host_ep.local_peer_address().expect("host addr");
 
-    let host_config = nndesk_application::HostSessionConfig {
+    let host_config = nndesk_session_core::HostSessionConfig {
         host_name: "uac-host".to_owned(),
         host_os: current_device_os(),
         capabilities: h264_software_caps(),
-        displays: vec![nndesk_application::DisplayDescriptor {
+        displays: vec![nndesk_session_core::DisplayDescriptor {
             id: 0,
             name: "显示器 1".to_owned(),
             model_name: None,
@@ -142,10 +142,10 @@ async fn host_capture_access_denied_propagates_failed_phase_and_uac_warning() {
         default_profile: StreamProfile::balanced(),
     };
     let host_orch = Arc::new(
-        nndesk_application::HostSessionOrchestrator::new(
+        nndesk_session_core::HostSessionOrchestrator::new(
             AccessPolicy::default(),
             host_config,
-            Arc::new(nndesk_application::DefaultHostAuthVerifier),
+            Arc::new(nndesk_session_core::DefaultHostAuthVerifier),
             None,
         )
         .expect("host orch"),
@@ -165,7 +165,7 @@ async fn host_capture_access_denied_propagates_failed_phase_and_uac_warning() {
         vec![],
         dl_dir,
     );
-    deps.system_control = Arc::new(nndesk_infrastructure::SystemControlAdapter::with_backend(
+    deps.system_control = Arc::new(nndesk_platform::SystemControlAdapter::with_backend(
         Arc::new(crate::common::RecordingSystemControl::default()),
     ));
     deps.prefer_hardware_encoder = false;
@@ -173,12 +173,12 @@ async fn host_capture_access_denied_propagates_failed_phase_and_uac_warning() {
     deps.enable_audio_capture = false;
     deps.use_paired_capture_and_input = false;
     deps.capturer_builder = Arc::new(|_, _| {
-        Err(nndesk_application::AppError::Media(
+        Err(nndesk_session_core::AppError::Media(
             "DuplicateOutput 失败：拒绝访问。 (0x80070005)".to_owned(),
         ))
     });
     deps.injector_builder =
-        Arc::new(|_| Err(nndesk_application::AppError::Media("unused".to_owned())));
+        Arc::new(|_| Err(nndesk_session_core::AppError::Media("unused".to_owned())));
     let host_service = nndesk_desktop::host_service::HostRuntimeService::start(
         &tokio::runtime::Handle::current(),
         deps,

@@ -7,8 +7,8 @@ use std::sync::{
     atomic::{AtomicU8, AtomicU64, Ordering},
 };
 
-use nndesk_application::{AppError, ports::media::ScreenCapturer};
-use nndesk_domain::CursorCaptureMode;
+use nndesk_proto::CursorCaptureMode;
+use nndesk_session_core::{AppError, ports::media::ScreenCapturer};
 use tokio::sync::watch;
 
 use super::CursorMailbox;

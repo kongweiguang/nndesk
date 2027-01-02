@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui_kit::Context;
-use nndesk_domain::TransferId;
+use nndesk_proto::TransferId;
 
 use crate::{
     console::NoticeKind,

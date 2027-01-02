@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::ports::system::ClipboardPayload;
+use nndesk_session_core::ports::system::ClipboardPayload;
 use nndesk_ui::PortForwardRuleView;
 use uuid::Uuid;
 

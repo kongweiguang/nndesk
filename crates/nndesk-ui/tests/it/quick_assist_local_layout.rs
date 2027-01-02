@@ -6,8 +6,8 @@ use crate::support::InMemoryUiBridge;
 use std::sync::Arc;
 
 use gpui_kit::AppContext as _;
-use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::EndpointIdentity;
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::ports::storage::AppSettings;
 use nndesk_ui::{MainConsoleView, UiAppBridge};
 
 /// 验证暂停态用独立分组分隔可复制的离线票据与禁用的 PIN/主操作，并通过真实点击确认权限边界。

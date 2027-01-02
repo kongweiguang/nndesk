@@ -8,27 +8,27 @@ use std::{
 };
 
 use crossbeam_channel::unbounded;
-use nndesk_application::{
-    DefaultHostAuthVerifier, HostSessionConfig, HostSessionOrchestrator,
-    ports::{
-        storage::{AppSettings, SecretVault},
-        transport::{RelayPolicy, TransportEndpoint},
-    },
-};
 use nndesk_desktop::{
     account_sync::{AccountSyncInit, AccountSyncManager},
     service_host_client::ServiceHostClient,
     shared_peer::current_device_os,
 };
-use nndesk_domain::{AccessPolicy, EndpointIdentity, StreamProfile};
-use nndesk_infrastructure::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
     DataDirLayout, EncryptedSecretVault, HostAssistAuthModeDto, HostHardwareCodecDto,
     HostHardwareCodecModeDto, HostServiceConfigPatch, HostServiceRequest, HostServiceResponse,
     HostServiceSnapshot, LocalSealedKeyFileProvider, PatchValue, SqliteDeviceRepository,
     TomlSettingsStore, create_host_control_pipe_server, encode_host_secret_b64,
     read_host_ipc_frame, verify_host_control_pipe_client, write_host_ipc_frame,
 };
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_proto::{AccessPolicy, EndpointIdentity, StreamProfile};
+use nndesk_session_core::{
+    DefaultHostAuthVerifier, HostSessionConfig, HostSessionOrchestrator,
+    ports::{
+        storage::{AppSettings, SecretVault},
+        transport::{RelayPolicy, TransportEndpoint},
+    },
+};
 use serde_json::json;
 use tempfile::tempdir;
 use tokio::{
@@ -579,8 +579,8 @@ async fn ready_unattended_update_failure_advances_compensation_revision_and_resy
 /// 且不得阻断完整版本化配置收敛。
 #[tokio::test]
 async fn vault_read_error_produces_unchanged_and_does_not_wipe_or_stall_config_sync() {
-    use nndesk_application::AppError;
     use nndesk_desktop::runtime::load_vault_service_secrets;
+    use nndesk_session_core::AppError;
 
     struct FailingVault;
 
@@ -788,7 +788,7 @@ async fn unattended_password_timeout_still_completes_local_checkpoint_restore() 
         runtime::{DesktopRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY},
         ui_bridge::DesktopUiBridge,
     };
-    use nndesk_infrastructure::UNATTENDED_PASSWORD_HASH_KEY;
+    use nndesk_platform::UNATTENDED_PASSWORD_HASH_KEY;
 
     let temp = tempdir().expect("temp dir");
     let layout = DataDirLayout::from_root(temp.path().to_path_buf()).expect("layout");
@@ -892,7 +892,7 @@ async fn unattended_password_timeout_still_completes_local_checkpoint_restore() 
         "本地挑战密钥必须回滚恢复为旧值"
     );
 
-    rt.shutdown(nndesk_application::ShutdownDeadline::from_timeout(
+    rt.shutdown(nndesk_session_core::ShutdownDeadline::from_timeout(
         Duration::from_secs(4),
     ))
     .await

@@ -1,4 +1,4 @@
-﻿//! Wave 2 深度根因回归测试：750ms 静态保活瞬时唤醒、流中途分辨率热重建（免疫旧 ABR 尺寸抖动）、硬编解码升分辨率闭环与 500ms 周期 IDR 自愈。
+//! Wave 2 深度根因回归测试：750ms 静态保活瞬时唤醒、流中途分辨率热重建（免疫旧 ABR 尺寸抖动）、硬编解码升分辨率闭环与 500ms 周期 IDR 自愈。
 //!
 //! @author kongweiguang
 
@@ -10,21 +10,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DecodedFrame, DisplayInfo, EncodedFrame, EncoderConfig,
-        PixelFormat, ScreenCapturer, VideoDecoder,
-    },
-};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 #[cfg(windows)]
 use nndesk_media::probe_local_codecs;
 use nndesk_media::{
     DEFAULT_STILL_KEEPALIVE_INTERVAL, DecoderFactory, EncoderFactory, HostMediaConfig,
     HostMediaRunner, ViewerMediaRunner, codec::annex_b::ParameterSetCache,
 };
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_session_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{
+        CaptureOutcome, CapturedFrame, DecodedFrame, DisplayInfo, EncodedFrame, EncoderConfig,
+        PixelFormat, ScreenCapturer, VideoDecoder,
+    },
+};
 
 fn make_encoder_cfg(width: u32, height: u32, bitrate_kbps: u32) -> EncoderConfig {
     EncoderConfig {

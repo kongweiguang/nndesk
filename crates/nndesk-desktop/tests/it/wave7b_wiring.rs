@@ -12,10 +12,6 @@ use std::{
 
 use chrono::Utc;
 use crossbeam_channel::unbounded;
-use nndesk_application::{
-    AuthMethod, FileTransferService, ShutdownDeadline, ViewerConnectRequest,
-    ports::{storage::DeviceRepository, transport::TransportEndpoint},
-};
 use nndesk_desktop::{
     runtime::{DesktopRuntime, WindowCommand},
     session_bridge::DesktopSessionBridge,
@@ -23,11 +19,15 @@ use nndesk_desktop::{
     transfer_manager::TransferManager,
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
-use nndesk_domain::{
+use nndesk_net::build_share_ticket;
+use nndesk_platform::DataDirLayout;
+use nndesk_proto::{
     AccessMode, AccessPolicy, Device, DeviceId, DeviceOs, SessionPhase, StreamProfile,
 };
-use nndesk_infrastructure::DataDirLayout;
-use nndesk_transport::build_share_ticket;
+use nndesk_session_core::{
+    AuthMethod, FileTransferService, ShutdownDeadline, ViewerConnectRequest,
+    ports::{storage::DeviceRepository, transport::TransportEndpoint},
+};
 use nndesk_ui::{SessionCommandBridge, SessionLaunchRequest};
 use tempfile::TempDir;
 use tokio::{
@@ -311,11 +311,11 @@ fn ui_bridge_port_forward_crud_toggle_and_remove_lifecycle() {
 fn host_power_session_guard_discards_audio_when_restore_disabled_and_retains_on_failure() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use nndesk_application::{
+    use nndesk_desktop::host_control::HostPowerSessionGuard;
+    use nndesk_session_core::{
         AppError, RemotePowerAction,
         ports::system::{HostPlatformCapabilities, HostPowerControlPort},
     };
-    use nndesk_desktop::host_control::HostPowerSessionGuard;
 
     #[derive(Default)]
     struct TrackingPower {

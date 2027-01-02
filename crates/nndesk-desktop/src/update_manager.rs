@@ -31,8 +31,7 @@ use helpers::{
     UnavailableReasonKind, UpdateTrustConfig, build_initial_state, fetch_latest_release,
     phase_available,
 };
-use nndesk_application::{UpdatePhase, UpdateStatusSnapshot};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     take_last_update_failure_notice,
     updater::{
         CurrentInstallKind, OFFICIAL_RELEASES_PAGE_URL, PreparedUpdatePayload,
@@ -40,6 +39,7 @@ use nndesk_infrastructure::{
         detect_current_install_kind, open_url_in_browser,
     },
 };
+use nndesk_session_core::{UpdatePhase, UpdateStatusSnapshot};
 use nndesk_ui::i18n::t;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};

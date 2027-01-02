@@ -14,7 +14,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_host::{
+    HeadlessHostConfig, HeadlessHostRuntime,
+    bulk_handler::sanitize_safe_file_name,
+    session_pumps::{
+        CapturerFactoryFn, InjectorFactoryFn, build_negotiated_abr_controller,
+        build_negotiated_stream_profile,
+    },
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    ClipboardBackend, DataDirLayout, InfraError, MemoryClipboardBackend, MemoryMasterKeyProvider,
+    SystemClipboardPort, SystemControlAdapter, SystemControlBackend,
+};
+use nndesk_proto::{
+    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, StreamProfile, VideoCodecKind,
+};
+use nndesk_proto::{
+    CodecCapabilities, ControlMessage, HostPlatformCapabilities, ReliableInputEvent,
+};
+use nndesk_session_core::{
     AppError, AuthMethod, ClipboardPayload, RemotePowerAction, ShutdownDeadline, StreamNegotiation,
     ViewerConnectRequest, ViewerSessionOrchestrator,
     ports::{
@@ -25,25 +44,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_domain::{
-    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, StreamProfile, VideoCodecKind,
-};
-use nndesk_host::{
-    HeadlessHostConfig, HeadlessHostRuntime,
-    bulk_handler::sanitize_safe_file_name,
-    session_pumps::{
-        CapturerFactoryFn, InjectorFactoryFn, build_negotiated_abr_controller,
-        build_negotiated_stream_profile,
-    },
-};
-use nndesk_infrastructure::{
-    ClipboardBackend, DataDirLayout, InfraError, MemoryClipboardBackend, MemoryMasterKeyProvider,
-    SystemClipboardPort, SystemControlAdapter, SystemControlBackend,
-};
-use nndesk_protocol::{
-    CodecCapabilities, ControlMessage, HostPlatformCapabilities, ReliableInputEvent,
-};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -170,7 +170,7 @@ impl VirtualDisplayPort for RecordingVirtualDisplay {
         Ok(VirtualDisplayHandle {
             display_id: id,
             slot: 0,
-            mode: nndesk_domain::VirtualDisplayMode::Extend,
+            mode: nndesk_proto::VirtualDisplayMode::Extend,
             token: format!("mock-vdd-{id}"),
         })
     }
@@ -358,9 +358,9 @@ async fn headless_host_persists_identity_serves_loopback_session_and_restores_vi
     // 拉起独立环回主控端并通过真实 Iroh 1.5 连接与 PIN 鉴权。
     let viewer_ep = Arc::new(IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?);
     let mut profile = StreamProfile::balanced();
-    profile.preferred_codec = nndesk_domain::VideoCodecKind::H264;
+    profile.preferred_codec = nndesk_proto::VideoCodecKind::H264;
     let mut caps = CodecCapabilities::baseline();
-    caps.supported_codecs = vec![nndesk_domain::VideoCodecKind::H264];
+    caps.supported_codecs = vec![nndesk_proto::VideoCodecKind::H264];
 
     let viewer_orch = ViewerSessionOrchestrator::new(
         Arc::clone(&viewer_ep) as Arc<dyn TransportEndpoint>,
@@ -517,7 +517,7 @@ fn service_host_respects_viewer_lower_max_bitrate() {
     assert_eq!(abr.current_bitrate_kbps(), 4_000);
     assert_eq!(abr.current_fps(), 30);
     assert_eq!(
-        abr.effective_bitrate_cap_for(nndesk_domain::TransportPathKind::DirectLan, 5),
+        abr.effective_bitrate_cap_for(nndesk_proto::TransportPathKind::DirectLan, 5),
         8_000
     );
 }

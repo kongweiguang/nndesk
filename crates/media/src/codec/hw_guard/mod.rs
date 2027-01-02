@@ -459,8 +459,8 @@ pub fn score_dxgi_hardware_adapter_candidate(
         return None;
     }
     if vendor_id == 0
-        || nndesk_domain::is_microsoft_basic_render_adapter(vendor_id, device_id, adapter_desc)
-        || nndesk_domain::classify_virtual_driver(adapter_desc, "").is_some()
+        || nndesk_proto::is_microsoft_basic_render_adapter(vendor_id, device_id, adapter_desc)
+        || nndesk_proto::classify_virtual_driver(adapter_desc, "").is_some()
     {
         return None;
     }

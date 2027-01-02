@@ -7,21 +7,21 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    DefaultHostAuthVerifier, HostSessionConfig, HostSessionOrchestrator,
-    ports::{storage::AppSettings, storage::SecretVault, transport::RelayPolicy},
-};
 use nndesk_desktop::{
     account_sync::{AccountSyncInit, AccountSyncManager},
     runtime::load_vault_service_secrets,
     service_host_client::ServiceHostClient,
 };
-use nndesk_domain::{AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, StreamProfile};
-use nndesk_infrastructure::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
     DataDirLayout, EncryptedSecretVault, LocalSealedKeyFileProvider, PatchValue,
     SqliteDeviceRepository, TomlSettingsStore,
 };
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_proto::{AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, StreamProfile};
+use nndesk_session_core::{
+    DefaultHostAuthVerifier, HostSessionConfig, HostSessionOrchestrator,
+    ports::{storage::AppSettings, storage::SecretVault, transport::RelayPolicy},
+};
 use tempfile::tempdir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -236,12 +236,12 @@ fn spawn_account_http_server(
 #[cfg(windows)]
 fn spawn_service_request_recorder(
     pipe_name: String,
-    snapshot: nndesk_infrastructure::HostServiceSnapshot,
+    snapshot: nndesk_platform::HostServiceSnapshot,
 ) -> (
-    Arc<Mutex<Vec<nndesk_infrastructure::HostServiceRequest>>>,
+    Arc<Mutex<Vec<nndesk_platform::HostServiceRequest>>>,
     tokio::task::JoinHandle<()>,
 ) {
-    use nndesk_infrastructure::{
+    use nndesk_platform::{
         HostServiceRequest, HostServiceResponse, create_host_control_pipe_server,
         read_host_ipc_frame, verify_host_control_pipe_client, write_host_ipc_frame,
     };
@@ -284,12 +284,9 @@ fn spawn_service_request_recorder(
 
 /// 判断控制请求是否携带指定令牌的账号会话 Set 补丁。
 #[cfg(windows)]
-fn service_request_sets_token(
-    request: &nndesk_infrastructure::HostServiceRequest,
-    token: &str,
-) -> bool {
+fn service_request_sets_token(request: &nndesk_platform::HostServiceRequest, token: &str) -> bool {
     match request {
-        nndesk_infrastructure::HostServiceRequest::UpdateConfig(patch) => matches!(
+        nndesk_platform::HostServiceRequest::UpdateConfig(patch) => matches!(
             &patch.account_session_json,
             PatchValue::Set(json) if json.contains(token)
         ),
@@ -299,12 +296,10 @@ fn service_request_sets_token(
 
 /// 判断控制请求是否会清除服务侧账号会话（显式 ClearCloudSession 或 UpdateConfig Clear）。
 #[cfg(windows)]
-fn service_request_clears_account_session(
-    request: &nndesk_infrastructure::HostServiceRequest,
-) -> bool {
+fn service_request_clears_account_session(request: &nndesk_platform::HostServiceRequest) -> bool {
     match request {
-        nndesk_infrastructure::HostServiceRequest::ClearCloudSession => true,
-        nndesk_infrastructure::HostServiceRequest::UpdateConfig(patch) => {
+        nndesk_platform::HostServiceRequest::ClearCloudSession => true,
+        nndesk_platform::HostServiceRequest::UpdateConfig(patch) => {
             matches!(patch.account_session_json, PatchValue::Clear)
         }
         _ => false,
@@ -314,8 +309,8 @@ fn service_request_clears_account_session(
 /// 等待录制器出现符合条件的控制请求，返回其在请求列表中的位置。
 #[cfg(windows)]
 async fn wait_for_service_request_index(
-    requests: &Arc<Mutex<Vec<nndesk_infrastructure::HostServiceRequest>>>,
-    predicate: impl Fn(&nndesk_infrastructure::HostServiceRequest) -> bool,
+    requests: &Arc<Mutex<Vec<nndesk_platform::HostServiceRequest>>>,
+    predicate: impl Fn(&nndesk_platform::HostServiceRequest) -> bool,
 ) -> usize {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -805,7 +800,7 @@ async fn logged_out_vault_marker_prevents_stale_session_restore() {
 #[cfg(windows)]
 #[tokio::test]
 async fn slow_remote_logout_cannot_clear_newer_login() {
-    use nndesk_infrastructure::HostServiceSnapshot;
+    use nndesk_platform::HostServiceSnapshot;
 
     let dir = tempdir().expect("tempdir");
     let pipe_name = format!(

@@ -6,7 +6,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{
+use nndesk_proto::{
     P2pUpgradePhase, TelemetrySnapshot,
     TransportPathKind::{Connecting, DirectLan, DirectWan, Relay},
 };
@@ -26,7 +26,7 @@ const MANUAL_P2P_TIMEOUT: Duration = Duration::from_secs(12);
 ///   供新一代首个快照记录起点而不产生跨代误报。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PathFeedbackState {
-    last_settled_path: Option<nndesk_domain::TransportPathKind>,
+    last_settled_path: Option<nndesk_proto::TransportPathKind>,
     last_settled_rtt_ms: u32,
     pending: Option<Instant>,
     saw_probing: bool,
@@ -158,8 +158,8 @@ impl PathFeedbackState {
 
 /// 仅将已建立路径归一化为可比较基线，`Connecting` 中间态返回 `None`。
 const fn settled_path(
-    kind: nndesk_domain::TransportPathKind,
-) -> Option<nndesk_domain::TransportPathKind> {
+    kind: nndesk_proto::TransportPathKind,
+) -> Option<nndesk_proto::TransportPathKind> {
     match kind {
         Connecting => None,
         other => Some(other),

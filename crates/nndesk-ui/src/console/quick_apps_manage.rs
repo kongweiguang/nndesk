@@ -10,7 +10,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use nndesk_domain::DeviceId;
+use nndesk_proto::DeviceId;
 
 use super::{
     MainConsoleView,

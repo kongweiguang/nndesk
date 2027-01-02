@@ -10,16 +10,16 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_client_runtime::DirectViewerEndpoint;
+use nndesk_net::PeerConnectOptions;
+use nndesk_proto::{DeviceId, EndpointIdentity, SessionId};
+use nndesk_session_core::{
     AppError, ApplicationTaskExecutor, ShutdownDeadline,
     ports::{
         media::VirtualDisplayPort,
         transport::{LanDiscovery, PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint},
     },
 };
-use nndesk_client_runtime::DirectViewerEndpoint;
-use nndesk_domain::{DeviceId, EndpointIdentity, SessionId};
-use nndesk_transport::PeerConnectOptions;
 use tracing::warn;
 
 use super::{CachedFileTransport, DesktopRuntime};

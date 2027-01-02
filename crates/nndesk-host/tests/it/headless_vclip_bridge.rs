@@ -19,12 +19,6 @@ use std::{
 };
 
 use mocks::{DuplexBulkEnd, LoopbackShelfTransport, StallingWindowTransport};
-use nndesk_application::{
-    AppError, AuthMethod, ControlMessage, FileTransferService,
-    ports::transport::{BulkStream, PeerTransport},
-    tools::VirtualClipboardShelf,
-};
-use nndesk_domain::TransferId;
 use nndesk_host::{
     bulk_handler::dispatch_file_transfer_with_shelf,
     host_file_security::build_headless_file_access_guard,
@@ -39,7 +33,7 @@ use nndesk_host::{
         collect_virtual_clipboard_tree_offer_since_with_rollback, commit_file_offer_sent,
     },
 };
-use nndesk_infrastructure::{
+use nndesk_platform::{
     ClipboardBackend, ClipboardFilesCursor, ClipboardOutboundGuard, FileAccessOperation,
     InfraError, SystemClipboardPort,
     platform::{
@@ -47,9 +41,15 @@ use nndesk_infrastructure::{
         virtual_file_source::{VirtualFileChunkSource, VirtualFileError},
     },
 };
-use nndesk_protocol::{
+use nndesk_proto::TransferId;
+use nndesk_proto::{
     BulkFrame, FEAT_BIDIR_VIRTUAL_FILE_TREE, FileTransferFrame, PeerCapabilitiesExtInfo,
     VirtualClipboardTreeEntry,
+};
+use nndesk_session_core::{
+    AppError, AuthMethod, ControlMessage, FileTransferService,
+    ports::transport::{BulkStream, PeerTransport},
+    tools::VirtualClipboardShelf,
 };
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -390,11 +390,14 @@ impl ConfigurableFilesBackend {
 }
 
 impl ClipboardBackend for ConfigurableFilesBackend {
-    fn read_raw(&self) -> Result<Option<nndesk_application::ClipboardPayload>, InfraError> {
+    fn read_raw(&self) -> Result<Option<nndesk_session_core::ClipboardPayload>, InfraError> {
         Ok(None)
     }
 
-    fn write_raw(&self, _payload: &nndesk_application::ClipboardPayload) -> Result<(), InfraError> {
+    fn write_raw(
+        &self,
+        _payload: &nndesk_session_core::ClipboardPayload,
+    ) -> Result<(), InfraError> {
         Ok(())
     }
 

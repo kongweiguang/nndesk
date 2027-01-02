@@ -8,11 +8,11 @@ use super::*;
 /// 设计原因：宿主只会在“已收到 `ClipboardUpdate`”时等待写盘落盘；若 `AppWindowInput` 先到，
 /// 宿主无任何待写内容可等，必然粘贴旧内容。
 pub(crate) async fn send_input_with_paste_sync(
-    transport: &Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+    transport: &Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
     pre_paste: bool,
     sync: impl std::future::Future<Output = ()>,
     message: &ControlMessage,
-) -> Result<(), nndesk_application::AppError> {
+) -> Result<(), nndesk_session_core::AppError> {
     if pre_paste {
         sync.await;
     }
@@ -33,10 +33,10 @@ impl Actor {
             || matches!(
                 event,
                 nndesk_ui::AppWindowInputEvent::Button {
-                    state: nndesk_protocol::KeyState::Released,
+                    state: nndesk_proto::KeyState::Released,
                     ..
                 } | nndesk_ui::AppWindowInputEvent::Key {
-                    state: nndesk_protocol::KeyState::Released,
+                    state: nndesk_proto::KeyState::Released,
                     ..
                 }
             );
@@ -104,13 +104,13 @@ impl Actor {
         &mut self,
         shell: SessionId,
         ticket: Ticket,
-        command: nndesk_protocol::RemoteAppWindowCommand,
-        write: impl std::future::Future<Output = Result<(), nndesk_application::AppError>>,
+        command: nndesk_proto::RemoteAppWindowCommand,
+        write: impl std::future::Future<Output = Result<(), nndesk_session_core::AppError>>,
     ) -> bool {
         let activates = matches!(
             command,
-            nndesk_protocol::RemoteAppWindowCommand::Focus
-                | nndesk_protocol::RemoteAppWindowCommand::Restore
+            nndesk_proto::RemoteAppWindowCommand::Focus
+                | nndesk_proto::RemoteAppWindowCommand::Restore
         );
         if activates && self.pending_activation_matches(shell, ticket.window_id, ticket.generation)
         {
@@ -138,7 +138,7 @@ impl Actor {
     pub(super) async fn intent(
         &mut self,
         intent: Intent,
-        transport: &Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+        transport: &Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
         clipboard: &mut clipboard::StandaloneClipboard,
         video: &mut video::Video,
     ) -> bool {
@@ -212,7 +212,7 @@ impl Actor {
                         &ControlMessage::AppWindowCommand {
                             window_id: ticket.window_id,
                             generation: ticket.generation,
-                            command: nndesk_protocol::RemoteAppWindowCommand::RequestIdr,
+                            command: nndesk_proto::RemoteAppWindowCommand::RequestIdr,
                         },
                     )
                     .await
@@ -266,7 +266,7 @@ impl Actor {
                             &ControlMessage::AppWindowCommand {
                                 window_id: remote_id,
                                 generation,
-                                command: nndesk_protocol::RemoteAppWindowCommand::Detach,
+                                command: nndesk_proto::RemoteAppWindowCommand::Detach,
                             },
                         )
                         .await
@@ -331,10 +331,10 @@ impl Actor {
                     use nndesk_ui::AppWindowQualityPreset as Quality;
                     let preset = match quality {
                         Quality::Auto | Quality::Balanced => {
-                            nndesk_domain::StreamProfile::balanced()
+                            nndesk_proto::StreamProfile::balanced()
                         }
-                        Quality::Smooth => nndesk_domain::StreamProfile::high_refresh_game(),
-                        Quality::High => nndesk_domain::StreamProfile::office_true_color(),
+                        Quality::Smooth => nndesk_proto::StreamProfile::high_refresh_game(),
+                        Quality::High => nndesk_proto::StreamProfile::office_true_color(),
                     };
                     self.profile.quality_preset = preset.quality_preset;
                     self.profile.target_fps = preset.target_fps;

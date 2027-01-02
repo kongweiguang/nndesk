@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::system::HostPlatformCapabilities;
+use nndesk_session_core::ports::system::HostPlatformCapabilities;
 
 use super::SessionFeature;
 

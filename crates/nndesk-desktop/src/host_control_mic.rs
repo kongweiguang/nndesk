@@ -8,11 +8,11 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{AppError, SystemControlKind};
 use nndesk_media::{
     CpalAudioPlayer, classify_virtual_audio_family, enumerate_audio_output_devices,
     probe_paired_virtual_mic,
 };
+use nndesk_session_core::{AppError, SystemControlKind};
 use tracing::{info, warn};
 
 pub use nndesk_host_runtime::session_media_reconfig::{

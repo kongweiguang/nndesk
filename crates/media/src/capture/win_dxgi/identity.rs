@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{AppError, ports::media::DisplayInfo};
+use nndesk_session_core::{AppError, ports::media::DisplayInfo};
 use tracing::warn;
 use windows::Win32::Graphics::Dxgi::{DXGI_OUTPUT_DESC, IDXGIOutputDuplication};
 

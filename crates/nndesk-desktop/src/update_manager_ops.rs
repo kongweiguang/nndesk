@@ -8,11 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::UpdatePhase;
-use nndesk_infrastructure::updater::{
+use nndesk_platform::updater::{
     VerifiedUpdateRelease, apply_prepared_update_and_relaunch, build_updater_http_client,
     download_and_verify_archive, prepare_update_payload,
 };
+use nndesk_session_core::UpdatePhase;
 use nndesk_ui::i18n::{t, tf};
 use tracing::{info, warn};
 use uuid::Uuid;

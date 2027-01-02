@@ -10,8 +10,8 @@
 //! @author kongweiguang
 
 use gpui_kit::Keystroke;
-use nndesk_application::{MacKeyMapping, ModifierFlags, ModifierMappingPolicy};
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
+use nndesk_session_core::{MacKeyMapping, ModifierFlags, ModifierMappingPolicy};
 
 use crate::session::input_bridge::{resolve_key_name_to_hid, to_modifier_flags};
 

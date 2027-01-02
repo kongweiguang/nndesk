@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{AppError, ports::media::DirtyRect};
+use nndesk_session_core::{AppError, ports::media::DirtyRect};
 
 /// DXGI 桌面表面相对 upright 桌面的顺时针旋转量。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]

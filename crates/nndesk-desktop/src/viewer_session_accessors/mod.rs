@@ -6,11 +6,11 @@ mod cursor_reconcile;
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{
+use nndesk_proto::{DeviceId, QuickLaunchApp, SessionId, SessionPhase, StreamProfile};
+use nndesk_session_core::{
     AuthMethod, ControlMessage, FileTransferService, StreamNegotiation, ViewerSessionSnapshot,
     ports::{media::VirtualDisplaySpec, transport::PeerTransport},
 };
-use nndesk_domain::{DeviceId, QuickLaunchApp, SessionId, SessionPhase, StreamProfile};
 use nndesk_ui::MacKeyMapping;
 
 pub use cursor_reconcile::redact_diagnostic_error;
@@ -90,7 +90,7 @@ impl LiveViewerSession {
     /// 避免视频流与控制流同时断开时后到错误覆写更准确的首发诊断。
     pub(crate) fn record_remote_failure_once(
         &self,
-        generation: nndesk_domain::SessionGeneration,
+        generation: nndesk_proto::SessionGeneration,
         reason: String,
     ) -> bool {
         let mut guard = self
@@ -244,7 +244,7 @@ impl LiveViewerSession {
     }
 
     /// 返回最近一次握手因会话槽位占用被拒绝时收到的结构化接管冲突详情（新连接开始后自动清空）。
-    pub fn last_takeover_conflict(&self) -> Option<nndesk_application::SessionTakeoverConflict> {
+    pub fn last_takeover_conflict(&self) -> Option<nndesk_session_core::SessionTakeoverConflict> {
         self.orchestrator.last_takeover_conflict()
     }
 

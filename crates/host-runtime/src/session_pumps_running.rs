@@ -15,7 +15,10 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_media::HostMediaRunner;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::{AccessMode, SessionId};
+use nndesk_session_core::{
     AudioEndpointPort, ShutdownDeadline,
     ports::{
         media::{AudioPlayer, InputInjector},
@@ -23,9 +26,6 @@ use nndesk_application::{
     },
     tools::VirtualClipboardShelf,
 };
-use nndesk_domain::{AccessMode, SessionId};
-use nndesk_media::HostMediaRunner;
-use nndesk_transport::IrohPeerTransport;
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify},
     task::JoinHandle,
@@ -68,8 +68,8 @@ pub async fn run_video_capabilities_publisher<ReadState, SendMsg, SendFut>(
     mut read_state: ReadState,
     mut send_msg: SendMsg,
 ) where
-    ReadState: FnMut() -> (nndesk_protocol::CodecCapabilities, bool, &'static str),
-    SendMsg: FnMut(nndesk_protocol::CodecCapabilities, bool, &'static str) -> SendFut,
+    ReadState: FnMut() -> (nndesk_proto::CodecCapabilities, bool, &'static str),
+    SendMsg: FnMut(nndesk_proto::CodecCapabilities, bool, &'static str) -> SendFut,
     SendFut: Future<Output = bool>,
 {
     loop {
@@ -80,7 +80,7 @@ pub async fn run_video_capabilities_publisher<ReadState, SendMsg, SendFut>(
         while !cancel.is_cancelled() {
             let (host_caps, hw_encode, capture_backend) = read_state();
             let target = PublishedPeerCapabilitiesState {
-                video_caps_bits: nndesk_protocol::encode_host_video_capability_bits(&host_caps),
+                video_caps_bits: nndesk_proto::encode_host_video_capability_bits(&host_caps),
                 hw_encode,
                 capture_backend,
             };

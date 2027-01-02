@@ -4,9 +4,9 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_application::ports::transport::PeerConnectionStats;
-use nndesk_domain::{StreamProfile, TransportPathKind};
-use nndesk_transport::{AbrAdjustmentReason, AbrConfig, AbrController, AbrSample};
+use nndesk_net::{AbrAdjustmentReason, AbrConfig, AbrController, AbrSample};
+use nndesk_proto::{StreamProfile, TransportPathKind};
+use nndesk_session_core::ports::transport::PeerConnectionStats;
 
 use super::reconfigure_hot_profile_abr;
 

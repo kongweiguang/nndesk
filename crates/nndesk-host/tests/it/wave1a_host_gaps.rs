@@ -19,7 +19,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_host::{
+    HeadlessHostConfig, HeadlessHostRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY,
+    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
+    streaming_blake3::StreamingBlake3Hasher,
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    DataDirLayout, EncryptedSecretVault, InfraError, MemoryClipboardBackend,
+    MemoryMasterKeyProvider, SystemClipboardPort, SystemControlAdapter, SystemControlBackend,
+    TomlSettingsStore,
+};
+use nndesk_proto::{
+    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, PortProtocol, StreamProfile,
+    VideoCodecKind,
+};
+use nndesk_proto::{
+    BulkFrame, CodecCapabilities, ControlMessage, FileTransferFrame, HostPlatformCapabilities,
+    PortForwardFrame, ReliableInputEvent, SystemControlKind, protocol::bulk::compute_blake3,
+};
+use nndesk_session_core::{
     AppError, AssistAuthMode, AuthMethod, BulkChannelKind, FileTransferService, RemotePowerAction,
     ShutdownDeadline, ViewerConnectRequest, ViewerSessionOrchestrator,
     ports::{
@@ -31,25 +50,6 @@ use nndesk_application::{
         transport::{PeerTransport, TransportEndpoint},
     },
 };
-use nndesk_domain::{
-    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, PortProtocol, StreamProfile,
-    VideoCodecKind,
-};
-use nndesk_host::{
-    HeadlessHostConfig, HeadlessHostRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY,
-    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
-    streaming_blake3::StreamingBlake3Hasher,
-};
-use nndesk_infrastructure::{
-    DataDirLayout, EncryptedSecretVault, InfraError, MemoryClipboardBackend,
-    MemoryMasterKeyProvider, SystemClipboardPort, SystemControlAdapter, SystemControlBackend,
-    TomlSettingsStore,
-};
-use nndesk_protocol::{
-    BulkFrame, CodecCapabilities, ControlMessage, FileTransferFrame, HostPlatformCapabilities,
-    PortForwardFrame, ReliableInputEvent, SystemControlKind, bulk::compute_blake3,
-};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -187,7 +187,7 @@ impl VirtualDisplayPort for MockVirtualDisplay {
         Ok(VirtualDisplayHandle {
             display_id: id,
             slot: 0,
-            mode: nndesk_domain::VirtualDisplayMode::Extend,
+            mode: nndesk_proto::VirtualDisplayMode::Extend,
             token: format!("vdd-{id}"),
         })
     }

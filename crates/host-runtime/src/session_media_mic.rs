@@ -11,12 +11,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use nndesk_application::{AppError, AudioEndpointPort, ports::media::AudioPlayer};
 use nndesk_media::{
     CpalAudioPlayer, PairedVirtualMicRoute, classify_virtual_audio_family,
     enumerate_audio_output_devices, probe_paired_virtual_mic,
 };
-use nndesk_protocol::SystemControlKind;
+use nndesk_proto::SystemControlKind;
+use nndesk_session_core::{AppError, AudioEndpointPort, ports::media::AudioPlayer};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};

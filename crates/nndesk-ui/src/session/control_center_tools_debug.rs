@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, Context, SharedString, assets::IconName, div, prelude::*, px};
-use nndesk_application::{IdrReason, RemotePowerAction};
+use nndesk_session_core::{IdrReason, RemotePowerAction};
 
 use crate::{
     session::{

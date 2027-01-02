@@ -20,7 +20,7 @@ use std::{
 use cpal::traits::HostTrait;
 use cpal::{Stream, traits::DeviceTrait};
 use crossbeam_channel::Receiver;
-use nndesk_application::{
+use nndesk_session_core::{
     AppError,
     ports::media::{AudioCapturer, AudioFrame},
 };

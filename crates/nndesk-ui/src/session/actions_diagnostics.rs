@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use gpui_kit::Context;
-use nndesk_application::LinkDiagReport;
-use nndesk_domain::TransportPathKind;
+use nndesk_proto::TransportPathKind;
+use nndesk_session_core::LinkDiagReport;
 
 use crate::{
     link_diagnostics_panel::{

@@ -8,8 +8,8 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::AppError;
-use nndesk_domain::{DeviceId, TransferId, TransferState, TransferTask, TransportPathKind};
+use nndesk_proto::{DeviceId, TransferId, TransferState, TransferTask, TransportPathKind};
+use nndesk_session_core::AppError;
 
 use super::{RetryTarget, TransferManager, is_terminal_transfer_state};
 

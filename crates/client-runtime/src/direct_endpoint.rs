@@ -5,7 +5,7 @@
 //!   `TransportEndpoint` Trait 背后把具象传输偷回调用方，属于典型的机械抽象反模式；
 //! - 本模块显式持有 `Arc<IrohTransportEndpoint>`、最新拨号得到的具象 `Arc<IrohPeerTransport>` 与
 //!   拨号策略原子标志，直接以类型安全方法暴露 `current_peer()`、`force_relay` 和 `active_transport_forced_relay()`；
-//! - 在 `nndesk-application::ViewerSessionOrchestrator` 尚未下沉到 `PeerConn` 枚举的过渡期，
+//! - 在 `nndesk-session-core::ViewerSessionOrchestrator` 尚未下沉到 `PeerConn` 枚举的过渡期，
 //!   仅由组合根以薄回调包装调用 `dial_concrete`，业务状态不再依赖隐式指针偷渡。
 //!
 //! @author kongweiguang
@@ -18,11 +18,9 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::{AppError, ports::transport::PeerAddress};
-use nndesk_domain::EndpointIdentity;
-use nndesk_transport::{
-    IrohPeerTransport, IrohTransportEndpoint, PeerConnectOptions, TransportEndpoint,
-};
+use nndesk_net::{IrohPeerTransport, IrohTransportEndpoint, PeerConnectOptions, TransportEndpoint};
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::{AppError, ports::transport::PeerAddress};
 
 /// 单次具象拨号产出的强类型结果（显式区分是否本机自回环与实际应用的强制中转策略）。
 pub struct ViewerDialOutcome {

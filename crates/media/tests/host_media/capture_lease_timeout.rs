@@ -13,15 +13,15 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_media::{HostMediaConfig, HostMediaRunner};
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
     AppError, ShutdownDeadline,
     ports::media::{
         CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig, PixelFormat,
         ScreenCapturer, VideoEncoder,
     },
 };
-use nndesk_domain::VideoCodecKind;
-use nndesk_media::{HostMediaConfig, HostMediaRunner};
 
 /// 构造最小合法 BGRA 帧，驱动 `HostMediaRunner` 正常完成编码循环。
 fn sample_frame() -> CapturedFrame {

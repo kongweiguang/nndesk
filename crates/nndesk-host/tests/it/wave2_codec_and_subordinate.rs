@@ -13,7 +13,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_host::{
+    HeadlessHostConfig, HeadlessHostRuntime,
+    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
+};
+use nndesk_media::{
+    CodecBackendKind, DecoderFactory, EncoderBackendChoice, EncoderFactory,
+    EncoderSelectionOverride,
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{DataDirLayout, MemoryMasterKeyProvider};
+use nndesk_proto::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
+use nndesk_proto::{CodecCapabilities, FrameFlags, ReliableInputEvent};
+use nndesk_session_core::{
     AppError, AuthMethod, ControlMessage, ShutdownDeadline, SystemControlKind,
     ViewerConnectRequest, ViewerSessionOrchestrator,
     ports::{
@@ -24,18 +36,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_domain::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
-use nndesk_host::{
-    HeadlessHostConfig, HeadlessHostRuntime,
-    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
-};
-use nndesk_infrastructure::{DataDirLayout, MemoryMasterKeyProvider};
-use nndesk_media::{
-    CodecBackendKind, DecoderFactory, EncoderBackendChoice, EncoderFactory,
-    EncoderSelectionOverride,
-};
-use nndesk_protocol::{CodecCapabilities, FrameFlags, ReliableInputEvent};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -266,7 +266,7 @@ async fn headless_host_software_codec_clamps_profile_and_syncs_subordinate_strea
                 credential: pin.into_bytes(),
                 capabilities: rich_viewer_caps,
                 client_name: "wave2-viewer".to_owned(),
-                client_os: nndesk_domain::DeviceOs::Windows,
+                client_os: nndesk_proto::DeviceOs::Windows,
             },
             ShutdownDeadline::from_timeout(Duration::from_secs(8)),
         )
@@ -414,7 +414,7 @@ async fn headless_hevc_start_failure_recovers_without_disconnect() -> TestResult
                 credential: pin.into_bytes(),
                 capabilities: rich_caps,
                 client_name: "issue27-viewer".to_owned(),
-                client_os: nndesk_domain::DeviceOs::Windows,
+                client_os: nndesk_proto::DeviceOs::Windows,
             },
             ShutdownDeadline::from_timeout(Duration::from_secs(8)),
         )
@@ -516,7 +516,7 @@ async fn headless_hevc_start_failure_recovers_without_disconnect() -> TestResult
     );
     assert_eq!(
         viewer_orch.snapshot().phase,
-        nndesk_domain::SessionPhase::Streaming
+        nndesk_proto::SessionPhase::Streaming
     );
 
     let sd = ShutdownDeadline::from_timeout(Duration::from_secs(3));
@@ -613,7 +613,7 @@ async fn secondary_hevc_session_limit_falls_back_independently() -> TestResult {
                 credential: pin.into_bytes(),
                 capabilities: rich_caps,
                 client_name: "issue27-multi-viewer".to_owned(),
-                client_os: nndesk_domain::DeviceOs::Windows,
+                client_os: nndesk_proto::DeviceOs::Windows,
             },
             ShutdownDeadline::from_timeout(Duration::from_secs(8)),
         )
@@ -733,7 +733,7 @@ async fn headless_host_resolves_default_device_name_to_real_hostname() -> TestRe
 
     let viewer_ep = IrohTransportEndpoint::bind(EndpointConfig::loopback()).await?;
     let sd = ShutdownDeadline::from_timeout(Duration::from_secs(6));
-    let transport: Arc<dyn nndesk_application::ports::transport::PeerTransport> = Arc::from(
+    let transport: Arc<dyn nndesk_session_core::ports::transport::PeerTransport> = Arc::from(
         viewer_ep
             .connect(host_addr.clone(), sd.as_instant())
             .await?,
@@ -747,9 +747,9 @@ async fn headless_host_resolves_default_device_name_to_real_hostname() -> TestRe
         credential: pin.into_bytes(),
         capabilities: CodecCapabilities::default(),
         client_name: "wave3-viewer".to_owned(),
-        client_os: nndesk_domain::DeviceOs::Windows,
+        client_os: nndesk_proto::DeviceOs::Windows,
     };
-    nndesk_application::viewer::handshake::execute_viewer_auth(&transport, &req, sd).await?;
+    nndesk_session_core::viewer::handshake::execute_viewer_auth(&transport, &req, sd).await?;
     transport
         .send_control(&ControlMessage::UpdateProfile(StreamProfile::balanced()))
         .await?;

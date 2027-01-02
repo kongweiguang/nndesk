@@ -9,7 +9,7 @@
 use gpui_kit::{
     AnyElement, Context, FontWeight, assets::IconName, component::Icon, div, prelude::*, px,
 };
-use nndesk_domain::{Device, DeviceOs, StreamProfile};
+use nndesk_proto::{Device, DeviceOs, StreamProfile};
 
 use crate::{
     console::{

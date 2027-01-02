@@ -4,10 +4,10 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use nndesk_application::{
+use nndesk_proto::RemoteTerminalFrame;
+use nndesk_session_core::{
     MAX_PERSISTENT_TERMINAL_SESSIONS, PersistentTerminalPort, TerminalOutputChunk,
 };
-use nndesk_protocol::RemoteTerminalFrame;
 
 /// 在持久化 PTY 端口上执行单条 `RemoteTerminalFrame` 命令并收集即时响应帧。
 pub(super) async fn execute_port_command(

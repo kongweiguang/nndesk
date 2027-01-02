@@ -12,15 +12,15 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use nndesk_application::{
+use nndesk_proto::{BulkFrame, RemoteTerminalFrame};
+use nndesk_proto::{DeviceId, validate_terminal_dimensions};
+use nndesk_session_core::{
     BulkChannelKind, MAX_PERSISTENT_TERMINAL_SESSIONS, TerminalOutputChunk, TerminalSessionInfo,
     ports::{
         system::{ClipboardPayload, ClipboardPort},
         transport::BulkStream,
     },
 };
-use nndesk_domain::{DeviceId, validate_terminal_dimensions};
-use nndesk_protocol::{BulkFrame, RemoteTerminalFrame};
 use nndesk_ui::TerminalSessionBridge;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;

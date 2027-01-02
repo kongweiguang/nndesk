@@ -4,8 +4,8 @@
 
 use std::{sync::mpsc, time::Duration};
 
-use nndesk_application::ports::media::EncodedFrame;
-use nndesk_protocol::VideoFrameHeader;
+use nndesk_proto::VideoFrameHeader;
+use nndesk_session_core::ports::media::EncodedFrame;
 use tokio_util::sync::CancellationToken;
 
 use super::run_headless_primary_video_bridge_loop;

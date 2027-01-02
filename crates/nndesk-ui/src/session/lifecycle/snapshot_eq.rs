@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use gpui_kit::{App, Bounds, Context, Pixels, Window};
-use nndesk_application::{ViewerSessionSnapshot, ports::media::VirtualDisplaySpec};
+use nndesk_session_core::{ViewerSessionSnapshot, ports::media::VirtualDisplaySpec};
 
 use crate::{
     bridge::SessionCommandBridge,

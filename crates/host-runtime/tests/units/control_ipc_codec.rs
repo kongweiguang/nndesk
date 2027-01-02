@@ -2,12 +2,12 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     CodecBackendKind, CodecDescriptor, CodecProbeReport, HardwareCodecGuardState,
     IsolatedCodecProbeOutcome, build_capabilities_from_descriptors,
     software_only_codec_probe_report,
 };
+use nndesk_proto::VideoCodecKind;
 
 use super::resolve_published_hardware_encoder_preference;
 

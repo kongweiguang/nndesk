@@ -4,12 +4,12 @@
 
 use std::{sync::Arc, time::Instant};
 
-use nndesk_application::DiscoveredWindow as Window;
 use nndesk_media::input::win_window_input::{
     WindowInputOutcome, WindowInputRebind, held_window_input, rebind_window_input,
     release_window_input, release_window_input_for_window,
 };
-use nndesk_protocol::AppWindowPauseReason as Pause;
+use nndesk_proto::AppWindowPauseReason as Pause;
+use nndesk_session_core::DiscoveredWindow as Window;
 
 use super::{
     HeldBindingAction, Message, PENDING_CONTROL_LIMIT, Session, activation,

@@ -9,7 +9,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::ports::storage::{LanguagePreference, ThemePreference};
+use nndesk_session_core::ports::storage::{LanguagePreference, ThemePreference};
 
 use crate::{
     console::{

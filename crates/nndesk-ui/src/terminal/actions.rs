@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use gpui_kit::{Bounds, Context, Pixels, Point, Window};
-use nndesk_application::{
+use nndesk_session_core::{
     DEFAULT_SCROLLBACK_LINES, MAX_PERSISTENT_TERMINAL_SESSIONS, TerminalScreenGrid,
 };
 use uuid::Uuid;

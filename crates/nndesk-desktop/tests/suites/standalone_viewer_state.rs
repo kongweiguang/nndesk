@@ -20,13 +20,13 @@ fn streaming_snapshot() -> Snapshot {
     }
 }
 
-fn descriptor(generation: u64, focused: bool) -> nndesk_protocol::RemoteAppWindowDescriptor {
-    nndesk_protocol::RemoteAppWindowDescriptor {
+fn descriptor(generation: u64, focused: bool) -> nndesk_proto::RemoteAppWindowDescriptor {
+    nndesk_proto::RemoteAppWindowDescriptor {
         window_id: 7,
         parent_window_id: None,
         app_id: "app".into(),
         title: "标题".into(),
-        kind: nndesk_protocol::RemoteAppWindowKind::Main,
+        kind: nndesk_proto::RemoteAppWindowKind::Main,
         x: 0,
         y: 0,
         width: 800,
@@ -37,7 +37,7 @@ fn descriptor(generation: u64, focused: bool) -> nndesk_protocol::RemoteAppWindo
         focused,
         stream_slot: Some(3),
         generation,
-        state: nndesk_protocol::RemoteAppWindowState::Streaming,
+        state: nndesk_proto::RemoteAppWindowState::Streaming,
     }
 }
 
@@ -53,7 +53,7 @@ fn streaming_to_occluded_and_focus_preserves_binding_and_block() {
     assert!(state::apply_soft_pause(
         &mut snapshot,
         9,
-        nndesk_protocol::AppWindowPauseReason::Occluded,
+        nndesk_proto::AppWindowPauseReason::Occluded,
         false
     ));
     assert_eq!(snapshot.status, Status::Streaming);
@@ -82,13 +82,13 @@ fn activation_failure_upgrades_obstruction_and_rejects_old_generation() {
     assert!(!state::apply_soft_pause(
         &mut snapshot,
         8,
-        nndesk_protocol::AppWindowPauseReason::Occluded,
+        nndesk_proto::AppWindowPauseReason::Occluded,
         true
     ));
     assert!(state::apply_soft_pause(
         &mut snapshot,
         9,
-        nndesk_protocol::AppWindowPauseReason::Occluded,
+        nndesk_proto::AppWindowPauseReason::Occluded,
         true
     ));
     assert_eq!(
@@ -114,7 +114,7 @@ fn soft_notice_before_stream_bound_survives_binding() {
     assert!(state::apply_soft_pause(
         &mut snapshot,
         9,
-        nndesk_protocol::AppWindowPauseReason::FocusLost,
+        nndesk_proto::AppWindowPauseReason::FocusLost,
         false
     ));
     snapshot.status = Status::Streaming;
@@ -128,18 +128,18 @@ fn soft_notice_before_stream_bound_survives_binding() {
 #[test]
 fn hard_pause_preserves_specific_security_reason_across_catalog() {
     assert_eq!(
-        state::hard_pause_reason(Some((9, nndesk_protocol::AppWindowPauseReason::Locked)), 9),
+        state::hard_pause_reason(Some((9, nndesk_proto::AppWindowPauseReason::Locked)), 9),
         nndesk_ui::AppWindowPauseReason::Locked
     );
     assert_eq!(
         state::hard_pause_reason(
-            Some((9, nndesk_protocol::AppWindowPauseReason::UacOrSecureDesktop)),
+            Some((9, nndesk_proto::AppWindowPauseReason::UacOrSecureDesktop)),
             9
         ),
         nndesk_ui::AppWindowPauseReason::UacOrSecureDesktop
     );
     assert_eq!(
-        state::hard_pause_reason(Some((8, nndesk_protocol::AppWindowPauseReason::Locked)), 9),
+        state::hard_pause_reason(Some((8, nndesk_proto::AppWindowPauseReason::Locked)), 9),
         nndesk_ui::AppWindowPauseReason::CaptureError
     );
 }
@@ -172,7 +172,7 @@ fn revoked_control_drops_queued_input_except_release_all_and_expires_activation(
 /// 普通焦点请求只发送 Focus；首帧重试显式发送 RequestIdr 而不附带激活命令。
 #[test]
 fn focus_sends_zero_idr_and_keyframe_request_is_exclusive() {
-    let shell = nndesk_domain::SessionId::new();
+    let shell = nndesk_proto::SessionId::new();
     let ticket = Ticket {
         connection_generation: 1,
         window_id: 7,
@@ -186,7 +186,7 @@ fn focus_sends_zero_idr_and_keyframe_request_is_exclusive() {
     let focus_intent = receiver.try_recv().unwrap();
     assert!(matches!(
         focus_intent,
-        Intent::Command(_, _, nndesk_protocol::RemoteAppWindowCommand::Focus)
+        Intent::Command(_, _, nndesk_proto::RemoteAppWindowCommand::Focus)
     ));
     assert!(receiver.try_recv().is_err());
     bridge.request_keyframe();

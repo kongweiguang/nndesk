@@ -1,8 +1,8 @@
 //! 窗口回调只投递用户意图，由单写者校验连接和窗口代次。
 //! @author kongweiguang
 
-use nndesk_domain::{QuickLaunchApp, SessionId};
-use nndesk_protocol::RemoteAppWindowCommand;
+use nndesk_proto::RemoteAppWindowCommand;
+use nndesk_proto::{QuickLaunchApp, SessionId};
 use nndesk_ui::{AppWindowInputEvent, AppWindowQualityPreset, StandaloneAppWindowBridge};
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
@@ -194,18 +194,18 @@ pub(crate) fn is_paste_input(event: &AppWindowInputEvent) -> bool {
         event,
         AppWindowInputEvent::Key {
             hid_usage: Some(hid),
-            state: nndesk_protocol::KeyState::Pressed,
+            state: nndesk_proto::KeyState::Pressed,
             modifiers,
             ..
         } if *hid == HID_KEY_V
-            && (modifiers.contains(nndesk_protocol::ModifierFlags::CTRL)
-                || modifiers.contains(nndesk_protocol::ModifierFlags::META))
+            && (modifiers.contains(nndesk_proto::ModifierFlags::CTRL)
+                || modifiers.contains(nndesk_proto::ModifierFlags::META))
     )
 }
 
 /// 枚举逐项转换，避免意外将释放事件映射成普通按键。
-pub(crate) fn wire_input(event: AppWindowInputEvent) -> nndesk_protocol::AppWindowInputEvent {
-    use nndesk_protocol::AppWindowInputEvent as Wire;
+pub(crate) fn wire_input(event: AppWindowInputEvent) -> nndesk_proto::AppWindowInputEvent {
+    use nndesk_proto::AppWindowInputEvent as Wire;
     match event {
         AppWindowInputEvent::Pointer { pos } => Wire::Pointer { pos },
         AppWindowInputEvent::Button { pos, button, state } => Wire::Button { pos, button, state },

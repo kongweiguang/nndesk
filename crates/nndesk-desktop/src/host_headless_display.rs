@@ -8,13 +8,13 @@
 
 use std::{ops::Deref, time::Duration};
 
-use nndesk_application::{
-    AppError, ControlMessage, HostSessionOrchestrator,
-    ports::{media::DisplayInfo, transport::PeerTransport},
-};
 use nndesk_host_runtime::headless_display_guard::HeadlessDisplayGuard;
 pub(crate) use nndesk_host_runtime::headless_display_guard::wait_and_publish_headless_displays;
 use nndesk_media::CaptureFactory;
+use nndesk_session_core::{
+    AppError, ControlMessage, HostSessionOrchestrator,
+    ports::{media::DisplayInfo, transport::PeerTransport},
+};
 
 use crate::shared_peer::display_infos_to_descriptors;
 
@@ -90,7 +90,7 @@ where
 async fn sync_startup_record_after_display_refresh(
     orchestrator: &HostSessionOrchestrator,
     peer: &dyn PeerTransport,
-    record: &mut nndesk_application::HostSessionRecord,
+    record: &mut nndesk_session_core::HostSessionRecord,
     expected_device_name: Option<&str>,
 ) -> Result<(), AppError> {
     let latest = orchestrator
@@ -119,7 +119,7 @@ async fn sync_startup_record_after_display_refresh(
 pub(super) async fn prepare_headless_display_after_auth(
     coordinator: &HeadlessDisplayCoordinator,
     orchestrator: &HostSessionOrchestrator,
-    record: &mut nndesk_application::HostSessionRecord,
+    record: &mut nndesk_session_core::HostSessionRecord,
     effective_deps: &mut super::HostRuntimeDeps,
     peer: &dyn PeerTransport,
 ) -> Result<(), AppError> {
@@ -213,6 +213,6 @@ pub(super) async fn prepare_headless_display_after_auth(
 /// 同时剥离内层“媒体管线错误：”前缀，防止经上层统一格式化后出现重复嵌套错误前缀。
 pub fn map_headless_mount_failure(err: &AppError) -> AppError {
     let raw = err.to_string();
-    let detail = nndesk_application::strip_redundant_media_error_prefix(&raw);
+    let detail = nndesk_session_core::strip_redundant_media_error_prefix(&raw);
     AppError::Media(format!("无头桌面宿主自动挂载虚拟主屏失败：{detail}"))
 }

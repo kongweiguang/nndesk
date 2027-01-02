@@ -14,11 +14,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
     AppError, ShutdownDeadline, WindowCaptureTarget, WindowDiscoveryPort,
     ports::media::{EncodedFrame, EncoderConfig, H264ProfileHint},
 };
-use nndesk_domain::VideoCodecKind;
 
 #[cfg(windows)]
 pub use self::picker::select_window_encoder_cpu;

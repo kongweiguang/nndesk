@@ -11,7 +11,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_host::{
+    HeadlessHostConfig, HeadlessHostRuntime,
+    control_ipc::execute_control_request,
+    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    DataDirLayout, HostServiceRequest, HostServiceResponse, MemoryMasterKeyProvider,
+};
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::{
+    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, SessionId, StreamProfile, VideoCodecKind,
+};
+use nndesk_session_core::{
     AppError, AuthMethod, ControlMessage, ReliableInputEvent, ShutdownDeadline,
     ViewerConnectRequest, ViewerSessionOrchestrator,
     ports::{
@@ -22,19 +35,6 @@ use nndesk_application::{
         transport::{PeerTransport, TransportEndpoint},
     },
 };
-use nndesk_domain::{
-    AccessMode, ChromaSubsampling, ColorDepth, DeviceOs, SessionId, StreamProfile, VideoCodecKind,
-};
-use nndesk_host::{
-    HeadlessHostConfig, HeadlessHostRuntime,
-    control_ipc::execute_control_request,
-    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
-};
-use nndesk_infrastructure::{
-    DataDirLayout, HostServiceRequest, HostServiceResponse, MemoryMasterKeyProvider,
-};
-use nndesk_protocol::CodecCapabilities;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use tempfile::tempdir;
 
 use super::CONTROL_IPC_TEST_LOCK;
@@ -213,19 +213,19 @@ struct StandaloneEndpointAdapter(Arc<IrohTransportEndpoint>);
 #[cfg(windows)]
 #[async_trait::async_trait]
 impl TransportEndpoint for StandaloneEndpointAdapter {
-    fn local_endpoint_id(&self) -> nndesk_domain::EndpointIdentity {
+    fn local_endpoint_id(&self) -> nndesk_proto::EndpointIdentity {
         self.0.local_endpoint_id()
     }
 
     async fn connect(
         &self,
-        target: nndesk_transport::PeerAddress,
+        target: nndesk_net::PeerAddress,
         deadline: Instant,
     ) -> Result<Box<dyn PeerTransport>, AppError> {
         self.0
             .connect_with_purpose(
                 target,
-                nndesk_application::ports::transport::ConnectionPurpose::StandaloneApp,
+                nndesk_session_core::ports::transport::ConnectionPurpose::StandaloneApp,
                 deadline,
             )
             .await
@@ -235,10 +235,7 @@ impl TransportEndpoint for StandaloneEndpointAdapter {
         self.0.accept().await
     }
 
-    async fn apply_relay_policy(
-        &self,
-        policy: nndesk_transport::RelayPolicy,
-    ) -> Result<(), AppError> {
+    async fn apply_relay_policy(&self, policy: nndesk_net::RelayPolicy) -> Result<(), AppError> {
         self.0.apply_relay_policy(policy).await
     }
 

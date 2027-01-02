@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use nndesk_application::{
+use nndesk_media::{
+    CursorBoundaryFeed, CursorBoundaryFeedSender, CursorCaptureBoundary, CursorMailbox,
+};
+use nndesk_session_core::{
     AppError, ControlMessage, CursorBackendCapabilities, CursorBitmap, CursorCaptureMode,
     CursorMode, CursorObservation, CursorPresentationUpdate, CursorStreamScope,
     FEAT_CURSOR_PRESENTATION, HostCursorCoordinator,
-};
-use nndesk_media::{
-    CursorBoundaryFeed, CursorBoundaryFeedSender, CursorCaptureBoundary, CursorMailbox,
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;

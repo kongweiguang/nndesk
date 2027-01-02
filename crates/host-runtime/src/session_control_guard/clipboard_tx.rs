@@ -10,12 +10,12 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_net::IrohPeerTransport;
+use nndesk_platform::SystemClipboardPort;
+use nndesk_proto::ClipboardPayload;
+use nndesk_session_core::{
     ControlMessage, ports::system::ClipboardPort, tools::VirtualClipboardShelf,
 };
-use nndesk_infrastructure::SystemClipboardPort;
-use nndesk_protocol::ClipboardPayload;
-use nndesk_transport::IrohPeerTransport;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -25,15 +25,15 @@ const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(250);
 pub(crate) struct ClipboardTxArgs {
     pub peer: Arc<IrohPeerTransport>,
     pub webrtc_slot: crate::host_ext_handlers::WebRtcSessionSlot,
-    pub file_guard: Arc<nndesk_infrastructure::HostFileAccessGuard>,
+    pub file_guard: Arc<nndesk_platform::HostFileAccessGuard>,
     pub virtual_clip_shelf: Arc<VirtualClipboardShelf>,
-    pub orchestrator: Arc<nndesk_application::HostSessionOrchestrator>,
-    pub session_id: nndesk_domain::SessionId,
+    pub orchestrator: Arc<nndesk_session_core::HostSessionOrchestrator>,
+    pub session_id: nndesk_proto::SessionId,
     pub allow_file_transfer: bool,
     pub clipboard: Arc<SystemClipboardPort>,
     pub clipboard_sync_enabled: Arc<AtomicBool>,
     /// 出站剪贴板摘要去重代次：远端覆写本机剪贴板后必须作废旧摘要。
-    pub clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard,
+    pub clipboard_outbound: nndesk_platform::ClipboardOutboundGuard,
     pub clip_gate: Option<Arc<crate::session_pumps::clip_bulk::ClipGate>>,
     pub cancel: CancellationToken,
 }
@@ -41,8 +41,8 @@ pub(crate) struct ClipboardTxArgs {
 /// 旧版 `FEAT_REMOTE_FILE_OFFER` 两阶段准备与提交后的单步裁决结果。
 enum LegacyOfferStep {
     Offered(
-        Vec<nndesk_protocol::OfferedRemoteFile>,
-        Option<nndesk_infrastructure::ClipboardOfferRollback>,
+        Vec<nndesk_proto::OfferedRemoteFile>,
+        Option<nndesk_platform::ClipboardOfferRollback>,
     ),
     /// 剪贴板仍持有同一批文件、全部被安全策略过滤，或处于回声/隐私/虚源跳过态；必须跳过文本/图像轮询。
     UnchangedActive,
@@ -53,10 +53,10 @@ enum LegacyOfferStep {
 
 /// 在当前启用代次内按修订号回滚失败/漂移候选的白名单提交；若代次已取消则放弃回滚，绝不复活旧授权。
 fn rollback_file_guard_if_live(
-    file_guard: &nndesk_infrastructure::HostFileAccessGuard,
+    file_guard: &nndesk_platform::HostFileAccessGuard,
     gate: Option<&Arc<crate::session_pumps::clip_bulk::ClipGate>>,
     epoch: Option<&CancellationToken>,
-    rollback: Option<nndesk_infrastructure::ClipboardOfferRollback>,
+    rollback: Option<nndesk_platform::ClipboardOfferRollback>,
 ) {
     let Some(rollback) = rollback else {
         return;
@@ -95,7 +95,7 @@ pub(crate) fn spawn_clipboard_tx_task(args: ClipboardTxArgs) -> JoinHandle<()> {
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         interval.tick().await;
         let mut last_polled_seq: Option<u64> = None;
-        let mut last_files_cursor = nndesk_infrastructure::ClipboardFilesCursor::default();
+        let mut last_files_cursor = nndesk_platform::ClipboardFilesCursor::default();
         // 出站去重绑定远端覆写代次：`A → B → A` 的第二次 `A` 必须重新发送。
         let mut last_sent: Option<(u64, blake3::Hash)> = None;
         let mut next_offer_id = 1_u64;
@@ -119,7 +119,7 @@ pub(crate) fn spawn_clipboard_tx_task(args: ClipboardTxArgs) -> JoinHandle<()> {
                     if args.allow_file_transfer
                         && let Some(peer_caps) = args.orchestrator.peer_capabilities_ext(args.session_id)
                     {
-                        if peer_caps.supports(nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE) {
+                        if peer_caps.supports(nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE) {
                             let sc = Arc::clone(&args.clipboard);
                             let fg = Arc::clone(&args.file_guard);
                             let shelf = Arc::clone(&args.virtual_clip_shelf);
@@ -262,7 +262,7 @@ pub(crate) fn spawn_clipboard_tx_task(args: ClipboardTxArgs) -> JoinHandle<()> {
                                     continue;
                                 }
                             }
-                        } else if peer_caps.supports(nndesk_protocol::FEAT_REMOTE_FILE_OFFER) {
+                        } else if peer_caps.supports(nndesk_proto::FEAT_REMOTE_FILE_OFFER) {
                             let sc = Arc::clone(&args.clipboard);
                             let fg = Arc::clone(&args.file_guard);
                             let gate = args.clip_gate.clone();
@@ -453,10 +453,10 @@ pub(crate) fn spawn_clipboard_tx_task(args: ClipboardTxArgs) -> JoinHandle<()> {
                                 }
                             }
                             let digest = Some(hasher.finalize());
-                            if !nndesk_infrastructure::clipboard_payload_fits_control_frame(&payload)
+                            if !nndesk_platform::clipboard_payload_fits_control_frame(&payload)
                             {
                                 tracing::warn!(
-                                    bytes = nndesk_application::clipboard_payload_len(&payload),
+                                    bytes = nndesk_session_core::clipboard_payload_len(&payload),
                                     "被控端剪贴板载荷超过单帧预算，本轮跳过同步"
                                 );
                                 last_polled_seq = seq_before;

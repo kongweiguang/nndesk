@@ -9,9 +9,9 @@ use super::{
     send_control, state, video,
 };
 use crate::{runtime::WindowCommand, windowing::StandaloneCommand};
-use nndesk_application::ControlMessage;
-use nndesk_domain::SessionId;
-use nndesk_protocol::{AppLaunchStatus, RemoteAppWindowDescriptor, RemoteAppWindowState};
+use nndesk_proto::SessionId;
+use nndesk_proto::{AppLaunchStatus, RemoteAppWindowDescriptor, RemoteAppWindowState};
+use nndesk_session_core::ControlMessage;
 use std::sync::Arc;
 
 impl Actor {
@@ -21,8 +21,8 @@ impl Actor {
         shell: SessionId,
         target: Option<u64>,
         reattach: bool,
-        transport: &Arc<dyn nndesk_application::ports::transport::PeerTransport>,
-    ) -> Result<(), nndesk_application::AppError> {
+        transport: &Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
+    ) -> Result<(), nndesk_session_core::AppError> {
         let Some(state) = self.windows.get_mut(&shell) else {
             return Ok(());
         };
@@ -348,7 +348,7 @@ impl Actor {
         bind: F,
     ) where
         F: FnOnce(u64, u16, u64, u32, u32) -> Fut,
-        Fut: std::future::Future<Output = Result<FrameSlot, nndesk_application::AppError>>,
+        Fut: std::future::Future<Output = Result<FrameSlot, nndesk_session_core::AppError>>,
     {
         let Binding {
             window_id: id,
@@ -417,8 +417,8 @@ impl Actor {
     /// 能力通告可能晚于协商；按协议上限分批并去重，避免重复请求放大。
     pub(super) async fn request_icons(
         &mut self,
-        transport: &Arc<dyn nndesk_application::ports::transport::PeerTransport>,
-    ) -> Result<(), nndesk_application::AppError> {
+        transport: &Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
+    ) -> Result<(), nndesk_session_core::AppError> {
         if !self.supports_icons {
             return Ok(());
         }
@@ -429,7 +429,7 @@ impl Actor {
                 paths.push(path);
             }
         }
-        for batch in paths.chunks(nndesk_protocol::MAX_APP_ICONS) {
+        for batch in paths.chunks(nndesk_proto::MAX_APP_ICONS) {
             send_control(
                 transport,
                 &ControlMessage::GetAppIcons {

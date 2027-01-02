@@ -5,7 +5,16 @@
 use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
-use nndesk_application::{
+use nndesk_media::{
+    IsolatedCodecProbeOutcome, has_audio_playback_endpoint, has_paired_virtual_mic_endpoint,
+};
+use nndesk_platform::{
+    DataDirLayout, EncryptedSecretVault, MasterKeyProvider, NodeIdentityStore,
+    SqliteDeviceRepository, SystemClipboardPort, SystemControlAdapter, TomlSettingsStore,
+    UnattendedPasswordStore, create_sleep_inhibitor,
+};
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::{
     AssistAuthMode, AudioEndpointPort, HostSessionOrchestrator,
     ports::{
         media::{DisplayInfo, VirtualDisplayPort},
@@ -13,21 +22,12 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_domain::EndpointIdentity;
-use nndesk_infrastructure::{
-    DataDirLayout, EncryptedSecretVault, MasterKeyProvider, NodeIdentityStore,
-    SqliteDeviceRepository, SystemClipboardPort, SystemControlAdapter, TomlSettingsStore,
-    UnattendedPasswordStore, create_sleep_inhibitor,
-};
-use nndesk_media::{
-    IsolatedCodecProbeOutcome, has_audio_playback_endpoint, has_paired_virtual_mic_endpoint,
-};
 
 /// 可选编解码探测覆盖；生产为 `None`，测试/诊断可注入受控探针而复用相同发布流程。
 pub type CodecProbeOverride =
     Arc<dyn Fn(bool) -> IsolatedCodecProbeOutcome + Send + Sync + 'static>;
-use nndesk_protocol::HostPlatformCapabilities;
-use nndesk_transport::IrohTransportEndpoint;
+use nndesk_net::IrohTransportEndpoint;
+use nndesk_proto::HostPlatformCapabilities;
 use tracing::warn;
 
 use super::HeadlessHostRuntime;
@@ -146,7 +146,7 @@ pub struct HeadlessHostConfig {
     pub displays_override: Option<Vec<DisplayInfo>>,
     pub master_key_provider: Option<Arc<dyn MasterKeyProvider>>,
     pub virtual_display: Option<Arc<dyn VirtualDisplayPort>>,
-    pub system_virtual_display: Option<Arc<nndesk_infrastructure::SystemVirtualDisplayPort>>,
+    pub system_virtual_display: Option<Arc<nndesk_platform::SystemVirtualDisplayPort>>,
     pub audio_endpoint: Option<Arc<dyn AudioEndpointPort>>,
     pub sleep_inhibitor: Option<Arc<dyn SleepInhibitPort>>,
     pub terminal_backend: RemoteTerminalBackend,

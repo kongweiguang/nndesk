@@ -21,7 +21,7 @@ use std::{
     },
 };
 
-use nndesk_application::ports::storage::LanguagePreference;
+use nndesk_session_core::ports::storage::LanguagePreference;
 
 /// 受支持的界面语言标识；底层 `u8` 判别值用于 `AtomicU8` 无锁存储与快速还原。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]

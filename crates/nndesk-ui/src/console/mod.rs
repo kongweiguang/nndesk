@@ -15,10 +15,10 @@ use gpui_kit::{
     component::{input::InputState, select::SelectState},
     prelude::*,
 };
-use nndesk_application::ports::{
+use nndesk_proto::{Device, DeviceId, DeviceInfoItem, EndpointIdentity, TransferId};
+use nndesk_session_core::ports::{
     storage::AppSettings, system::PlatformPermissionState, transport::DiscoveredLanPeer,
 };
-use nndesk_domain::{Device, DeviceId, DeviceInfoItem, EndpointIdentity, TransferId};
 
 use crate::bridge::{
     AccountSessionSnapshot, IncomingControllerSession, LocalNodeStatus, PeripheralDriverSnapshot,
@@ -263,7 +263,7 @@ pub struct MainConsoleView {
     picker_scroll: gpui_kit::UniformListScrollHandle,
     app_generation: u64,
     app_icons: quick_apps_icons::AppIcons,
-    tab_pending: Option<(DeviceId, nndesk_domain::QuickAppLaunchMode)>,
+    tab_pending: Option<(DeviceId, nndesk_proto::QuickAppLaunchMode)>,
     pub(crate) file_drawer_open: bool,
     pub(crate) file_drawer_device_id: Option<DeviceId>,
     pub(crate) file_upload_busy: bool,

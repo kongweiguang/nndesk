@@ -9,13 +9,13 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{ControlMessage, ShutdownDeadline, ports::transport::PeerTransport};
-use nndesk_domain::SessionId;
 use nndesk_media::{
     CaptureFactory, has_audio_capture_endpoint, has_audio_playback_endpoint,
     has_paired_virtual_mic_endpoint,
 };
-use nndesk_transport::{IrohPeerTransport, IrohTransportEndpoint};
+use nndesk_net::{IrohPeerTransport, IrohTransportEndpoint};
+use nndesk_proto::SessionId;
+use nndesk_session_core::{ControlMessage, ShutdownDeadline, ports::transport::PeerTransport};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
@@ -271,7 +271,7 @@ impl HeadlessHostRuntime {
                 // 闭合 `spawn_session_pumps_with_loopback` 首次发包与插入活跃表之间的能力更新窗口，仍由同一串行发布任务发送。
                 let (previous, catchup_notify) = {
                     let mut guard = self.active_sessions.lock().await;
-                    let current_bits = nndesk_protocol::encode_host_video_capability_bits(
+                    let current_bits = nndesk_proto::encode_host_video_capability_bits(
                         &self.orchestrator.host_capabilities(),
                     );
                     let notify = running.video_caps_notify_if_stale(current_bits);

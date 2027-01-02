@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 use crate::codec::win_hevc_syntax::{BitReader, pack_bits, syntax_err, unescape_rbsp};
 

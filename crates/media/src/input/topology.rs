@@ -5,7 +5,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::media::DisplayInfo;
+use nndesk_session_core::ports::media::DisplayInfo;
 
 /// 单个显示器在操作系统虚拟桌面坐标系中的矩形区域（支持负坐标左/上扩展屏）。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

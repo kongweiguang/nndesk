@@ -6,8 +6,8 @@
 
 use std::{sync::Mutex, time::Duration};
 
-use nndesk_application::IdrReason;
-use nndesk_domain::{DeviceOs, SessionPhase};
+use nndesk_proto::{DeviceOs, SessionPhase};
+use nndesk_session_core::IdrReason;
 use nndesk_ui::{
     SessionCommandBridge,
     gpui_kit::{Keystroke, Modifiers},
@@ -169,23 +169,23 @@ fn waiting_overlay_copy_and_recovery_labels_match_user_guidance() {
 
     assert!(should_show_waiting_frame_elevation_button(
         Some(DeviceOs::Windows),
-        nndesk_domain::AccessMode::FullControl,
+        nndesk_proto::AccessMode::FullControl,
         false
     ));
     // 提权请求在途时按钮保留占位并展示禁用加载态，不再消失造成布局跳动。
     assert!(should_show_waiting_frame_elevation_button(
         Some(DeviceOs::Windows),
-        nndesk_domain::AccessMode::FullControl,
+        nndesk_proto::AccessMode::FullControl,
         true
     ));
     assert!(!should_show_waiting_frame_elevation_button(
         Some(DeviceOs::Windows),
-        nndesk_domain::AccessMode::ViewOnly,
+        nndesk_proto::AccessMode::ViewOnly,
         false
     ));
     assert!(!should_show_waiting_frame_elevation_button(
         Some(DeviceOs::MacOs),
-        nndesk_domain::AccessMode::FullControl,
+        nndesk_proto::AccessMode::FullControl,
         false
     ));
 }
@@ -257,14 +257,14 @@ fn waiting_refresh_cooldown_and_reconnecting_frame_retention_rules_are_generatio
     // 验证按此顺序执行后新鲜帧仍存活且不会误触发等待首帧状态。
     let mut store = nndesk_ui::VideoFrameStore::default();
     store
-        .push_decoded_frame(&nndesk_application::ports::media::DecodedFrame {
+        .push_decoded_frame(&nndesk_session_core::ports::media::DecodedFrame {
             frame_seq: 1,
             capture_timestamp_us: 1,
             decode_time_us: 1,
             width: 2,
             height: 2,
             stride: 8,
-            pixel_format: nndesk_application::ports::media::PixelFormat::Bgra8,
+            pixel_format: nndesk_session_core::ports::media::PixelFormat::Bgra8,
             data: vec![1; 16],
         })
         .expect("push old frame");
@@ -276,14 +276,14 @@ fn waiting_refresh_cooldown_and_reconnecting_frame_retention_rules_are_generatio
     ));
     store.clear();
     store
-        .push_decoded_frame_owned(nndesk_application::ports::media::DecodedFrame {
+        .push_decoded_frame_owned(nndesk_session_core::ports::media::DecodedFrame {
             frame_seq: 2,
             capture_timestamp_us: 2,
             decode_time_us: 1,
             width: 2,
             height: 2,
             stride: 8,
-            pixel_format: nndesk_application::ports::media::PixelFormat::Bgra8,
+            pixel_format: nndesk_session_core::ports::media::PixelFormat::Bgra8,
             data: vec![2; 16],
         })
         .expect("push fresh frame after snapshot clear");

@@ -9,8 +9,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-nndesk-domain.workspace = true
-nndesk-application.workspace = true
+nndesk-proto.workspace = true
+nndesk-session-core.workspace = true
 chrono.workspace = true
 gpui.workspace = true
 gpui_kit.workspace = true

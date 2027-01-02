@@ -5,8 +5,8 @@
 
 use std::ffi::c_void;
 
-use nndesk_application::AppError;
-use nndesk_domain::VideoCodecKind;
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::AppError;
 
 use super::{
     CfArrayRef, CfDictionaryRef, CfMutableDictionaryRef, CfStringRef, CfTypeRef, CvPixelBufferRef,

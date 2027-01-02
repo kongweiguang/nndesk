@@ -1,10 +1,10 @@
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_media::capture::win_wgc_popup::{aligned_size, composite, same_process_popup};
+use nndesk_session_core::{
     DiscoveredWindow, DiscoveredWindowKind, DiscoveredWindowRect as Rect, NativeWindowHandle,
     WindowInstanceToken,
 };
-use nndesk_media::capture::win_wgc_popup::{aligned_size, composite, same_process_popup};
 
 /// 使用非零原点及负坐标，避免只覆盖单屏左上角的退化样例。
 fn area(x: i32, y: i32) -> Rect {
@@ -130,11 +130,11 @@ fn no_desktop_capture_dependencies() {
 #[cfg(windows)]
 mod native {
     use super::*;
-    use nndesk_application::{
+    use nndesk_media::capture::win_wgc::WinWgcWindowCapturer;
+    use nndesk_session_core::{
         WindowCaptureError as Error, WindowCaptureOutcome, WindowCaptureTarget, WindowCapturer,
         WindowDiscoveryPort, WindowLifecycleSubscription,
     };
-    use nndesk_media::capture::win_wgc::WinWgcWindowCapturer;
     use std::sync::Arc;
     use windows::{Win32::UI::WindowsAndMessaging::*, core::w};
 

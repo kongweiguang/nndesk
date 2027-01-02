@@ -8,12 +8,12 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_proto::SystemControlKind;
+use nndesk_proto::VirtualDisplayMode;
+use nndesk_session_core::{
     ControlMessage, DEFAULT_CONTROLLED_TOPOLOGY_RESET_WINDOW,
     host::host_orchestrator::PendingDisplayAttach,
 };
-use nndesk_domain::VirtualDisplayMode;
-use nndesk_protocol::SystemControlKind;
 use tracing::warn;
 
 use super::{
@@ -309,7 +309,7 @@ pub(crate) fn spawn_restore_displays_op(ctx: Arc<ControlContext>) {
         let _display_guard = ctx.display_op_lock.lock().await;
         let _transition_guard = ctx.orchestrator.begin_controlled_topology_transition();
         ctx.subordinate_runners
-            .shutdown_all(nndesk_application::ShutdownDeadline::from_timeout(
+            .shutdown_all(nndesk_session_core::ShutdownDeadline::from_timeout(
                 Duration::from_secs(2),
             ))
             .await;

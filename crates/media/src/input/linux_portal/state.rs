@@ -10,7 +10,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use nndesk_protocol::ModifierFlags;
+use nndesk_proto::ModifierFlags;
 
 pub(super) const PORTAL_BUS_NAME: &str = "org.freedesktop.portal.Desktop";
 pub(super) const PORTAL_OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";

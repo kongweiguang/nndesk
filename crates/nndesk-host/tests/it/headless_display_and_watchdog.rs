@@ -14,16 +14,16 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError,
-    ports::media::{VirtualDisplayHandle, VirtualDisplaySpec},
-};
-use nndesk_domain::{SessionId, VirtualDisplayMode};
 use nndesk_host::headless_display_guard::HeadlessDisplayGuard;
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DisplayAdapterInfo, DisplayTopologySnapshot, InfraError, PluggedIddSlot,
     STATE_WATCHDOG_CLI_FLAG, SystemVirtualDisplayPort, VirtualDisplayDriverBackend,
     VirtualDisplayMountMode, VirtualDisplayOwnerKind, parse_state_watchdog_args,
+};
+use nndesk_proto::{SessionId, VirtualDisplayMode};
+use nndesk_session_core::{
+    AppError,
+    ports::media::{VirtualDisplayHandle, VirtualDisplaySpec},
 };
 use tokio_util::sync::CancellationToken;
 

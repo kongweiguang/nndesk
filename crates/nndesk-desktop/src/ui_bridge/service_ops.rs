@@ -4,9 +4,7 @@
 
 use std::time::Duration;
 
-use nndesk_infrastructure::{
-    CONFIG_ROOT_ENV_VAR, DriverSetupAction, launch_elevated_host_driver_setup,
-};
+use nndesk_platform::{CONFIG_ROOT_ENV_VAR, DriverSetupAction, launch_elevated_host_driver_setup};
 use nndesk_ui::{
     HardwareCodecMode, HardwareCodecStatusSnapshot, HostServiceStatusSnapshot,
     bridge::HardwareCodecSettingError,
@@ -50,9 +48,9 @@ impl DesktopUiBridge {
                     if enabled
                         && snap.hardware_codec.as_ref().is_some_and(|dto| {
                             dto.user_enabled
-                                && dto.mode
-                                    == nndesk_infrastructure::HostHardwareCodecModeDto::SoftwareOnlyNoHardware
-                                && !dto.hw_encoder
+                            && dto.mode
+                                == nndesk_platform::HostHardwareCodecModeDto::SoftwareOnlyNoHardware
+                            && !dto.hw_encoder
                         })
                         && let Err(err) = svc.await_hardware_codec_probe_await().await
                     {
@@ -235,7 +233,7 @@ pub(crate) fn schedule_self_relaunch_and_quit(
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
 
-        use nndesk_infrastructure::platform::win_elevation::{
+        use nndesk_platform::platform::win_elevation::{
             WindowsProcessElevationState, build_windows_relaunch_ps_encoded_command,
             current_process_elevation_state, launch_via_explorer_shell,
             resolve_windows_powershell_exe,

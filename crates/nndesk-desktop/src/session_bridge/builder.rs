@@ -10,8 +10,8 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use nndesk_application::ReliableInputEvent;
-use nndesk_domain::AccessMode;
+use nndesk_proto::AccessMode;
+use nndesk_session_core::ReliableInputEvent;
 use nndesk_ui::UiAppBridge;
 use tokio::sync::mpsc;
 use tracing::warn;

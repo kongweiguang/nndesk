@@ -8,7 +8,7 @@ use gpui_kit::{
     MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, canvas, div, prelude::*,
     px,
 };
-use nndesk_application::{TerminalCell, TerminalColor, TerminalScreenGrid};
+use nndesk_session_core::{TerminalCell, TerminalColor, TerminalScreenGrid};
 
 use crate::{
     terminal::{TerminalSelection, TerminalView},

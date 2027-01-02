@@ -12,8 +12,8 @@ use gpui_kit::{
     MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, ScrollDelta, ScrollEvent, canvas, div,
     point, prelude::*, px, size,
 };
-use nndesk_application::{KeyState, NormalizedCoord};
-use nndesk_domain::CursorOverlayPlacement;
+use nndesk_proto::CursorOverlayPlacement;
+use nndesk_session_core::{KeyState, NormalizedCoord};
 
 #[path = "video_canvas_geometry.rs"]
 mod geometry;
@@ -437,6 +437,6 @@ pub fn map_window_point(
 }
 
 /// 包装外部鼠标按钮映射到协议按钮的辅助导出，供点击释放逻辑调用。
-pub fn protocol_mouse_button(button: MouseButton) -> nndesk_application::MouseButton {
+pub fn protocol_mouse_button(button: MouseButton) -> nndesk_session_core::MouseButton {
     map_mouse_button(button)
 }

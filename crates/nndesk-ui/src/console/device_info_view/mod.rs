@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyElement, Context, Div, FontWeight, SharedString, TestSupportExt as _, assets::IconName,
     component::button::Button, div, prelude::*, px,
 };
-use nndesk_domain::{DeviceInfoItem, EndpointIdentity};
+use nndesk_proto::{DeviceInfoItem, EndpointIdentity};
 
 pub(super) mod header;
 

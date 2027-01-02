@@ -5,18 +5,18 @@
 //!
 //! @author kongweiguang
 
-pub use nndesk_application::ports::system::RemoteAppCatalogEntry;
-pub use nndesk_application::{
+use nndesk_proto::{Device, DeviceId, QuickLaunchPreset, SessionId, TransferId, WakeOnLanConfig};
+pub use nndesk_proto::{RegistrationError, RegistrationErrorKind};
+pub use nndesk_session_core::ports::system::RemoteAppCatalogEntry;
+pub use nndesk_session_core::{
     CursorShapeUpdate, DisplayModeDescriptor, HostPlatformCapabilities, InstalledAppDescriptor,
     MacKeyMapping, MacModifierTarget, RemoteFsEntry, RemoteFsEntryKind, SystemControlKind,
     UpdatePhase, UpdateStatusSnapshot,
 };
-use nndesk_application::{
+use nndesk_session_core::{
     RemotePowerAction,
     ports::{storage::AppSettings, transport::DiscoveredLanPeer},
 };
-use nndesk_domain::{Device, DeviceId, QuickLaunchPreset, SessionId, TransferId, WakeOnLanConfig};
-pub use nndesk_domain::{RegistrationError, RegistrationErrorKind};
 mod session;
 mod session_types;
 mod tools_trait;
@@ -50,7 +50,7 @@ pub trait UiAppBridge: UiAppBridgeTools {
     /// 读取设备簿全部已配对远端设备快照（不包含本机）。
     fn devices(&self) -> Vec<Device>;
     /// 返回侧栏「更多」只读设备信息列表（本机与未折叠的移动端/网页端等主控节点）。
-    fn more_devices(&self) -> Vec<nndesk_domain::DeviceInfoItem> {
+    fn more_devices(&self) -> Vec<nndesk_proto::DeviceInfoItem> {
         Vec::new()
     }
     /// 当本机主机曾被从当前账号解绑时，由用户显式触发重新绑定（rebind: true）。
@@ -303,7 +303,7 @@ pub trait UiAppBridge: UiAppBridgeTools {
         let mut next = self.settings();
         let expected_revision = next.revision;
         next.relay_policy =
-            nndesk_application::ports::transport::RelayPolicy::Custom(vec![trimmed.to_owned()]);
+            nndesk_session_core::ports::transport::RelayPolicy::Custom(vec![trimmed.to_owned()]);
         self.save_settings(next, expected_revision)
     }
     /// 将选中的本机文件或文件夹上传到远端指定目录。

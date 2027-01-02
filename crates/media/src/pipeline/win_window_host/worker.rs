@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_session_core::{
     AppError, WindowCaptureOutcome as Outcome, WindowCapturer,
     ports::media::{EncodedFrame, EncoderConfig},
 };
@@ -48,7 +48,7 @@ fn create_capturer(
     };
     let mut capturer = WinWgcWindowCapturer::new(spec.discovery.clone(), device);
     let media_error =
-        |error: nndesk_application::WindowCaptureError| AppError::Media(error.to_string());
+        |error: nndesk_session_core::WindowCaptureError| AppError::Media(error.to_string());
     capturer.attach(spec.target.clone()).map_err(media_error)?;
     Ok(capturer)
 }

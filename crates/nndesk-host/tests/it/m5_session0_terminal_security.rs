@@ -16,18 +16,18 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError, AudioEndpointPort,
-    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
-};
-use nndesk_domain::{AudioDeviceBrief, VirtualDisplayMode};
 use nndesk_host::{
     HostRunMode, Session0Supervisor, SupervisorConfig, TerminalHelperSpawner, TerminalPipeManifest,
     build_terminal_pipe_sddl, is_non_system_interactive_user_sid, parse_cli_args,
 };
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DesktopKind, InfraError, ManagedWorkerProcess, SessionSnapshot, SessionSupervisorBackend,
     WINDOWS_DEFAULT_DESKTOP,
+};
+use nndesk_proto::{AudioDeviceBrief, VirtualDisplayMode};
+use nndesk_session_core::{
+    AppError, AudioEndpointPort,
+    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -394,7 +394,7 @@ async fn supervisor_preserves_terminal_helper_across_uac_restarts_blocks_system_
 /// 且锁屏态查询失败（Unknown）不得被当成已解锁放行。
 #[test]
 fn terminal_helper_user_environment_rejects_systemprofile_and_unknown_lock_state() {
-    use nndesk_infrastructure::platform::{
+    use nndesk_platform::platform::{
         win_session::{SessionLockState, parse_session_lock_state},
         win_user_process::{
             UserEnvironmentSnapshot, ensure_session_unlocked_for_launch,

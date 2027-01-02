@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_infrastructure::{HostServiceConfigPatch, PatchValue};
+use nndesk_platform::{HostServiceConfigPatch, PatchValue};
 
 use super::{
     ServiceHostClient, lock_unpoison,

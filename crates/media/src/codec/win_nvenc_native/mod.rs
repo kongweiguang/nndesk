@@ -13,13 +13,13 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::{
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
     AppError,
     ports::media::{
         CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, VideoEncoder,
     },
 };
-use nndesk_domain::VideoCodecKind;
 use tracing::{debug, warn};
 use windows::{
     Win32::Graphics::Direct3D11::{

@@ -1,4 +1,4 @@
-﻿//! Wave 5 真机验证与回归测试：
+//! Wave 5 真机验证与回归测试：
 //! 1. D3D11 HLSL GPU BGRA8 → AYUV (4:4:4) 着色器 1px 红蓝细线锐度精度与 300 帧 P50/P95 性能；
 //! 2. RTX 5080 原生 NVENC DirectX 11 真 4:4:4（含 H.264 SPS `profile_idc=244 / chroma_format_idc=3` 码流实测验证）
 //!    与 10-bit HDR (P010) 显存零拷贝编码、热改码率；
@@ -59,18 +59,18 @@ fn audio_hot_rebind_state_machine_handles_invalidation_backoff_and_recovery() {
 mod win_wave5_tests {
     use super::*;
 
-    use nndesk_application::ports::media::{
-        AudioCapturer, AudioPlayer, CapturedFrame, EncodedFrame, EncoderConfig, PixelFormat,
-        VideoEncoder,
-    };
-    use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
     use nndesk_media::{
         CpalAudioCapturer, CpalAudioPlayer, D3d11Yuv444ShaderConverter, DecoderFactory,
         NvencNativeEncoder, WasapiDefaultDeviceWatcher, build_pcm_audio_frame,
         is_native_nvenc_dll_available, is_wasapi_device_invalidated_error, probe_local_codecs,
         probe_native_nvenc_capabilities,
     };
-    use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+    use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+    use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+    use nndesk_session_core::ports::media::{
+        AudioCapturer, AudioPlayer, CapturedFrame, EncodedFrame, EncoderConfig, PixelFormat,
+        VideoEncoder,
+    };
     use windows::{
         Win32::{
             Graphics::{

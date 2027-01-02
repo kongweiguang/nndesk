@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::ports::media::DisplayInfo;
+use nndesk_session_core::ports::media::DisplayInfo;
 
 use super::{HEADLESS_DISPLAY_POLL_ATTEMPTS, poll_headless_displays_until};
 
@@ -36,7 +36,7 @@ async fn headless_poll_budget_and_timeout_error_are_friendly() {
         !message.contains("ms") && !message.contains("29300"),
         "不得向用户暴露裸毫秒等待时长: {message}"
     );
-    let closing = nndesk_application::format_host_media_start_failure(&err);
+    let closing = nndesk_session_core::format_host_media_start_failure(&err);
     assert!(
         closing.contains("已启动虚拟显示器") && closing.contains("请检查虚拟显示器驱动状态后重试"),
         "SessionClosing 必须保留可读的虚拟显示器失败原因: {closing}"

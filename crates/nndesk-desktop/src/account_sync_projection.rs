@@ -4,10 +4,10 @@
 
 use std::collections::HashSet;
 
-use nndesk_application::ports::{storage::DeviceRepository, transport::LanDiscovery};
-use nndesk_domain::{
+use nndesk_proto::{
     Device, DeviceDiscoverySource, DeviceId, DeviceStatus, EndpointIdentity, SessionPhase,
 };
+use nndesk_session_core::ports::{storage::DeviceRepository, transport::LanDiscovery};
 use uuid::Uuid;
 
 use super::{AccountIdentityState, AccountSyncManager};
@@ -71,7 +71,7 @@ impl AccountSyncManager {
                 let discovery: &dyn LanDiscovery = mdns.as_ref();
                 if let Ok(peers) = discovery.discovered_peers().await {
                     for peer in peers {
-                        let clean_lan_name = nndesk_application::clean_peer_display_name_for_os(
+                        let clean_lan_name = nndesk_session_core::clean_peer_display_name_for_os(
                             &peer.device_name,
                             peer.os,
                         );
@@ -80,8 +80,8 @@ impl AccountSyncManager {
                             .find(|dev| dev.endpoint_id == peer.endpoint_id)
                         {
                             existing.mark_online(peer.addresses, peer.discovered_at);
-                            if nndesk_application::is_placeholder_device_name(&existing.name)
-                                && !nndesk_application::is_placeholder_device_name(
+                            if nndesk_session_core::is_placeholder_device_name(&existing.name)
+                                && !nndesk_session_core::is_placeholder_device_name(
                                     &peer.device_name,
                                 )
                                 && existing.name != clean_lan_name

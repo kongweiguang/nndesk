@@ -18,7 +18,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::DeviceId;
+use nndesk_proto::DeviceId;
 
 use crate::{
     console::{MainConsoleView, NoticeKind},

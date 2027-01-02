@@ -6,14 +6,14 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_domain::PrivacyScreenMode;
+use nndesk_proto::PrivacyScreenMode;
 
 mod apply;
 mod apply_display;
 mod tracked;
 
 #[cfg(test)]
-use nndesk_application::DisplayDescriptor;
+use nndesk_session_core::DisplayDescriptor;
 #[cfg(test)]
 #[path = "../../../tests/session/virtual_attach.rs"]
 mod tests;
@@ -71,7 +71,7 @@ pub struct PendingControlOp<T: Copy = bool> {
 /// 带序号系统控制回执的已校验载荷，供 UI 状态机与桥接层解耦并避免多参数散落。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrackedSystemControlAck {
-    pub action: nndesk_application::SystemControlKind,
+    pub action: nndesk_session_core::SystemControlKind,
     pub request_seq: u64,
     pub accepted: bool,
     pub effective_privacy_mode: PrivacyScreenMode,

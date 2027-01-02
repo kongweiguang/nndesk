@@ -13,8 +13,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::ports::transport::DiscoveredLanPeer;
-use nndesk_domain::{AccessMode, DeviceOs, StreamProfile};
+use nndesk_proto::{AccessMode, DeviceOs, StreamProfile};
+use nndesk_session_core::ports::transport::DiscoveredLanPeer;
 
 use crate::{
     bridge::SessionLaunchRequest,
@@ -34,8 +34,8 @@ pub const LAN_CONNECT_CREDENTIAL_HELP: &str = "留空将尝试已信任设备/�
 /// 将 mDNS 发现快照编码为隐藏连接目标，完整保留直连地址、设备名和 OS，编码失败时退回节点标识。
 pub fn build_lan_peer_target_ticket(peer: &DiscoveredLanPeer) -> String {
     let endpoint_fallback = peer.endpoint_id.as_str().to_owned();
-    nndesk_application::ShareTicket {
-        address: nndesk_application::ports::transport::PeerAddress {
+    nndesk_session_core::ShareTicket {
+        address: nndesk_session_core::ports::transport::PeerAddress {
             endpoint_id: peer.endpoint_id.clone(),
             relay_url: None,
             direct_addrs: peer.addresses.clone(),

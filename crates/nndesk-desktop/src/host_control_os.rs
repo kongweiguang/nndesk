@@ -28,13 +28,13 @@ pub(crate) use elevation::{
 
 use std::sync::Arc;
 
-use nndesk_application::{
+use nndesk_proto::PrivacyScreenMode;
+use nndesk_session_core::{
     AppError, DEFAULT_CONTROLLED_TOPOLOGY_RESET_WINDOW, SECURITY_RESOURCE_INPUT_LOCK,
     SECURITY_RESOURCE_PRIVACY_SCREEN, SecurityCommandOutcome, SystemControlKind,
     compensate_privacy_mode_to_prior_mode, register_security_command,
     run_security_command_with_cancel,
 };
-use nndesk_domain::PrivacyScreenMode;
 use tracing::warn;
 
 use crate::host_control::{
@@ -82,9 +82,9 @@ fn spawn_security_control_op<F, M, C>(
     on_success: M,
     compensate: C,
 ) where
-    F: FnOnce(&nndesk_application::SecurityCommandTicket) -> Result<(), AppError> + Send + 'static,
+    F: FnOnce(&nndesk_session_core::SecurityCommandTicket) -> Result<(), AppError> + Send + 'static,
     M: FnOnce(&HostPowerSessionGuard) + Send + 'static,
-    C: Fn(&nndesk_application::SecurityCommandTicket) -> Result<(), AppError>
+    C: Fn(&nndesk_session_core::SecurityCommandTicket) -> Result<(), AppError>
         + Send
         + Sync
         + 'static,

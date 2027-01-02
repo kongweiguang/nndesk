@@ -7,12 +7,12 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_proto::AccessMode;
+use nndesk_proto::SystemControlKind;
+use nndesk_session_core::{
     ControlMessage, ShutdownDeadline, is_uipi_recovery_candidate_reliable_event,
     ports::transport::PeerTransport,
 };
-use nndesk_domain::AccessMode;
-use nndesk_protocol::SystemControlKind;
 use tokio::{sync::mpsc, task::JoinHandle};
 use tracing::debug;
 
@@ -56,7 +56,7 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
     );
     let push_mailbox_cb = push_mailbox.clone();
     let push_guard =
-        nndesk_infrastructure::platform::PrivacyStatePushRegistration::new(Arc::new(move || {
+        nndesk_platform::platform::PrivacyStatePushRegistration::new(Arc::new(move || {
             push_mailbox_cb.request_sample()
         }));
     let recovery_guard = primary_recovery_rx.map(|rx| {
@@ -170,7 +170,7 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
             let is_interactive_input_msg = matches!(
                 msg,
                 ControlMessage::InputReliable(ref ev)
-                    if !matches!(ev, nndesk_protocol::ReliableInputEvent::ReleaseAllModifiers)
+                    if !matches!(ev, nndesk_proto::ReliableInputEvent::ReleaseAllModifiers)
             );
             let is_uipi_recovery_candidate = matches!(
                 msg,
@@ -213,7 +213,7 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
                 debug!(session_id = %ctx.session_id, "控制消息处理被拒绝或失败：{err}");
                 if is_interactive_input_msg
                     && ctx.granted_mode == AccessMode::FullControl
-                    && matches!(err, nndesk_application::AppError::PermissionDenied(_))
+                    && matches!(err, nndesk_session_core::AppError::PermissionDenied(_))
                     && let Some(attempt_seq) = input_attempt_seq
                     && ctx.input_uipi_blocked.record_blocked(attempt_seq)
                 {

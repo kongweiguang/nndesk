@@ -5,18 +5,18 @@
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use chrono::Utc;
-use nndesk_application::{
-    ShutdownDeadline, clean_peer_display_name_for_os, default_device_display_name,
-    is_placeholder_device_name,
-    ports::{media::DisplayInfo, storage::DeviceRepository},
-};
 use nndesk_desktop::{
     desktop_prefs::DesktopPrefsManager,
     host_file_transfer_io::{parse_drop_target_remote_path, resolve_upload_target_path},
     runtime::DesktopRuntime,
 };
-use nndesk_domain::{Device, DeviceOs, EndpointIdentity};
-use nndesk_infrastructure::{DataDirLayout, normalized_drop_to_screen_point};
+use nndesk_platform::{DataDirLayout, normalized_drop_to_screen_point};
+use nndesk_proto::{Device, DeviceOs, EndpointIdentity};
+use nndesk_session_core::{
+    ShutdownDeadline, clean_peer_display_name_for_os, default_device_display_name,
+    is_placeholder_device_name,
+    ports::{media::DisplayInfo, storage::DeviceRepository},
+};
 
 /// 验证各类占位名（默认名、Unicode/ASCII 截断短码、裸 64 位 hex EndpointId、标准 UUID 与友好系统默认名）
 /// 均可被精准识别且绝不误判真实主机名或中文备注名。

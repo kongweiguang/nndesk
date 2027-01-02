@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, Context};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 
 use super::control_center_quality::{
     BitrateChoice, effective_quality_format, hevc_pill_disabled_reason_for_endpoints,
@@ -68,7 +68,7 @@ pub(super) fn fps_pill(
 }
 
 /// 生成以权威协商格式（缺失时回退 `profile`）为基线的配置副本，避免基于未生效请求值计算降级联动。
-pub(super) fn effective_profile_snapshot(view: &RemoteSessionView) -> nndesk_domain::StreamProfile {
+pub(super) fn effective_profile_snapshot(view: &RemoteSessionView) -> nndesk_proto::StreamProfile {
     let mut base = view.snapshot.profile.clone();
     let (codec, chroma, depth) =
         effective_quality_format(&view.snapshot.profile, view.snapshot.negotiated.as_ref());

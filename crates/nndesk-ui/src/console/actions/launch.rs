@@ -7,7 +7,7 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::Context;
-use nndesk_domain::{AccessMode, DeviceId, StreamProfile};
+use nndesk_proto::{AccessMode, DeviceId, StreamProfile};
 
 use crate::{
     bridge::SessionLaunchRequest,

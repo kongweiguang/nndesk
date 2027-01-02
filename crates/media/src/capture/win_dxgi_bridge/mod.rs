@@ -5,7 +5,7 @@
 mod shared_nt;
 mod snapshot;
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use tracing::{debug, info, warn};
 use windows::{
     Win32::Graphics::{

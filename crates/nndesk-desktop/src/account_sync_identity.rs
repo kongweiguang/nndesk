@@ -7,8 +7,8 @@
 
 use std::sync::atomic::Ordering;
 
-use nndesk_application::ports::storage::SecretVault;
-use nndesk_domain::AccountScope;
+use nndesk_proto::AccountScope;
+use nndesk_session_core::ports::storage::SecretVault;
 use tracing::warn;
 
 use super::{ACCOUNT_SESSION_VAULT_KEY, AccountSyncManager, account_scope_from_session};

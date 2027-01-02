@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_session_core::{
     AppError, PeerCapabilitiesExtInfo, ShutdownDeadline, ViewerConnectOptions,
     ViewerSessionSnapshot,
 };
@@ -23,13 +23,13 @@ use crate::viewer_pumps::start_viewer_pipelines;
 /// `FEAT_VIDEO_DELIVERY_FEEDBACK`、`FEAT_SAME_ACCOUNT_TAKEOVER` 与 `FEAT_STILL_REFINEMENT`。
 fn viewer_capabilities_ext() -> PeerCapabilitiesExtInfo {
     PeerCapabilitiesExtInfo {
-        feature_bits: nndesk_protocol::KNOWN_FEATURE_BITS
-            | nndesk_protocol::FEAT_CURSOR_PRESENTATION
-            | nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH
-            | nndesk_protocol::FEAT_TRAVERSAL_V3
-            | nndesk_protocol::FEAT_VIDEO_DELIVERY_FEEDBACK
-            | nndesk_protocol::FEAT_SAME_ACCOUNT_TAKEOVER
-            | nndesk_protocol::FEAT_STILL_REFINEMENT,
+        feature_bits: nndesk_proto::KNOWN_FEATURE_BITS
+            | nndesk_proto::FEAT_CURSOR_PRESENTATION
+            | nndesk_proto::FEAT_TRANSFER_RESOLVED_PATH
+            | nndesk_proto::FEAT_TRAVERSAL_V3
+            | nndesk_proto::FEAT_VIDEO_DELIVERY_FEEDBACK
+            | nndesk_proto::FEAT_SAME_ACCOUNT_TAKEOVER
+            | nndesk_proto::FEAT_STILL_REFINEMENT,
         hw_encode: false,
         capture_backend: String::new(),
     }

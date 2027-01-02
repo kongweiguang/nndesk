@@ -2,7 +2,7 @@
 
 use super::*;
 use chrono::Utc;
-use nndesk_domain::{DeviceOs, EndpointIdentity};
+use nndesk_proto::{DeviceOs, EndpointIdentity};
 
 /// 使用真实领域设备，确保默认页签来自持久化模型。
 fn device() -> Device {

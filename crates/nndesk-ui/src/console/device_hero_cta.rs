@@ -18,7 +18,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::{AccessMode, StreamProfile};
+use nndesk_proto::{AccessMode, StreamProfile};
 
 use crate::{
     console::{MainConsoleView, NoticeKind, device_detail::render_device_context_menu},
@@ -28,7 +28,7 @@ use crate::{
 /// 渲染顶部设备指挥卡：左侧 `44×44` 系统图标与精炼技术摘要，右侧清晰分层操作 CTA 与 `⋮` 菜单，
 /// 顶部设备指挥卡右侧 CTA 渲染参数集合。
 pub(crate) struct CommandCtaSpec {
-    pub(crate) device_id: nndesk_domain::DeviceId,
+    pub(crate) device_id: nndesk_proto::DeviceId,
     pub(crate) device_name: String,
     pub(crate) online: bool,
     pub(crate) connected: bool,

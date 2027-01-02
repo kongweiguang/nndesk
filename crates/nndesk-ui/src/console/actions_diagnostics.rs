@@ -9,7 +9,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     prelude::*,
 };
-use nndesk_application::{LinkDiagReport, ports::transport::RelayPolicy};
+use nndesk_session_core::{LinkDiagReport, ports::transport::RelayPolicy};
 
 use crate::{
     bridge::LocalNetProbeSnapshot,

@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{ShutdownDeadline, ViewerSessionSnapshot};
 use nndesk_media::ViewerMediaRunner;
+use nndesk_session_core::{ShutdownDeadline, ViewerSessionSnapshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::viewer_session::LiveViewerSession;
@@ -17,7 +17,7 @@ use crate::viewer_session::LiveViewerSession;
 /// 彻底避免 WASAPI/CoreAudio 设备初始化阻塞 Plane 0 控制接收主循环。
 pub(super) fn spawn_serialized_voice_capture_start(
     session: Arc<LiveViewerSession>,
-    action: nndesk_application::SystemControlKind,
+    action: nndesk_session_core::SystemControlKind,
     detail: Option<String>,
     cancel: CancellationToken,
 ) {
@@ -53,7 +53,7 @@ pub fn should_activate_uac_warning_for_rejection(detail: Option<&str>) -> bool {
 /// 解码线程或遗漏 `remote_failure` 提示；调用前由调用方判断是否为用户主动取消。
 pub(in crate::viewer_pumps) async fn teardown_viewer_pipelines(
     session: &Arc<LiveViewerSession>,
-    generation: nndesk_domain::SessionGeneration,
+    generation: nndesk_proto::SessionGeneration,
     reason: &str,
     runner_arc: &Arc<Mutex<Option<ViewerMediaRunner>>>,
     secondary_decoders: &Arc<Mutex<HashMap<u16, ViewerMediaRunner>>>,

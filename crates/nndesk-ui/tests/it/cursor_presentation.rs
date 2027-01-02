@@ -5,11 +5,11 @@
 
 use std::sync::Arc;
 
-use nndesk_application::{CursorBitmap, resolve_viewer_cursor_decision};
-use nndesk_domain::{
+use nndesk_proto::{
     CursorCaptureMode, CursorFallbackReason, CursorMode, CursorOverlayPlacement,
     CursorPresentation, ViewerCursorDecisionInput,
 };
+use nndesk_session_core::{CursorBitmap, resolve_viewer_cursor_decision};
 use nndesk_ui::bridge::ViewerCursorSnapshot;
 use nndesk_ui::session::cursor_presentation::{
     LocalCursorContext, decision_has_overlay, decision_hides_native, format_cursor_fallback_note,

@@ -7,9 +7,9 @@ use std::{
     sync::Arc,
 };
 
-use nndesk_application::{AppError, BulkChannelKind};
-use nndesk_protocol::BulkFrame;
-use nndesk_transport::WebRtcHostBridge;
+use nndesk_net::WebRtcHostBridge;
+use nndesk_proto::BulkFrame;
+use nndesk_session_core::{AppError, BulkChannelKind};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 
 const MAX_CLOSED_SUBSTREAM_TOMBSTONES: usize = 256;
@@ -170,7 +170,7 @@ pub(super) struct WebRtcSubstreamBulkAdapter {
     pub(super) on_close: SubstreamCloseHook,
 }
 
-impl nndesk_application::ports::transport::BulkStream for WebRtcSubstreamBulkAdapter {
+impl nndesk_session_core::ports::transport::BulkStream for WebRtcSubstreamBulkAdapter {
     fn send_frame<'life0, 'life1, 'async_trait>(
         &'life0 self,
         frame: &'life1 BulkFrame,

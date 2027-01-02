@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_infrastructure::HostServiceConfigPatch;
+use nndesk_platform::HostServiceConfigPatch;
 
 use crate::headless_host::HeadlessHostRuntime;
 

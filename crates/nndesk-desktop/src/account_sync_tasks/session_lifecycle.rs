@@ -4,8 +4,8 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::ports::storage::{DeviceRepository, SecretVault};
-use nndesk_domain::AccountScope;
+use nndesk_proto::AccountScope;
+use nndesk_session_core::ports::storage::{DeviceRepository, SecretVault};
 use nndesk_ui::AccountSessionSnapshot;
 use tracing::warn;
 

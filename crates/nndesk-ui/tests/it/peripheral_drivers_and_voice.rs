@@ -11,10 +11,10 @@ use crate::support::InMemoryUiBridge;
 use nndesk_ui::UiAppBridgeTools;
 use std::time::{Duration, Instant};
 
-use nndesk_application::{
+use nndesk_proto::{DeviceOs, EndpointIdentity};
+use nndesk_session_core::{
     HostPlatformCapabilities, SystemControlKind, ports::storage::AppSettings,
 };
-use nndesk_domain::{DeviceOs, EndpointIdentity};
 use nndesk_ui::{
     BannerTone, DriverChoiceOption, DriverReadiness, PeripheralDriverSnapshot, SessionFeature,
     SystemControlAckTracker, UiAppBridge, VirtualAudioDriverSummary, VirtualDisplayDriverSummary,
@@ -661,7 +661,7 @@ fn drivers_tab_select_items_handle_auto_multi_restricted_and_stale_prefs() {
 fn ui_preferences_keep_virtual_displays_on_disconnect_defaults_false_and_roundtrips() {
     use nndesk_ui::UiExtraPreferences;
 
-    let endpoint = nndesk_domain::EndpointIdentity::parse("b".repeat(64)).expect("endpoint");
+    let endpoint = nndesk_proto::EndpointIdentity::parse("b".repeat(64)).expect("endpoint");
     let bridge = InMemoryUiBridge::new(endpoint, Vec::new(), Vec::new(), AppSettings::default());
     let initial = bridge.ui_preferences();
     assert!(

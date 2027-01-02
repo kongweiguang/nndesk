@@ -7,7 +7,6 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_application::{AppError, StreamNegotiation, ports::transport::PeerAddress};
 use nndesk_client_runtime::{
     AUTH_FAILED_CLEARED_PASSWORD_MSG, AssistAuthMode, AuthFailureAction, ClientUiPrefs,
     ClockSyncFilter, CoalescedMouseEvent, DisplayWireSeqTracker, EncodeTimingTracker,
@@ -22,11 +21,12 @@ use nndesk_client_runtime::{
     resolve_window_rect, should_sync_snapshot_before_frame, should_sync_snapshot_for_event,
     try_send_bounded,
 };
-use nndesk_domain::{
+use nndesk_proto::{
     ChromaSubsampling, ColorDepth, DeviceId, EndpointIdentity, SessionGeneration, StreamProfile,
     TransportPathKind, VideoCodecKind,
 };
-use nndesk_protocol::{DatagramPacket, RemoteAppWindowDescriptor};
+use nndesk_proto::{DatagramPacket, RemoteAppWindowDescriptor};
+use nndesk_session_core::{AppError, StreamNegotiation, ports::transport::PeerAddress};
 use tokio::sync::mpsc;
 
 /// B08：非关键帧迟到乱序或重复绝不回退 `last_seq`，仅真关键帧回退允许重锚，且多屏槽位完全隔离。
@@ -213,7 +213,7 @@ fn p1_snapshot_sync_policy_skips_steady_video_frames() {
     }));
 }
 
-/// P4：鼠标栈上编码字节流必须与 `nndesk_protocol::DatagramPacket` 逐比特一致，且合并器保尾点/饱和分块。
+/// P4：鼠标栈上编码字节流必须与 `nndesk_proto::DatagramPacket` 逐比特一致，且合并器保尾点/饱和分块。
 #[test]
 fn p4_mouse_stack_encode_matches_protocol_and_coalescer_invariants() {
     let mut stack = [0u8; 16];
@@ -443,7 +443,7 @@ fn device_prefs_window_bounds_and_standalone_router() {
         parent_window_id: None,
         app_id: "notepad".to_owned(),
         title: "Notepad".to_owned(),
-        kind: nndesk_protocol::RemoteAppWindowKind::Main,
+        kind: nndesk_proto::RemoteAppWindowKind::Main,
         x: 0,
         y: 0,
         width: 800,
@@ -454,7 +454,7 @@ fn device_prefs_window_bounds_and_standalone_router() {
         focused: true,
         stream_slot: Some(1),
         generation: 1,
-        state: nndesk_protocol::RemoteAppWindowState::Streaming,
+        state: nndesk_proto::RemoteAppWindowState::Streaming,
     };
     router.reconcile(&[desc]);
     let binding = StandaloneBinding {

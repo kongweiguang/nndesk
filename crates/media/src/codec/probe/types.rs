@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::VideoCodecKind;
-use nndesk_protocol::CodecCapabilities;
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::VideoCodecKind;
 use serde::{Deserialize, Serialize};
 
 use super::{best_h264_decoder_requires_constrained_baseline, build_role_capabilities};

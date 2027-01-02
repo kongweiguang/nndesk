@@ -4,10 +4,10 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_application::{ControlMessage, SessionTopologySyncState};
-use nndesk_domain::TransportPathKind;
 use nndesk_media::{CaptureFactory, capture::is_display_resolution_drifted};
-use nndesk_transport::{AbrAdjustmentReason, CongestionLevel, RelayCapPolicy};
+use nndesk_net::{AbrAdjustmentReason, CongestionLevel, RelayCapPolicy};
+use nndesk_proto::TransportPathKind;
+use nndesk_session_core::{ControlMessage, SessionTopologySyncState};
 use tokio::task::JoinHandle;
 use tracing::debug;
 

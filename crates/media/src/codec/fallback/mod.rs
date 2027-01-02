@@ -10,11 +10,11 @@
 
 mod plan;
 
-use nndesk_application::{
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{
     AppError,
     ports::media::{EncoderConfig, H264ProfileHint, VideoEncoder},
 };
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 
 use self::plan::normalize_candidate_config;
 pub use self::plan::{

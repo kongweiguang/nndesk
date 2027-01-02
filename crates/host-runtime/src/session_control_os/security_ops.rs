@@ -4,14 +4,14 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{
+use nndesk_proto::PrivacyScreenMode;
+use nndesk_proto::SystemControlKind;
+use nndesk_session_core::{
     AppError, DEFAULT_CONTROLLED_TOPOLOGY_RESET_WINDOW, SECURITY_RESOURCE_INPUT_LOCK,
     SECURITY_RESOURCE_PRIVACY_SCREEN, SecurityCommandOutcome,
     compensate_privacy_mode_to_prior_mode, register_security_command,
     run_security_command_with_cancel,
 };
-use nndesk_domain::PrivacyScreenMode;
-use nndesk_protocol::SystemControlKind;
 use tracing::warn;
 
 use super::{OS_CONTROL_OP_TIMEOUT, run_blocking_bounded};
@@ -41,9 +41,9 @@ fn spawn_security_control_op<F, M, C>(
     op: F,
     compensate: C,
 ) where
-    F: FnOnce(&nndesk_application::SecurityCommandTicket) -> Result<(), AppError> + Send + 'static,
+    F: FnOnce(&nndesk_session_core::SecurityCommandTicket) -> Result<(), AppError> + Send + 'static,
     M: FnOnce(&SessionControlState) + Send + 'static,
-    C: Fn(&nndesk_application::SecurityCommandTicket) -> Result<(), AppError>
+    C: Fn(&nndesk_session_core::SecurityCommandTicket) -> Result<(), AppError>
         + Send
         + Sync
         + 'static,

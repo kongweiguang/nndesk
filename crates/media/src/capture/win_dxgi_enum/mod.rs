@@ -6,11 +6,11 @@ mod win32_query;
 
 use std::collections::HashMap;
 
-use nndesk_application::{AppError, ports::media::DisplayInfo};
-use nndesk_domain::{
+use nndesk_proto::{
     WindowsDisplayCaptureSource, WindowsDxgiOutputCandidate, WindowsGdiDisplayCandidate,
     resolve_windows_display_topology,
 };
+use nndesk_session_core::{AppError, ports::media::DisplayInfo};
 use tracing::warn;
 use windows::Win32::Graphics::{
     Dxgi::{
@@ -177,7 +177,7 @@ fn collect_raw_dxgi_outputs(
 /// 收集真实 DXGI+GDI 归并后的规范 Windows 显示器条目列表（每项携带规范 `display_id` 与可选 DXGI 绑定）。
 ///
 /// 设计原因：
-/// 1. 统一委托 `nndesk_domain::resolve_windows_display_topology`，确保与 `nndesk-infrastructure` 分配完全一致的 ID；
+/// 1. 统一委托 `nndesk_proto::resolve_windows_display_topology`，确保与 `nndesk-platform` 分配完全一致的 ID；
 /// 2. 若 DXGI 枚举失败但存在真实活跃 GDI 设备，仍返回这些 `GdiOnly` 显示器而非整表置空；
 /// 3. 永不混入 `GetSystemMetrics` 合成兜底记录。
 pub(crate) fn collect_canonical_windows_displays()

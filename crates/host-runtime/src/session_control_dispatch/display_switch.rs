@@ -4,19 +4,19 @@
 
 use std::sync::Arc;
 
-use nndesk_application::ControlMessage;
-use nndesk_domain::AccessMode;
+use nndesk_proto::AccessMode;
+use nndesk_session_core::ControlMessage;
 
 /// 显式主屏切屏在持有 `runner_op_lock` 下的最小执行依赖包，供控制面与回归测试复用同一套生产锁序。
 pub(crate) struct ExplicitSwitchArgs<'a> {
     pub(crate) runner_op_lock: &'a tokio::sync::Mutex<()>,
-    pub(crate) orchestrator: &'a nndesk_application::HostSessionOrchestrator,
-    pub(crate) session_id: nndesk_domain::SessionId,
+    pub(crate) orchestrator: &'a nndesk_session_core::HostSessionOrchestrator,
+    pub(crate) session_id: nndesk_proto::SessionId,
     pub(crate) subordinate_runners: &'a crate::session_pumps::subordinate::SubordinateDisplayMap,
     pub(crate) media_runner: &'a std::sync::Mutex<Option<nndesk_media::HostMediaRunner>>,
     pub(crate) capture_backend: &'static str,
     pub(crate) webrtc_slot: &'a crate::host_ext_handlers::WebRtcSessionSlot,
-    pub(crate) peer: &'a Arc<nndesk_transport::IrohPeerTransport>,
+    pub(crate) peer: &'a Arc<nndesk_net::IrohPeerTransport>,
 }
 
 /// 评估无头被控端 `RequestInputElevation` 请求的真实受理结果与面向用户的中文说明。

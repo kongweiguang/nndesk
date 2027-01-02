@@ -40,14 +40,14 @@ fn repeated_enable_preserves_active_epoch() {
     assert!(current.is_cancelled());
 }
 
-use nndesk_application::{
-    AppError, FileTransferService, ports::transport::BulkStream, tools::VirtualClipboardShelf,
-};
-use nndesk_domain::TransferId;
-use nndesk_infrastructure::{
+use nndesk_platform::{
     FileAccessOperation, FileSessionTrust, HostFileAccessGuard, HostFileAccessPolicy,
 };
-use nndesk_protocol::{BulkFrame, FileTransferFrame};
+use nndesk_proto::TransferId;
+use nndesk_proto::{BulkFrame, FileTransferFrame};
+use nndesk_session_core::{
+    AppError, FileTransferService, ports::transport::BulkStream, tools::VirtualClipboardShelf,
+};
 use std::{
     path::PathBuf,
     sync::{Arc, Barrier, Mutex},

@@ -9,13 +9,13 @@ use super::{InMemoryUiBridge, ext};
 use std::{collections::HashMap, sync::Mutex};
 
 use chrono::Utc;
-use nndesk_application::ports::{
+use nndesk_proto::{
+    Device, DeviceId, DeviceInfoItem, EndpointIdentity, QuickLaunchApp, TransferId, TransferState,
+};
+use nndesk_session_core::ports::{
     storage::AppSettings,
     system::{PermissionStatus, PlatformPermissionState},
     transport::{DiscoveredLanPeer, RelayPolicy},
-};
-use nndesk_domain::{
-    Device, DeviceId, DeviceInfoItem, EndpointIdentity, QuickLaunchApp, TransferId, TransferState,
 };
 
 use uuid::Uuid;

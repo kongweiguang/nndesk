@@ -6,7 +6,7 @@ use crate::{
     color::{I420Layout, Nv12Layout, P010Layout, Yuv444Layout, layout::validate_bgra_stride},
     frame_pool::FrameBufferPool,
 };
-use nndesk_application::{
+use nndesk_session_core::{
     AppError,
     host::auth::fit_dimensions_within_caps,
     ports::media::{CapturedFrame, DirtyRect, PixelFormat},
@@ -246,7 +246,7 @@ mod tests {
     //! @author kongweiguang
 
     use super::*;
-    use nndesk_application::ports::media::CursorInfo;
+    use nndesk_session_core::ports::media::CursorInfo;
 
     /// 64×48 的带行尾填充测试图。使颜色分量不同，排除交换 U/V 或误用单通道缩小。
     fn picture(format: PixelFormat, stride: u32, data: Vec<u8>) -> CapturedFrame {

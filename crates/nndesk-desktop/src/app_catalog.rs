@@ -9,14 +9,14 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError, ControlMessage, FEAT_APPS_CATALOG_V2,
-    ports::{system::RemoteAppCatalogEntry, transport::PeerTransport},
-};
-use nndesk_domain::DeviceId;
-use nndesk_protocol::{
+use nndesk_proto::DeviceId;
+use nndesk_proto::{
     AppCatalogEntryV2, AppIconPayload, FEAT_APP_ICONS, FEAT_STANDALONE_APP,
     FEAT_STANDALONE_APP_CATALOG, MAX_APP_ICONS, MAX_APP_PATH_BYTES,
+};
+use nndesk_session_core::{
+    AppError, ControlMessage, FEAT_APPS_CATALOG_V2,
+    ports::{system::RemoteAppCatalogEntry, transport::PeerTransport},
 };
 use tokio::{
     sync::{Mutex, watch},

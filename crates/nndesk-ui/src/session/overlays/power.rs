@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_application::RemotePowerAction;
+use nndesk_session_core::RemotePowerAction;
 
 use crate::{session::RemoteSessionView, theme::ThemeTokens};
 

@@ -31,9 +31,9 @@ impl crate::host_service::HostRuntimeService {
 /// 单会话入站管线共享的桌面宿主回调与跨会话并发守卫参数包（避免超长参数列表并保持调用点自解释）。
 pub struct SessionPumpHooks {
     pub config_root: Option<PathBuf>,
-    pub viewport_fit: Option<Arc<nndesk_infrastructure::HostViewportFitController>>,
+    pub viewport_fit: Option<Arc<nndesk_platform::HostViewportFitController>>,
     pub drop_target_resolver: Option<DropTargetDirResolver>,
-    pub system_clipboard: Option<Arc<nndesk_infrastructure::SystemClipboardPort>>,
+    pub system_clipboard: Option<Arc<nndesk_platform::SystemClipboardPort>>,
     pub preferred_virtual_mic: Arc<std::sync::RwLock<Option<String>>>,
     pub custom_relay_cap_bitrate_kbps: Arc<AtomicU32>,
     pub elevation_in_progress: Arc<AtomicBool>,
@@ -43,10 +43,10 @@ pub struct SessionPumpHooks {
 
 /// 判定端点是否处于禁用中继且仅绑定本机环回地址的隔离模式，
 /// 避免环回测试会话在后台拉起公网 DNS 与 STUN 探测；生产局域网或中继模式保持原有预热行为。
-pub(super) fn is_loopback_endpoint(endpoint: &nndesk_transport::IrohTransportEndpoint) -> bool {
+pub(super) fn is_loopback_endpoint(endpoint: &nndesk_net::IrohTransportEndpoint) -> bool {
     matches!(
         endpoint.relay_policy(),
-        nndesk_application::ports::transport::RelayPolicy::Disabled
+        nndesk_session_core::ports::transport::RelayPolicy::Disabled
     ) && endpoint.local_peer_address().is_ok_and(|addr| {
         addr.relay_url.is_none()
             && !addr.direct_addrs.is_empty()
@@ -94,7 +94,7 @@ pub(super) async fn reconcile_startup_target_and_notify(
 pub(super) struct PrimaryMediaInitOutput {
     pub encoded_rx_slot: Arc<
         Mutex<(
-            crossbeam_channel::Receiver<nndesk_application::ports::media::EncodedFrame>,
+            crossbeam_channel::Receiver<nndesk_session_core::ports::media::EncodedFrame>,
             u64,
         )>,
     >,
@@ -108,7 +108,7 @@ pub(super) struct PrimaryMediaInitOutput {
 pub(super) struct PrimaryMediaInitInput<'a> {
     pub deps: &'a HostRuntimeDeps,
     pub record: &'a mut HostSessionRecord,
-    pub requested_negotiation: &'a nndesk_application::StreamNegotiation,
+    pub requested_negotiation: &'a nndesk_session_core::StreamNegotiation,
     pub enc_cfg: &'a EncoderConfig,
     pub initial_fps: u16,
     pub video_free: bool,
@@ -163,16 +163,14 @@ pub(super) async fn init_primary_media_pipeline(
                     peer_supported: deps
                         .orchestrator
                         .peer_capabilities_ext(record.session_id)
-                        .is_some_and(|caps| {
-                            caps.supports(nndesk_protocol::FEAT_CURSOR_PRESENTATION)
-                        }),
+                        .is_some_and(|caps| caps.supports(nndesk_proto::FEAT_CURSOR_PRESENTATION)),
                     privacy_active: deps.system_control.effective_privacy_mode()
                         != PrivacyScreenMode::Off,
                 });
             let still_refinement_enabled = deps
                 .orchestrator
                 .peer_capabilities_ext(record.session_id)
-                .is_some_and(|caps| caps.supports(nndesk_protocol::FEAT_STILL_REFINEMENT));
+                .is_some_and(|caps| caps.supports(nndesk_proto::FEAT_STILL_REFINEMENT));
             subordinate_runners.set_still_refinement_enabled(still_refinement_enabled);
             let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
             let media_config = HostMediaConfig {
@@ -289,8 +287,8 @@ pub(super) async fn init_primary_media_pipeline(
 /// 根据实时传输路径、RTT 与中继策略钳位首帧码率/帧率并构造 `AbrConfig` 与 `EncoderConfig`。
 pub(super) fn plan_initial_encoding(
     record: &HostSessionRecord,
-    clamped_profile: &nndesk_domain::StreamProfile,
-    st: &nndesk_application::ports::transport::PeerConnectionStats,
+    clamped_profile: &nndesk_proto::StreamProfile,
+    st: &nndesk_session_core::ports::transport::PeerConnectionStats,
     peer: &IrohPeerTransport,
     relay_cap_policy_provider: &Arc<dyn Fn() -> RelayCapPolicy + Send + Sync>,
 ) -> (AbrConfig, u16, EncoderConfig) {
@@ -348,7 +346,7 @@ pub(super) async fn publish_initial_capabilities_ext(
     let mut initial_published_state = None;
     if push_initial_ext && !session_cancel.is_cancelled() {
         let host_caps = deps.orchestrator.host_capabilities();
-        let sent_bits = nndesk_protocol::encode_host_video_capability_bits(&host_caps);
+        let sent_bits = nndesk_proto::encode_host_video_capability_bits(&host_caps);
         if peer
             .send_control(&build_host_peer_capabilities_ext(
                 initial_hw_encode,
@@ -357,7 +355,7 @@ pub(super) async fn publish_initial_capabilities_ext(
             ))
             .await
             .is_ok()
-            && nndesk_protocol::encode_host_video_capability_bits(
+            && nndesk_proto::encode_host_video_capability_bits(
                 &deps.orchestrator.host_capabilities(),
             ) == sent_bits
         {

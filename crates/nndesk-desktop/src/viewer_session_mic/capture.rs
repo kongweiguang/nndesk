@@ -6,9 +6,9 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{ControlMessage, SystemControlKind};
 use nndesk_media::AudioCapturerFactory;
-use nndesk_protocol::DatagramPacket;
+use nndesk_proto::DatagramPacket;
+use nndesk_session_core::{ControlMessage, SystemControlKind};
 use nndesk_ui::SystemControlAck;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -251,7 +251,7 @@ impl LiveViewerSession {
     async fn fail_voice_startup(
         &self,
         action: SystemControlKind,
-        transport: &Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+        transport: &Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
         reason: String,
     ) {
         self.clear_voice_kind_state(action);

@@ -13,7 +13,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// `NSNormalWindowLevel` 与 `NSFloatingWindowLevel` 原生层级常量。

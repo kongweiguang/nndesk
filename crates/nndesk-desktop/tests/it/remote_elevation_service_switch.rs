@@ -8,13 +8,6 @@ use std::{
 };
 
 use crossbeam_channel::unbounded;
-use nndesk_application::{
-    AppError, AssistAuthMode, AuthMethod, CodecCapabilities, ControlMessage,
-    DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService, HostSessionConfig,
-    HostSessionOrchestrator, ReliableInputEvent, ShutdownDeadline, SystemControlKind,
-    ViewerConnectRequest,
-    ports::{media::InputInjector, transport::TransportEndpoint},
-};
 use nndesk_desktop::{
     acceptance_capturer::AcceptanceDesktopCapturer,
     host_control_os::{
@@ -27,8 +20,15 @@ use nndesk_desktop::{
     shared_peer::current_device_os,
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
-use nndesk_domain::{AccessMode, AccessPolicy, SessionPhase, StreamProfile, VideoCodecKind};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_proto::{AccessMode, AccessPolicy, SessionPhase, StreamProfile, VideoCodecKind};
+use nndesk_session_core::{
+    AppError, AssistAuthMode, AuthMethod, CodecCapabilities, ControlMessage,
+    DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService, HostSessionConfig,
+    HostSessionOrchestrator, ReliableInputEvent, ShutdownDeadline, SystemControlKind,
+    ViewerConnectRequest,
+    ports::{media::InputInjector, transport::TransportEndpoint},
+};
 use nndesk_ui::SessionCommandBridge;
 use tempfile::TempDir;
 

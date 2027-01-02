@@ -16,25 +16,25 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::ports::transport::PeerTransport;
-use nndesk_domain::{NatTopologyKind, PeerNetEnvSnapshot};
-use nndesk_infrastructure::HostFileAccessGuard;
-use nndesk_protocol::ControlMessage;
-use nndesk_transport::{
+use nndesk_net::{
     IrohPeerTransport, build_diag_probe_response, detect_local_interface_env,
     detect_local_network_env, probe_stun_topology,
 };
+use nndesk_platform::HostFileAccessGuard;
+use nndesk_proto::ControlMessage;
+use nndesk_proto::{NatTopologyKind, PeerNetEnvSnapshot};
+use nndesk_session_core::ports::transport::PeerTransport;
 
 use crate::host_ext_handlers::WebRtcSessionSlot;
 
 /// 无头端点不监听独立应用协议，不能让客户端把已知协议误认为可用能力；显式开启活跃视频会话穿透 V3、交付反馈、同账号接管与静止无损补帧。
-pub const HOST_EXT_FEATURE_BITS: u64 = nndesk_protocol::KNOWN_FEATURE_BITS
-    | nndesk_protocol::FEAT_CURSOR_PRESENTATION
-    | nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH
-    | nndesk_protocol::FEAT_TRAVERSAL_V3
-    | nndesk_protocol::FEAT_VIDEO_DELIVERY_FEEDBACK
-    | nndesk_protocol::FEAT_SAME_ACCOUNT_TAKEOVER
-    | nndesk_protocol::FEAT_STILL_REFINEMENT;
+pub const HOST_EXT_FEATURE_BITS: u64 = nndesk_proto::KNOWN_FEATURE_BITS
+    | nndesk_proto::FEAT_CURSOR_PRESENTATION
+    | nndesk_proto::FEAT_TRANSFER_RESOLVED_PATH
+    | nndesk_proto::FEAT_TRAVERSAL_V3
+    | nndesk_proto::FEAT_VIDEO_DELIVERY_FEEDBACK
+    | nndesk_proto::FEAT_SAME_ACCOUNT_TAKEOVER
+    | nndesk_proto::FEAT_STILL_REFINEMENT;
 
 /// 能力与 ALPN 监听保持一致，锁屏只影响实时授权而不改变协议支持。
 pub fn interactive_app_desktop() -> bool {
@@ -131,8 +131,8 @@ pub fn default_platform_capture_backend_label() -> &'static str {
 }
 
 /// 主控端握手期能力决定软暂停是否走原地预览恢复，避免支持新版的主控端被误判为旧版而重建流。
-pub fn peer_supports_live_preview(caps: Option<&nndesk_protocol::PeerCapabilitiesExtInfo>) -> bool {
-    caps.is_some_and(|info| info.supports(nndesk_protocol::FEAT_STANDALONE_LIVE_PREVIEW))
+pub fn peer_supports_live_preview(caps: Option<&nndesk_proto::PeerCapabilitiesExtInfo>) -> bool {
+    caps.is_some_and(|info| info.supports(nndesk_proto::FEAT_STANDALONE_LIVE_PREVIEW))
 }
 
 /// 构造无头被控端向主控端发送的权威 `ControlMessage::PeerCapabilitiesExt`。
@@ -142,19 +142,19 @@ pub fn peer_supports_live_preview(caps: Option<&nndesk_protocol::PeerCapabilitie
 pub fn build_host_peer_capabilities_ext(
     hw_encode: bool,
     capture_backend: &str,
-    host_caps: &nndesk_protocol::CodecCapabilities,
+    host_caps: &nndesk_proto::CodecCapabilities,
 ) -> ControlMessage {
     let base_bits = if interactive_app_desktop() {
         HOST_EXT_FEATURE_BITS
     } else {
         HOST_EXT_FEATURE_BITS
-            & !(nndesk_protocol::FEAT_STANDALONE_APP
-                | nndesk_protocol::FEAT_STANDALONE_APP_CATALOG
-                | nndesk_protocol::FEAT_STANDALONE_LIVE_PREVIEW
-                | nndesk_protocol::FEAT_STANDALONE_INPUT_EPOCH)
+            & !(nndesk_proto::FEAT_STANDALONE_APP
+                | nndesk_proto::FEAT_STANDALONE_APP_CATALOG
+                | nndesk_proto::FEAT_STANDALONE_LIVE_PREVIEW
+                | nndesk_proto::FEAT_STANDALONE_INPUT_EPOCH)
     };
     ControlMessage::PeerCapabilitiesExt {
-        feature_bits: base_bits | nndesk_protocol::encode_host_video_capability_bits(host_caps),
+        feature_bits: base_bits | nndesk_proto::encode_host_video_capability_bits(host_caps),
         hw_encode,
         capture_backend: capture_backend.to_owned(),
     }
@@ -265,7 +265,7 @@ pub(crate) fn reply_diag_probe_request(
 #[derive(Debug, PartialEq, Eq)]
 pub enum LegacyClipboardFilesOutcome {
     /// 成功采集并登记白名单的顶层普通文件列表。
-    Offered(Vec<nndesk_protocol::OfferedRemoteFile>),
+    Offered(Vec<nndesk_proto::OfferedRemoteFile>),
     /// 剪贴板仍持有同一批文件或处于回声/隐私/虚源跳过态，调用方不得落入文本/图像轮询。
     UnchangedActive,
     /// 当前剪贴板不含可供给的顶层普通文件（或已全部被安全策略过滤）。
@@ -278,12 +278,12 @@ pub enum LegacyClipboardFilesOutcome {
 #[derive(Debug)]
 pub struct PreparedLegacyClipboardFiles {
     prepared_paths: Vec<PathBuf>,
-    files: Vec<nndesk_protocol::OfferedRemoteFile>,
+    files: Vec<nndesk_proto::OfferedRemoteFile>,
 }
 
 impl PreparedLegacyClipboardFiles {
     /// 返回即将下发给对端的顶层普通文件元数据列表。
-    pub fn files(&self) -> &[nndesk_protocol::OfferedRemoteFile] {
+    pub fn files(&self) -> &[nndesk_proto::OfferedRemoteFile] {
         &self.files
     }
 
@@ -293,7 +293,7 @@ impl PreparedLegacyClipboardFiles {
     }
 
     /// 消费自身取出待发送的旧版文件列表。
-    pub fn into_files(self) -> Vec<nndesk_protocol::OfferedRemoteFile> {
+    pub fn into_files(self) -> Vec<nndesk_proto::OfferedRemoteFile> {
         self.files
     }
 
@@ -306,7 +306,7 @@ impl PreparedLegacyClipboardFiles {
     pub fn commit_whitelist_with_rollback(
         &self,
         file_guard: Option<&HostFileAccessGuard>,
-    ) -> Option<nndesk_infrastructure::ClipboardOfferRollback> {
+    ) -> Option<nndesk_platform::ClipboardOfferRollback> {
         file_guard.and_then(|guard| {
             guard.commit_clipboard_offered_files_with_rollback(&self.prepared_paths)
         })
@@ -330,20 +330,20 @@ pub enum PreparedLegacyClipboardFilesOutcome {
 
 /// 在锁外完成旧版 `FEAT_REMOTE_FILE_OFFER` 剪贴板文件读取、规范化、黑名单过滤与元数据收集（不修改白名单）。
 pub fn prepare_offered_clipboard_files_since(
-    clipboard: &nndesk_infrastructure::SystemClipboardPort,
-    cursor: &mut nndesk_infrastructure::ClipboardFilesCursor,
+    clipboard: &nndesk_platform::SystemClipboardPort,
+    cursor: &mut nndesk_platform::ClipboardFilesCursor,
     file_guard: Option<&HostFileAccessGuard>,
 ) -> PreparedLegacyClipboardFilesOutcome {
     let prev_cursor = *cursor;
     let raw_paths: Vec<PathBuf> = match clipboard.poll_changed_files_state_since(cursor) {
-        Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(paths)) if !paths.is_empty() => {
+        Ok(nndesk_platform::ClipboardFilesPoll::Changed(paths)) if !paths.is_empty() => {
             paths.into_iter().take(64).collect()
         }
-        Ok(nndesk_infrastructure::ClipboardFilesPoll::UnchangedActive) => {
+        Ok(nndesk_platform::ClipboardFilesPoll::UnchangedActive) => {
             return PreparedLegacyClipboardFilesOutcome::UnchangedActive;
         }
-        Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(_))
-        | Ok(nndesk_infrastructure::ClipboardFilesPoll::Absent) => {
+        Ok(nndesk_platform::ClipboardFilesPoll::Changed(_))
+        | Ok(nndesk_platform::ClipboardFilesPoll::Absent) => {
             return PreparedLegacyClipboardFilesOutcome::Empty;
         }
         Err(err) => {
@@ -373,7 +373,7 @@ pub fn prepare_offered_clipboard_files_since(
         if !meta.is_file() {
             continue;
         }
-        offered.push(nndesk_protocol::OfferedRemoteFile {
+        offered.push(nndesk_proto::OfferedRemoteFile {
             file_name: name.to_owned(),
             remote_path: path.to_string_lossy().into_owned(),
             size_bytes: meta.len(),
@@ -392,8 +392,8 @@ pub fn prepare_offered_clipboard_files_since(
 
 /// 使用外部独立游标增量提取可供主控端按需拉取的普通文件列表（上限 64 个），返回四态结果并同步维护白名单。
 pub fn collect_offered_clipboard_files_since(
-    clipboard: &nndesk_infrastructure::SystemClipboardPort,
-    cursor: &mut nndesk_infrastructure::ClipboardFilesCursor,
+    clipboard: &nndesk_platform::SystemClipboardPort,
+    cursor: &mut nndesk_platform::ClipboardFilesCursor,
     file_guard: Option<&HostFileAccessGuard>,
 ) -> LegacyClipboardFilesOutcome {
     match prepare_offered_clipboard_files_since(clipboard, cursor, file_guard) {
@@ -417,10 +417,10 @@ pub fn collect_offered_clipboard_files_since(
 
 /// 从无头被控端系统剪贴板增量提取普通文件列表（兼容旧签名：以临时游标薄包装 `collect_offered_clipboard_files_since`）。
 pub fn collect_offered_clipboard_files(
-    clipboard: &nndesk_infrastructure::SystemClipboardPort,
+    clipboard: &nndesk_platform::SystemClipboardPort,
     file_guard: Option<&HostFileAccessGuard>,
-) -> Option<Vec<nndesk_protocol::OfferedRemoteFile>> {
-    let mut cursor = nndesk_infrastructure::ClipboardFilesCursor::default();
+) -> Option<Vec<nndesk_proto::OfferedRemoteFile>> {
+    let mut cursor = nndesk_platform::ClipboardFilesCursor::default();
     match collect_offered_clipboard_files_since(clipboard, &mut cursor, file_guard) {
         LegacyClipboardFilesOutcome::Offered(files) => Some(files),
         LegacyClipboardFilesOutcome::UnchangedActive

@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use nndesk_infrastructure::NNDESK_SERVICE_NAME;
+use nndesk_platform::NNDESK_SERVICE_NAME;
 
 use crate::terminal_security::is_non_system_interactive_user_sid;
 
@@ -156,7 +156,7 @@ where
                 let raw = iter
                     .next()
                     .ok_or_else(|| "参数 `--service-name` 缺少服务名称值".to_owned())?;
-                nndesk_infrastructure::validate_service_name(&raw)
+                nndesk_platform::validate_service_name(&raw)
                     .map_err(|err| format!("服务名称无效：{err}"))?;
                 service_name = raw;
             }

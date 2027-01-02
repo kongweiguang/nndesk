@@ -4,12 +4,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{
+use nndesk_media::HostMediaRunner;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::SessionId;
+use nndesk_session_core::{
     HostSessionOrchestrator, SessionTopologySyncState, ports::media::InputInjector,
 };
-use nndesk_domain::SessionId;
-use nndesk_media::HostMediaRunner;
-use nndesk_transport::IrohPeerTransport;
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
@@ -295,8 +295,8 @@ pub(crate) async fn run_locked_runtime_display_recovery_reconcile(
         &event.device_name,
         validated_topology_gen,
     ) {
-        nndesk_application::RuntimeDisplayRecoveryConfirmOutcome::Confirmed(neg) => neg,
-        nndesk_application::RuntimeDisplayRecoveryConfirmOutcome::Superseded => {
+        nndesk_session_core::RuntimeDisplayRecoveryConfirmOutcome::Confirmed(neg) => neg,
+        nndesk_session_core::RuntimeDisplayRecoveryConfirmOutcome::Superseded => {
             clear_recovery_event_if_generation(args.media_runner, event.recovery_generation);
             debug!(
                 session_id = %args.session_id,
@@ -310,7 +310,7 @@ pub(crate) async fn run_locked_runtime_display_recovery_reconcile(
             );
             return false;
         }
-        nndesk_application::RuntimeDisplayRecoveryConfirmOutcome::StaleTopology => {
+        nndesk_session_core::RuntimeDisplayRecoveryConfirmOutcome::StaleTopology => {
             tracing::warn!(
                 session_id = %args.session_id,
                 validated_topology_gen,

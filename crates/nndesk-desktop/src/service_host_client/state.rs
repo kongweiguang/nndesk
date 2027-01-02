@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_infrastructure::{HostServiceConfigPatch, HostServiceSnapshot, PatchValue};
+use nndesk_platform::{HostServiceConfigPatch, HostServiceSnapshot, PatchValue};
 
 /// 快照读/写与离线判定共用的原子代次戳记：绑定 `snapshot_epoch` 与 `connection_gen`，
 /// 防止 `endpoint_rejected` 或重连前后在途的旧轮询响应覆盖最新状态。

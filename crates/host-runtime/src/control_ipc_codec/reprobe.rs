@@ -41,8 +41,8 @@ pub(crate) fn apply_hardware_codec_preference(
     {
         let externally_disabled = matches!(
             published.mode,
-            nndesk_infrastructure::HostHardwareCodecModeDto::DisabledByEnvOrCli
-                | nndesk_infrastructure::HostHardwareCodecModeDto::DisabledByPolicy
+            nndesk_platform::HostHardwareCodecModeDto::DisabledByEnvOrCli
+                | nndesk_platform::HostHardwareCodecModeDto::DisabledByPolicy
         );
         {
             let mut status = host
@@ -52,8 +52,7 @@ pub(crate) fn apply_hardware_codec_preference(
             status.user_enabled = true;
             status.hw_encoder = false;
             if !externally_disabled {
-                status.mode =
-                    nndesk_infrastructure::HostHardwareCodecModeDto::SoftwareOnlyNoHardware;
+                status.mode = nndesk_platform::HostHardwareCodecModeDto::SoftwareOnlyNoHardware;
                 status.platform_unsupported = Some(true);
             }
             clear_fault_fields(&mut status);
@@ -71,13 +70,13 @@ pub(crate) fn apply_hardware_codec_preference(
                 .unwrap_or_else(|p| p.into_inner());
             let externally_disabled = matches!(
                 status.mode,
-                nndesk_infrastructure::HostHardwareCodecModeDto::DisabledByEnvOrCli
-                    | nndesk_infrastructure::HostHardwareCodecModeDto::DisabledByPolicy
+                nndesk_platform::HostHardwareCodecModeDto::DisabledByEnvOrCli
+                    | nndesk_platform::HostHardwareCodecModeDto::DisabledByPolicy
             );
             status.user_enabled = false;
             status.hw_encoder = false;
             if !externally_disabled {
-                status.mode = nndesk_infrastructure::HostHardwareCodecModeDto::DisabledByUser;
+                status.mode = nndesk_platform::HostHardwareCodecModeDto::DisabledByUser;
             }
             clear_fault_fields(&mut status);
         }
@@ -90,14 +89,14 @@ pub(crate) fn apply_hardware_codec_preference(
     let unpublished_divergence = published.user_enabled != hw_enabled;
     let probe_unavailable_recovery = matches!(
         published.mode,
-        nndesk_infrastructure::HostHardwareCodecModeDto::ProbeUnavailable
+        nndesk_platform::HostHardwareCodecModeDto::ProbeUnavailable
     );
     if !hw_pref_changed && !unpublished_divergence && !probe_unavailable_recovery {
         return;
     }
     let transitioning_from_disabled = hw_pref_changed
         || !published.user_enabled
-        || published.mode == nndesk_infrastructure::HostHardwareCodecModeDto::DisabledByUser;
+        || published.mode == nndesk_platform::HostHardwareCodecModeDto::DisabledByUser;
     {
         let mut status = host
             .hardware_codec_status
@@ -106,12 +105,12 @@ pub(crate) fn apply_hardware_codec_preference(
         status.user_enabled = true;
         let externally_disabled = matches!(
             status.mode,
-            nndesk_infrastructure::HostHardwareCodecModeDto::DisabledByEnvOrCli
-                | nndesk_infrastructure::HostHardwareCodecModeDto::DisabledByPolicy
+            nndesk_platform::HostHardwareCodecModeDto::DisabledByEnvOrCli
+                | nndesk_platform::HostHardwareCodecModeDto::DisabledByPolicy
         );
         if transitioning_from_disabled && !externally_disabled {
             // 正常开启只是“当前软件、等待确认”，不是探测失败，不得触发 ProbeUnavailable 告警。
-            status.mode = nndesk_infrastructure::HostHardwareCodecModeDto::SoftwareOnlyNoHardware;
+            status.mode = nndesk_platform::HostHardwareCodecModeDto::SoftwareOnlyNoHardware;
             status.hw_encoder = false;
             clear_fault_fields(&mut status);
         }

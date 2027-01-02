@@ -69,10 +69,10 @@ pub struct DesktopTray {
 /// 探测 Linux 当前会话 D-Bus 上是否真实存在 `org.kde.StatusNotifierWatcher` 宿主。
 ///
 /// 设计原因：`tray-icon 0.27` 的 `ksni` 后端硬编码了 `assume_sni_available(true)`，
-/// 必须由外层显式核验宿主在线，复用 `nndesk-infrastructure` 内已有的 `zbus` 探针并在异常时 fail-closed。
+/// 必须由外层显式核验宿主在线，复用 `nndesk-platform` 内已有的 `zbus` 探针并在异常时 fail-closed。
 #[cfg(target_os = "linux")]
 fn is_sni_watcher_available() -> bool {
-    nndesk_infrastructure::platform::linux_service::probe_status_notifier_watcher_available()
+    nndesk_platform::platform::linux_service::probe_status_notifier_watcher_available()
 }
 
 impl DesktopTray {

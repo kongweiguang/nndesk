@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use nndesk_protocol::MouseButton;
+use nndesk_proto::MouseButton;
 
 use super::MacClickStateTracker;
 

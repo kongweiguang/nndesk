@@ -4,11 +4,11 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::StreamNegotiation;
-use nndesk_domain::{
+use nndesk_proto::{
     ChromaSubsampling, ColorDepth, DeviceOs, P2pUpgradePhase, TelemetrySnapshot, TransportPathKind,
     VideoCodecKind,
 };
+use nndesk_session_core::StreamNegotiation;
 
 /// 顶栏信号强度语义等级（按真实路径、RTT 与丢包率统一判定）。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

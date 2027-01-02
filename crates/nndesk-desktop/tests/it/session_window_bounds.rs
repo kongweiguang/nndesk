@@ -12,7 +12,7 @@ use nndesk_desktop::{
     },
     win_window_ops::is_session_window_in_mini_mode,
 };
-use nndesk_domain::{DeviceId, SessionId};
+use nndesk_proto::{DeviceId, SessionId};
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<gpui_kit::Pixels> {
     Bounds {

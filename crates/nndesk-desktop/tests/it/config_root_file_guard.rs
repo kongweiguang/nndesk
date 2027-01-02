@@ -1,9 +1,9 @@
 //! 验证默认下载目录不会扩大配置文件访问范围。
 //! @author kongweiguang
 
-use nndesk_application::AuthMethod;
 use nndesk_desktop::host_file_security::build_desktop_file_access_guard;
-use nndesk_infrastructure::FileAccessOperation;
+use nndesk_platform::FileAccessOperation;
+use nndesk_session_core::AuthMethod;
 
 /// 在独立进程覆盖服务数据根，避免修改并行测试的共享环境。
 #[cfg(windows)]

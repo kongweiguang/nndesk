@@ -4,11 +4,11 @@
 
 use std::{sync::atomic::Ordering, time::Instant};
 
-use nndesk_application::{
+use nndesk_proto::CursorCaptureMode;
+use nndesk_session_core::{
     AppError,
     ports::media::{EncoderConfig, ScreenCapturer},
 };
-use nndesk_domain::CursorCaptureMode;
 use tracing::warn;
 
 use super::{

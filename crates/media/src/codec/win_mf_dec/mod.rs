@@ -9,11 +9,11 @@ mod io;
 
 use std::time::Instant;
 
-use nndesk_application::{
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
     AppError,
     ports::media::{DecodedFrame, EncodedFrame, VideoDecoder},
 };
-use nndesk_domain::VideoCodecKind;
 use tracing::{debug, info, warn};
 use windows::{
     Win32::Media::MediaFoundation::{

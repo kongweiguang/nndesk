@@ -8,8 +8,8 @@ use std::sync::{
 };
 
 use crossbeam_channel::{Receiver, Sender};
-use nndesk_application::ports::media::CursorInfo;
-use nndesk_domain::CursorCaptureMode;
+use nndesk_proto::CursorCaptureMode;
+use nndesk_session_core::ports::media::CursorInfo;
 use tokio::sync::watch;
 
 use super::loop_state::VramLoopState;

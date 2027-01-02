@@ -7,7 +7,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 /// 已保存无人值守密码被拒绝并自动清除后的统一用户提示。
 pub const AUTH_FAILED_CLEARED_PASSWORD_MSG: &str =

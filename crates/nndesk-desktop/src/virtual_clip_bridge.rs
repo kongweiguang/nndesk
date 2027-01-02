@@ -26,16 +26,16 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_platform::platform::virtual_file_source::{
+    DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, VirtualFileChunkSource, VirtualFileDescriptor,
+    VirtualFileError,
+};
+use nndesk_proto::{BulkFrame, FileTransferFrame, OfferedRemoteFile, VirtualClipboardTreeEntry};
+use nndesk_session_core::{
     AppError, BulkChannelKind, FileTransferService,
     ports::transport::{BulkStream, PeerTransport},
     tools::{VirtualClipboardShelf, VirtualStreamCancelHandle, WindowedVirtualStreamReader},
 };
-use nndesk_infrastructure::platform::virtual_file_source::{
-    DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, VirtualFileChunkSource, VirtualFileDescriptor,
-    VirtualFileError,
-};
-use nndesk_protocol::{BulkFrame, FileTransferFrame, OfferedRemoteFile, VirtualClipboardTreeEntry};
 use tokio::{sync::watch, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
@@ -330,7 +330,7 @@ pub fn submit_virtual_tree_for_owner(
     runtime: tokio::runtime::Handle,
     transport_provider: TransportProviderFn,
     entries: &[VirtualClipboardTreeEntry],
-    system_clipboard: Option<Arc<nndesk_infrastructure::SystemClipboardPort>>,
+    system_clipboard: Option<Arc<nndesk_platform::SystemClipboardPort>>,
 ) -> Option<Arc<WindowedVirtualFileChunkSource>> {
     if !is_interactive_desktop_session() {
         debug!("当前处于非交互式 Session 0 会话，已拒绝挂载 OLE 虚拟文件剪贴板");

@@ -12,13 +12,13 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{
+use nndesk_platform::platform::virtual_file_source::VirtualFileError;
+use nndesk_proto::TransferId;
+use nndesk_proto::{BulkFrame, FileTransferFrame};
+use nndesk_session_core::{
     BulkChannelKind,
     ports::transport::{BulkStream, PeerTransport},
 };
-use nndesk_domain::TransferId;
-use nndesk_infrastructure::platform::virtual_file_source::VirtualFileError;
-use nndesk_protocol::{BulkFrame, FileTransferFrame};
 
 /// 与顺序读游标解耦的活跃 Plane 3 子流取消句柄。
 #[derive(Clone)]

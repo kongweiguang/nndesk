@@ -50,8 +50,8 @@ impl Actor {
                 Ok(value) => value,
                 Err(error) => {
                     if let connection::ConnectError::Failure(
-                        error @ (nndesk_application::AppError::AuthFailed(_)
-                        | nndesk_application::AppError::PermissionDenied(_)),
+                        error @ (nndesk_session_core::AppError::AuthFailed(_)
+                        | nndesk_session_core::AppError::PermissionDenied(_)),
                     ) = &error
                     {
                         self.end_revoked(error.to_string());
@@ -66,7 +66,7 @@ impl Actor {
                             false,
                         ),
                         connection::ConnectError::Failure(
-                            nndesk_application::AppError::Conflict(reason),
+                            nndesk_session_core::AppError::Conflict(reason),
                         ) => (policy::conflict_status(reason), false),
                         connection::ConnectError::Failure(error) => (
                             Status::Failed {
@@ -109,10 +109,10 @@ impl Actor {
             self.supports_icons = connected
                 .remote_capabilities
                 .as_ref()
-                .is_some_and(|info| info.feature_bits & nndesk_protocol::FEAT_APP_ICONS != 0);
+                .is_some_and(|info| info.feature_bits & nndesk_proto::FEAT_APP_ICONS != 0);
             self.supports_input_epoch =
                 connected.remote_capabilities.as_ref().is_some_and(|info| {
-                    info.feature_bits & nndesk_protocol::FEAT_STANDALONE_INPUT_EPOCH != 0
+                    info.feature_bits & nndesk_proto::FEAT_STANDALONE_INPUT_EPOCH != 0
                 });
             if let Some(info) = connected.remote_capabilities {
                 clipboard.handle_control(&ControlMessage::PeerCapabilitiesExt {
@@ -185,7 +185,7 @@ impl Actor {
                                     if self.cancelled_requests.remove(&request_id) {
                                         for item in windows.into_iter().filter(|_| matches!(status, AppLaunchStatus::Attached | AppLaunchStatus::StartedAndAttached)) {
                                             self.detached_windows.insert(item.window_id);
-                                            if let Err(error) = send_control(&transport, &ControlMessage::AppWindowCommand { window_id: item.window_id, generation: item.generation, command: nndesk_protocol::RemoteAppWindowCommand::Detach }).await {
+                                            if let Err(error) = send_control(&transport, &ControlMessage::AppWindowCommand { window_id: item.window_id, generation: item.generation, command: nndesk_proto::RemoteAppWindowCommand::Detach }).await {
                                                 tracing::warn!(%error, "撤销迟到的单应用绑定失败");
                                                 retry = true;
                                                 break;
@@ -242,7 +242,7 @@ impl Actor {
                                         }
                                     }
                                 }
-                                ControlMessage::PeerCapabilitiesExt { feature_bits, .. } => { self.supports_icons = feature_bits & nndesk_protocol::FEAT_APP_ICONS != 0; self.supports_input_epoch = feature_bits & nndesk_protocol::FEAT_STANDALONE_INPUT_EPOCH != 0; if self.request_icons(&transport).await.is_err() { retry = true; break; } },
+                                ControlMessage::PeerCapabilitiesExt { feature_bits, .. } => { self.supports_icons = feature_bits & nndesk_proto::FEAT_APP_ICONS != 0; self.supports_input_epoch = feature_bits & nndesk_proto::FEAT_STANDALONE_INPUT_EPOCH != 0; if self.request_icons(&transport).await.is_err() { retry = true; break; } },
                                 ControlMessage::AppIconsResponse { icons } => {
                                     for icon in icons { for state in self.windows.values_mut().filter(|state| state.app.executable_path == icon.path) { state.snapshot.icon_png = Some(icon.png_bytes.clone().into()); } }
                                     for shell in self.windows.keys().copied().collect::<Vec<_>>() { self.publish(shell); }
@@ -261,7 +261,7 @@ impl Actor {
                                 _ => {}
                             }
                         }
-                        Err(error @ (nndesk_application::AppError::AuthFailed(_) | nndesk_application::AppError::PermissionDenied(_))) => { self.end_revoked(error.to_string()); revoked = true; break; },
+                        Err(error @ (nndesk_session_core::AppError::AuthFailed(_) | nndesk_session_core::AppError::PermissionDenied(_))) => { self.end_revoked(error.to_string()); revoked = true; break; },
                         Ok(None) | Err(_) => { retry = self.has_active_shells(); break; }
                     }
                 }

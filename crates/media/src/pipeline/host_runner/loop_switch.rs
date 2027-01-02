@@ -4,9 +4,9 @@
 
 use std::sync::atomic::Ordering;
 
-use nndesk_application::AppError;
 #[cfg(windows)]
-use nndesk_domain::CursorCaptureMode;
+use nndesk_proto::CursorCaptureMode;
+use nndesk_session_core::AppError;
 use tracing::warn;
 
 use super::{capturer_display_confirmed, loop_state::HostLoopState};
@@ -29,7 +29,7 @@ impl HostLoopState {
         display_id: u16,
         target_device_name: Option<&str>,
         dxgi_err: AppError,
-    ) -> Result<Box<dyn nndesk_application::ports::media::ScreenCapturer>, AppError> {
+    ) -> Result<Box<dyn nndesk_session_core::ports::media::ScreenCapturer>, AppError> {
         if self.capturer.backend_label() != Some("DXGI")
             || !is_degradable_dxgi_capture_failure(&dxgi_err)
         {

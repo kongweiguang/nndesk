@@ -13,14 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_proto::{DatagramPacket, VideoFrameHeader};
+use nndesk_proto::{DeviceId, EndpointIdentity, TransferDirection, TransferId, TransportPathKind};
+use nndesk_session_core::{
     AppError, BulkChannelKind, ControlMessage,
     ports::transport::{
         BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerPathIdentity, PeerTransport,
     },
 };
-use nndesk_domain::{DeviceId, EndpointIdentity, TransferDirection, TransferId, TransportPathKind};
-use nndesk_protocol::{DatagramPacket, VideoFrameHeader};
 use nndesk_ui::{FsDirectoryListing, TransferProgressItem, i18n::t};
 
 use super::{DesktopUiBridge, await_off_gui};

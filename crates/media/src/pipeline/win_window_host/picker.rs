@@ -2,14 +2,14 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+use nndesk_session_core::{
     AppError,
     ports::media::{
         CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, VideoEncoder,
     },
 };
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 
 use super::WindowMediaSpec;
 use crate::{

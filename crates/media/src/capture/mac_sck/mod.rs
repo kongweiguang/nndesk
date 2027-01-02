@@ -18,11 +18,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_proto::{ChromaSubsampling, ColorDepth, CursorCaptureMode};
+use nndesk_session_core::{
     AppError,
     ports::media::{CaptureOutcome, CursorInfo, DisplayInfo, ScreenCapturer},
 };
-use nndesk_domain::{ChromaSubsampling, ColorDepth, CursorCaptureMode};
 use tracing::{info, warn};
 
 pub use self::ffi::{

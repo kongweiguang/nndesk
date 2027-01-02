@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use nndesk_application::{ControlMessage, ports::system::HostPowerControlPort};
-use nndesk_protocol::SystemControlKind;
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::SystemControlKind;
+use nndesk_session_core::{ControlMessage, ports::system::HostPowerControlPort};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::proactive_push;

@@ -1,5 +1,5 @@
 //! 无头与系统服务被控端自建云端同步器（`HostCloudSyncManager`）：
-//! 复用 `nndesk_infrastructure::cloud::server_client::ServerApiClient`，负责在 `nnDesk.exe` 未打开
+//! 复用 `nndesk_platform::cloud::server_client::ServerApiClient`，负责在 `nnDesk.exe` 未打开
 //! 或电脑重启停留在 Windows 登录界面时，维持本机 `role = "host"` 的 30s 在线心跳、自建中继 QAD 挂载
 //! 以及同账号免 PIN 信任白名单（含入站握手前按需刷新）。
 //!
@@ -20,10 +20,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{HostSessionOrchestrator, ports::storage::SecretVault};
-use nndesk_domain::{AccessPolicy, EndpointIdentity};
-use nndesk_infrastructure::{EncryptedSecretVault, cloud::server_client::ServerApiClient};
-use nndesk_transport::{IrohTransportEndpoint, RelayPolicy};
+use nndesk_net::{IrohTransportEndpoint, RelayPolicy};
+use nndesk_platform::{EncryptedSecretVault, cloud::server_client::ServerApiClient};
+use nndesk_proto::{AccessPolicy, EndpointIdentity};
+use nndesk_session_core::{HostSessionOrchestrator, ports::storage::SecretVault};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 

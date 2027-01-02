@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nndesk_application::{AppError, CursorCaptureMode, CursorMode};
 use nndesk_media::CursorMailbox;
+use nndesk_session_core::{AppError, CursorCaptureMode, CursorMode};
 use tokio_util::sync::CancellationToken;
 
 use super::shared_contract::host_cursor::{

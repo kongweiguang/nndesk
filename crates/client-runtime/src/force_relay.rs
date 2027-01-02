@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use nndesk_application::ports::transport::PeerAddress;
-use nndesk_domain::TransportPathKind;
+use nndesk_proto::TransportPathKind;
+use nndesk_session_core::ports::transport::PeerAddress;
 
 /// 读取本机 Endpoint 当前活跃 Home Relay URL 的回调（由组合根注入，单测可替换）。
 pub type HomeRelayProvider = Arc<dyn Fn() -> Option<String> + Send + Sync>;

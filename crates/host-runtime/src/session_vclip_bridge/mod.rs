@@ -14,17 +14,17 @@ pub use sta::{HostVirtualClipboardMount, is_windows_interactive_desktop_session}
 
 use std::{path::PathBuf, sync::Arc};
 
-use nndesk_application::{
+use nndesk_platform::{
+    ClipboardFilesCursor, ClipboardFilesPoll, HostFileAccessGuard, SystemClipboardPort,
+    platform::virtual_file_source::VirtualFileDescriptor,
+};
+use nndesk_proto::TransferId;
+use nndesk_proto::{ControlMessage, PeerCapabilitiesExtInfo, VirtualClipboardTreeEntry};
+use nndesk_session_core::{
     AppError, FileTransferService,
     ports::transport::{BulkStream, PeerTransport},
     tools::VirtualClipboardShelf,
 };
-use nndesk_domain::TransferId;
-use nndesk_infrastructure::{
-    ClipboardFilesCursor, ClipboardFilesPoll, HostFileAccessGuard, SystemClipboardPort,
-    platform::virtual_file_source::VirtualFileDescriptor,
-};
-use nndesk_protocol::{ControlMessage, PeerCapabilitiesExtInfo, VirtualClipboardTreeEntry};
 use tokio_util::sync::CancellationToken;
 
 /// 动态解析活跃会话传输句柄的回调类型（允许使用弱引用避免与会话形成 `Arc` 循环引用）。
@@ -110,7 +110,7 @@ pub fn collect_virtual_clipboard_tree_offer_since_with_rollback(
 ) -> (
     VirtualClipboardCollectOutcome,
     Option<u64>,
-    Option<nndesk_infrastructure::ClipboardOfferRollback>,
+    Option<nndesk_platform::ClipboardOfferRollback>,
 ) {
     let prev_cursor = *cursor;
     let seq_before = ctx.expected_seq.or_else(|| ctx.clipboard.change_sequence());

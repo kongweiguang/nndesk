@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use nndesk_domain::{
+use nndesk_proto::{
     DEFAULT_TRANSFER_CHUNK_SIZE, DeviceId, TransferDirection, TransferState, TransferTask,
     TransferTaskSpec, TransportPathKind,
 };

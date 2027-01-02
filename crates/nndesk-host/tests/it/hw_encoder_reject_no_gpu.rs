@@ -10,7 +10,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_host::{
+    HeadlessHostConfig, HeadlessHostRuntime,
+    control_ipc::apply_hardware_codec_reprobe_report_for_platform,
+    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
+};
+use nndesk_media::{
+    EncoderBackendChoice, EncoderFactory, EncoderSelectionOverride, HardwareCodecGuardState,
+    clear_hardware_codec_probe_unavailable, hardware_codec_block_reason,
+    platform_supports_hardware_codecs, set_guard_state_snapshot,
+    set_hardware_codec_disabled_by_cli, set_hardware_codec_driver_fault,
+    set_hardware_codec_user_enabled, software_only_codec_probe_report,
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint, TransportEndpoint};
+use nndesk_platform::{DataDirLayout, MemoryMasterKeyProvider};
+use nndesk_proto::SystemControlKind;
+use nndesk_proto::{AccessMode, StreamProfile, VideoCodecKind};
+use nndesk_session_core::{
     AppError, AuthMethod, CodecCapabilities, ControlMessage, ReliableInputEvent, ShutdownDeadline,
     ViewerConnectRequest, ViewerSessionOrchestrator,
     ports::{
@@ -20,22 +36,6 @@ use nndesk_application::{
         transport::PeerTransport,
     },
 };
-use nndesk_domain::{AccessMode, StreamProfile, VideoCodecKind};
-use nndesk_host::{
-    HeadlessHostConfig, HeadlessHostRuntime,
-    control_ipc::apply_hardware_codec_reprobe_report_for_platform,
-    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
-};
-use nndesk_infrastructure::{DataDirLayout, MemoryMasterKeyProvider};
-use nndesk_media::{
-    EncoderBackendChoice, EncoderFactory, EncoderSelectionOverride, HardwareCodecGuardState,
-    clear_hardware_codec_probe_unavailable, hardware_codec_block_reason,
-    platform_supports_hardware_codecs, set_guard_state_snapshot,
-    set_hardware_codec_disabled_by_cli, set_hardware_codec_driver_fault,
-    set_hardware_codec_user_enabled, software_only_codec_probe_report,
-};
-use nndesk_protocol::SystemControlKind;
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint, TransportEndpoint};
 use tempfile::TempDir;
 
 const EXPECTED_NO_HW_ENCODER_REASON: &str =
@@ -56,7 +56,7 @@ fn expected_hw_reject_reason() -> &'static str {
 async fn wait_for_active_session_id(
     host: &Arc<HeadlessHostRuntime>,
     timeout: Duration,
-) -> nndesk_domain::SessionId {
+) -> nndesk_proto::SessionId {
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(record) = host.orchestrator().active_sessions().into_iter().next() {
@@ -95,7 +95,7 @@ impl InputInjector for DummyInjector {
     fn inject_reliable(
         &mut self,
         _event: &ReliableInputEvent,
-    ) -> Result<(), nndesk_application::AppError> {
+    ) -> Result<(), nndesk_session_core::AppError> {
         Ok(())
     }
     /// 忽略绝对鼠标移动事件，避免测试移动真实光标。
@@ -104,7 +104,7 @@ impl InputInjector for DummyInjector {
         _: u16,
         _: u16,
         _: u16,
-    ) -> Result<(), nndesk_application::AppError> {
+    ) -> Result<(), nndesk_session_core::AppError> {
         Ok(())
     }
     /// 忽略相对鼠标位移事件，保持测试完全无系统副作用。
@@ -112,11 +112,11 @@ impl InputInjector for DummyInjector {
         &mut self,
         _: i16,
         _: i16,
-    ) -> Result<(), nndesk_application::AppError> {
+    ) -> Result<(), nndesk_session_core::AppError> {
         Ok(())
     }
     /// 忽略修饰键兜底释放请求，测试不修改真实键盘状态。
-    fn release_all_modifiers(&mut self) -> Result<(), nndesk_application::AppError> {
+    fn release_all_modifiers(&mut self) -> Result<(), nndesk_session_core::AppError> {
         Ok(())
     }
 }
@@ -128,7 +128,7 @@ struct SyntheticCapturer {
 
 impl ScreenCapturer for SyntheticCapturer {
     /// 返回固定的单屏测试拓扑，满足无头宿主启动时的显示枚举查询。
-    fn displays(&self) -> Result<Vec<DisplayInfo>, nndesk_application::AppError> {
+    fn displays(&self) -> Result<Vec<DisplayInfo>, nndesk_session_core::AppError> {
         Ok(vec![DisplayInfo {
             id: 0,
             name: "Host-0".to_owned(),
@@ -145,14 +145,14 @@ impl ScreenCapturer for SyntheticCapturer {
         }])
     }
     /// 忽略测试切屏请求，单屏合成夹具固定采集显示器 0。
-    fn select_display(&mut self, _display_id: u16) -> Result<(), nndesk_application::AppError> {
+    fn select_display(&mut self, _display_id: u16) -> Result<(), nndesk_session_core::AppError> {
         Ok(())
     }
     /// 按递增序号生成变化的 BGRA 合成帧，确保 OpenH264 编码线程持续输出有效首帧。
     fn capture_next(
         &mut self,
         _timeout_ms: u32,
-    ) -> Result<CaptureOutcome, nndesk_application::AppError> {
+    ) -> Result<CaptureOutcome, nndesk_session_core::AppError> {
         let width = 320u32;
         let height = 240u32;
         let stride = width * 4;
@@ -287,7 +287,7 @@ async fn headless_host_rejects_enable_hw_codec_without_gpu_encoder() {
                 credential: pin.into_bytes(),
                 capabilities: h264_caps,
                 client_name: "issue55-host-viewer".to_owned(),
-                client_os: nndesk_domain::DeviceOs::Linux,
+                client_os: nndesk_proto::DeviceOs::Linux,
             },
             ShutdownDeadline::from_timeout(Duration::from_secs(8)),
         )
@@ -500,7 +500,7 @@ async fn headless_host_hardware_codec_toggle_failure_preserves_orchestrator_stat
                 credential: pin.into_bytes(),
                 capabilities: h264_caps,
                 client_name: "issue55-host-rollback-viewer".to_owned(),
-                client_os: nndesk_domain::DeviceOs::Linux,
+                client_os: nndesk_proto::DeviceOs::Linux,
             },
             ShutdownDeadline::from_timeout(Duration::from_secs(8)),
         )
@@ -644,11 +644,11 @@ async fn headless_host_hardware_codec_toggle_failure_preserves_orchestrator_stat
 /// 包装 OpenH264 并上报 `is_hardware() == true`，供无头端并发交叠测试零真实 GPU 依赖运行。
 #[cfg(any(windows, target_os = "macos"))]
 struct HeadlessFakeHwH264Encoder {
-    inner: Box<dyn nndesk_application::ports::media::VideoEncoder>,
+    inner: Box<dyn nndesk_session_core::ports::media::VideoEncoder>,
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-impl nndesk_application::ports::media::VideoEncoder for HeadlessFakeHwH264Encoder {
+impl nndesk_session_core::ports::media::VideoEncoder for HeadlessFakeHwH264Encoder {
     /// 返回被包装编码器标准（H.264）。
     fn kind(&self) -> VideoCodecKind {
         self.inner.kind()
@@ -660,16 +660,16 @@ impl nndesk_application::ports::media::VideoEncoder for HeadlessFakeHwH264Encode
     /// 透传热重配到内部编码器。
     fn reconfigure(
         &mut self,
-        cfg: &nndesk_application::ports::media::EncoderConfig,
+        cfg: &nndesk_session_core::ports::media::EncoderConfig,
     ) -> Result<(), AppError> {
         self.inner.reconfigure(cfg)
     }
     /// 透传 H.264 档次提示。
-    fn set_h264_profile_hint(&mut self, hint: nndesk_application::ports::media::H264ProfileHint) {
+    fn set_h264_profile_hint(&mut self, hint: nndesk_session_core::ports::media::H264ProfileHint) {
         self.inner.set_h264_profile_hint(hint);
     }
     /// 透传协商落地配置。
-    fn negotiated_config(&self) -> Option<nndesk_application::ports::media::EncoderConfig> {
+    fn negotiated_config(&self) -> Option<nndesk_session_core::ports::media::EncoderConfig> {
         self.inner.negotiated_config()
     }
     /// 透传关键帧请求。
@@ -681,7 +681,7 @@ impl nndesk_application::ports::media::VideoEncoder for HeadlessFakeHwH264Encode
         &mut self,
         frame: &CapturedFrame,
         out: &mut Vec<u8>,
-    ) -> Result<nndesk_application::ports::media::EncodedPacketMeta, AppError> {
+    ) -> Result<nndesk_session_core::ports::media::EncodedPacketMeta, AppError> {
         self.inner.encode(frame, out)
     }
 }
@@ -691,7 +691,7 @@ impl nndesk_application::ports::media::VideoEncoder for HeadlessFakeHwH264Encode
 struct HeadlessFakeHwHevcEncoder;
 
 #[cfg(any(windows, target_os = "macos"))]
-impl nndesk_application::ports::media::VideoEncoder for HeadlessFakeHwHevcEncoder {
+impl nndesk_session_core::ports::media::VideoEncoder for HeadlessFakeHwHevcEncoder {
     /// 返回 HEVC 标准标识。
     fn kind(&self) -> VideoCodecKind {
         VideoCodecKind::Hevc
@@ -703,7 +703,7 @@ impl nndesk_application::ports::media::VideoEncoder for HeadlessFakeHwHevcEncode
     /// 忽略测试重配参数。
     fn reconfigure(
         &mut self,
-        _cfg: &nndesk_application::ports::media::EncoderConfig,
+        _cfg: &nndesk_session_core::ports::media::EncoderConfig,
     ) -> Result<(), AppError> {
         Ok(())
     }
@@ -714,12 +714,12 @@ impl nndesk_application::ports::media::VideoEncoder for HeadlessFakeHwHevcEncode
         &mut self,
         _frame: &CapturedFrame,
         out: &mut Vec<u8>,
-    ) -> Result<nndesk_application::ports::media::EncodedPacketMeta, AppError> {
+    ) -> Result<nndesk_session_core::ports::media::EncodedPacketMeta, AppError> {
         out.extend_from_slice(&[
             0, 0, 0, 1, 0x40, 0x01, 0, 0, 0, 1, 0x42, 0x01, 0, 0, 0, 1, 0x44, 0x01, 0, 0, 0, 1,
             0x26, 0x01, 0xA0,
         ]);
-        Ok(nndesk_application::ports::media::EncodedPacketMeta {
+        Ok(nndesk_session_core::ports::media::EncodedPacketMeta {
             is_keyframe: true,
             encode_time_us: 20,
             is_hdr10: false,
@@ -874,7 +874,7 @@ async fn headless_host_hardware_codec_overlap_with_update_profile_recomputes_hev
                 credential: pin.into_bytes(),
                 capabilities: h264_hevc_caps,
                 client_name: "issue55-host-overlap-viewer".to_owned(),
-                client_os: nndesk_domain::DeviceOs::Linux,
+                client_os: nndesk_proto::DeviceOs::Linux,
             },
             ShutdownDeadline::from_timeout(Duration::from_secs(8)),
         )
@@ -910,8 +910,8 @@ async fn headless_host_hardware_codec_overlap_with_update_profile_recomputes_hev
 
     let mut hevc_profile = StreamProfile::balanced();
     hevc_profile.preferred_codec = VideoCodecKind::Hevc;
-    hevc_profile.chroma = nndesk_domain::ChromaSubsampling::Yuv420;
-    hevc_profile.color_depth = nndesk_domain::ColorDepth::Bit8;
+    hevc_profile.chroma = nndesk_proto::ChromaSubsampling::Yuv420;
+    hevc_profile.color_depth = nndesk_proto::ColorDepth::Bit8;
     hevc_profile.max_bitrate_kbps = 7000;
     transport
         .send_control(&ControlMessage::UpdateProfile(hevc_profile))
@@ -984,7 +984,7 @@ async fn headless_reprobe_readvertises_updated_video_capabilities_to_connected_s
         CodecBackendKind, CodecDescriptor, CodecProbeReport, PreprobedFormatSupport,
         build_capabilities_from_descriptors,
     };
-    use nndesk_protocol::{HostVideoCapabilities, PeerCapabilitiesExtInfo};
+    use nndesk_proto::{HostVideoCapabilities, PeerCapabilitiesExtInfo};
 
     let _lock = HOST_HW_REJECT_LOCK.lock().await;
     let _guard = GuardResetOnDrop;
@@ -1061,7 +1061,7 @@ async fn headless_reprobe_readvertises_updated_video_capabilities_to_connected_s
         credential: pin.into_bytes(),
         capabilities: CodecCapabilities::default(),
         client_name: "viewer-reprobe".to_owned(),
-        client_os: nndesk_domain::DeviceOs::Windows,
+        client_os: nndesk_proto::DeviceOs::Windows,
     };
     let snap = viewer_orch
         .connect(req, ShutdownDeadline::from_timeout(Duration::from_secs(5)))

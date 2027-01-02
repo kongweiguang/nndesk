@@ -5,7 +5,7 @@ use crate::win_taskbar_identity::{
     CONSOLE_TASKBAR_APP_ID, build_session_taskbar_app_id, is_valid_taskbar_app_id,
     standalone_app_taskbar_app_id,
 };
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
 
 /// 同一设备上每个会话与每个窗口都需不同，且最大窗口编号不可超出 Shell 限制。
 #[test]

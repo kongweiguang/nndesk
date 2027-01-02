@@ -12,21 +12,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AuthMethod, FileTransferService, ShutdownDeadline, ViewerConnectRequest,
-    ports::transport::TransportEndpoint,
-};
 use nndesk_desktop::{
     port_forward_runtime::PortForwardRuntime,
     runtime::DesktopRuntime,
     shared_peer::current_device_os,
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
-use nndesk_domain::{
+use nndesk_platform::DataDirLayout;
+use nndesk_proto::{
     AccessMode, AccessPolicy, DeviceStatus, PortForwardDirection, PortMappingRule, PortProtocol,
     SessionPhase, StreamProfile,
 };
-use nndesk_infrastructure::DataDirLayout;
+use nndesk_session_core::{
+    AuthMethod, FileTransferService, ShutdownDeadline, ViewerConnectRequest,
+    ports::transport::TransportEndpoint,
+};
 use nndesk_ui::{RegistrationErrorKind, RegistrationMode, SessionLaunchRequest};
 use serde_json::{Value, json};
 use tempfile::TempDir;

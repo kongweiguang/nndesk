@@ -244,7 +244,7 @@ fn device_unbound_immediately_revokes_dynamic_trust_but_preserves_static_trust()
     };
     assert!(has_trust(&dynamic_ep), "解绑前应存在动态信任");
     let mut base = desktop.host_orchestrator.access_policy();
-    base.trusted_peers.push(nndesk_domain::TrustRecord {
+    base.trusted_peers.push(nndesk_proto::TrustRecord {
         peer_endpoint: static_ep.clone(),
         display_name: "Explicit-Static-Trust".to_string(),
         granted_mode: AccessMode::FullControl,
@@ -252,9 +252,9 @@ fn device_unbound_immediately_revokes_dynamic_trust_but_preserves_static_trust()
         expires_at: None,
         revoked: false,
     });
-    base.trusted_peers.push(nndesk_domain::TrustRecord {
+    base.trusted_peers.push(nndesk_proto::TrustRecord {
         peer_endpoint: revoked_ep.clone(),
-        display_name: nndesk_domain::SAME_ACCOUNT_HOST_TRUST_LABEL.to_string(),
+        display_name: nndesk_proto::SAME_ACCOUNT_HOST_TRUST_LABEL.to_string(),
         granted_mode: AccessMode::FullControl,
         trusted_at: Utc::now(),
         expires_at: None,

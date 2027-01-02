@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::media::{DecodedFrame, PixelFormat};
+use nndesk_session_core::ports::media::{DecodedFrame, PixelFormat};
 use nndesk_ui::session::video_canvas::{
     compute_cursor_overlay_bounds_at, snap_origin_to_physical_pixel,
 };

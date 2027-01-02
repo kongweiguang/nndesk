@@ -4,8 +4,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::ports::media::EncoderConfig;
-use nndesk_domain::stream::{DisplayBudgetAssignment, all_displays_idle, plan_display_budgets};
+use nndesk_proto::domain::stream::{
+    DisplayBudgetAssignment, all_displays_idle, plan_display_budgets,
+};
+use nndesk_session_core::ports::media::EncoderConfig;
 
 use super::HostMediaRunner;
 

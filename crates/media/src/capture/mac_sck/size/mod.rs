@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::host::auth::fit_dimensions_within_caps;
+use nndesk_session_core::host::auth::fit_dimensions_within_caps;
 
 use crate::codec::mac_vt_policy::{
     resolve_downscale_dimensions, resolve_effective_frame_dimensions,

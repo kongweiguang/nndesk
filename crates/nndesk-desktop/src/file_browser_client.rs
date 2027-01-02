@@ -10,8 +10,8 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use nndesk_application::{BulkChannelKind, ports::transport::PeerTransport};
-use nndesk_protocol::{BulkFrame, FileBrowserFrame, RemoteFsEntry, RemoteFsEntryKind};
+use nndesk_proto::{BulkFrame, FileBrowserFrame, RemoteFsEntry, RemoteFsEntryKind};
+use nndesk_session_core::{BulkChannelKind, ports::transport::PeerTransport};
 use nndesk_ui::FsDirectoryListing;
 
 /// 远端文件浏览器单次 RPC（列根、列目录、新建目录）的有界等待超时。

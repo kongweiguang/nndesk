@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use nndesk_application::{KeyState, MouseButton, NormalizedCoord};
+use nndesk_session_core::{KeyState, MouseButton, NormalizedCoord};
 use nndesk_ui::{
     AppWindowInputEvent as Input, AppWindowPauseReason as Pause, AppWindowQualityPreset, ScaleMode,
     StandaloneAppWindowBridge, StandaloneAppWindowSnapshot as Snapshot,
@@ -756,9 +756,9 @@ fn same_window_rebind_preserves_input_ownership() {
 }
 
 /// 将真实 InputBridge 事件转换为独立窗口输入，保留扫描码和按下/抬起状态。
-fn key_input(event: nndesk_application::ReliableInputEvent) -> Input {
+fn key_input(event: nndesk_session_core::ReliableInputEvent) -> Input {
     match event {
-        nndesk_application::ReliableInputEvent::Key {
+        nndesk_session_core::ReliableInputEvent::Key {
             scancode,
             hid_usage,
             state,
@@ -787,7 +787,7 @@ fn key_events(outcome: nndesk_ui::KeyDispatchOutcome) -> Vec<Input> {
 #[test]
 fn held_ctrl_and_mouse_survive_two_phase_rebind_without_inheriting_presentation() {
     use gpui_kit::Keystroke;
-    use nndesk_domain::AccessMode;
+    use nndesk_proto::AccessMode;
     use nndesk_ui::InputBridge;
 
     let (mut view, initial_recorder) = setup();

@@ -86,7 +86,7 @@ pub(crate) async fn run_locked_runtime_display_recovery_reconcile(
                 pending.explicit_selection_revision,
                 pending.validated_topology_gen,
             ) {
-                nndesk_application::RuntimeRecoveryNegotiationOutcome::Ready {
+                nndesk_session_core::RuntimeRecoveryNegotiationOutcome::Ready {
                     topology_generation,
                     negotiation,
                 } => {
@@ -115,7 +115,7 @@ pub(crate) async fn run_locked_runtime_display_recovery_reconcile(
                         }
                     }
                 }
-                nndesk_application::RuntimeRecoveryNegotiationOutcome::DeferTopologyMismatch => {
+                nndesk_session_core::RuntimeRecoveryNegotiationOutcome::DeferTopologyMismatch => {
                     tracing::warn!(
                         session_id = %args.session_id,
                         runner_instance_id = pending.runner_instance_id,
@@ -125,7 +125,7 @@ pub(crate) async fn run_locked_runtime_display_recovery_reconcile(
                         "桌面被控端待重试恢复协商的目标显示 ID 当前绑定了其他设备身份，暂缓发送并保留待重试状态"
                     );
                 }
-                nndesk_application::RuntimeRecoveryNegotiationOutcome::Superseded => {
+                nndesk_session_core::RuntimeRecoveryNegotiationOutcome::Superseded => {
                     *args.pending_recovery_negotiation = None;
                 }
             }
@@ -377,8 +377,8 @@ pub(crate) async fn run_locked_runtime_display_recovery_reconcile(
         &event.device_name,
         validated_topology_gen,
     ) {
-        nndesk_application::RuntimeDisplayRecoveryConfirmOutcome::Confirmed(neg) => neg,
-        nndesk_application::RuntimeDisplayRecoveryConfirmOutcome::Superseded => {
+        nndesk_session_core::RuntimeDisplayRecoveryConfirmOutcome::Confirmed(neg) => neg,
+        nndesk_session_core::RuntimeDisplayRecoveryConfirmOutcome::Superseded => {
             clear_recovery_event_if_generation(args.media_runner, event.recovery_generation);
             debug!(
                 session_id = %args.session_id,
@@ -392,7 +392,7 @@ pub(crate) async fn run_locked_runtime_display_recovery_reconcile(
             );
             return false;
         }
-        nndesk_application::RuntimeDisplayRecoveryConfirmOutcome::StaleTopology => {
+        nndesk_session_core::RuntimeDisplayRecoveryConfirmOutcome::StaleTopology => {
             tracing::warn!(
                 session_id = %args.session_id,
                 validated_topology_gen,

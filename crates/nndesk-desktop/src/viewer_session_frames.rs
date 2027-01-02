@@ -6,11 +6,11 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{
+use nndesk_media::AtomicLatestFrameSlot;
+use nndesk_session_core::{
     CursorPresentationUpdate, CursorShapeUpdate, CursorStreamScope, ViewerCursorCoordinator,
     ports::media::{DecodedFrame, PixelFormat},
 };
-use nndesk_media::AtomicLatestFrameSlot;
 pub use nndesk_ui::bridge::ViewerCursorSnapshot;
 use tokio::sync::Notify;
 
@@ -27,7 +27,7 @@ impl LiveViewerSession {
     /// 旧代次的帧号（如 50,000）绝不能提前满足新代次迁移的 `effective_from_frame_seq = 1` 门限。
     pub(crate) fn reset_cursor_coordinator_for_connection(
         &self,
-        generation: nndesk_domain::SessionGeneration,
+        generation: nndesk_proto::SessionGeneration,
     ) {
         self.cursor_coordinator
             .lock()
@@ -95,7 +95,7 @@ impl LiveViewerSession {
     pub fn commit_cursor_presentation_update(
         &self,
         update: CursorPresentationUpdate,
-    ) -> Option<nndesk_application::CommittedCursorPresentation> {
+    ) -> Option<nndesk_session_core::CommittedCursorPresentation> {
         let display_id = match &update.stream {
             CursorStreamScope::Display { display_id, .. } => *display_id,
             CursorStreamScope::AppWindow { stream_slot, .. } => *stream_slot,

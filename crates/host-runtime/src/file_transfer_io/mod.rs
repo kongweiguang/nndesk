@@ -10,12 +10,12 @@ mod upload;
 
 use std::path::{Component, Path, PathBuf};
 
-use nndesk_application::{
+use nndesk_platform::HostFileAccessGuard;
+use nndesk_proto::TransferId;
+use nndesk_proto::{BulkFrame, FileTransferFrame};
+use nndesk_session_core::{
     AppError, FileTransferService, ports::transport::BulkStream, tools::VirtualClipboardShelf,
 };
-use nndesk_domain::TransferId;
-use nndesk_infrastructure::HostFileAccessGuard;
-use nndesk_protocol::{BulkFrame, FileTransferFrame};
 use tokio_util::sync::CancellationToken;
 
 pub use download::{send_file_for_download_request, send_file_for_download_request_with_guard};

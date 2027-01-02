@@ -5,7 +5,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, Context, SharedString, assets::IconName, div, prelude::*, px};
-use nndesk_application::ports::media::VirtualDisplaySpec;
+use nndesk_session_core::ports::media::VirtualDisplaySpec;
 
 use crate::{
     session::{

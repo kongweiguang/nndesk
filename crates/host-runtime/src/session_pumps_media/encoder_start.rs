@@ -4,15 +4,15 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{
-    AppError, CodecCapabilities, StreamNegotiation, ports::media::EncoderConfig,
-    resolve_h264_profile_hint,
-};
-use nndesk_domain::{StreamProfile, TransportPathKind, VideoCodecKind};
 use nndesk_media::{
     CaptureFactory, EffectiveVideoFormat, FrameBufferPool, HostMediaConfig, HostMediaRunner,
 };
-use nndesk_transport::{AbrConfig, AbrController, IrohPeerTransport};
+use nndesk_net::{AbrConfig, AbrController, IrohPeerTransport};
+use nndesk_proto::{StreamProfile, TransportPathKind, VideoCodecKind};
+use nndesk_session_core::{
+    AppError, CodecCapabilities, StreamNegotiation, ports::media::EncoderConfig,
+    resolve_h264_profile_hint,
+};
 
 use super::vram;
 use crate::{
@@ -28,7 +28,7 @@ pub fn build_still_refinement_link_probe(
     let bp = peer.video_send_backpressure_token(display_id);
     let weak_peer = Arc::downgrade(&peer);
     nndesk_media::StillRefinementLinkProbe::new(move || {
-        use nndesk_application::ports::transport::PeerTransport;
+        use nndesk_session_core::ports::transport::PeerTransport;
         let Some(peer) = weak_peer.upgrade() else {
             return nndesk_media::StillRefinementLinkHealth {
                 is_direct_p2p: false,

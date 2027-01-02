@@ -137,8 +137,8 @@ fn signed_out_recent_favorite_promotes_hidden_account_row_without_private_data_l
     assert_eq!(untouched.presets, original_presets);
     assert_eq!(untouched.quick_apps, original_apps);
 
-    let ticket = nndesk_application::ShareTicket {
-        address: nndesk_application::ports::transport::PeerAddress {
+    let ticket = nndesk_session_core::ShareTicket {
+        address: nndesk_session_core::ports::transport::PeerAddress {
             endpoint_id: endpoint.clone(),
             relay_url: None,
             direct_addrs: vec!["192.0.2.25:7900".to_string()],

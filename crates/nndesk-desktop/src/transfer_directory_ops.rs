@@ -11,11 +11,11 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{BulkChannelKind, ports::transport::PeerTransport};
-use nndesk_domain::{
+use nndesk_proto::RemoteFsEntryKind;
+use nndesk_proto::{
     DeviceId, TransferDirection, TransferId, TransferTask, TransferTaskSpec, TransportPathKind,
 };
-use nndesk_protocol::RemoteFsEntryKind;
+use nndesk_session_core::{BulkChannelKind, ports::transport::PeerTransport};
 use tracing::warn;
 
 use super::{
@@ -180,7 +180,7 @@ impl TransferManager {
         device_id: Option<DeviceId>,
         endpoint_id: String,
         root_remote_dir: String,
-        initial_entries: Vec<nndesk_protocol::RemoteFsEntry>,
+        initial_entries: Vec<nndesk_proto::RemoteFsEntry>,
         local_parent_dir: PathBuf,
     ) {
         let folder_name = match remote_path_basename(&root_remote_dir)

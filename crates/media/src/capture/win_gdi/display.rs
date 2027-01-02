@@ -6,7 +6,7 @@
 
 use std::{ffi::c_void, mem::size_of, ptr};
 
-use nndesk_application::{AppError, ports::media::DisplayInfo};
+use nndesk_session_core::{AppError, ports::media::DisplayInfo};
 use windows::{
     Win32::{
         Foundation::RECT,
@@ -213,8 +213,8 @@ pub(crate) struct RawGdiDisplayEntry {
 
 impl RawGdiDisplayEntry {
     /// 转换为领域层规范拓扑归并所需的纯 GDI 候选记录。
-    pub(crate) fn to_candidate(&self) -> nndesk_domain::WindowsGdiDisplayCandidate {
-        nndesk_domain::WindowsGdiDisplayCandidate {
+    pub(crate) fn to_candidate(&self) -> nndesk_proto::WindowsGdiDisplayCandidate {
+        nndesk_proto::WindowsGdiDisplayCandidate {
             device_name: self.device_name.clone(),
             attached_to_desktop: true,
             mirroring_driver: false,
@@ -247,7 +247,7 @@ impl RawGdiDisplayEntry {
 }
 
 /// 枚举单个 GDI 显示输出下的子监视器记录（最多 16 槽位），用于活跃虚拟屏分类与型号兜底。
-fn collect_gdi_monitor_records(device_name_wide: &[u16]) -> Vec<nndesk_domain::GdiMonitorRecord> {
+fn collect_gdi_monitor_records(device_name_wide: &[u16]) -> Vec<nndesk_proto::GdiMonitorRecord> {
     const MAX_GDI_MONITORS_PER_OUTPUT: u32 = 16;
     let mut monitors = Vec::new();
     for mon_idx in 0..MAX_GDI_MONITORS_PER_OUTPUT {
@@ -268,7 +268,7 @@ fn collect_gdi_monitor_records(device_name_wide: &[u16]) -> Vec<nndesk_domain::G
         if !has_monitor {
             break;
         }
-        monitors.push(nndesk_domain::GdiMonitorRecord {
+        monitors.push(nndesk_proto::GdiMonitorRecord {
             device_string: utf16_null_terminated(&monitor_dev.DeviceString),
             device_id: utf16_null_terminated(&monitor_dev.DeviceID),
             state_flags: monitor_dev.StateFlags.0,
@@ -277,7 +277,7 @@ fn collect_gdi_monitor_records(device_name_wide: &[u16]) -> Vec<nndesk_domain::G
     monitors
 }
 
-/// 枚举本机真实有效的 GDI 桌面显示设备（上限 128，与 `nndesk-infrastructure` 严格对齐）。
+/// 枚举本机真实有效的 GDI 桌面显示设备（上限 128，与 `nndesk-platform` 严格对齐）。
 ///
 /// 准入约束：必须同时满足 `DISPLAY_DEVICE_ATTACHED_TO_DESKTOP`、非 `DISPLAY_DEVICE_MIRRORING_DRIVER`、
 /// `DeviceName` 非空且 `EnumDisplaySettingsExW(ENUM_CURRENT_SETTINGS)` 宽高均大于 0；

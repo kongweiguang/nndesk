@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use gpui_kit::{AppContext as _, MouseButton, point, px};
-use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::{Device, DeviceInfoItem, DeviceInfoKind, EndpointIdentity};
+use nndesk_proto::{Device, DeviceInfoItem, DeviceInfoKind, EndpointIdentity};
+use nndesk_session_core::ports::storage::AppSettings;
 use nndesk_ui::{
     ConsoleNav, MainConsoleView, UiAppBridge,
     console::{

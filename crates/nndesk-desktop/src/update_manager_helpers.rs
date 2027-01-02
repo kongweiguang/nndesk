@@ -7,11 +7,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use nndesk_application::{UpdatePhase, UpdateStatusSnapshot};
-use nndesk_infrastructure::updater::{
+use nndesk_platform::updater::{
     ALLOWED_DOWNLOAD_URL_PREFIX, CurrentInstallKind, DEFAULT_MANIFEST_URL, VerifiedUpdateRelease,
     build_updater_http_client, fetch_signed_manifest, verifying_key_from_base64,
 };
+use nndesk_session_core::{UpdatePhase, UpdateStatusSnapshot};
 use nndesk_ui::i18n::{t, tf};
 use tokio_util::sync::CancellationToken;
 

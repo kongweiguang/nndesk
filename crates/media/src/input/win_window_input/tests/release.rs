@@ -324,7 +324,7 @@ fn degraded_mouse_point_uses_the_same_absolute_mapping() {
                 width: 800,
                 height: 600,
             },
-            nndesk_protocol::NormalizedCoord::default(),
+            nndesk_proto::NormalizedCoord::default(),
             desktop,
         )
         .map(|(_, absolute)| absolute)

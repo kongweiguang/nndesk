@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{Keystroke, Modifiers};
-use nndesk_application::{
+use nndesk_proto::{DeviceOs, TelemetrySnapshot, TransportPathKind, VideoCodecKind};
+use nndesk_session_core::{
     DiagHealthLevel, LinkDiagReport, LinkPathMode, MacKeyMapping, NatTopologyKind,
     PeerNetEnvSnapshot,
 };
-use nndesk_domain::{DeviceOs, TelemetrySnapshot, TransportPathKind, VideoCodecKind};
 use nndesk_ui::{
     LocalNetProbeSnapshot,
     link_diagnostics_panel::{

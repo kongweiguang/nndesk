@@ -151,8 +151,8 @@ impl WindowInteraction {
     /// 画布按下统一决策：仅远端画面内的点击才可发送按下或触发激活；留白/黑边始终静默消费。
     pub fn canvas_press(
         &mut self,
-        pos: Option<nndesk_application::NormalizedCoord>,
-        button: nndesk_application::MouseButton,
+        pos: Option<nndesk_session_core::NormalizedCoord>,
+        button: nndesk_session_core::MouseButton,
         painted: bool,
         local_active: bool,
     ) -> CanvasPressOutcome {
@@ -198,8 +198,8 @@ impl WindowInteraction {
     /// 普通按下只投递当前绑定，主动申请焦点会触发换代并丢失这次按键。
     pub fn press_button(
         &self,
-        pos: nndesk_application::NormalizedCoord,
-        button: nndesk_application::MouseButton,
+        pos: nndesk_session_core::NormalizedCoord,
+        button: nndesk_session_core::MouseButton,
     ) -> bool {
         if !self.accepts_input() {
             return false;
@@ -207,7 +207,7 @@ impl WindowInteraction {
         self.bridge.send_input(AppWindowInputEvent::Button {
             pos,
             button,
-            state: nndesk_application::KeyState::Pressed,
+            state: nndesk_session_core::KeyState::Pressed,
         });
         true
     }
@@ -224,10 +224,10 @@ impl WindowInteraction {
         let paired = matches!(
             event,
             AppWindowInputEvent::Key {
-                state: nndesk_application::KeyState::Released,
+                state: nndesk_session_core::KeyState::Released,
                 ..
             } | AppWindowInputEvent::Button {
-                state: nndesk_application::KeyState::Released,
+                state: nndesk_session_core::KeyState::Released,
                 ..
             }
         );

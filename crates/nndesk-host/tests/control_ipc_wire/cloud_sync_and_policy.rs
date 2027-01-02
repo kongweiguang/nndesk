@@ -4,18 +4,18 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{
-    AssistAuthMode,
-    ports::storage::{SecretVault, SettingsStore},
-};
-use nndesk_domain::{AccessPolicy, EndpointIdentity};
 use nndesk_host::{
     HeadlessHostRuntime,
     cloud_sync::{HOST_ACCOUNT_SESSION_VAULT_KEY, HostCloudSyncManager, StoredHostAccountSession},
 };
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DataDirLayout, HostAssistAuthModeDto, HostServiceConfigPatch, HostServiceRequest,
     HostServiceResponse, PatchValue, encode_host_secret_b64,
+};
+use nndesk_proto::{AccessPolicy, EndpointIdentity};
+use nndesk_session_core::{
+    AssistAuthMode,
+    ports::storage::{SecretVault, SettingsStore},
 };
 use tempfile::tempdir;
 use tokio::{
@@ -683,10 +683,10 @@ async fn partial_access_policy_patch_keeps_settings_toml_and_orchestrator_allow_
 /// 还必须在非回环模式下触发一次 `relay_rebind` 剥离旧账号残留的自定义 QAD/STUN 发现提示。
 #[tokio::test]
 async fn wire_clear_cloud_session_strips_stale_custom_relay_hint_via_relay_rebind() {
-    use nndesk_application::ports::transport::RelayPolicy;
     use nndesk_host::HeadlessHostConfig;
-    use nndesk_infrastructure::LocalSealedKeyFileProvider;
-    use nndesk_transport::QadState;
+    use nndesk_net::QadState;
+    use nndesk_platform::LocalSealedKeyFileProvider;
+    use nndesk_session_core::ports::transport::RelayPolicy;
 
     let _lock = CONTROL_IPC_TEST_LOCK.lock().await;
     let _guard_reset = super::codec_generation::CodecGuardReset::new();

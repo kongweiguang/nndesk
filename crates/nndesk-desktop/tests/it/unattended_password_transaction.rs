@@ -4,15 +4,15 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{
-    AssistAuthMode as AppAssistAuthMode, ShutdownDeadline, ports::storage::SecretVault,
-};
 use nndesk_desktop::{
     desktop_prefs::DesktopPrefsManager,
     runtime::{DesktopRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY},
     ui_bridge::DesktopUiBridge,
 };
-use nndesk_infrastructure::{DataDirLayout, UNATTENDED_PASSWORD_HASH_KEY};
+use nndesk_platform::{DataDirLayout, UNATTENDED_PASSWORD_HASH_KEY};
+use nndesk_session_core::{
+    AssistAuthMode as AppAssistAuthMode, ShutdownDeadline, ports::storage::SecretVault,
+};
 use nndesk_ui::AssistAuthMode;
 use tempfile::tempdir;
 

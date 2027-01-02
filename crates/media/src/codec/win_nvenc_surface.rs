@@ -4,7 +4,7 @@
 
 use std::{ffi::c_void, time::Instant};
 
-use nndesk_application::{
+use nndesk_session_core::{
     AppError,
     ports::media::{CapturedFrame, EncodedPacketMeta, PixelFormat, VideoEncoder},
 };

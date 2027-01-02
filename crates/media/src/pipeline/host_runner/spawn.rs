@@ -12,7 +12,7 @@ use std::{
 };
 
 use crossbeam_channel::bounded;
-use nndesk_application::{
+use nndesk_session_core::{
     AppError,
     ports::media::{CursorInfo, EncodedFrame, ScreenCapturer, VideoEncoder},
 };

@@ -40,7 +40,16 @@ use std::{
 };
 
 use crossbeam_channel::Receiver;
-use nndesk_application::{
+use nndesk_media::{
+    CaptureFactory, HostMediaRunner, STREAM_AUDIO_SAMPLE_RATE,
+    capture::is_display_resolution_drifted,
+};
+use nndesk_net::{
+    AbrAdjustmentReason, AbrController, CongestionLevel, IrohPeerTransport, RelayCapPolicy,
+};
+use nndesk_proto::DatagramPacket;
+use nndesk_proto::{AccessMode, SessionId, TransportPathKind};
+use nndesk_session_core::{
     AppError, ControlMessage, HostSessionOrchestrator, InputUipiBlockTracker,
     SessionTopologySyncState, SystemControlKind,
     ports::{
@@ -48,15 +57,6 @@ use nndesk_application::{
         system::ClipboardPort,
         transport::PeerTransport,
     },
-};
-use nndesk_domain::{AccessMode, SessionId, TransportPathKind};
-use nndesk_media::{
-    CaptureFactory, HostMediaRunner, STREAM_AUDIO_SAMPLE_RATE,
-    capture::is_display_resolution_drifted,
-};
-use nndesk_protocol::DatagramPacket;
-use nndesk_transport::{
-    AbrAdjustmentReason, AbrController, CongestionLevel, IrohPeerTransport, RelayCapPolicy,
 };
 use tokio::{sync::mpsc, task::JoinHandle};
 use tokio_util::sync::CancellationToken;

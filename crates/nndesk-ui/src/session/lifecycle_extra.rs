@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui_kit::Context;
-use nndesk_domain::{AccessMode, SessionPhase};
+use nndesk_proto::{AccessMode, SessionPhase};
 
 use crate::session::{
     RemoteSessionView, capabilities::resolve_effective_access_mode, video_canvas::ScaleMode,
@@ -53,7 +53,7 @@ impl RemoteSessionView {
     ///
     /// 设计约束：绘制叠加层与同步原生光标显隐必须共用同一份决策结果，
     /// 绝不允许两处各自推导导致「隐藏了原生光标却没画叠加」或「画了叠加却没隐藏原生」的双光标。
-    pub fn resolve_cursor_render_decision(&self) -> nndesk_application::CursorRenderDecision {
+    pub fn resolve_cursor_render_decision(&self) -> nndesk_session_core::CursorRenderDecision {
         let active_display_id = self.snapshot.active_display_id.unwrap_or(0);
         let remote = self
             .bridge

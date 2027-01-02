@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{AppError, IdrReason, ShutdownDeadline, StreamNegotiation};
-use nndesk_domain::{SessionGeneration, SessionPhase};
+use nndesk_proto::{SessionGeneration, SessionPhase};
+use nndesk_session_core::{AppError, IdrReason, ShutdownDeadline, StreamNegotiation};
 use tracing::{info, warn};
 
 use super::ViewerControlRxArgs;
@@ -218,7 +218,7 @@ pub(crate) async fn rebuild_secondary_decoders(args: &ViewerControlRxArgs, prefe
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .selected_codec;
-    let targets: Vec<(u16, nndesk_domain::VideoCodecKind)> = args
+    let targets: Vec<(u16, nndesk_proto::VideoCodecKind)> = args
         .secondary_decoders
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -302,7 +302,7 @@ pub(crate) async fn rebuild_secondary_decoders(args: &ViewerControlRxArgs, prefe
 /// 先在旧运行器存活时构建新运行器（创建失败则退回按首包懒启动），避免重建失败导致视频死亡。
 pub(super) async fn rebuild_viewer_decoder(
     args: &ViewerControlRxArgs,
-    codec: nndesk_domain::VideoCodecKind,
+    codec: nndesk_proto::VideoCodecKind,
     prefer_hw: bool,
 ) {
     let rebuilt = spawn_decoder_runner_blocking(codec, prefer_hw).await;

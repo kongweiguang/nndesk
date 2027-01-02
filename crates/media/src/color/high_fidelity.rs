@@ -3,7 +3,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use yuvutils_rs::{YuvBiPlanarImage, YuvConversionMode, p010_to_bgra};
 
 use crate::color::layout::{ColorSpace, validate_bgra_stride};

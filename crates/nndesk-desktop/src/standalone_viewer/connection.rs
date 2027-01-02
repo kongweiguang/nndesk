@@ -5,19 +5,19 @@ use crate::{
     runtime::DesktopRuntime,
     shared_peer::{SharedPeerTransport, current_device_os},
 };
-use nndesk_application::{
+use nndesk_net::PeerConnectOptions;
+use nndesk_proto::{AccessMode, DeviceId, SessionId};
+use nndesk_proto::{
+    FEAT_BIDIR_VIRTUAL_FILE_TREE, FEAT_STANDALONE_APP, FEAT_STANDALONE_INPUT_EPOCH,
+    FEAT_STANDALONE_LIVE_PREVIEW, PeerCapabilitiesExtInfo, StreamNegotiation,
+};
+use nndesk_session_core::{
     AppError, ControlMessage, ShutdownDeadline, ViewerConnectRequest,
     ports::transport::{ConnectionPurpose, PeerAddress, PeerTransport},
     viewer::handshake::{
         execute_viewer_auth, execute_viewer_stream_negotiation, send_control_with_deadline,
     },
 };
-use nndesk_domain::{AccessMode, DeviceId, SessionId};
-use nndesk_protocol::{
-    FEAT_BIDIR_VIRTUAL_FILE_TREE, FEAT_STANDALONE_APP, FEAT_STANDALONE_INPUT_EPOCH,
-    FEAT_STANDALONE_LIVE_PREVIEW, PeerCapabilitiesExtInfo, StreamNegotiation,
-};
-use nndesk_transport::PeerConnectOptions;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -28,12 +28,12 @@ pub(super) const VIEWER_FEATURE_BITS: u64 = FEAT_STANDALONE_APP
     | FEAT_STANDALONE_INPUT_EPOCH
     | FEAT_STANDALONE_LIVE_PREVIEW
     | FEAT_BIDIR_VIRTUAL_FILE_TREE
-    | nndesk_protocol::FEAT_APP_ICONS;
+    | nndesk_proto::FEAT_APP_ICONS;
 
 pub(crate) struct Connected {
     pub transport: Arc<dyn PeerTransport>,
     pub negotiated: StreamNegotiation,
-    pub peer: Arc<nndesk_transport::IrohPeerTransport>,
+    pub peer: Arc<nndesk_net::IrohPeerTransport>,
     pub remote_capabilities: Option<PeerCapabilitiesExtInfo>,
 }
 
@@ -85,7 +85,7 @@ pub(crate) async fn connect(
     device_id: DeviceId,
     logical_id: SessionId,
     generation: u64,
-    profile: nndesk_domain::StreamProfile,
+    profile: nndesk_proto::StreamProfile,
 ) -> Result<Connected, ConnectError> {
     check_capability(runtime, device_id).await?;
     let device = runtime

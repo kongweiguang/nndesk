@@ -3,7 +3,7 @@
 //! 当进程具备 `/dev/uinput` 读写权限（如已配置 udev 规则或加入 `input` 组）时可启用，
 //! 全程无需 XDG Portal 弹窗：
 //! - 绝对指针虚拟设备的 `ABS_X`/`ABS_Y` 范围精确覆盖全桌面多屏联合包围盒，防止多屏偏移；
-//! - 键盘事件经 `nndesk_protocol::hid::hid_to_linux_evdev` 直接注入裸 `evdev` 键码（**不加 8**）；
+//! - 键盘事件经 `nndesk_proto::protocol::hid::hid_to_linux_evdev` 直接注入裸 `evdev` 键码（**不加 8**）；
 //! - 支持五键鼠标、高精度/离散滚轮、`update_displays` 拓扑热重建及 `release_all_modifiers` 防卡键。
 //!
 //! @author kongweiguang
@@ -19,13 +19,13 @@ use evdev::{
     AbsInfo, AbsoluteAxisCode, AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode,
     UinputAbsSetup, uinput::VirtualDevice,
 };
-use nndesk_application::{
+use nndesk_proto::{
+    KeyState, MouseButton, ReliableInputEvent,
+    protocol::hid::{hid_to_linux_evdev, resolve_hid_usage, usage},
+};
+use nndesk_session_core::{
     AppError,
     ports::media::{DisplayInfo, InputInjector},
-};
-use nndesk_protocol::{
-    KeyState, MouseButton, ReliableInputEvent,
-    hid::{hid_to_linux_evdev, resolve_hid_usage, usage},
 };
 use tracing::{debug, info, warn};
 

@@ -16,11 +16,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
-use nndesk_application::{
+use nndesk_media::{CursorCaptureBoundary, HostCursorCommandHandle, HostMediaRunner};
+use nndesk_session_core::{
     AppError, ControlMessage, CursorCaptureMode, CursorMode, CursorObservation, CursorStreamScope,
     FEAT_CURSOR_PRESENTATION,
 };
-use nndesk_media::{CursorCaptureBoundary, HostCursorCommandHandle, HostMediaRunner};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;

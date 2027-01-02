@@ -6,7 +6,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions, component::TitleBar, px, size,
 };
-use nndesk_domain::{DeviceId, SessionId};
+use nndesk_proto::{DeviceId, SessionId};
 use nndesk_ui::{ActiveThemePreferences, FileTransferView, RemoteSessionView, i18n::tf};
 use std::{
     cell::{Cell, RefCell},

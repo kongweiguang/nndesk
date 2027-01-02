@@ -7,13 +7,13 @@ use super::{
     start_cloud_test_host,
 };
 use chrono::Utc;
-use nndesk_application::{ShutdownDeadline, ports::storage::SecretVault};
-use nndesk_domain::{AccessMode, AccessPolicy, EndpointIdentity, TrustRecord};
 use nndesk_host::{
     HeadlessHostRuntime,
     cloud_sync::{HOST_ACCOUNT_SESSION_VAULT_KEY, HostCloudSyncManager, StoredHostAccountSession},
 };
-use nndesk_infrastructure::HostCloudBindingStateDto;
+use nndesk_platform::HostCloudBindingStateDto;
+use nndesk_proto::{AccessMode, AccessPolicy, EndpointIdentity, TrustRecord};
+use nndesk_session_core::{ShutdownDeadline, ports::storage::SecretVault};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -190,7 +190,7 @@ async fn host_unbound_immediately_revokes_dynamic_trust_and_rebind_restores_it()
     });
     initial_policy.trusted_peers.push(TrustRecord {
         peer_endpoint: revoked_ep.clone(),
-        display_name: nndesk_domain::SAME_ACCOUNT_HOST_TRUST_LABEL.to_string(),
+        display_name: nndesk_proto::SAME_ACCOUNT_HOST_TRUST_LABEL.to_string(),
         granted_mode: AccessMode::FullControl,
         trusted_at: Utc::now(),
         expires_at: None,

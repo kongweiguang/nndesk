@@ -159,7 +159,7 @@ pub fn classify_virtual_audio_family(device_name: &str) -> Option<VirtualAudioFa
 
 /// 纯函数：从在线渲染与录音设备列表中枚举全部严格同家族成对可用的虚拟麦克风路由（按家族优先级稳定排序并去重）。
 ///
-/// 对齐约束：与 `nndesk-infrastructure::platform::win_audio_state::enumerate_paired_virtual_mic_devices` 逐项一致。
+/// 对齐约束：与 `nndesk-platform::platform::win_audio_state::enumerate_paired_virtual_mic_devices` 逐项一致。
 pub fn enumerate_paired_virtual_mic_devices(
     render_devices: &[AudioDeviceBrief],
     capture_devices: &[AudioDeviceBrief],
@@ -372,7 +372,7 @@ fn device_matches_selector(dev: &AudioDeviceBrief, selector: &str) -> bool {
 
 /// 在同一虚拟声卡家族中挑选最匹配的渲染注入端点（优先真实麦克风注入端与同类子通道名）。
 ///
-/// 对齐约束：与 `nndesk-infrastructure::platform::win_audio_state::pick_best_render_for_family` 保持逐项一致，
+/// 对齐约束：与 `nndesk-platform::platform::win_audio_state::pick_best_render_for_family` 保持逐项一致，
 /// 严禁基础设施层与媒体层出现选端漂移。
 fn pick_best_render_for_family<'a>(
     virtual_renders: &[(&'a AudioDeviceBrief, VirtualAudioFamily)],

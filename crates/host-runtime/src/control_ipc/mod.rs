@@ -24,8 +24,8 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{AppError, ports::storage::SecretVault};
-use nndesk_infrastructure::{HOST_CONTROL_PIPE_NAME, HostServiceRequest, HostServiceResponse};
+use nndesk_platform::{HOST_CONTROL_PIPE_NAME, HostServiceRequest, HostServiceResponse};
+use nndesk_session_core::{AppError, ports::storage::SecretVault};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
@@ -56,7 +56,7 @@ pub async fn run_host_control_pipe_server(
 ) -> Result<(), AppError> {
     #[cfg(windows)]
     {
-        use nndesk_infrastructure::{
+        use nndesk_platform::{
             create_host_control_pipe_server, read_host_ipc_frame, verify_host_control_pipe_client,
             write_host_ipc_frame,
         };

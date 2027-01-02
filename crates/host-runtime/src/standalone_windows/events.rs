@@ -7,14 +7,14 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::host::standalone_app::{LaunchPermit, ReattachContinuity};
 use nndesk_media::{
     input::win_window_input::{InputOwner, inject_window_input, release_window_input_for_window},
     pipeline::win_window_host::WindowMediaStatus as Status,
 };
-use nndesk_protocol::{
+use nndesk_proto::{
     AppLaunchStatus as Launch, AppWindowPauseReason as Pause, RemoteAppWindowCommand as Command,
 };
+use nndesk_session_core::host::standalone_app::{LaunchPermit, ReattachContinuity};
 
 use super::{
     Event, InputBindingRef, Message, Session, activation, activation_needs_scan, desktop,
@@ -31,7 +31,7 @@ impl Session {
         stream_slot: u16,
         generation: u64,
         input_epoch: Option<u64>,
-        event: nndesk_protocol::AppWindowInputEvent,
+        event: nndesk_proto::AppWindowInputEvent,
     ) {
         self.reconcile_held_input();
         let Some(target) = self.discovery.input(window_id, &self.start.cancel) else {
@@ -39,13 +39,13 @@ impl Session {
         };
         let is_release = matches!(
             event,
-            nndesk_protocol::AppWindowInputEvent::ReleaseAll
-                | nndesk_protocol::AppWindowInputEvent::Key {
-                    state: nndesk_protocol::KeyState::Released,
+            nndesk_proto::AppWindowInputEvent::ReleaseAll
+                | nndesk_proto::AppWindowInputEvent::Key {
+                    state: nndesk_proto::KeyState::Released,
                     ..
                 }
-                | nndesk_protocol::AppWindowInputEvent::Button {
-                    state: nndesk_protocol::KeyState::Released,
+                | nndesk_proto::AppWindowInputEvent::Button {
+                    state: nndesk_proto::KeyState::Released,
                     ..
                 }
         );
@@ -152,9 +152,9 @@ impl Session {
             } => self.input_event(window_id, stream_slot, generation, Some(input_epoch), event),
             Message::PeerCapabilitiesExt { feature_bits, .. } => {
                 self.peer_supports_live_preview =
-                    feature_bits & nndesk_protocol::FEAT_STANDALONE_LIVE_PREVIEW != 0;
+                    feature_bits & nndesk_proto::FEAT_STANDALONE_LIVE_PREVIEW != 0;
                 self.peer_supports_input_epoch =
-                    feature_bits & nndesk_protocol::FEAT_STANDALONE_INPUT_EPOCH != 0;
+                    feature_bits & nndesk_proto::FEAT_STANDALONE_INPUT_EPOCH != 0;
                 if self.peer_supports_live_preview {
                     self.legacy_recovery.clear();
                 }
@@ -215,7 +215,7 @@ impl Session {
                     return false;
                 };
                 if self.since.elapsed().as_millis() as u64
-                    >= started + nndesk_application::host::standalone_app::LAUNCH_TIMEOUT_MS
+                    >= started + nndesk_session_core::host::standalone_app::LAUNCH_TIMEOUT_MS
                 {
                     let reply = self.book.fail(id, Launch::Failed);
                     self.emit(reply);

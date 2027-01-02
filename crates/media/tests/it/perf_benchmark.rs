@@ -1,4 +1,4 @@
-﻿//! Wave 3 性能压测与回归验证：300 帧连续 VRAM 零拷贝 vs SIMD 色彩转换耗时、
+//! Wave 3 性能压测与回归验证：300 帧连续 VRAM 零拷贝 vs SIMD 色彩转换耗时、
 //! NVENC H.264/HEVC 真显存零拷贝单帧编解码 P50/P95 延迟、缓冲池稳态复用率、
 //! 跨 GPU 设备自动回退及 4:4:4 / 10-bit 协商降级验证。
 //!
@@ -102,16 +102,16 @@ fn benchmark_300_frames_simd_and_pool_reuse() {
 mod win_vram_perf {
     use super::*;
 
-    use nndesk_application::ports::media::{
-        DecodedFrame, EncodedFrame, EncoderConfig, PixelFormat, VideoEncoder,
-    };
-    use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
     use nndesk_media::{
         CodecBackendKind, D3d11VideoColorConverter, DecoderFactory, GpuCaptureOutcome,
         MfHardwareEncoder, capture::win_dxgi::DxgiScreenCapturer, nv12_to_bgra_into,
         probe_hardware_encoder_format_support, probe_local_codecs, texture_belongs_to_device,
     };
-    use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+    use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+    use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
+    use nndesk_session_core::ports::media::{
+        DecodedFrame, EncodedFrame, EncoderConfig, PixelFormat, VideoEncoder,
+    };
     use windows::{
         Win32::Graphics::{
             Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1},
@@ -661,7 +661,7 @@ mod win_vram_perf {
         let width = 640u32;
         let height = 360u32;
         let bgra = make_motion_pattern_bgra(width, height, 1);
-        let cpu_frame = nndesk_application::ports::media::CapturedFrame {
+        let cpu_frame = nndesk_session_core::ports::media::CapturedFrame {
             display_id: 0,
             width,
             height,

@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::App;
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
 use nndesk_ui::{LocalShortcutAction, application_title};
 use tracing::warn;
 

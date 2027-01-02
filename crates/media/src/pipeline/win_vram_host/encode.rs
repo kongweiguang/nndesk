@@ -11,7 +11,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender};
-use nndesk_application::ports::media::CursorInfo;
+use nndesk_session_core::ports::media::CursorInfo;
 use tracing::{debug, warn};
 use windows::{
     Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D},
@@ -301,8 +301,8 @@ impl VramLoopState {
         }
         let (chroma, color_depth) = self.core.last_pipeline_shape.map_or(
             (
-                nndesk_domain::ChromaSubsampling::Yuv420,
-                nndesk_domain::ColorDepth::Bit8,
+                nndesk_proto::ChromaSubsampling::Yuv420,
+                nndesk_proto::ColorDepth::Bit8,
             ),
             |shape| (shape.chroma, shape.color_depth),
         );

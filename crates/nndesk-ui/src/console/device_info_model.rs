@@ -11,7 +11,7 @@ use std::{
 };
 
 use chrono::{DateTime, Local, Utc};
-use nndesk_domain::{DeviceInfoItem, DeviceInfoKind, EndpointIdentity};
+use nndesk_proto::{DeviceInfoItem, DeviceInfoKind, EndpointIdentity};
 
 /// 只读设备信息页的固定说明文案，明确此页不承载远控与设备操作。
 pub const DEVICE_INFO_READ_ONLY_NOTICE: &str = "此设备仅展示状态信息，不支持远程控制或设备操作";

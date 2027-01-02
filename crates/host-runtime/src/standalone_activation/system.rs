@@ -9,7 +9,7 @@ use super::{
     intersect_sample_rect, is_occluded_from_hits, is_verified_owned_transient,
     occlusion_sample_points, z_order_round_trip,
 };
-use nndesk_application::{ForegroundFacts, is_owned_effective_foreground};
+use nndesk_session_core::{ForegroundFacts, is_owned_effective_foreground};
 use std::{
     ffi::c_void,
     mem::size_of,

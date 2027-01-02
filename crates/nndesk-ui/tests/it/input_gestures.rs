@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{KeyState, NormalizedCoord, ReliableInputEvent};
-use nndesk_domain::AccessMode;
+use nndesk_proto::AccessMode;
+use nndesk_session_core::{KeyState, NormalizedCoord, ReliableInputEvent};
 use nndesk_ui::{
     InputBridge, KeyDispatchOutcome,
     gpui_kit::{Keystroke, Modifiers, MouseButton as GpuiMouseButton},
@@ -55,7 +55,7 @@ fn game_relative_mouse_computes_deltas_blocks_view_only_and_resets_on_focus_loss
     );
 
     // 未在画布内按下的鼠标按钮在画布外（如顶栏按钮）抬起时绝不产生幽灵释放事件
-    let coord = nndesk_application::NormalizedCoord::from_unit_f32(0.25, 0.5);
+    let coord = nndesk_session_core::NormalizedCoord::from_unit_f32(0.25, 0.5);
     assert_eq!(
         bridge.on_mouse_move(coord, AccessMode::FullControl),
         Some(coord)
@@ -108,7 +108,7 @@ fn game_relative_mouse_computes_deltas_blocks_view_only_and_resets_on_focus_loss
 /// 验证缩放序列的修饰键边界，防止微量滚动积累后向远端留下按住的 Ctrl。
 #[test]
 fn touchpad_pinch_zoom_accumulates_synthesizes_ctrl_and_releases_cleanly() {
-    use nndesk_application::hid;
+    use nndesk_session_core::hid;
     use nndesk_ui::gpui_kit::TouchPhase;
 
     let mut bridge = InputBridge::new();
@@ -190,7 +190,7 @@ fn touchpad_pinch_zoom_accumulates_synthesizes_ctrl_and_releases_cleanly() {
 /// 分开物理与合成 Ctrl 的所有权，避免手势取消或窗口失焦时误释放用户仍按住的键。
 #[test]
 fn touchpad_pinch_coexists_with_physical_ctrl_and_clears_on_focus_loss() {
-    use nndesk_application::hid;
+    use nndesk_session_core::hid;
     use nndesk_ui::gpui_kit::TouchPhase;
 
     // 1. 物理 Ctrl 已按住时：不重复按合成 Ctrl，手势结束也不误释放物理 Ctrl
@@ -327,7 +327,7 @@ fn focus_lost_releases_held_mouse_buttons_symmetrically_before_release_all_modif
         released.iter().any(|ev| matches!(
             ev,
             ReliableInputEvent::MouseButton {
-                button: nndesk_application::MouseButton::Left,
+                button: nndesk_session_core::MouseButton::Left,
                 state: KeyState::Released,
                 display_id: 2,
                 ..

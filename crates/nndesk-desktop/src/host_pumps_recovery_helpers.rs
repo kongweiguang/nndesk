@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::ports::media::DisplayInfo;
-use nndesk_protocol::DisplayDescriptor;
+use nndesk_proto::DisplayDescriptor;
+use nndesk_session_core::ports::media::DisplayInfo;
 
 /// 将协议层 `DisplayDescriptor` 还原为注入器所需的 `DisplayInfo` 快照，供多会话同步输入边界。
 pub(in crate::host_pumps::subordinate::aux) fn descriptors_to_display_infos(
@@ -273,7 +273,7 @@ pub(in crate::host_pumps::subordinate::aux) async fn publish_runtime_recovery_ne
         expected_explicit_rev,
         validated_topology_gen,
     ) {
-        nndesk_application::RuntimeRecoveryNegotiationOutcome::Ready {
+        nndesk_session_core::RuntimeRecoveryNegotiationOutcome::Ready {
             topology_generation,
             negotiation,
         } => {
@@ -317,7 +317,7 @@ pub(in crate::host_pumps::subordinate::aux) async fn publish_runtime_recovery_ne
                 }
             }
         }
-        nndesk_application::RuntimeRecoveryNegotiationOutcome::DeferTopologyMismatch => {
+        nndesk_session_core::RuntimeRecoveryNegotiationOutcome::DeferTopologyMismatch => {
             *args.pending_recovery_negotiation = Some(PendingRecoveryNegotiation {
                 runner_instance_id: event.runner_instance_id,
                 recovery_generation: event.recovery_generation,
@@ -336,7 +336,7 @@ pub(in crate::host_pumps::subordinate::aux) async fn publish_runtime_recovery_ne
                 "桌面被控端运行期显示恢复发布协商前拓扑身份不再匹配，暂缓发送并保留待重试状态"
             );
         }
-        nndesk_application::RuntimeRecoveryNegotiationOutcome::Superseded => {
+        nndesk_session_core::RuntimeRecoveryNegotiationOutcome::Superseded => {
             *args.pending_recovery_negotiation = None;
         }
     }

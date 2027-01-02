@@ -2,10 +2,10 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::CursorBitmap;
+use nndesk_session_core::CursorBitmap;
 use std::sync::Arc;
 
-use nndesk_domain::{CursorCaptureMode, CursorFallbackReason, CursorPresentation};
+use nndesk_proto::{CursorCaptureMode, CursorFallbackReason, CursorPresentation};
 
 /// 查看方单显示器光标状态快照：由桌面端 `LiveViewerSession` 的 `ViewerCursorCoordinator`
 /// 聚合后通过桥接推送给 UI 层，替换旧有的会话级 `latest_cursor_shape`，

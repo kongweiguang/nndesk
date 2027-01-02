@@ -9,7 +9,12 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_desktop::{
+    runtime::{DesktopRuntime, WindowCommand},
+    session_bridge::{is_real_gui_thread, record_gui_thread},
+};
+use nndesk_platform::{DataDirLayout, TomlSettingsStore};
+use nndesk_session_core::{
     AppError, ShutdownDeadline,
     ports::{
         storage::{SettingsStore, ThemePreference},
@@ -17,11 +22,6 @@ use nndesk_application::{
         transport::RelayPolicy,
     },
 };
-use nndesk_desktop::{
-    runtime::{DesktopRuntime, WindowCommand},
-    session_bridge::{is_real_gui_thread, record_gui_thread},
-};
-use nndesk_infrastructure::{DataDirLayout, TomlSettingsStore};
 use tempfile::TempDir;
 
 /// 串行化同二进制内所有依赖进程全局 `GUI_THREAD_ID` 的测试，消除并发线程登记竞态。
@@ -844,23 +844,23 @@ async fn autostart_failure_does_not_steal_revision_for_subsequent_allow_incoming
 /// `policy_apply_lock` 必须保证 `base_policy` 先更新再发布，绝不允许云端同步用旧策略覆写已关闭的 `allow_incoming`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_cloud_sync_cannot_overwrite_newly_disabled_allow_incoming() {
-    use nndesk_application::{
+    use nndesk_desktop::{
+        account_sync::{AccountSyncInit, AccountSyncManager},
+        shared_peer::current_device_os,
+    };
+    use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+    use nndesk_platform::{
+        DataDirLayout, EncryptedSecretVault, LocalSealedKeyFileProvider, SqliteDeviceRepository,
+        TomlSettingsStore,
+    };
+    use nndesk_proto::{AccessPolicy, EndpointIdentity, StreamProfile};
+    use nndesk_session_core::{
         DefaultHostAuthVerifier, HostSessionConfig, HostSessionOrchestrator,
         ports::{
             storage::{AppSettings, SecretVault},
             transport::TransportEndpoint,
         },
     };
-    use nndesk_desktop::{
-        account_sync::{AccountSyncInit, AccountSyncManager},
-        shared_peer::current_device_os,
-    };
-    use nndesk_domain::{AccessPolicy, EndpointIdentity, StreamProfile};
-    use nndesk_infrastructure::{
-        DataDirLayout, EncryptedSecretVault, LocalSealedKeyFileProvider, SqliteDeviceRepository,
-        TomlSettingsStore,
-    };
-    use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -1061,7 +1061,7 @@ async fn concurrent_cloud_sync_cannot_overwrite_newly_disabled_allow_incoming() 
 /// 必须先排空 `settings_save_queue` 中已提交的 GUI 修改，防止后台中继自动切换导致 GUI 修改因 CAS 冲突丢失。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_apply_advertised_relay_drains_queued_gui_saves_before_cas_save() {
-    use nndesk_application::ports::transport::TransportEndpoint;
+    use nndesk_session_core::ports::transport::TransportEndpoint;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -1235,7 +1235,7 @@ async fn auto_apply_advertised_relay_drains_queued_gui_saves_before_cas_save() {
 /// 后续 GUI 写盘与磁盘重读双失败后，缓存和 `last_confirmed` 必须保留原始自启值及新中继策略。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn auto_apply_advertised_relay_never_commits_optimistic_autostart_to_rollback_baseline() {
-    use nndesk_application::ports::transport::TransportEndpoint;
+    use nndesk_session_core::ports::transport::TransportEndpoint;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,

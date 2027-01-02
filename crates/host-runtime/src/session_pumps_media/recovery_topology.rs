@@ -2,9 +2,9 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{ControlMessage, SessionTopologySyncState};
 use nndesk_media::CaptureFactory;
-use nndesk_protocol::DisplayDescriptor;
+use nndesk_proto::DisplayDescriptor;
+use nndesk_session_core::{ControlMessage, SessionTopologySyncState};
 
 use super::{
     abr_types::descriptors_to_display_infos,
@@ -58,7 +58,7 @@ pub(super) async fn retry_pending_recovery_negotiation(
         pending.explicit_selection_revision,
         pending.validated_topology_gen,
     ) {
-        nndesk_application::RuntimeRecoveryNegotiationOutcome::Ready {
+        nndesk_session_core::RuntimeRecoveryNegotiationOutcome::Ready {
             topology_generation,
             negotiation,
         } => {
@@ -87,7 +87,7 @@ pub(super) async fn retry_pending_recovery_negotiation(
                 }
             }
         }
-        nndesk_application::RuntimeRecoveryNegotiationOutcome::DeferTopologyMismatch => {
+        nndesk_session_core::RuntimeRecoveryNegotiationOutcome::DeferTopologyMismatch => {
             tracing::warn!(
                 session_id = %args.session_id,
                 runner_instance_id = pending.runner_instance_id,
@@ -97,7 +97,7 @@ pub(super) async fn retry_pending_recovery_negotiation(
                 "无头被控端待重试恢复协商的目标显示 ID 当前绑定了其他设备身份，暂缓发送并保留待重试状态"
             );
         }
-        nndesk_application::RuntimeRecoveryNegotiationOutcome::Superseded => {
+        nndesk_session_core::RuntimeRecoveryNegotiationOutcome::Superseded => {
             *args.pending_recovery_negotiation = None;
         }
     }
@@ -284,7 +284,7 @@ pub(super) async fn publish_recovery_negotiation(
         expected_explicit_rev,
         validated_topology_gen,
     ) {
-        nndesk_application::RuntimeRecoveryNegotiationOutcome::Ready {
+        nndesk_session_core::RuntimeRecoveryNegotiationOutcome::Ready {
             topology_generation,
             negotiation,
         } => {
@@ -328,7 +328,7 @@ pub(super) async fn publish_recovery_negotiation(
                 }
             }
         }
-        nndesk_application::RuntimeRecoveryNegotiationOutcome::DeferTopologyMismatch => {
+        nndesk_session_core::RuntimeRecoveryNegotiationOutcome::DeferTopologyMismatch => {
             *args.pending_recovery_negotiation = Some(PendingRecoveryNegotiation {
                 runner_instance_id: event.runner_instance_id,
                 recovery_generation: event.recovery_generation,
@@ -347,7 +347,7 @@ pub(super) async fn publish_recovery_negotiation(
                 "无头被控端运行期显示恢复发布协商前拓扑身份不再匹配，暂缓发送并保留待重试状态"
             );
         }
-        nndesk_application::RuntimeRecoveryNegotiationOutcome::Superseded => {
+        nndesk_session_core::RuntimeRecoveryNegotiationOutcome::Superseded => {
             *args.pending_recovery_negotiation = None;
         }
     }

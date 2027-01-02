@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use super::{ActivationTransition, Actor, Status, state};
-use nndesk_domain::SessionId;
+use nndesk_proto::SessionId;
 use nndesk_ui::AppWindowControlState;
 use std::collections::BTreeMap;
 

@@ -14,8 +14,8 @@ use cpal::{
     Device, Host,
     traits::{DeviceTrait, HostTrait},
 };
-use nndesk_application::AppError;
-pub use nndesk_domain::AudioDeviceBrief;
+pub use nndesk_proto::AudioDeviceBrief;
+use nndesk_session_core::AppError;
 
 mod virtual_mic;
 
@@ -62,7 +62,7 @@ pub fn probe_virtual_speaker_output_device() -> Option<AudioDeviceInfo> {
         .find(|dev| is_virtual_speaker_endpoint_name(&dev.name))
 }
 
-/// 音频端点描述信息类型别名：直接对齐领域契约 `nndesk_domain::AudioDeviceBrief`，
+/// 音频端点描述信息类型别名：直接对齐领域契约 `nndesk_proto::AudioDeviceBrief`，
 /// 供 `CodecCapabilities` 能力上报、控制中心「声音 / 外设」下拉菜单与端口热切换零转换共享。
 pub type AudioDeviceInfo = AudioDeviceBrief;
 

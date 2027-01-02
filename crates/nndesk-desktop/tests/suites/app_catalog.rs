@@ -1,7 +1,7 @@
 //! V2 能力门控与降级策略回归。@author kongweiguang
 
 use super::{AppCatalog, AppError, ControlMessage, FEAT_APPS_CATALOG_V2};
-use nndesk_application::{AppCatalogEntryV2, InstalledAppDescriptor};
+use nndesk_session_core::{AppCatalogEntryV2, InstalledAppDescriptor};
 
 /// 旧版缺少专用能力时不得退回包含不可附着入口的普通目录。
 #[tokio::test]
@@ -56,7 +56,7 @@ async fn standalone_catalog_correlates_and_propagates_errors() {
 #[tokio::test]
 async fn app_resource_leases_survive_overlap_and_release_on_cancellation() {
     use super::AppResources;
-    use nndesk_domain::DeviceId;
+    use nndesk_proto::DeviceId;
     use std::sync::Arc;
     let resources = Arc::new(AppResources::default());
     let device = DeviceId::new();
@@ -81,7 +81,7 @@ async fn app_resource_leases_survive_overlap_and_release_on_cancellation() {
 #[tokio::test]
 async fn connection_attempts_are_serialized_per_device() {
     use super::AppResources;
-    use nndesk_domain::DeviceId;
+    use nndesk_proto::DeviceId;
     use std::sync::Arc;
     let resources = Arc::new(AppResources::default());
     let device = DeviceId::new();
@@ -120,7 +120,7 @@ async fn legacy_icons_do_not_send() {
 #[tokio::test]
 async fn bounded_icon_requests_are_correlated_and_cached_per_device() {
     use super::{AppIconPayload, AppResources, FEAT_APP_ICONS, MAX_APP_ICONS, cached_icons};
-    use nndesk_domain::DeviceId;
+    use nndesk_proto::DeviceId;
     let resources = AppResources::default();
     let device = DeviceId::new();
     let catalog = AppCatalog::new(Some(FEAT_APP_ICONS));

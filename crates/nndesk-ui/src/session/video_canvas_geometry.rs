@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::NormalizedCoord;
+use nndesk_session_core::NormalizedCoord;
 
 pub use crate::wheel::{WHEEL_MICRO_STEPS_PER_NOTCH, WHEEL_PIXELS_PER_NOTCH};
 

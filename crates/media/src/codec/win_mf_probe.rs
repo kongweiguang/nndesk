@@ -14,8 +14,8 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use nndesk_application::ports::media::EncoderConfig;
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::ports::media::EncoderConfig;
 use windows::{
     Win32::{
         Graphics::{

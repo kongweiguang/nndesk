@@ -7,7 +7,7 @@ use std::sync::{
     atomic::{AtomicU16, Ordering},
 };
 
-use nndesk_application::{
+use nndesk_session_core::{
     AppError,
     ports::media::{CaptureOutcome, DisplayInfo, ScreenCapturer},
 };

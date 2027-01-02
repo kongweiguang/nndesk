@@ -296,7 +296,7 @@ fn real_gpui_dispatch_occludes_controls_and_keeps_margins_and_gaps_draggable(
     #[cfg(target_os = "linux")]
     {
         use crate::theme::ui_surface::{session_topbar_budget, visible_window_control_count};
-        use nndesk_domain::DeviceOs;
+        use nndesk_proto::DeviceOs;
 
         let handle = cx.windows()[0];
         cx.cx

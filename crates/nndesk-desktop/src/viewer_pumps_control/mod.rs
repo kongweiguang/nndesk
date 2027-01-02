@@ -17,9 +17,9 @@ use std::{
     },
 };
 
-use nndesk_application::{ControlMessage, StreamNegotiation};
 use nndesk_media::ViewerMediaRunner;
-use nndesk_protocol::{CursorStreamScope, FEAT_CURSOR_PRESENTATION};
+use nndesk_proto::{CursorStreamScope, FEAT_CURSOR_PRESENTATION};
+use nndesk_session_core::{ControlMessage, StreamNegotiation};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
@@ -45,7 +45,7 @@ mod barrier_tests;
 /// Plane 0 控制接收协程共享上下文。
 pub(super) struct ViewerControlRxArgs {
     pub(super) session: Arc<LiveViewerSession>,
-    pub(super) transport: Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+    pub(super) transport: Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
     pub(super) runner_arc: Arc<Mutex<Option<ViewerMediaRunner>>>,
     pub(super) active_negotiated: Arc<Mutex<StreamNegotiation>>,
     pub(super) hw_decoder: Arc<AtomicBool>,
@@ -56,7 +56,7 @@ pub(super) struct ViewerControlRxArgs {
     pub(super) reset_recovery_gate: Arc<AtomicBool>,
     pub(super) clock_sync: Arc<ClockSyncFilter>,
     pub(super) idr_dispatcher: IdrRequestDispatcher,
-    pub(super) generation: nndesk_domain::SessionGeneration,
+    pub(super) generation: nndesk_proto::SessionGeneration,
     pub(super) cancel: CancellationToken,
     pub(super) termination: Arc<super::termination::ViewerTerminationCoordinator>,
 }
@@ -123,7 +123,7 @@ pub(super) fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<(
                     }
                     let _ = args.session.orchestrator.update_remote_capabilities_ext(
                         args.generation,
-                        nndesk_application::PeerCapabilitiesExtInfo {
+                        nndesk_session_core::PeerCapabilitiesExtInfo {
                             feature_bits,
                             hw_encode,
                             capture_backend,
@@ -265,7 +265,7 @@ pub(super) fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<(
                     detail,
                 } => {
                     match action {
-                        nndesk_application::SystemControlKind::InputElevationRequired => {
+                        nndesk_session_core::SystemControlKind::InputElevationRequired => {
                             if accepted {
                                 // 被动 UIPI 恢复探测（detail 为空）绝不自动撤掉横幅，防止用户点击提权途中横幅闪烁。
                                 if detail
@@ -279,23 +279,23 @@ pub(super) fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<(
                                 args.session.uac_warning.store(true, Ordering::Relaxed);
                             }
                         }
-                        nndesk_application::SystemControlKind::EnableHostService if accepted => {
+                        nndesk_session_core::SystemControlKind::EnableHostService if accepted => {
                             args.session.uac_warning.store(false, Ordering::Relaxed);
                         }
-                        nndesk_application::SystemControlKind::HostServiceTakeover if accepted => {
+                        nndesk_session_core::SystemControlKind::HostServiceTakeover if accepted => {
                             args.session.uac_warning.store(false, Ordering::Relaxed);
                             args.termination.mark_service_takeover_auto_reconnect();
                         }
                         _ => {}
                     }
-                    if action == nndesk_application::SystemControlKind::MuteHostAudio {
+                    if action == nndesk_session_core::SystemControlKind::MuteHostAudio {
                         args.session.apply_host_mute_ack(accepted);
                     }
-                    if action == nndesk_application::SystemControlKind::MicPassthrough {
+                    if action == nndesk_session_core::SystemControlKind::MicPassthrough {
                         if accepted && args.session.is_mic_requested() {
                             spawn_serialized_voice_capture_start(
                                 Arc::clone(&args.session),
-                                nndesk_application::SystemControlKind::MicPassthrough,
+                                nndesk_session_core::SystemControlKind::MicPassthrough,
                                 detail,
                                 args.cancel.clone(),
                             );
@@ -307,11 +307,11 @@ pub(super) fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<(
                         }
                         args.session.stop_mic_capture_if_idle();
                     }
-                    if action == nndesk_application::SystemControlKind::VoiceIntercom {
+                    if action == nndesk_session_core::SystemControlKind::VoiceIntercom {
                         if accepted && args.session.is_voice_intercom_requested() {
                             spawn_serialized_voice_capture_start(
                                 Arc::clone(&args.session),
-                                nndesk_application::SystemControlKind::VoiceIntercom,
+                                nndesk_session_core::SystemControlKind::VoiceIntercom,
                                 detail,
                                 args.cancel.clone(),
                             );
@@ -323,7 +323,7 @@ pub(super) fn spawn_viewer_control_rx(args: ViewerControlRxArgs) -> JoinHandle<(
                         }
                         args.session.stop_mic_capture_if_idle();
                     }
-                    if action == nndesk_application::SystemControlKind::HardwareCodec && accepted {
+                    if action == nndesk_session_core::SystemControlKind::HardwareCodec && accepted {
                         let prefer_hw = args.session.prefer_hardware_decoder();
                         // 比较已安装偏好而非实际加速状态：软件降级时 hw_decoder=false，
                         // 不能把同一偏好的迟到 ACK 误判为需要再次重建软件解码器。

@@ -5,7 +5,7 @@
 use std::sync::atomic::Ordering;
 
 use crossbeam_channel::Receiver;
-use nndesk_application::{AppError, ports::media::ScreenCapturer};
+use nndesk_session_core::{AppError, ports::media::ScreenCapturer};
 use tokio::sync::watch;
 use tracing::{error, warn};
 

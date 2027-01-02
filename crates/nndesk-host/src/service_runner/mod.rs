@@ -7,16 +7,16 @@ mod modes;
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{
-    AppError, AudioEndpointPort,
-    ports::{media::VirtualDisplayPort, storage::SecretVault},
-};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DataDirLayout, EncryptedSecretVault, HOST_INSTALL_SERVICE_ARG, HOST_SETUP_STEAM_AUDIO_ARG,
     HOST_SETUP_VDD_ARG, HOST_UNINSTALL_SERVICE_ARG, InfraError, LocalSealedKeyFileProvider,
     WindowsServiceConfig, find_bundled_vdd_dir, install_or_update_windows_service,
     setup_bundled_vdd_driver, setup_steam_virtual_audio, uninstall_managed_vdd_driver,
     uninstall_windows_service, write_elevated_op_diagnostic,
+};
+use nndesk_session_core::{
+    AppError, AudioEndpointPort,
+    ports::{media::VirtualDisplayPort, storage::SecretVault},
 };
 use tracing::{info, warn};
 
@@ -141,9 +141,9 @@ pub fn execute_cli(options: HostCliOptions) -> Result<(), AppError> {
             session_id,
             desktop,
         } => {
-            nndesk_infrastructure::platform::clipboard_files::enable_windows_service_clipboard_probe();
+            nndesk_platform::platform::clipboard_files::enable_windows_service_clipboard_probe();
             let _com_sec_guard =
-                match nndesk_infrastructure::platform::configure_service_worker_com_security() {
+                match nndesk_platform::platform::configure_service_worker_com_security() {
                     Ok(guard) => Some(guard),
                     Err(err) => {
                         warn!("初始化 Worker 交互式 COM 安全策略失败（不影响主流程）：{err}");

@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_proto::NatTopologyKind;
+use nndesk_session_core::{
     DiagHealthLevel, LinkDiagReport, LinkPathMode, LinkRootCause, LocalEnvStatus, diagnose_link,
     diagnose_local_env,
 };
-use nndesk_domain::NatTopologyKind;
 
 use super::{
     DiagCopyTarget, DiagVisualTone, LinkDiagPanelModel, format_local_probe_env_line,
@@ -130,7 +130,7 @@ impl LinkDiagPanelModel {
             Some(err) => crate::i18n::tf("tools.diag.detail.incomplete", &[("err", err)]),
             None => crate::i18n::t("tools.diag.detail.passive").to_owned(),
         };
-        let local_probed = report.local_env.nat_kind != nndesk_domain::NatTopologyKind::Unknown;
+        let local_probed = report.local_env.nat_kind != nndesk_proto::NatTopologyKind::Unknown;
         Self {
             level,
             tone,
@@ -284,7 +284,7 @@ fn format_local_probe_metrics(probe: &LocalNetProbeSnapshot) -> String {
     }
 }
 
-/// 在 UI 层按当前语言本地化双端链路诊断标题与详情，保持 `nndesk-domain` 纯业务枚举不依赖 i18n。
+/// 在 UI 层按当前语言本地化双端链路诊断标题与详情，保持 `nndesk-proto` 纯业务枚举不依赖 i18n。
 fn localize_link_diagnosis(report: &LinkDiagReport, cause: LinkRootCause) -> (String, String) {
     let local = &report.local_env;
     let remote = &report.remote_env;
@@ -381,7 +381,7 @@ fn localize_link_diagnosis(report: &LinkDiagReport, cause: LinkRootCause) -> (St
 
 /// 在 UI 层按当前语言本地化单机本机预检徽标、标题与详情，与 `diagnose_local_env` 分支一一对应。
 fn localize_local_env_diagnosis(
-    env: &nndesk_domain::PeerNetEnvSnapshot,
+    env: &nndesk_proto::PeerNetEnvSnapshot,
     probed: bool,
     status: LocalEnvStatus,
 ) -> (&'static str, String, String) {

@@ -12,11 +12,11 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, bounded};
-use nndesk_application::{
+use nndesk_proto::CursorCaptureMode;
+use nndesk_session_core::{
     AppError, ShutdownDeadline,
     ports::media::{CursorInfo, EncodedFrame, EncoderConfig},
 };
-use nndesk_domain::CursorCaptureMode;
 use tokio::sync::watch;
 
 use super::{

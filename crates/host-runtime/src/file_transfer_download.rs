@@ -10,10 +10,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use nndesk_application::{AppError, ports::transport::BulkStream};
-use nndesk_domain::TransferId;
-use nndesk_infrastructure::{FileAccessOperation, HostFileAccessGuard};
-use nndesk_protocol::{BulkFrame, FileTransferFrame};
+use nndesk_platform::{FileAccessOperation, HostFileAccessGuard};
+use nndesk_proto::TransferId;
+use nndesk_proto::{BulkFrame, FileTransferFrame};
+use nndesk_session_core::{AppError, ports::transport::BulkStream};
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},

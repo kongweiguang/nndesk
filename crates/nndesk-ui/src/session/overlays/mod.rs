@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::SessionPhase;
+use nndesk_proto::SessionPhase;
 
 pub(super) mod failed;
 mod offered_files;

@@ -26,12 +26,12 @@ pub use drivers::{
     map_driver_health_to_snapshot, map_driver_health_to_snapshot_with_prefs,
     sync_host_capabilities_from_driver_report, validate_external_driver_url,
 };
-use nndesk_application::{
+use nndesk_proto::{
+    Device, DeviceId, DeviceInfoItem, QuickLaunchPreset, RegistrationError, SessionId, TransferId,
+};
+use nndesk_session_core::{
     RemotePowerAction,
     ports::{storage::AppSettings, transport::DiscoveredLanPeer},
-};
-use nndesk_domain::{
-    Device, DeviceId, DeviceInfoItem, QuickLaunchPreset, RegistrationError, SessionId, TransferId,
 };
 use nndesk_ui::{
     AccountSessionSnapshot, DeviceActionContext, IncomingControllerSession, LocalNodeStatus,
@@ -174,7 +174,7 @@ impl UiAppBridge for DesktopUiBridge {
     fn configure_device_wol(
         &self,
         device_id: DeviceId,
-        wol: Option<nndesk_domain::WakeOnLanConfig>,
+        wol: Option<nndesk_proto::WakeOnLanConfig>,
         context: DeviceActionContext,
     ) -> Result<Device, String> {
         self.configure_device_wol_impl(device_id, wol, context)

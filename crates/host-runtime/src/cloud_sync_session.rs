@@ -6,9 +6,9 @@ use super::{
     HOST_ACCOUNT_SESSION_VAULT_KEY, HostAccountIdentityState, HostCloudSyncManager,
     confirmed_user_id,
 };
-use nndesk_application::ports::{storage::SecretVault, transport::RelayPolicy};
-use nndesk_infrastructure::cloud::server_client::parse_pem_certs_to_der;
-use nndesk_transport::CustomRelayHint;
+use nndesk_net::CustomRelayHint;
+use nndesk_platform::cloud::server_client::parse_pem_certs_to_der;
+use nndesk_session_core::ports::{storage::SecretVault, transport::RelayPolicy};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, atomic::Ordering};
 use tracing::{info, warn};
@@ -29,7 +29,7 @@ pub struct StoredHostAccountSession {
     #[serde(default)]
     pub relay_quic_cert_pem: Option<String>,
     #[serde(default)]
-    pub nat_discovery: Option<nndesk_infrastructure::cloud::server_client::NatDiscovery>,
+    pub nat_discovery: Option<nndesk_platform::cloud::server_client::NatDiscovery>,
 }
 
 impl StoredHostAccountSession {

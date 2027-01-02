@@ -17,7 +17,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::{Device, DeviceId, EndpointIdentity};
+use nndesk_proto::{Device, DeviceId, EndpointIdentity};
 
 use crate::{
     console::{MainConsoleView, NoticeKind, quick_assist_lan::compact_ticket},
@@ -43,7 +43,7 @@ pub struct RecentTargetResolved {
 pub fn resolve_recent_target_info(target: &str, devices: &[Device]) -> RecentTargetResolved {
     let trimmed = target.trim();
     let (parsed_ep, ticket_name) = if trimmed.starts_with("nnd1:") {
-        match nndesk_application::ShareTicket::decode(trimmed) {
+        match nndesk_session_core::ShareTicket::decode(trimmed) {
             Ok(ticket) => (Some(ticket.address.endpoint_id), ticket.device_name),
             Err(_) => (None, None),
         }
@@ -62,11 +62,11 @@ pub fn resolve_recent_target_info(target: &str, devices: &[Device]) -> RecentTar
     let clean_ticket_name = ticket_name
         .as_deref()
         .map(str::trim)
-        .filter(|n| !n.is_empty() && !nndesk_application::is_placeholder_device_name(n))
+        .filter(|n| !n.is_empty() && !nndesk_session_core::is_placeholder_device_name(n))
         .map(str::to_owned);
     let display_name = matched
         .map(|d| d.name.clone())
-        .filter(|n| !nndesk_application::is_placeholder_device_name(n))
+        .filter(|n| !nndesk_session_core::is_placeholder_device_name(n))
         .or(clean_ticket_name);
 
     let short_code = parsed_ep

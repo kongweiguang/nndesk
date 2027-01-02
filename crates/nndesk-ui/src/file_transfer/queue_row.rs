@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use nndesk_domain::{TransferDirection, TransferState};
+use nndesk_proto::{TransferDirection, TransferState};
 
 use crate::{
     bridge::TransferProgressItem,

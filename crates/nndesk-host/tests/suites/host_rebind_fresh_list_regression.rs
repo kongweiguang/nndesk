@@ -3,10 +3,10 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::ports::transport::TransportEndpoint;
-use nndesk_domain::{AccessPolicy, EndpointIdentity};
 use nndesk_host::cloud_sync::{HostCloudSyncManager, StoredHostAccountSession};
-use nndesk_infrastructure::HostCloudBindingStateDto;
+use nndesk_platform::HostCloudBindingStateDto;
+use nndesk_proto::{AccessPolicy, EndpointIdentity};
+use nndesk_session_core::ports::transport::TransportEndpoint;
 use serde_json::{Value, json};
 
 /// 构造带角色的服务端设备视图，宿主与 Controller 用例共用同一线缆形状。

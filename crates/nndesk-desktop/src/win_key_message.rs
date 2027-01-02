@@ -17,7 +17,7 @@ pub fn install_on_gui_thread() {
 pub fn current_physical_key_hid() -> Option<u16> {
     #[cfg(windows)]
     {
-        nndesk_protocol::hid::win_scancode_to_hid(win_impl::current_scancode())
+        nndesk_proto::protocol::hid::win_scancode_to_hid(win_impl::current_scancode())
     }
     #[cfg(not(windows))]
     {

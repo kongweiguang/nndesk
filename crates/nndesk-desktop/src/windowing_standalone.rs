@@ -16,9 +16,9 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions, component::TitleBar, px, size,
 };
-use nndesk_application::{ReliableInputEvent, ports::media::DecodedFrame};
-use nndesk_domain::SessionId;
 use nndesk_media::AtomicLatestFrameSlot;
+use nndesk_proto::SessionId;
+use nndesk_session_core::{ReliableInputEvent, ports::media::DecodedFrame};
 use nndesk_ui::{
     AppWindowInputEvent, StandaloneAppLocalAction, StandaloneAppWindowBridge,
     StandaloneAppWindowSnapshot, StandaloneAppWindowView,
@@ -461,7 +461,7 @@ fn open(
 /// 已打开的应用窗必须随全局主题设置刷新，而无需重建会话或帧槽。
 pub(super) fn refresh_themes(
     registry: &Rc<RefCell<WindowRegistry>>,
-    preference: nndesk_application::ports::storage::ThemePreference,
+    preference: nndesk_session_core::ports::storage::ThemePreference,
     reduce_motion: bool,
     cx: &mut App,
 ) {

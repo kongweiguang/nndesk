@@ -22,7 +22,7 @@ use gpui_kit::{
     component::{Icon, Sizable as _},
 };
 
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
 
 use crate::theme::ThemeTokens;
 #[cfg(not(target_os = "macos"))]

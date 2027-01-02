@@ -10,13 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{ControlMessage, IdrReason};
-use nndesk_domain::{
+use nndesk_media::ViewerMediaRunner;
+use nndesk_net::select_local_display_ip_for_remote;
+use nndesk_proto::DatagramPacket;
+use nndesk_proto::{
     ChromaSubsampling, ColorDepth, StreamProfile, TelemetrySnapshot, VideoCodecKind,
 };
-use nndesk_media::ViewerMediaRunner;
-use nndesk_protocol::DatagramPacket;
-use nndesk_transport::select_local_display_ip_for_remote;
+use nndesk_session_core::{ControlMessage, IdrReason};
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
@@ -31,7 +31,7 @@ use crate::{
 /// 避免在持续收到不支持的 HEVC/AV1 帧时反复刷 `UpdateProfile` 或无限循环索要 IDR。
 #[derive(Debug, Default)]
 pub struct H264FallbackGate {
-    requested_generation: Option<nndesk_domain::SessionGeneration>,
+    requested_generation: Option<nndesk_proto::SessionGeneration>,
     last_attempt_at: Option<Instant>,
 }
 
@@ -47,7 +47,7 @@ impl H264FallbackGate {
     /// 发送失败也保持本代次已尝试标记，确保有界且绝不刷屏。
     pub fn should_request(
         &mut self,
-        generation: nndesk_domain::SessionGeneration,
+        generation: nndesk_proto::SessionGeneration,
         blocked_codec: Option<VideoCodecKind>,
         negotiated_codec: VideoCodecKind,
         now: Instant,
@@ -87,17 +87,17 @@ pub fn build_h264_fallback_profile(mut profile: StreamProfile) -> StreamProfile 
 pub(in crate::viewer_pumps) struct TelemetryTaskArgs {
     pub(in crate::viewer_pumps) session: Arc<LiveViewerSession>,
     pub(in crate::viewer_pumps) transport:
-        Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+        Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
     pub(in crate::viewer_pumps) runner_arc: Arc<Mutex<Option<ViewerMediaRunner>>>,
     pub(in crate::viewer_pumps) active_negotiated:
-        Arc<Mutex<nndesk_application::StreamNegotiation>>,
+        Arc<Mutex<nndesk_session_core::StreamNegotiation>>,
     pub(in crate::viewer_pumps) hw_decoder: Arc<AtomicBool>,
     pub(in crate::viewer_pumps) rx_bytes_counter: Arc<AtomicU64>,
     pub(in crate::viewer_pumps) clock_sync: Arc<ClockSyncFilter>,
     pub(in crate::viewer_pumps) encode_timing: Arc<EncodeTimingTracker>,
     pub(in crate::viewer_pumps) last_decoded_activity_us: Arc<AtomicU64>,
     pub(in crate::viewer_pumps) idr_dispatcher: IdrRequestDispatcher,
-    pub(in crate::viewer_pumps) generation: nndesk_domain::SessionGeneration,
+    pub(in crate::viewer_pumps) generation: nndesk_proto::SessionGeneration,
     pub(in crate::viewer_pumps) cancel: CancellationToken,
     /// 首帧已实际解码落槽时置位取消信号，立即结束周期补发 IDR 任务（不影响主会话取消）。
     pub(in crate::viewer_pumps) first_frame_stop: CancellationToken,
@@ -165,7 +165,7 @@ pub(in crate::viewer_pumps) fn spawn_telemetry_and_watchdog_task(
         let mut last_dec_err_idr_at: Option<Instant> = None;
         let mut last_handled_interaction_us = 0u64;
         let mut last_watchdog_idr_at: Option<Instant> = None;
-        let mut last_path_kind: Option<nndesk_domain::TransportPathKind> = None;
+        let mut last_path_kind: Option<nndesk_proto::TransportPathKind> = None;
         let mut smoothed_encode_ms: Option<f32> = None;
         let mut smoothed_decode_ms: Option<f32> = None;
         let mut ping_seq = 1u64;

@@ -8,9 +8,9 @@
 use std::{io::SeekFrom, path::Path, sync::atomic::Ordering};
 
 use chrono::Utc;
-use nndesk_application::{AppError, ports::transport::BulkStream};
-use nndesk_domain::{TransferDirection, TransferId, TransferState, TransferTask, TransferTaskSpec};
-use nndesk_protocol::{BulkFrame, FileTransferFrame};
+use nndesk_proto::{BulkFrame, FileTransferFrame};
+use nndesk_proto::{TransferDirection, TransferId, TransferState, TransferTask, TransferTaskSpec};
+use nndesk_session_core::{AppError, ports::transport::BulkStream};
 use tokio::{
     fs::OpenOptions,
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufWriter},

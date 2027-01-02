@@ -1,7 +1,7 @@
 //! NNDesk 纯 GPUI + `gpui-kit` 界面层：提供主题令牌单一定义源、主控制台窗口与独立远程桌面会话窗口。
 //!
 //! 本层严禁依赖 `tokio`、`iroh`、`rusqlite`、`windows` 或直接调用文件系统/子进程/原始套接字；
-//! 所有业务操作均经由 `UiAppBridge` 与 `SessionCommandBridge` 解耦接入 `nndesk-application`。
+//! 所有业务操作均经由 `UiAppBridge` 与 `SessionCommandBridge` 解耦接入 `nndesk-session-core`。
 //!
 //! @author kongweiguang
 

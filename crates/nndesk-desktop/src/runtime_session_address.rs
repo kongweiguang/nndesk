@@ -6,8 +6,8 @@
 
 use std::{sync::Arc, time::Instant};
 
-use nndesk_application::ports::transport::PeerAddress;
-use nndesk_domain::{DeviceId, EndpointIdentity};
+use nndesk_proto::{DeviceId, EndpointIdentity};
+use nndesk_session_core::ports::transport::PeerAddress;
 use uuid::Uuid;
 
 use super::DesktopRuntime;
@@ -88,10 +88,10 @@ impl DesktopRuntime {
         ticket_name
             .as_deref()
             .map(str::trim)
-            .filter(|n| !nndesk_application::is_placeholder_device_name(n))
+            .filter(|n| !nndesk_session_core::is_placeholder_device_name(n))
             .map(|n| n.chars().take(64).collect())
             .unwrap_or_else(|| {
-                nndesk_application::default_device_display_name(nndesk_domain::DeviceOs::Unknown)
+                nndesk_session_core::default_device_display_name(nndesk_proto::DeviceOs::Unknown)
                     .to_owned()
             })
     }

@@ -17,12 +17,11 @@ name = "nndesk-desktop"
 path = "src/main.rs"
 
 [dependencies]
-nndesk-domain.workspace = true
-nndesk-protocol.workspace = true
-nndesk-application.workspace = true
-nndesk-transport = { workspace = true, features = ["webrtc-host"] }
+nndesk-proto.workspace = true
+nndesk-session-core.workspace = true
+nndesk-net = { workspace = true, features = ["webrtc-host"] }
 nndesk-media.workspace = true
-nndesk-infrastructure.workspace = true
+nndesk-platform.workspace = true
 nndesk-host-runtime.workspace = true
 nndesk-client-runtime.workspace = true
 nndesk-ui.workspace = true

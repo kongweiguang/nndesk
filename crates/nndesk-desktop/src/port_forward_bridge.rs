@@ -13,12 +13,12 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_proto::PortProtocol;
+use nndesk_proto::{BulkFrame, PortForwardFrame};
+use nndesk_session_core::{
     AppError, BulkChannelKind,
     ports::transport::{BulkStream, PeerTransport},
 };
-use nndesk_domain::PortProtocol;
-use nndesk_protocol::{BulkFrame, PortForwardFrame};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,

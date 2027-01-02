@@ -4,17 +4,17 @@
 
 use std::sync::Mutex;
 
-use nndesk_application::{
+use nndesk_desktop::runtime::{
+    initialize_lan_advertising, should_advertise_lan, sync_lan_advertising,
+};
+use nndesk_proto::{AccessPolicy, DeviceOs};
+use nndesk_session_core::{
     AppError,
     ports::{
         storage::AppSettings,
         transport::{DiscoveredLanPeer, LanDiscovery},
     },
 };
-use nndesk_desktop::runtime::{
-    initialize_lan_advertising, should_advertise_lan, sync_lan_advertising,
-};
-use nndesk_domain::{AccessPolicy, DeviceOs};
 
 #[derive(Default)]
 struct RecordingLanDiscovery {

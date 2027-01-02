@@ -10,17 +10,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::ShutdownDeadline;
-use nndesk_domain::VideoCodecKind;
 use nndesk_host::{
     HeadlessHostConfig, HeadlessHostRuntime,
     control_ipc::{
         apply_hardware_codec_reprobe_report_for_platform, build_snapshot, execute_control_request,
     },
-};
-use nndesk_infrastructure::{
-    DataDirLayout, HostHardwareCodecModeDto, HostServiceConfigPatch, HostServiceRequest,
-    HostServiceResponse, LocalSealedKeyFileProvider,
 };
 use nndesk_media::{
     CodecBackendKind, CodecDescriptor, CodecProbeReport, HardwareCodecFaultRecord,
@@ -30,6 +24,12 @@ use nndesk_media::{
     set_hardware_codec_driver_fault, set_hardware_codec_probe_unavailable,
     set_hardware_codec_user_enabled, software_only_codec_probe_report,
 };
+use nndesk_platform::{
+    DataDirLayout, HostHardwareCodecModeDto, HostServiceConfigPatch, HostServiceRequest,
+    HostServiceResponse, LocalSealedKeyFileProvider,
+};
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::ShutdownDeadline;
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

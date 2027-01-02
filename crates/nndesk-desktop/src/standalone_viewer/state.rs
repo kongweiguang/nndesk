@@ -5,8 +5,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::SessionId;
-use nndesk_protocol::{AppWindowPauseReason as Pause, RemoteAppWindowDescriptor};
+use nndesk_proto::SessionId;
+use nndesk_proto::{AppWindowPauseReason as Pause, RemoteAppWindowDescriptor};
 use nndesk_ui::{
     AppWindowControlState as Control, AppWindowInputBlock as Block,
     StandaloneAppWindowSnapshot as Snapshot, StandaloneAppWindowStatus as Status,

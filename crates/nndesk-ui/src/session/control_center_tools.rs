@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, Context, MouseButton, SharedString, assets::IconName, component::Icon, div,
     prelude::*, px,
 };
-use nndesk_domain::{AccessMode, CursorMode};
+use nndesk_proto::{AccessMode, CursorMode};
 
 use crate::{
     session::{

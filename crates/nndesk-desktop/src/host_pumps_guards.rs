@@ -11,7 +11,7 @@ pub(super) fn maybe_start_standalone_app_pump(
     peer: &Arc<IrohPeerTransport>,
     record: &HostSessionRecord,
     deps: &HostRuntimeDeps,
-    viewport_fit: Option<Arc<nndesk_infrastructure::HostViewportFitController>>,
+    viewport_fit: Option<Arc<nndesk_platform::HostViewportFitController>>,
     enc_cfg: EncoderConfig,
     abr_cfg: AbrConfig,
     relay_cap_policy_provider: &Arc<dyn Fn() -> RelayCapPolicy + Send + Sync>,
@@ -47,11 +47,11 @@ pub(super) fn build_session_power_and_file_guards(
     deps: &HostRuntimeDeps,
     record: &HostSessionRecord,
     config_root: Option<&std::path::Path>,
-    viewport_fit: Option<&Arc<nndesk_infrastructure::HostViewportFitController>>,
+    viewport_fit: Option<&Arc<nndesk_platform::HostViewportFitController>>,
     video_free: bool,
 ) -> (
     HostPowerSessionGuard,
-    Arc<nndesk_infrastructure::HostFileAccessGuard>,
+    Arc<nndesk_platform::HostFileAccessGuard>,
 ) {
     let mut inherit_viewport_fit = false;
     if !video_free

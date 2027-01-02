@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use gpui_kit::AppContext as _;
-use nndesk_application::ports::{storage::AppSettings, transport::DiscoveredLanPeer};
-use nndesk_domain::{AccessMode, DeviceOs, EndpointIdentity, StreamProfile};
+use nndesk_proto::{AccessMode, DeviceOs, EndpointIdentity, StreamProfile};
+use nndesk_session_core::ports::{storage::AppSettings, transport::DiscoveredLanPeer};
 use nndesk_ui::{
     MainConsoleView, UiAppBridge,
     console::quick_assist::{
@@ -64,7 +64,7 @@ fn lan_peer_ticket_preserves_discovery_address_and_identity() {
     let peer = sample_peer();
     let encoded = build_lan_peer_target_ticket(&peer);
     assert!(encoded.starts_with("nnd1:"));
-    let ticket = nndesk_application::ShareTicket::decode(&encoded).expect("decode LAN ticket");
+    let ticket = nndesk_session_core::ShareTicket::decode(&encoded).expect("decode LAN ticket");
     assert_eq!(ticket.address.endpoint_id, peer.endpoint_id);
     assert_eq!(ticket.address.direct_addrs, peer.addresses);
     assert_eq!(ticket.address.relay_url, None);

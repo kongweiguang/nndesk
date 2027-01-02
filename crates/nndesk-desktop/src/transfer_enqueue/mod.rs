@@ -11,10 +11,10 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::ports::transport::PeerTransport;
-use nndesk_domain::{
+use nndesk_proto::{
     DeviceId, TransferDirection, TransferId, TransferTask, TransferTaskSpec, TransportPathKind,
 };
+use nndesk_session_core::ports::transport::PeerTransport;
 use nndesk_ui::TransferProgressItem;
 use tracing::warn;
 

@@ -12,11 +12,11 @@
 
 use std::sync::atomic::Ordering;
 
-use nndesk_infrastructure::{HostHardwareCodecDto, HostHardwareCodecModeDto};
 use nndesk_media::{
     CodecProbeReport, HardwareCodecGuardState, IsolatedCodecProbeOutcome,
     platform_supports_hardware_codecs,
 };
+use nndesk_platform::{HostHardwareCodecDto, HostHardwareCodecModeDto};
 
 use crate::headless_host::HeadlessHostRuntime;
 

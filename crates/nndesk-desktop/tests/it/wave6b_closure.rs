@@ -10,15 +10,6 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
-    AuthMethod, DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService, HostSessionConfig,
-    HostSessionOrchestrator, ShutdownDeadline, ViewerConnectRequest,
-    ports::{
-        media::DisplayInfo,
-        system::{ClipboardPayload, ClipboardPort},
-        transport::TransportEndpoint,
-    },
-};
 use nndesk_desktop::{
     desktop_prefs::DesktopPrefsManager,
     host_service::{HostRuntimeDeps, HostRuntimeService},
@@ -27,14 +18,23 @@ use nndesk_desktop::{
     transfer_manager::TransferManager,
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
-use nndesk_domain::{
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    ClipboardBackend, MemoryClipboardBackend, SystemClipboardPort, SystemControlAdapter,
+};
+use nndesk_proto::{
     AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, SessionPhase, StreamProfile,
     TransferState,
 };
-use nndesk_infrastructure::{
-    ClipboardBackend, MemoryClipboardBackend, SystemClipboardPort, SystemControlAdapter,
+use nndesk_session_core::{
+    AuthMethod, DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService, HostSessionConfig,
+    HostSessionOrchestrator, ShutdownDeadline, ViewerConnectRequest,
+    ports::{
+        media::DisplayInfo,
+        system::{ClipboardPayload, ClipboardPort},
+        transport::TransportEndpoint,
+    },
 };
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use nndesk_ui::{AssistAuthMode, SessionCommandBridge, UiExtraPreferences};
 use tempfile::TempDir;
 
@@ -341,45 +341,47 @@ async fn bidirectional_clipboard_poll_pumps_sync_both_ways_without_echo_loop() {
 }
 
 struct PendingConnectEndpoint {
-    id: nndesk_domain::EndpointIdentity,
+    id: nndesk_proto::EndpointIdentity,
 }
 
 #[async_trait::async_trait]
 impl TransportEndpoint for PendingConnectEndpoint {
-    fn local_endpoint_id(&self) -> nndesk_domain::EndpointIdentity {
+    fn local_endpoint_id(&self) -> nndesk_proto::EndpointIdentity {
         self.id.clone()
     }
 
     async fn apply_relay_policy(
         &self,
-        _policy: nndesk_application::ports::transport::RelayPolicy,
-    ) -> Result<(), nndesk_application::AppError> {
+        _policy: nndesk_session_core::ports::transport::RelayPolicy,
+    ) -> Result<(), nndesk_session_core::AppError> {
         Ok(())
     }
 
     async fn connect(
         &self,
-        _target: nndesk_application::ports::transport::PeerAddress,
+        _target: nndesk_session_core::ports::transport::PeerAddress,
         _deadline: Instant,
     ) -> Result<
-        Box<dyn nndesk_application::ports::transport::PeerTransport>,
-        nndesk_application::AppError,
+        Box<dyn nndesk_session_core::ports::transport::PeerTransport>,
+        nndesk_session_core::AppError,
     > {
         tokio::time::sleep(Duration::from_secs(30)).await;
-        Err(nndesk_application::AppError::Timeout("dial timeout".into()))
+        Err(nndesk_session_core::AppError::Timeout(
+            "dial timeout".into(),
+        ))
     }
 
     async fn accept(
         &self,
     ) -> Result<
-        Box<dyn nndesk_application::ports::transport::PeerTransport>,
-        nndesk_application::AppError,
+        Box<dyn nndesk_session_core::ports::transport::PeerTransport>,
+        nndesk_session_core::AppError,
     > {
         tokio::time::sleep(Duration::from_secs(30)).await;
-        Err(nndesk_application::AppError::Cancelled("closed".into()))
+        Err(nndesk_session_core::AppError::Cancelled("closed".into()))
     }
 
-    async fn shutdown(&self, _deadline: Instant) -> Result<(), nndesk_application::AppError> {
+    async fn shutdown(&self, _deadline: Instant) -> Result<(), nndesk_session_core::AppError> {
         Ok(())
     }
 }
@@ -387,14 +389,14 @@ impl TransportEndpoint for PendingConnectEndpoint {
 #[tokio::test]
 async fn disconnect_cancels_in_flight_connect_immediately_without_waiting_dial_timeout() {
     let temp = TempDir::new().expect("temp");
-    let unreachable_id = nndesk_domain::EndpointIdentity::parse(
+    let unreachable_id = nndesk_proto::EndpointIdentity::parse(
         "5866666666666666666666666666666666666666666666666666666666666666",
     )
     .expect("valid ed25519 endpoint id");
     let viewer_ep: Arc<dyn TransportEndpoint> = Arc::new(PendingConnectEndpoint {
         id: unreachable_id.clone(),
     });
-    let target = nndesk_application::ports::transport::PeerAddress {
+    let target = nndesk_session_core::ports::transport::PeerAddress {
         endpoint_id: unreachable_id,
         relay_url: None,
         direct_addrs: vec!["127.0.0.1:65431".parse().expect("socket addr")],

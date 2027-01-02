@@ -10,22 +10,22 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError, AssistAuthMode as AppAssistAuthMode, ShutdownDeadline,
-    ports::{
-        storage::{AppSettings, SecretVault, SettingsStore},
-        system::{AutoStartPort, SleepInhibitPort},
-    },
-};
 use nndesk_desktop::{
     desktop_prefs::DesktopPrefsManager,
     runtime::{DesktopRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY},
     ui_bridge::build_service_config_patch_for_ui_preferences,
 };
-use nndesk_domain::AccessPolicy;
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DataDirLayout, EncryptedSecretVault, HostAssistAuthModeDto, LocalSealedKeyFileProvider,
     PatchValue, TomlSettingsStore,
+};
+use nndesk_proto::AccessPolicy;
+use nndesk_session_core::{
+    AppError, AssistAuthMode as AppAssistAuthMode, ShutdownDeadline,
+    ports::{
+        storage::{AppSettings, SecretVault, SettingsStore},
+        system::{AutoStartPort, SleepInhibitPort},
+    },
 };
 use nndesk_ui::{AssistAuthMode, UiExtraPreferences};
 
@@ -406,7 +406,7 @@ fn unrelated_ui_prefs_updates_preserve_non_explicit_assist_auth_mode_flag() {
 /// 无论是首次开启还是已开启后关闭，写盘失败都必须保持原有抑制状态与内存偏好。
 #[test]
 fn failed_prevent_sleep_persistence_never_mutates_os_sleep_inhibition() {
-    if std::env::var_os(nndesk_infrastructure::CONFIG_ROOT_ENV_VAR).is_some() {
+    if std::env::var_os(nndesk_platform::CONFIG_ROOT_ENV_VAR).is_some() {
         // 外部隔离环境会跳过真实 SleepInhibitPort，无法验证系统副作用顺序。
         return;
     }

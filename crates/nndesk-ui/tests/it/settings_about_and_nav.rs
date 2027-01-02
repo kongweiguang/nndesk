@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use crate::support::InMemoryUiBridge;
-use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::EndpointIdentity;
+use nndesk_proto::EndpointIdentity;
+use nndesk_session_core::ports::storage::AppSettings;
 use nndesk_ui::{
     SessionCommandBridge, SettingsTab, UiAppBridge,
     console::{
@@ -91,7 +91,7 @@ fn bare_endpoint_entry_uses_friendly_name_instead_of_short_hash() {
         .expect("device created");
     assert_eq!(created.name, "未命名设备");
     assert_ne!(created.name, peer.short_label());
-    assert!(nndesk_application::is_placeholder_device_name(
+    assert!(nndesk_session_core::is_placeholder_device_name(
         &created.name
     ));
 }

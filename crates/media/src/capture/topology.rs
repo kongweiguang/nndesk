@@ -4,9 +4,9 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{AppError, ports::media::DisplayInfo};
+use nndesk_session_core::{AppError, ports::media::DisplayInfo};
 
-pub use nndesk_domain::{MS_BASIC_RENDER_DEVICE_ID, MS_BASIC_RENDER_VENDOR_ID};
+pub use nndesk_proto::{MS_BASIC_RENDER_DEVICE_ID, MS_BASIC_RENDER_VENDOR_ID};
 
 /// Windows 通用占位显示器名称黑名单（不区分大小写），命中时回退 `None` 交由上层展示规范序号。
 const GENERIC_MONITOR_PLACEHOLDERS: &[&str] = &[
@@ -22,27 +22,27 @@ const GENERIC_MONITOR_PLACEHOLDERS: &[&str] = &[
 ///
 /// 设计原因与约束：
 /// - 彻底废弃过去含 `"idd"`/`"vdd"`/`"sdd"`/`"mtt"` 等宽泛短子串的匹配表，
-///   直接委托领域层唯一真值 `nndesk_domain::classify_virtual_driver(device_string, "")`；
+///   直接委托领域层唯一真值 `nndesk_proto::classify_virtual_driver(device_string, "")`；
 /// - 仅传描述字符串（`device_id = ""`），防止调用方误将物理屏硬件 PnP ID 当作描述字符串匹配。
 pub fn is_virtual_display_device_string(device_string: &str) -> bool {
-    nndesk_domain::classify_virtual_driver(device_string, "").is_some()
+    nndesk_proto::classify_virtual_driver(device_string, "").is_some()
 }
 
 /// 判断 DXGI 适配器是否为纯 `Microsoft Basic Render Driver` 兜底软件光栅化适配器（而非 IddCx 虚拟屏适配器）。
 ///
-/// 设计原因：委托领域层唯一真值函数，保证 `nndesk-media` 抓屏枚举与 `nndesk-infrastructure` 分辨率切换
+/// 设计原因：委托领域层唯一真值函数，保证 `nndesk-media` 抓屏枚举与 `nndesk-platform` 分辨率切换
 /// 对基础软件渲染器的过滤口径严格一致。
 pub fn is_microsoft_basic_render_adapter(
     vendor_id: u32,
     device_id: u32,
     adapter_desc: &str,
 ) -> bool {
-    nndesk_domain::is_microsoft_basic_render_adapter(vendor_id, device_id, adapter_desc)
+    nndesk_proto::is_microsoft_basic_render_adapter(vendor_id, device_id, adapter_desc)
 }
 
 /// 判定单个附着桌面的 DXGI 输出是否应纳入可用显示器拓扑列表。
 ///
-/// 设计取舍：直接委托 `nndesk_domain::should_include_dxgi_adapter_output`，确保双遍枚举按小写 `DeviceName` 去重
+/// 设计取舍：直接委托 `nndesk_proto::should_include_dxgi_adapter_output`，确保双遍枚举按小写 `DeviceName` 去重
 /// 并在存在其他活跃输出时过滤非虚拟纯 `Microsoft Basic Render Driver`。
 pub fn should_include_dxgi_adapter_output(
     vendor_id: u32,
@@ -53,7 +53,7 @@ pub fn should_include_dxgi_adapter_output(
     already_claimed_device_name: bool,
     has_other_active_outputs: bool,
 ) -> bool {
-    nndesk_domain::should_include_dxgi_adapter_output(
+    nndesk_proto::should_include_dxgi_adapter_output(
         vendor_id,
         device_id,
         adapter_flags,
@@ -68,24 +68,24 @@ pub fn should_include_dxgi_adapter_output(
 /// 精确判定 `(is_virtual, fallback_model_name)`。
 ///
 /// 根因修复约束：
-/// - 子监视器列表必须经 `nndesk_domain::select_active_gdi_monitor` 过滤出带有 `DISPLAY_DEVICE_ACTIVE`（`0x0000_0001`）
+/// - 子监视器列表必须经 `nndesk_proto::select_active_gdi_monitor` 过滤出带有 `DISPLAY_DEVICE_ACTIVE`（`0x0000_0001`）
 ///   的真实活跃条目，彻底屏蔽 `mon_idx = 0` 上的非活跃残留虚拟屏条目；
-/// - 适配器与活跃监视器统一使用 `nndesk_domain::classify_virtual_driver(device_string, device_id)` 精确分类。
+/// - 适配器与活跃监视器统一使用 `nndesk_proto::classify_virtual_driver(device_string, device_id)` 精确分类。
 pub fn evaluate_output_virtual_and_fallback_label(
     adapter_desc: &str,
     gdi_adapter: Option<(&str, &str)>,
-    monitors: &[nndesk_domain::GdiMonitorRecord],
+    monitors: &[nndesk_proto::GdiMonitorRecord],
 ) -> (bool, Option<String>) {
-    let mut is_virtual = nndesk_domain::classify_virtual_driver(adapter_desc, "").is_some();
+    let mut is_virtual = nndesk_proto::classify_virtual_driver(adapter_desc, "").is_some();
     if let Some((gdi_string, gdi_id)) = gdi_adapter
-        && nndesk_domain::classify_virtual_driver(gdi_string, gdi_id).is_some()
+        && nndesk_proto::classify_virtual_driver(gdi_string, gdi_id).is_some()
     {
         is_virtual = true;
     }
 
     let mut fallback_label = None;
-    if let Some(active_monitor) = nndesk_domain::select_active_gdi_monitor(monitors) {
-        if nndesk_domain::classify_virtual_driver(
+    if let Some(active_monitor) = nndesk_proto::select_active_gdi_monitor(monitors) {
+        if nndesk_proto::classify_virtual_driver(
             &active_monitor.device_string,
             &active_monitor.device_id,
         )
@@ -255,7 +255,7 @@ impl VirtualDisplaySettleTracker {
 /// 或目标属于有效 `GdiOnly` 规范显示器（无 DXGI 绑定），供组合根立即短路跳过后续冗余 DXGI 重试。
 pub fn is_dxgi_capture_unsupported_error(err: &AppError) -> bool {
     is_dxgi_gdi_only_target_error(err)
-        || nndesk_application::is_graphics_capture_unsupported_reason(&err.to_string())
+        || nndesk_session_core::is_graphics_capture_unsupported_reason(&err.to_string())
 }
 
 /// 标记“目标显示器在规范拓扑中有效，但无 DXGI 输出绑定、必须走 GDI 采集”的错误特征串。
@@ -280,14 +280,9 @@ pub fn is_dxgi_gdi_only_target_error(err: &AppError) -> bool {
 /// - 显式 `display_id` 在非空规范拓扑中不存在时必须返回 `Err(AppError::NotFound)`，绝不放宽或回落主屏；
 /// - 规范拓扑为空时返回 `Ok(None)`，允许调用方沿用原有 DXGI→合成主屏兜底逻辑。
 pub fn resolve_windows_capture_plan_for_target(
-    canonical: &[(
-        u16,
-        String,
-        bool,
-        nndesk_domain::WindowsDisplayCaptureSource,
-    )],
+    canonical: &[(u16, String, bool, nndesk_proto::WindowsDisplayCaptureSource)],
     display_id: Option<u16>,
-) -> Result<Option<(u16, String, nndesk_domain::WindowsDisplayCaptureSource)>, AppError> {
+) -> Result<Option<(u16, String, nndesk_proto::WindowsDisplayCaptureSource)>, AppError> {
     if canonical.is_empty() {
         return Ok(None);
     }

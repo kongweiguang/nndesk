@@ -8,8 +8,8 @@
 use std::sync::{Arc, atomic::Ordering};
 
 use chrono::Utc;
-use nndesk_application::ports::storage::DeviceRepository;
-use nndesk_domain::{AccountScope, Device, EndpointIdentity, WakeOnLanConfig};
+use nndesk_proto::{AccountScope, Device, EndpointIdentity, WakeOnLanConfig};
+use nndesk_session_core::ports::storage::DeviceRepository;
 use tracing::warn;
 
 use super::{AccountSyncManager, StoredAccountSession, account_scope_from_session};
@@ -419,7 +419,7 @@ impl AccountSyncManager {
                 return Err("账号会话已切换，重绑定已取消".to_owned());
             }
             if fresh_snapshot.local_host_binding_state
-                != Some(nndesk_infrastructure::HostCloudBindingStateDto::Bound)
+                != Some(nndesk_platform::HostCloudBindingStateDto::Bound)
             {
                 return Err("系统服务尚未确认本机已恢复账号绑定状态，请稍后重试".to_owned());
             }

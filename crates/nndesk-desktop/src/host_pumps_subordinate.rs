@@ -20,8 +20,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use nndesk_application::{AppError, CodecCapabilities, ports::media::EncoderConfig};
-use nndesk_domain::VideoCodecKind;
 use nndesk_host_runtime::session_pumps::subordinate::{
     BoxedSubordinateFuture, PreparedSubordinateEncoder, StartedSubordinateMedia,
     SubordinateDisplayMap as CoreSubordinateDisplayMap, SubordinateHostOps,
@@ -30,7 +28,9 @@ pub(crate) use nndesk_host_runtime::session_pumps::subordinate::{
     NoopInputInjector, SubscribeDisplayRequest, SyncSubordinatesRequest,
 };
 use nndesk_media::{EncoderSelectionRequest, FrameBufferPool, HostMediaConfig, HostMediaRunner};
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{AppError, CodecCapabilities, ports::media::EncoderConfig};
 use tokio_util::sync::CancellationToken;
 
 use crate::host_service::{

@@ -5,7 +5,7 @@
 
 use std::{ptr, sync::OnceLock, time::Duration};
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use tracing::info;
 use windows::{
     Win32::{

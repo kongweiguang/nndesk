@@ -1,4 +1,4 @@
-//! `nndesk-protocol` v3 末尾追加控制变体向后兼容铁律、`xorshift64` 测速填充、鉴权摘要与 WebRTC 9B 分片外置测试。
+//! `nndesk-proto` v3 末尾追加控制变体向后兼容铁律、`xorshift64` 测速填充、鉴权摘要与 WebRTC 9B 分片外置测试。
 //!
 //! @author kongweiguang
 

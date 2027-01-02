@@ -25,7 +25,12 @@ use std::{
     time::Instant,
 };
 
-use nndesk_application::{
+use nndesk_media::{AtomicLatestFrameSlot, audio::AudioRenderReferenceTap};
+use nndesk_net::{DiagProbeRouter, IrohPeerTransport};
+use nndesk_platform::{SystemClipboardPort, VirtualFileDragHandle};
+use nndesk_proto::OfferedRemoteFile;
+use nndesk_proto::{DeviceId, QuickLaunchApp, SessionGeneration, StreamProfile};
+use nndesk_session_core::{
     AppError, AuthMethod, CursorShapeUpdate, DisplayModeDescriptor, FileTransferService,
     InstalledAppDescriptor, StreamNegotiation, ViewerConnectRequest, ViewerCursorCoordinator,
     ViewerSessionOrchestrator,
@@ -34,11 +39,6 @@ use nndesk_application::{
         system::ClipboardPort,
     },
 };
-use nndesk_domain::{DeviceId, QuickLaunchApp, SessionGeneration, StreamProfile};
-use nndesk_infrastructure::{SystemClipboardPort, VirtualFileDragHandle};
-use nndesk_media::{AtomicLatestFrameSlot, audio::AudioRenderReferenceTap};
-use nndesk_protocol::OfferedRemoteFile;
-use nndesk_transport::{DiagProbeRouter, IrohPeerTransport};
 use nndesk_ui::{AckOutcome, SystemControlAck, SystemControlAckTracker};
 use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -117,7 +117,7 @@ pub struct LiveViewerSession {
     /// 防止抢同步通过前置判断后的异步读取期间，同序列文件供给已完成下发而抢同步仍发送 `ClipboardUpdate` 撤销挂载。
     pub(crate) clipboard_send_arbiter: Arc<AsyncMutex<()>>,
     /// 出站剪贴板摘要去重代次：远端覆写本机剪贴板后必须作废旧摘要，否则 `A → B → A` 的第二次 `A` 会被误判为已发送。
-    pub(crate) clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard,
+    pub(crate) clipboard_outbound: nndesk_platform::ClipboardOutboundGuard,
     pub(crate) offered_remote_files: Mutex<Option<(u64, Vec<OfferedRemoteFile>)>>,
     pub(crate) uac_warning: AtomicBool,
     /// 最近一次虚拟显示器操作失败的脱敏摘要（仅限当前连接代次，供诊断包导出排障）。
@@ -275,7 +275,7 @@ impl LiveViewerSession {
             last_synced_clipboard_seq: AtomicU64::new(0),
             last_offered_file_seq: AtomicU64::new(0),
             clipboard_send_arbiter: Arc::new(AsyncMutex::new(())),
-            clipboard_outbound: nndesk_infrastructure::ClipboardOutboundGuard::new(),
+            clipboard_outbound: nndesk_platform::ClipboardOutboundGuard::new(),
             offered_remote_files: Mutex::new(None),
             uac_warning: AtomicBool::new(false),
             last_virtual_display_error: Mutex::new(None),
@@ -472,7 +472,7 @@ impl LiveViewerSession {
     }
 
     /// 只读查询对端已协商的扩展能力位（供集成测试确定性等待握手完成，不暴露内部编排器）。
-    pub fn remote_capabilities_ext(&self) -> Option<nndesk_protocol::PeerCapabilitiesExtInfo> {
+    pub fn remote_capabilities_ext(&self) -> Option<nndesk_proto::PeerCapabilitiesExtInfo> {
         self.orchestrator.remote_capabilities_ext()
     }
 

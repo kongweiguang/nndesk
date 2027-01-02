@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{Context, Focusable as _, Window};
-use nndesk_domain::{DeviceId, WakeOnLanConfig};
+use nndesk_proto::{DeviceId, WakeOnLanConfig};
 
 use crate::console::{
     MainConsoleView, NoticeKind, modals::ConsoleModal, wol_modal::parse_wol_form,

@@ -2,14 +2,14 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_platform::{EncryptedSecretVault, decode_host_secret_b64};
+use nndesk_session_core::{
     AppError,
     ports::{
         storage::{AppSettings, SecretVault, SettingsStore},
         transport::LanDiscovery,
     },
 };
-use nndesk_infrastructure::{EncryptedSecretVault, decode_host_secret_b64};
 use tracing::warn;
 
 use crate::{
@@ -39,15 +39,15 @@ pub(super) enum DecodedSessionPatch {
 
 /// 在修改任何持久化/运行态之前预解码无人值守密钥，消除部分提交风险。
 pub(super) fn decode_unattended_secret_patch(
-    patch: &nndesk_infrastructure::PatchValue<String>,
+    patch: &nndesk_platform::PatchValue<String>,
 ) -> Result<DecodedSecretPatch, String> {
     match patch {
-        nndesk_infrastructure::PatchValue::Unchanged => Ok(DecodedSecretPatch::Unchanged),
-        nndesk_infrastructure::PatchValue::Clear => Ok(DecodedSecretPatch::Clear),
-        nndesk_infrastructure::PatchValue::Set(b64) if b64.trim().is_empty() => {
+        nndesk_platform::PatchValue::Unchanged => Ok(DecodedSecretPatch::Unchanged),
+        nndesk_platform::PatchValue::Clear => Ok(DecodedSecretPatch::Clear),
+        nndesk_platform::PatchValue::Set(b64) if b64.trim().is_empty() => {
             Ok(DecodedSecretPatch::Clear)
         }
-        nndesk_infrastructure::PatchValue::Set(b64) => decode_host_secret_b64(b64)
+        nndesk_platform::PatchValue::Set(b64) => decode_host_secret_b64(b64)
             .map(DecodedSecretPatch::Set)
             .map_err(|e| e.to_string()),
     }
@@ -55,15 +55,15 @@ pub(super) fn decode_unattended_secret_patch(
 
 /// 在修改任何持久化/运行态之前预解析云端账号会话 JSON，消除部分提交风险。
 pub(super) fn decode_account_session_patch(
-    patch: &nndesk_infrastructure::PatchValue<String>,
+    patch: &nndesk_platform::PatchValue<String>,
 ) -> Result<DecodedSessionPatch, String> {
     match patch {
-        nndesk_infrastructure::PatchValue::Unchanged => Ok(DecodedSessionPatch::Unchanged),
-        nndesk_infrastructure::PatchValue::Clear => Ok(DecodedSessionPatch::Clear),
-        nndesk_infrastructure::PatchValue::Set(json) if json.trim().is_empty() => {
+        nndesk_platform::PatchValue::Unchanged => Ok(DecodedSessionPatch::Unchanged),
+        nndesk_platform::PatchValue::Clear => Ok(DecodedSessionPatch::Clear),
+        nndesk_platform::PatchValue::Set(json) if json.trim().is_empty() => {
             Ok(DecodedSessionPatch::Clear)
         }
-        nndesk_infrastructure::PatchValue::Set(json) => {
+        nndesk_platform::PatchValue::Set(json) => {
             let parsed: StoredHostAccountSession = serde_json::from_str(json)
                 .map_err(|err| format!("解析同步云端会话 JSON 失败：{err}"))?;
             Ok(DecodedSessionPatch::Set {

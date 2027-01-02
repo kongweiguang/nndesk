@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_domain::{
+use nndesk_proto::{
     BitrateMode, ChromaSubsampling, ColorDepth, QualityPreset, StreamProfile, VideoCodecKind,
 };
 
@@ -319,7 +319,7 @@ pub fn collect_applicable_codec_adjustment_reasons(reasons: &[String]) -> Vec<St
 /// 判断被控端动态视频能力位是否明确否定当前在途切换请求的目标格式（HEVC 为 4:4:4 / HDR10 前置）。
 pub(in crate::session) fn remote_rejects_pending_format(
     pending: &PendingQualityCodecChange,
-    remote: nndesk_application::HostVideoCapabilities,
+    remote: nndesk_session_core::HostVideoCapabilities,
 ) -> Option<&'static str> {
     if (pending.requested_codec == VideoCodecKind::Hevc
         || pending.requested_chroma == ChromaSubsampling::Yuv444
@@ -346,7 +346,7 @@ pub(in crate::session) fn remote_rejects_pending_format(
 /// 计算当前会话实际生效的 `(codec, chroma, color_depth)` 三元组（优先权威 `negotiated`，缺省回退 `profile`）。
 pub fn effective_quality_format(
     profile: &StreamProfile,
-    negotiated: Option<&nndesk_application::StreamNegotiation>,
+    negotiated: Option<&nndesk_session_core::StreamNegotiation>,
 ) -> (VideoCodecKind, ChromaSubsampling, ColorDepth) {
     match negotiated {
         Some(neg) => (neg.selected_codec, neg.chroma, neg.color_depth),
@@ -361,9 +361,9 @@ pub fn effective_quality_format(
 pub fn settle_pending_quality_codec_change_with_context(
     pending: &PendingQualityCodecChange,
     negotiation_revision: u64,
-    negotiated: Option<&nndesk_application::StreamNegotiation>,
+    negotiated: Option<&nndesk_session_core::StreamNegotiation>,
     has_applicable_host_reason: bool,
-    remote_video_capabilities: Option<nndesk_application::HostVideoCapabilities>,
+    remote_video_capabilities: Option<nndesk_session_core::HostVideoCapabilities>,
     has_explicit_error: bool,
 ) -> QualityCodecSettlement {
     if negotiation_revision <= pending.baseline_negotiation_revision {
@@ -411,7 +411,7 @@ pub fn settle_pending_quality_codec_change_with_context(
 pub fn settle_pending_quality_codec_change(
     pending: &PendingQualityCodecChange,
     negotiation_revision: u64,
-    negotiated: Option<&nndesk_application::StreamNegotiation>,
+    negotiated: Option<&nndesk_session_core::StreamNegotiation>,
     has_applicable_host_reason: bool,
 ) -> QualityCodecSettlement {
     settle_pending_quality_codec_change_with_context(

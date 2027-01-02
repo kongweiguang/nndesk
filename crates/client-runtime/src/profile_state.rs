@@ -11,8 +11,8 @@
 
 use std::time::{Duration, Instant};
 
-use nndesk_application::StreamNegotiation;
-use nndesk_domain::{SessionGeneration, StreamProfile};
+use nndesk_proto::{SessionGeneration, StreamProfile};
+use nndesk_session_core::StreamNegotiation;
 
 /// 会话窗口空闲轮询快照间隔（毫秒）。
 pub const SNAPSHOT_POLL_INTERVAL_MS: u64 = 240;
@@ -123,9 +123,9 @@ impl SessionProfileState {
     /// 基于用户期望生成软解钳制后的瞬态拨号配置副本；**绝不修改内部 `desired`**（B14）。
     pub fn clamped_for_software_decoder(&self) -> StreamProfile {
         let mut dial_profile = self.desired.clone();
-        dial_profile.preferred_codec = nndesk_domain::VideoCodecKind::H264;
-        dial_profile.chroma = nndesk_domain::ChromaSubsampling::Yuv420;
-        dial_profile.color_depth = nndesk_domain::ColorDepth::Bit8;
+        dial_profile.preferred_codec = nndesk_proto::VideoCodecKind::H264;
+        dial_profile.chroma = nndesk_proto::ChromaSubsampling::Yuv420;
+        dial_profile.color_depth = nndesk_proto::ColorDepth::Bit8;
         dial_profile
     }
 }

@@ -14,16 +14,16 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
-    AppError,
-    ports::media::{VirtualDisplayHandle, VirtualDisplaySpec},
-};
 use nndesk_desktop::host_service::headless_display::HeadlessDisplayCoordinator;
-use nndesk_domain::{SessionId, VirtualDisplayMode};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     DisplayAdapterInfo, DisplayTopologySnapshot, InfraError, PluggedIddSlot,
     STATE_WATCHDOG_CLI_FLAG, SystemVirtualDisplayPort, VirtualDisplayDriverBackend,
     VirtualDisplayMountMode, VirtualDisplayOwnerKind, parse_state_watchdog_args,
+};
+use nndesk_proto::{SessionId, VirtualDisplayMode};
+use nndesk_session_core::{
+    AppError,
+    ports::media::{VirtualDisplayHandle, VirtualDisplaySpec},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -500,8 +500,7 @@ fn state_watchdog_cli_contract_parses_valid_and_rejects_normal_launch() {
 /// 实时反射多订阅者聚合背压状态，无订阅或快慢混合时不误触发背压。
 #[test]
 fn host_media_config_backpressure_token_reflects_shared_hub_state() {
-    let hub =
-        nndesk_transport::VideoDisplayBackpressureHub::with_threshold(Duration::from_millis(25));
+    let hub = nndesk_net::VideoDisplayBackpressureHub::with_threshold(Duration::from_millis(25));
     let token = hub.token_for_display(7);
     let media_cfg = nndesk_media::HostMediaConfig::default().with_backpressure_token(token.clone());
     assert!(!media_cfg.is_backpressured());
@@ -529,7 +528,7 @@ fn desktop_vclip_mount_isolates_owner_tokens_and_cancels_active_source_on_withdr
     );
 
     let (_, files) = nndesk_desktop::virtual_clip_bridge::build_tree_virtual_descriptors(&[
-        nndesk_protocol::VirtualClipboardTreeEntry {
+        nndesk_proto::VirtualClipboardTreeEntry {
             relative_path: "demo.bin".to_owned(),
             remote_path: "/remote/demo.bin".to_owned(),
             is_dir: false,
@@ -550,13 +549,15 @@ fn desktop_vclip_mount_isolates_owner_tokens_and_cancels_active_source_on_withdr
     mount_b.withdraw();
     assert!(
         matches!(
-            nndesk_infrastructure::platform::virtual_file_source::VirtualFileChunkSource::read_chunk(
+            nndesk_platform::platform::virtual_file_source::VirtualFileChunkSource::read_chunk(
                 src_a.as_ref(),
                 0,
                 0,
                 64,
             ),
-            Err(nndesk_infrastructure::platform::virtual_file_source::VirtualFileError::Disconnected { .. })
+            Err(
+                nndesk_platform::platform::virtual_file_source::VirtualFileError::Disconnected { .. }
+            )
         ),
         "会话 B 撤回不得取消会话 A 的拉流源"
     );
@@ -565,13 +566,13 @@ fn desktop_vclip_mount_isolates_owner_tokens_and_cancels_active_source_on_withdr
     mount_a.withdraw();
     assert!(
         matches!(
-            nndesk_infrastructure::platform::virtual_file_source::VirtualFileChunkSource::read_chunk(
+            nndesk_platform::platform::virtual_file_source::VirtualFileChunkSource::read_chunk(
                 src_a.as_ref(),
                 0,
                 0,
                 64,
             ),
-            Err(nndesk_infrastructure::platform::virtual_file_source::VirtualFileError::Cancelled { .. })
+            Err(nndesk_platform::platform::virtual_file_source::VirtualFileError::Cancelled { .. })
         ),
         "会话 A 撤回必须立即触发 cancel_all 中止全部在途文件"
     );

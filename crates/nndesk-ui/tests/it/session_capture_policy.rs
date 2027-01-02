@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{MacKeyMapping, RemotePowerAction, ViewerSessionSnapshot};
-use nndesk_domain::{AccessMode, DeviceOs, SessionPhase};
+use nndesk_proto::{AccessMode, DeviceOs, SessionPhase};
+use nndesk_session_core::{MacKeyMapping, RemotePowerAction, ViewerSessionSnapshot};
 use nndesk_ui::{
     FullscreenHudState, InputBridge, LocalShortcutAction, SessionCommandBridge,
     bridge::SessionPointerLockMode,

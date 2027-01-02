@@ -7,11 +7,11 @@
 use std::collections::HashMap;
 
 use gpui_kit::{Keystroke, Modifiers};
-use nndesk_application::{
+use nndesk_proto::{AccessMode, DeviceOs};
+use nndesk_session_core::{
     KeyState, MacKeyMapping, ModifierMappingPolicy, MouseButton as ProtocolMouseButton,
     NormalizedCoord, ReliableInputEvent,
 };
-use nndesk_domain::{AccessMode, DeviceOs};
 
 mod gesture;
 mod keymap;

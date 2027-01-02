@@ -11,8 +11,8 @@ mod capture;
 
 use std::sync::atomic::Ordering;
 
-use nndesk_application::{ControlMessage, SystemControlKind};
 use nndesk_media::audio::{enumerate_audio_input_devices, enumerate_audio_output_devices};
+use nndesk_session_core::{ControlMessage, SystemControlKind};
 use nndesk_ui::{AudioDeviceItem, SystemControlAck};
 
 use super::LiveViewerSession;

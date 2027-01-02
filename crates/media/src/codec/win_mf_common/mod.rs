@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::AppError;
-use nndesk_domain::VideoCodecKind;
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::AppError;
 use windows::{
     Win32::{
         Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK},

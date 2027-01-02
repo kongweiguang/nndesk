@@ -3,11 +3,11 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{ViewerCursorCoordinator, ViewerDecisionContext};
-use nndesk_domain::{CursorCaptureMode, CursorFallbackReason, CursorMode, CursorPresentation};
-use nndesk_protocol::{
+use nndesk_proto::{
     CursorBitmap, CursorPresentationUpdate, CursorShapeUpdate, CursorStateUpdate, CursorStreamScope,
 };
+use nndesk_proto::{CursorCaptureMode, CursorFallbackReason, CursorMode, CursorPresentation};
+use nndesk_session_core::{ViewerCursorCoordinator, ViewerDecisionContext};
 
 /// 构造指定显示器的流 Scope。
 fn display_scope(display_id: u16, binding_generation: u64) -> CursorStreamScope {
@@ -1100,19 +1100,19 @@ fn committed_presentation_drives_reconciliation_on_both_paths() {
 ///    必须因 `epoch <= last_reconciled.epoch` 被拒绝，活会话 profile 保持 `DesktopLocal`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delayed_superseded_committed_presentation_rejected_on_live_session() {
-    use nndesk_application::{
-        AuthMethod, CodecCapabilities, FileTransferService, ViewerConnectRequest,
-        ports::transport::TransportEndpoint,
-    };
     use nndesk_desktop::{
         shared_peer::current_device_os,
         viewer_session::{LiveViewerSession, ViewerSessionInit},
     };
-    use nndesk_domain::{AccessMode, StreamProfile, VideoCodecKind};
+    use nndesk_proto::{AccessMode, StreamProfile, VideoCodecKind};
+    use nndesk_session_core::{
+        AuthMethod, CodecCapabilities, FileTransferService, ViewerConnectRequest,
+        ports::transport::TransportEndpoint,
+    };
 
     let temp = tempfile::TempDir::new().expect("temp dir");
     let endpoint = std::sync::Arc::new(
-        nndesk_transport::IrohTransportEndpoint::bind(nndesk_transport::EndpointConfig::loopback())
+        nndesk_net::IrohTransportEndpoint::bind(nndesk_net::EndpointConfig::loopback())
             .await
             .expect("loopback endpoint"),
     );
@@ -1633,20 +1633,20 @@ fn native_cursor_restore_retry_state_machine_two_cycles_rejects_stale_results() 
 /// 旧基线被新绑定超越而失效，必须接受 epoch 2 调和并恢复快照 `DesktopLocal`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn display_switch_superseded_floor_accepts_new_binding_epoch_two_rollback() {
-    use nndesk_application::{
-        AuthMethod, CodecCapabilities, FileTransferService, ViewerConnectRequest,
-        ports::transport::TransportEndpoint,
-    };
     use nndesk_desktop::{
         shared_peer::current_device_os,
         viewer_session::{LiveViewerSession, ViewerSessionInit},
     };
-    use nndesk_domain::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
-    use nndesk_protocol::StreamNegotiation;
+    use nndesk_proto::StreamNegotiation;
+    use nndesk_proto::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
+    use nndesk_session_core::{
+        AuthMethod, CodecCapabilities, FileTransferService, ViewerConnectRequest,
+        ports::transport::TransportEndpoint,
+    };
 
     let temp = tempfile::TempDir::new().expect("temp dir");
     let endpoint = std::sync::Arc::new(
-        nndesk_transport::IrohTransportEndpoint::bind(nndesk_transport::EndpointConfig::loopback())
+        nndesk_net::IrohTransportEndpoint::bind(nndesk_net::EndpointConfig::loopback())
             .await
             .expect("loopback endpoint"),
     );
@@ -1884,20 +1884,20 @@ fn hide_overlap_supersedes_pending_restore_and_release_retires_claim_first() {
 ///    profile 保持 `GameRelativeLocked`。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subordinate_display_announcement_must_not_clear_primary_request_floor() {
-    use nndesk_application::{
-        AuthMethod, CodecCapabilities, FileTransferService, ViewerConnectRequest,
-        ports::transport::TransportEndpoint,
-    };
     use nndesk_desktop::{
         shared_peer::current_device_os,
         viewer_session::{LiveViewerSession, ViewerSessionInit},
     };
-    use nndesk_domain::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
-    use nndesk_protocol::StreamNegotiation;
+    use nndesk_proto::StreamNegotiation;
+    use nndesk_proto::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
+    use nndesk_session_core::{
+        AuthMethod, CodecCapabilities, FileTransferService, ViewerConnectRequest,
+        ports::transport::TransportEndpoint,
+    };
 
     let temp = tempfile::TempDir::new().expect("temp dir");
     let endpoint = std::sync::Arc::new(
-        nndesk_transport::IrohTransportEndpoint::bind(nndesk_transport::EndpointConfig::loopback())
+        nndesk_net::IrohTransportEndpoint::bind(nndesk_net::EndpointConfig::loopback())
             .await
             .expect("loopback endpoint"),
     );
@@ -2140,20 +2140,20 @@ fn bridge_drop_does_not_cancel_process_level_pending_native_cursor_restore() {
 ///    `epoch 1 <= floor 1` 被拒绝，保住 `GameRelativeLocked` 与完整基线。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remember_profile_captures_new_binding_identity_atomically_for_delayed_callback() {
-    use nndesk_application::{
-        AuthMethod, CodecCapabilities, FileTransferService, ViewerConnectRequest,
-        ports::transport::TransportEndpoint,
-    };
     use nndesk_desktop::{
         shared_peer::current_device_os,
         viewer_session::{LiveViewerSession, ViewerSessionInit},
     };
-    use nndesk_domain::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
-    use nndesk_protocol::StreamNegotiation;
+    use nndesk_proto::StreamNegotiation;
+    use nndesk_proto::{AccessMode, ChromaSubsampling, ColorDepth, StreamProfile, VideoCodecKind};
+    use nndesk_session_core::{
+        AuthMethod, CodecCapabilities, FileTransferService, ViewerConnectRequest,
+        ports::transport::TransportEndpoint,
+    };
 
     let temp = tempfile::TempDir::new().expect("temp dir");
     let endpoint = std::sync::Arc::new(
-        nndesk_transport::IrohTransportEndpoint::bind(nndesk_transport::EndpointConfig::loopback())
+        nndesk_net::IrohTransportEndpoint::bind(nndesk_net::EndpointConfig::loopback())
             .await
             .expect("loopback endpoint"),
     );

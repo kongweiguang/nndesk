@@ -4,12 +4,12 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{AppError, ShutdownDeadline, ports::media::VirtualDisplayPort};
-use nndesk_infrastructure::{
+use nndesk_platform::{
     InfraError, LocalSealedKeyFileProvider, ServiceDispatchHooks, SystemVirtualDisplayPort,
     WindowsSessionSupervisorBackend, create_audio_endpoint_port, create_persistent_terminal_port,
     ensure_service_data_dir_acl, run_windows_service_dispatcher, virtual_display_state_path,
 };
+use nndesk_session_core::{AppError, ShutdownDeadline, ports::media::VirtualDisplayPort};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 

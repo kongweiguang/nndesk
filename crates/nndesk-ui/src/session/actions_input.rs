@@ -7,8 +7,8 @@
 use gpui_kit::{
     Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, Window,
 };
-use nndesk_application::KeyState;
-use nndesk_domain::{AccessMode, CursorMode};
+use nndesk_proto::{AccessMode, CursorMode};
+use nndesk_session_core::KeyState;
 
 use crate::LocalShortcutAction;
 

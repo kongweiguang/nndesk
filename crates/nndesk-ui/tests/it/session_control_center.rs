@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{HostPlatformCapabilities, SystemControlKind};
-use nndesk_domain::{
+use nndesk_proto::{
     ChromaSubsampling, ColorDepth, DeviceOs, PrivacyScreenMode, QualityPreset, StreamProfile,
 };
+use nndesk_session_core::{HostPlatformCapabilities, SystemControlKind};
 use nndesk_ui::{
     BannerTone, InputBridge, SessionFeature, SystemControlAck, SystemControlAckTracker,
     evaluate_feature_capability,
@@ -345,7 +345,7 @@ fn ack_tracker_reset_for_new_session_clears_committed_and_pending_states() {
 /// 并保留完整像素数据供按需截屏通过 `as_bytes(0)` 读取。
 #[test]
 fn video_frame_store_push_owned_zero_copy_preserves_bgra_pixels_for_screenshot() {
-    use nndesk_application::ports::media::{DecodedFrame, PixelFormat};
+    use nndesk_session_core::ports::media::{DecodedFrame, PixelFormat};
     use nndesk_ui::VideoFrameStore;
 
     let mut store = VideoFrameStore::default();

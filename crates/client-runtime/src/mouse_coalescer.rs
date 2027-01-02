@@ -13,12 +13,12 @@ use std::sync::{
 };
 
 use bytes::Bytes;
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
 use tokio::sync::Notify;
 
-/// Plane 1 `MouseMove` 线缆包标签（与 `nndesk_protocol::datagram` 逐比特一致）。
+/// Plane 1 `MouseMove` 线缆包标签（与 `nndesk_proto::protocol::datagram` 逐比特一致）。
 const TAG_MOUSE_MOVE: u8 = 0x01;
-/// Plane 1 `MouseRelative` 线缆包标签（与 `nndesk_protocol::datagram` 逐比特一致）。
+/// Plane 1 `MouseRelative` 线缆包标签（与 `nndesk_proto::protocol::datagram` 逐比特一致）。
 const TAG_MOUSE_RELATIVE: u8 = 0x02;
 
 /// 鼠标移动直发包固定长度上限（`MouseMove`: 11B，`MouseRelative`: 9B）。
@@ -40,7 +40,7 @@ pub enum CoalescedMouseEvent {
 
 /// 在调用线程栈上零中间分配编码 `MouseMove` 或 `MouseRelative` 紧凑大端报文。
 ///
-/// 设计约束：与 `nndesk_protocol::DatagramPacket::encode_into` 严格逐比特对齐，
+/// 设计约束：与 `nndesk_proto::DatagramPacket::encode_into` 严格逐比特对齐，
 /// 返回有效字节数（`11` 或 `9`）。
 pub fn encode_mouse_datagram_stack(
     event: CoalescedMouseEvent,

@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::ports::{storage::SecretVault, transport::TransportEndpoint};
+use nndesk_session_core::ports::{storage::SecretVault, transport::TransportEndpoint};
 use nndesk_ui::{RegistrationMode, ServerProbeResult};
 use tracing::{debug, info, warn};
 

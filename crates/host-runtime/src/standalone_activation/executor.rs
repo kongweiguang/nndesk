@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_protocol::AppWindowPauseReason as Pause;
+use nndesk_proto::AppWindowPauseReason as Pause;
 
 use super::{ActivationOutcome, ActivationRequest};
 

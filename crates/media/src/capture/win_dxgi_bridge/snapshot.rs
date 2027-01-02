@@ -4,7 +4,7 @@
 
 use std::{mem::size_of, ptr};
 
-use nndesk_application::{
+use nndesk_session_core::{
     AppError,
     ports::media::{CapturedFrame, DisplayInfo, PixelFormat},
 };

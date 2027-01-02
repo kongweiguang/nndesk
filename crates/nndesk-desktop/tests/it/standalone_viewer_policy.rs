@@ -4,8 +4,8 @@
 #[path = "../../src/standalone_viewer/policy.rs"]
 mod policy;
 
-use nndesk_application::ControlMessage;
-use nndesk_domain::{QuickAppLaunchMode, QuickLaunchApp};
+use nndesk_proto::{QuickAppLaunchMode, QuickLaunchApp};
+use nndesk_session_core::ControlMessage;
 use policy::Capability;
 
 /// 固定稳定应用标识，验证请求从设备配置传递业务身份。
@@ -27,7 +27,7 @@ fn old_peer_and_unknown_capability_are_distinct() {
     assert_eq!(policy::capability(None), Capability::Unknown);
     assert_eq!(policy::capability(Some(0)), Capability::UpgradeRequired);
     assert_eq!(
-        policy::capability(Some(nndesk_protocol::FEAT_STANDALONE_APP)),
+        policy::capability(Some(nndesk_proto::FEAT_STANDALONE_APP)),
         Capability::Supported
     );
 }
@@ -53,7 +53,7 @@ fn reconnect_requests_reattach_without_launching() {
 #[test]
 /// 连续认领必须保持同一逻辑会话，并随新连接递增代次。
 fn reconnect_claims_keep_identity_and_increase_generation() {
-    let logical_id = nndesk_domain::SessionId::new();
+    let logical_id = nndesk_proto::SessionId::new();
     let first = policy::reconnect_claim(logical_id, 1);
     let second = policy::reconnect_claim(logical_id, 2);
     assert!(
@@ -97,7 +97,7 @@ async fn video_disconnect_waits_for_session_closing() {
 async fn video_disconnect_preserves_auth_rejection() {
     let reason = policy::video_disconnect_reason(
         || {
-            std::future::ready(Err(nndesk_application::AppError::PermissionDenied(
+            std::future::ready(Err(nndesk_session_core::AppError::PermissionDenied(
                 "已撤权".into(),
             )))
         },
@@ -117,7 +117,7 @@ async fn video_disconnect_eof_and_timeout_allow_reconnect() {
     .await;
     assert_eq!(eof, None);
     let timeout = policy::video_disconnect_reason(
-        std::future::pending::<Result<Option<ControlMessage>, nndesk_application::AppError>>,
+        std::future::pending::<Result<Option<ControlMessage>, nndesk_session_core::AppError>>,
         std::time::Duration::from_millis(1),
     )
     .await;
@@ -128,13 +128,13 @@ async fn video_disconnect_eof_and_timeout_allow_reconnect() {
 /// 控制通道阻塞时仍须有界退出，避免窗口关闭卡住。
 async fn control_write_times_out() {
     let result = policy::bounded_control_write(
-        std::future::pending::<Result<(), nndesk_application::AppError>>(),
+        std::future::pending::<Result<(), nndesk_session_core::AppError>>(),
         std::time::Duration::from_millis(1),
     )
     .await;
     assert!(matches!(
         result,
-        Err(nndesk_application::AppError::Timeout(_))
+        Err(nndesk_session_core::AppError::Timeout(_))
     ));
 }
 
@@ -184,7 +184,7 @@ fn candidate_request_identity_must_match() {
 #[test]
 /// 尺寸预览不能开启恢复入口；提交和恢复分别设置相反的状态。
 fn restore_bounds_availability_changes_only_for_committed_commands() {
-    use nndesk_protocol::RemoteAppWindowCommand as Command;
+    use nndesk_proto::RemoteAppWindowCommand as Command;
     assert_eq!(
         policy::restore_bounds_after_command(&Command::Resize {
             width: 640,
@@ -210,12 +210,10 @@ fn restore_bounds_availability_changes_only_for_committed_commands() {
 #[test]
 /// 已发现候选后即使选窗失败或过期，用户重试也只能查找已有实例。
 fn candidates_permanently_change_retry_to_reattach() {
-    let mode = policy::request_mode_after_result(
-        false,
-        nndesk_protocol::AppLaunchStatus::MultipleCandidates,
-    );
+    let mode =
+        policy::request_mode_after_result(false, nndesk_proto::AppLaunchStatus::MultipleCandidates);
     let mode_after_failure =
-        policy::request_mode_after_result(mode, nndesk_protocol::AppLaunchStatus::Rejected);
+        policy::request_mode_after_result(mode, nndesk_proto::AppLaunchStatus::Rejected);
     assert!(matches!(
         policy::request(3, &app(), None, mode_after_failure),
         ControlMessage::AppReattach { .. }
@@ -247,6 +245,6 @@ fn failure_is_preserved_and_only_terminal_apps_can_retry() {
 #[test]
 /// 首帧重试只能经独立关键帧请求路径发出，不再把普通焦点伪装成隐式 IDR。
 fn focus_never_implies_keyframe_request() {
-    use nndesk_protocol::RemoteAppWindowCommand as Command;
+    use nndesk_proto::RemoteAppWindowCommand as Command;
     assert_ne!(Command::Focus, Command::RequestIdr);
 }

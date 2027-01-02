@@ -22,7 +22,6 @@ mod windows_hardening_tests {
         time::{Duration, Instant},
     };
 
-    use nndesk_application::AppError;
     use nndesk_media::input::{
         NNDESK_INJECTED_EXTRA_INFO,
         win_sendinput::{
@@ -37,7 +36,8 @@ mod windows_hardening_tests {
             run_input_slice_with_desktop_follow, scancode_to_virtual_key, win_key_action_to_input,
         },
     };
-    use nndesk_protocol::hid::usage;
+    use nndesk_proto::protocol::hid::usage;
+    use nndesk_session_core::AppError;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
         KEYEVENTF_SCANCODE, MOUSEEVENTF_MOVE, VIRTUAL_KEY,
@@ -624,8 +624,8 @@ mod windows_hardening_tests {
     /// 均不会拉起输入线程且严格保持 `take_last_input_dispatched() == false`。
     #[test]
     fn skipped_and_empty_inputs_report_not_dispatched_without_spawning_worker() {
-        use nndesk_application::ports::media::InputInjector;
-        use nndesk_protocol::{KeyState, ModifierFlags, MouseButton, ReliableInputEvent};
+        use nndesk_proto::{KeyState, ModifierFlags, MouseButton, ReliableInputEvent};
+        use nndesk_session_core::ports::media::InputInjector;
 
         let mut injector = WinSendInputInjector::with_worker(
             Vec::new(),

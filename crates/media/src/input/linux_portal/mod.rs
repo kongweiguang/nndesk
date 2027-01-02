@@ -17,13 +17,13 @@ use std::{
     sync::Arc,
 };
 
-use nndesk_application::{
+use nndesk_proto::{
+    KeyState, ModifierFlags, MouseButton, ReliableInputEvent,
+    protocol::hid::{hid_to_linux_evdev, resolve_hid_usage, usage},
+};
+use nndesk_session_core::{
     AppError,
     ports::media::{DisplayInfo, InputInjector},
-};
-use nndesk_protocol::{
-    KeyState, ModifierFlags, MouseButton, ReliableInputEvent,
-    hid::{hid_to_linux_evdev, resolve_hid_usage, usage},
 };
 use tracing::{debug, info, warn};
 use zbus::zvariant::Value;

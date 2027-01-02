@@ -7,11 +7,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_media::{EncoderSelectionRequest, FrameBufferPool, HostMediaConfig, HostMediaRunner};
+use nndesk_proto::{CursorMode, VideoCodecKind};
+use nndesk_session_core::{
     AppError, ShutdownDeadline, ports::media::EncoderConfig, resolve_h264_profile_hint,
 };
-use nndesk_domain::{CursorMode, VideoCodecKind};
-use nndesk_media::{EncoderSelectionRequest, FrameBufferPool, HostMediaConfig, HostMediaRunner};
 use tracing::error;
 
 use super::{
@@ -34,7 +34,7 @@ pub(super) async fn rebuild_media_runner(
     cursor_mode: Option<CursorMode>,
     profile_fence: Option<HostProfileUpdate>,
     require_hardware_admission: bool,
-) -> Result<nndesk_application::StreamNegotiation, AppError> {
+) -> Result<nndesk_session_core::StreamNegotiation, AppError> {
     let prefer_hw = ctx
         .control_state
         .prefer_hardware_codec
@@ -70,7 +70,7 @@ async fn shutdown_candidate_runner(mut runner: HostMediaRunner) {
 /// 在暂停失败或候选回滚后异步恢复旧采集租约；若恢复失败则显式告警，交由旧运行器 `fatal_exit` 上报终态。
 async fn resume_old_capture_lease(
     old_lease: Option<nndesk_media::HostCaptureLeaseHandle>,
-    session_id: nndesk_domain::SessionId,
+    session_id: nndesk_proto::SessionId,
 ) {
     let Some(lease) = old_lease else {
         return;
@@ -106,7 +106,7 @@ pub(super) async fn rebuild_media_runner_with_request(
     cursor_mode: Option<CursorMode>,
     profile_fence: Option<HostProfileUpdate>,
     require_hardware_admission: bool,
-) -> Result<nndesk_application::StreamNegotiation, AppError> {
+) -> Result<nndesk_session_core::StreamNegotiation, AppError> {
     if ctx.cancel.is_cancelled() {
         return Err(AppError::Cancelled("会话已断开".to_owned()));
     }

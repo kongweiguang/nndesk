@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::ports::transport::BulkStream;
+use nndesk_session_core::ports::transport::BulkStream;
 
 /// 每个阶段共享固定预算，分片到达不续期，超时和底层错误都带阶段名返回。
 async fn stage<Output, Failure: std::fmt::Display>(
@@ -307,7 +307,7 @@ async fn check_corruption(transport: &dyn PeerTransport, downloads: &Path) -> Re
     let bad_stream = transport
         .open_bulk_stream(BulkChannelKind::FileTransfer)
         .await?;
-    let bad_id = nndesk_domain::TransferId::new();
+    let bad_id = nndesk_proto::TransferId::new();
     let bad_data = b"corrupted-payload".to_vec();
     let wrong_hash = [0xEEu8; 32];
     bad_stream
@@ -363,7 +363,7 @@ async fn check_escape(transport: &dyn PeerTransport) -> Result<(), AppError> {
     let escape_stream = transport
         .open_bulk_stream(BulkChannelKind::FileTransfer)
         .await?;
-    let esc_id = nndesk_domain::TransferId::new();
+    let esc_id = nndesk_proto::TransferId::new();
     escape_stream
         .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Offer {
             transfer_id: esc_id,

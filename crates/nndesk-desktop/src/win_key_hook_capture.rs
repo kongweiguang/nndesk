@@ -11,9 +11,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nndesk_protocol::{
+use nndesk_proto::{
     KeyState, ModifierFlags, ReliableInputEvent,
-    hid::{self, ModifierMappingPolicy, usage},
+    protocol::hid::{self, ModifierMappingPolicy, usage},
 };
 use nndesk_ui::{InputBridge, LocalShortcutAction};
 

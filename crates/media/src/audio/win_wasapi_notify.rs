@@ -16,7 +16,7 @@ use std::{
 };
 
 use crossbeam_channel::bounded;
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use tracing::{debug, warn};
 use windows::{
     Win32::{

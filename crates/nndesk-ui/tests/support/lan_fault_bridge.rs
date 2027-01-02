@@ -5,11 +5,11 @@
 use crate::support::InMemoryUiBridge;
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{
+use nndesk_proto::{Device, DeviceId, QuickLaunchPreset, TransferId};
+use nndesk_session_core::{
     RemotePowerAction,
     ports::{storage::AppSettings, transport::DiscoveredLanPeer},
 };
-use nndesk_domain::{Device, DeviceId, QuickLaunchPreset, TransferId};
 use nndesk_ui::{
     DeviceActionContext, LocalNodeStatus, SessionLaunchRequest, TransferProgressItem, UiAppBridge,
     bridge::UiAppBridgeTools,

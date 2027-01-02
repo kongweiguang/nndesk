@@ -7,16 +7,16 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use nndesk_application::{
-    AppError, AudioEndpointPort,
-    ports::media::{AudioFrame, AudioPlayer},
-};
-use nndesk_domain::AudioDeviceBrief;
 use nndesk_host::{
     cleanup_voice_state_on_disconnect, format_voice_intercom_opened_detail,
     open_paired_virtual_mic_with,
 };
 use nndesk_media::{PairedVirtualMicRoute, VirtualAudioFamily};
+use nndesk_proto::AudioDeviceBrief;
+use nndesk_session_core::{
+    AppError, AudioEndpointPort,
+    ports::media::{AudioFrame, AudioPlayer},
+};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 

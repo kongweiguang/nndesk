@@ -11,13 +11,6 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
-    ControlMessage, ShareTicket, ShutdownDeadline,
-    ports::{
-        storage::{DeviceRepository, SettingsStore},
-        transport::{PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint},
-    },
-};
 use nndesk_desktop::{
     desktop_prefs::{DesktopPrefsManager, deduplicate_recent_assist_targets},
     runtime::DesktopRuntime,
@@ -26,9 +19,16 @@ use nndesk_desktop::{
         resolve_effective_device_name,
     },
 };
-use nndesk_domain::{Device, DeviceOs, EndpointIdentity};
-use nndesk_infrastructure::{DataDirLayout, TomlSettingsStore};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{DataDirLayout, TomlSettingsStore};
+use nndesk_proto::{Device, DeviceOs, EndpointIdentity};
+use nndesk_session_core::{
+    ControlMessage, ShareTicket, ShutdownDeadline,
+    ports::{
+        storage::{DeviceRepository, SettingsStore},
+        transport::{PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint},
+    },
+};
 
 #[test]
 fn self_loopback_target_prepends_127_0_0_1_ahead_of_lan_ips_and_strips_relay() {

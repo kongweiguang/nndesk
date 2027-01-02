@@ -6,12 +6,12 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{
+use nndesk_proto::DatagramPacket;
+use nndesk_session_core::{
     AppError, ControlMessage,
     ports::{media::AudioFrame, system::ClipboardPort},
     tools::VirtualClipboardShelf,
 };
-use nndesk_protocol::DatagramPacket;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -23,11 +23,11 @@ use crate::{
 
 /// 启动 Plane 1 Opus 音频播放与 `TelemetryPong` 时钟同步接收任务。
 pub(super) fn spawn_viewer_datagram_rx(
-    transport: Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+    transport: Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
     session: Arc<LiveViewerSession>,
     clock_sync: Arc<ClockSyncFilter>,
     encode_timing: Arc<EncodeTimingTracker>,
-    generation: nndesk_domain::SessionGeneration,
+    generation: nndesk_proto::SessionGeneration,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     let audio_frame_tx = if session.enable_audio_playback {
@@ -112,7 +112,7 @@ pub(super) fn spawn_viewer_datagram_rx(
 
 /// 启动主控端本地剪贴板轮询任务（支持双向虚拟文件树供给与快速原始字节去重）。
 pub(super) fn spawn_viewer_clipboard_poll(
-    transport: Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+    transport: Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
     session: Arc<LiveViewerSession>,
     clipboard: Arc<dyn ClipboardPort>,
     local_clip_shelf: Arc<VirtualClipboardShelf>,
@@ -123,7 +123,7 @@ pub(super) fn spawn_viewer_clipboard_poll(
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(250));
         let mut last_polled_seq: Option<u64> = None;
-        let mut last_files_cursor = nndesk_infrastructure::ClipboardFilesCursor::default();
+        let mut last_files_cursor = nndesk_platform::ClipboardFilesCursor::default();
         // 出站去重必须绑定远端覆写代次：否则本地重新复制回原内容会被当成“已发送”永久静默。
         let mut last_sent: Option<(u64, blake3::Hash)> = None;
         loop {
@@ -141,7 +141,7 @@ pub(super) fn spawn_viewer_clipboard_poll(
                     }
                     if let Some(sys_clip) = session.system_clipboard()
                         && let Some(remote_ext) = session.orchestrator.remote_capabilities_ext()
-                        && remote_ext.supports(nndesk_protocol::FEAT_BIDIR_VIRTUAL_FILE_TREE)
+                        && remote_ext.supports(nndesk_proto::FEAT_BIDIR_VIRTUAL_FILE_TREE)
                     {
                         let sc = Arc::clone(&sys_clip);
                         let sh = Arc::clone(&local_clip_shelf);
@@ -157,12 +157,12 @@ pub(super) fn spawn_viewer_clipboard_poll(
                             };
                             let mut cursor = prev_cursor;
                             let paths = match sc.poll_changed_files_state_since(&mut cursor) {
-                                Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(paths))
+                                Ok(nndesk_platform::ClipboardFilesPoll::Changed(paths))
                                     if !paths.is_empty() =>
                                 {
                                     paths
                                 }
-                                Ok(nndesk_infrastructure::ClipboardFilesPoll::UnchangedActive) => {
+                                Ok(nndesk_platform::ClipboardFilesPoll::UnchangedActive) => {
                                     let live_ok = !cancelled.is_cancelled()
                                         && sess_bg.clipboard_sync.load(Ordering::Acquire)
                                         && !sess_bg.closed_by_user.load(Ordering::Acquire);
@@ -177,8 +177,8 @@ pub(super) fn spawn_viewer_clipboard_poll(
                                         ViewerFilePollStep::Skip
                                     };
                                 }
-                                Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(_))
-                                | Ok(nndesk_infrastructure::ClipboardFilesPoll::Absent) => {
+                                Ok(nndesk_platform::ClipboardFilesPoll::Changed(_))
+                                | Ok(nndesk_platform::ClipboardFilesPoll::Absent) => {
                                     let live_ok = !cancelled.is_cancelled()
                                         && sess_bg.clipboard_sync.load(Ordering::Acquire)
                                         && !sess_bg.closed_by_user.load(Ordering::Acquire);
@@ -282,7 +282,7 @@ pub(super) fn spawn_viewer_clipboard_poll(
                                 }
                                 tracing::debug!("主控端检测到本地剪贴板文件，正在下发 ClipboardVirtualFilesOffer");
                                 match send_clipboard_control(&transport, &cancel, "clipboard_offer", &offer_msg).await {
-                                    nndesk_application::ClipboardDelivery::Sent => {
+                                    nndesk_session_core::ClipboardDelivery::Sent => {
                                         // 仅在真正发送成功且候选仍未被撤回时才确认货架快照、提交文件游标与作废旧文本/图像出站去重缓存，失败或撤回保留旧游标等待重试。
                                         if !offer_guard.confirm() {
                                             continue;
@@ -302,11 +302,11 @@ pub(super) fn spawn_viewer_clipboard_poll(
                                         );
                                         continue;
                                     }
-                                    nndesk_application::ClipboardDelivery::Failed => {
+                                    nndesk_session_core::ClipboardDelivery::Failed => {
                                         offer_guard.revoke();
                                         continue;
                                     }
-                                    nndesk_application::ClipboardDelivery::Cancelled => {
+                                    nndesk_session_core::ClipboardDelivery::Cancelled => {
                                         offer_guard.revoke();
                                         break;
                                     }
@@ -325,10 +325,10 @@ pub(super) fn spawn_viewer_clipboard_poll(
                             }
                             local_clip_shelf.clear_and_withdraw();
                             session.last_offered_file_seq.store(0, Ordering::Release);
-                            if !nndesk_infrastructure::clipboard_payload_fits_control_frame(&payload) {
+                            if !nndesk_platform::clipboard_payload_fits_control_frame(&payload) {
                                 // 超限载荷必须在入队前拦截：让异步组帧失败会把整条轮询链路打死。
                                 tracing::warn!(
-                                    bytes = nndesk_application::clipboard_payload_len(&payload),
+                                    bytes = nndesk_session_core::clipboard_payload_len(&payload),
                                     "主控端剪贴板载荷超过单帧预算，本轮跳过同步"
                                 );
                                 last_polled_seq = seq_before;
@@ -350,15 +350,15 @@ pub(super) fn spawn_viewer_clipboard_poll(
                             )
                             .await
                             {
-                                nndesk_application::ClipboardDelivery::Sent => {
+                                nndesk_session_core::ClipboardDelivery::Sent => {
                                     last_sent = Some((session.clipboard_outbound.generation(), digest));
                                     last_polled_seq = seq_before;
                                     if let Some(seq) = seq_before {
                                         session.last_synced_clipboard_seq.store(seq, Ordering::Release);
                                     }
                                 }
-                                nndesk_application::ClipboardDelivery::Failed => {}
-                                nndesk_application::ClipboardDelivery::Cancelled => break,
+                                nndesk_session_core::ClipboardDelivery::Failed => {}
+                                nndesk_session_core::ClipboardDelivery::Cancelled => break,
                             }
                         }
                         Ok(None) => {
@@ -386,27 +386,23 @@ pub(super) fn spawn_viewer_clipboard_poll(
 
 /// 主控端剪贴板文件轮询单步裁决，显式区分仍活跃跳过与真正无文件回落文本通道。
 enum ViewerFilePollStep {
-    Offer(
-        nndesk_infrastructure::ClipboardFilesCursor,
-        u64,
-        ControlMessage,
-    ),
-    UnchangedActive(nndesk_infrastructure::ClipboardFilesCursor),
-    Absent(nndesk_infrastructure::ClipboardFilesCursor),
+    Offer(nndesk_platform::ClipboardFilesCursor, u64, ControlMessage),
+    UnchangedActive(nndesk_platform::ClipboardFilesCursor),
+    Absent(nndesk_platform::ClipboardFilesCursor),
     Skip,
 }
 
 /// 计算剪贴板载荷的快速原始字节 `blake3` 哈希（不触发二次 PNG 解码，配合 `ClipboardPort::poll_changed` 零冗余去重）。
 fn fast_clipboard_payload_hash(
-    payload: &nndesk_application::ports::system::ClipboardPayload,
+    payload: &nndesk_session_core::ports::system::ClipboardPayload,
 ) -> blake3::Hash {
     let mut hasher = blake3::Hasher::new();
     match payload {
-        nndesk_application::ports::system::ClipboardPayload::Text(text) => {
+        nndesk_session_core::ports::system::ClipboardPayload::Text(text) => {
             hasher.update(b"T:");
             hasher.update(text.as_bytes());
         }
-        nndesk_application::ports::system::ClipboardPayload::ImagePng(png) => {
+        nndesk_session_core::ports::system::ClipboardPayload::ImagePng(png) => {
             hasher.update(b"I:");
             hasher.update(png);
         }
@@ -416,13 +412,13 @@ fn fast_clipboard_payload_hash(
 
 /// 投递一帧剪贴板控制消息并结构化记录可恢复失败：只有会话取消才允许停止轮询任务。
 async fn send_clipboard_control(
-    transport: &Arc<dyn nndesk_application::ports::transport::PeerTransport>,
+    transport: &Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
     cancel: &CancellationToken,
     action: &'static str,
     message: &ControlMessage,
-) -> nndesk_application::ClipboardDelivery {
+) -> nndesk_session_core::ClipboardDelivery {
     let (outcome, error) =
-        nndesk_application::deliver_clipboard_control(transport.as_ref(), cancel, message).await;
+        nndesk_session_core::deliver_clipboard_control(transport.as_ref(), cancel, message).await;
     if let Some(error) = error {
         tracing::warn!(%error, action, "剪贴板控制帧投递失败，保留轮询等待下一拍重试");
     }

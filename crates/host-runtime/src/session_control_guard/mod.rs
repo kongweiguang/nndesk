@@ -19,15 +19,15 @@ use std::sync::{
 #[cfg(test)]
 use std::time::Duration;
 
-use nndesk_application::{
+#[cfg(test)]
+use nndesk_platform::SystemClipboardPort;
+#[cfg(test)]
+use nndesk_proto::ClipboardPayload;
+use nndesk_proto::SystemControlKind;
+use nndesk_proto::{AccessMode, ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{
     AppError, ControlMessage, StreamNegotiation, ports::system::HostPowerControlPort,
 };
-use nndesk_domain::{AccessMode, ChromaSubsampling, ColorDepth, VideoCodecKind};
-#[cfg(test)]
-use nndesk_infrastructure::SystemClipboardPort;
-#[cfg(test)]
-use nndesk_protocol::ClipboardPayload;
-use nndesk_protocol::SystemControlKind;
 #[cfg(test)]
 use tokio_util::sync::CancellationToken;
 
@@ -43,7 +43,7 @@ mod barrier_tests;
 
 /// 单会话系统控制副作用的原子脏标记与偏好状态。
 pub(crate) struct SessionControlState {
-    pub(crate) viewport_fit: Option<Arc<nndesk_infrastructure::HostViewportFitController>>,
+    pub(crate) viewport_fit: Option<Arc<nndesk_platform::HostViewportFitController>>,
     pub(crate) privacy_screen_active: Arc<AtomicBool>,
     pub(crate) host_muted_touched: Arc<AtomicBool>,
     pub(crate) host_audio_muted: Arc<AtomicBool>,
@@ -92,7 +92,7 @@ impl SessionControlState {
 
     pub(crate) fn with_viewport_fit(
         mut self,
-        ctrl: Option<Arc<nndesk_infrastructure::HostViewportFitController>>,
+        ctrl: Option<Arc<nndesk_platform::HostViewportFitController>>,
     ) -> Self {
         self.viewport_fit = ctrl;
         self

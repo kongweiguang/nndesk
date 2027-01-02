@@ -9,16 +9,16 @@ use std::sync::{
 use std::thread;
 use std::time::Duration;
 
-use nndesk_application::{
+use nndesk_media::{HostMediaConfig, HostMediaRunner};
+use nndesk_proto::CursorShapeUpdate;
+use nndesk_proto::{CursorCaptureMode, VideoCodecKind};
+use nndesk_session_core::{
     AppError, ShutdownDeadline,
     ports::media::{
         CaptureOutcome, CapturedFrame, CursorInfo, DisplayInfo, EncodedPacketMeta, EncoderConfig,
         PixelFormat, ScreenCapturer, VideoEncoder,
     },
 };
-use nndesk_domain::{CursorCaptureMode, VideoCodecKind};
-use nndesk_media::{HostMediaConfig, HostMediaRunner};
-use nndesk_protocol::CursorShapeUpdate;
 
 pub(super) struct SharedCapturer {
     state: Mutex<CaptureState>,

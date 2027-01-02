@@ -5,12 +5,12 @@
 use super::helpers::InMemoryBridgeState;
 
 use chrono::Utc;
-use nndesk_application::ports::{storage::AppSettings, transport::RelayPolicy};
-use nndesk_domain::{
+use nndesk_proto::{
     AccountScope, DEFAULT_TRANSFER_CHUNK_SIZE, Device, DeviceId, PortForwardDirection,
     PortMappingRule, PortProtocol, QuickLaunchApp, QuickLaunchPreset, TransferDirection,
     TransferId, TransferState, TransferTask, TransferTaskSpec, TransportPathKind,
 };
+use nndesk_session_core::ports::{storage::AppSettings, transport::RelayPolicy};
 use uuid::Uuid;
 
 use nndesk_ui::RegistrationMode;
@@ -205,7 +205,7 @@ pub(super) fn toggle_port_forward_rule(
 /// 断开内存态单个入站被控连接。
 pub(super) fn disconnect_incoming_controller(
     state: &mut InMemoryBridgeState,
-    session_id: nndesk_domain::SessionId,
+    session_id: nndesk_proto::SessionId,
 ) -> Result<(), String> {
     let before = state.incoming_controllers.len();
     state
@@ -223,12 +223,12 @@ pub(super) fn toggle_recent_target_favorite(
     target_input: &str,
 ) -> Result<Option<Device>, String> {
     let ticket = if target_input.trim().starts_with("nnd1:") {
-        nndesk_application::ShareTicket::decode(target_input.trim()).map_err(|e| e.to_string())?
+        nndesk_session_core::ShareTicket::decode(target_input.trim()).map_err(|e| e.to_string())?
     } else {
-        let ep = nndesk_domain::EndpointIdentity::parse(target_input.trim())
+        let ep = nndesk_proto::EndpointIdentity::parse(target_input.trim())
             .map_err(|e| e.to_string())?;
-        nndesk_application::ShareTicket {
-            address: nndesk_application::ports::transport::PeerAddress::from_endpoint(ep),
+        nndesk_session_core::ShareTicket {
+            address: nndesk_session_core::ports::transport::PeerAddress::from_endpoint(ep),
             device_name: None,
             os: None,
         }
@@ -241,13 +241,15 @@ pub(super) fn toggle_recent_target_favorite(
         existing.favorite = !existing.favorite;
         return Ok(Some(existing.clone()));
     }
-    let resolved_os = ticket.os.unwrap_or(nndesk_domain::DeviceOs::Unknown);
+    let resolved_os = ticket.os.unwrap_or(nndesk_proto::DeviceOs::Unknown);
     let name = ticket
         .device_name
         .as_deref()
-        .filter(|n| !nndesk_application::is_placeholder_device_name(n))
+        .filter(|n| !nndesk_session_core::is_placeholder_device_name(n))
         .map(str::to_owned)
-        .unwrap_or_else(|| nndesk_application::default_device_display_name(resolved_os).to_owned());
+        .unwrap_or_else(|| {
+            nndesk_session_core::default_device_display_name(resolved_os).to_owned()
+        });
     let mut created = Device::new(name, ticket.address.endpoint_id, resolved_os, Utc::now())
         .map_err(|e| e.to_string())?;
     created.favorite = true;

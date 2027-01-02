@@ -9,7 +9,7 @@ mod mac_vt_pacing;
 
 use std::time::{Duration, Instant};
 
-use nndesk_domain::{ColorDepth, VideoCodecKind};
+use nndesk_proto::{ColorDepth, VideoCodecKind};
 
 pub use mac_vt_pacing::{
     FRACTIONAL_PACER_JITTER_TOLERANCE_US, FractionalFramePacer, JitEncodeScheduler,

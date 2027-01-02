@@ -5,7 +5,7 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 
 use crate::codec::win_hevc_syntax::{
     BitReader, HevcPps, HevcSps, HevcVps, NAL_PPS, NAL_SPS, NAL_VPS, hevc_nal_type, is_hevc_idr,

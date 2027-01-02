@@ -3,7 +3,13 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::{
+use nndesk_desktop::{
+    shared_peer::now_unix_us,
+    viewer_session::{LiveViewerSession, ViewerSessionInit},
+};
+use nndesk_proto::CodecCapabilities;
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{
     AuthMethod, DisplayDescriptor, ReliableInputEvent, ViewerConnectRequest,
     ports::{
         media::{
@@ -12,12 +18,6 @@ use nndesk_application::{
         transport::TransportEndpoint,
     },
 };
-use nndesk_desktop::{
-    shared_peer::now_unix_us,
-    viewer_session::{LiveViewerSession, ViewerSessionInit},
-};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_protocol::CodecCapabilities;
 
 pub(super) struct DummyInjector;
 
@@ -444,7 +444,7 @@ async fn desktop_hevc_start_failure_recovers_without_disconnect() {
     while Instant::now() < wait_h264 {
         let snap = viewer.snapshot();
         assert!(
-            snap.phase == nndesk_domain::SessionPhase::Streaming,
+            snap.phase == nndesk_proto::SessionPhase::Streaming,
             "recoverable encoder fallback must keep streaming, phase={:?}, error={:?}",
             snap.phase,
             snap.last_error
@@ -484,7 +484,7 @@ async fn desktop_hevc_start_failure_recovers_without_disconnect() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let snap = truthful.expect("truthful host_hw_encode=false telemetry must arrive");
-    assert_eq!(snap.phase, nndesk_domain::SessionPhase::Streaming);
+    assert_eq!(snap.phase, nndesk_proto::SessionPhase::Streaming);
     assert_eq!(snap.telemetry.chroma, Some(ChromaSubsampling::Yuv420));
     assert_eq!(snap.telemetry.color_depth, Some(ColorDepth::Bit8));
     assert_eq!(snap.telemetry.host_hw_encode, Some(false));
@@ -690,7 +690,7 @@ async fn failed_update_profile_replacement_keeps_old_pipeline_without_publishing
     let settle_deadline = Instant::now() + Duration::from_millis(400);
     while Instant::now() < settle_deadline {
         let snap = viewer.snapshot();
-        assert_eq!(snap.phase, nndesk_domain::SessionPhase::Streaming);
+        assert_eq!(snap.phase, nndesk_proto::SessionPhase::Streaming);
         let neg = snap.negotiated.expect("old negotiation remains");
         assert_eq!(neg.selected_codec, VideoCodecKind::H264);
         assert_eq!(neg.chroma, ChromaSubsampling::Yuv420);

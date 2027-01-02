@@ -11,8 +11,8 @@ mod helper_spawn;
 
 use std::path::{Path, PathBuf};
 
-use nndesk_application::AppError;
-use nndesk_infrastructure::ManagedWorkerProcess;
+use nndesk_platform::ManagedWorkerProcess;
+use nndesk_session_core::AppError;
 use serde::{Deserialize, Serialize};
 
 #[cfg(windows)]

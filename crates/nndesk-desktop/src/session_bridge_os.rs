@@ -18,7 +18,7 @@ use std::{
 #[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::AtomicI32;
 
-use nndesk_application::{ControlMessage, SystemControlKind};
+use nndesk_session_core::{ControlMessage, SystemControlKind};
 
 /// Windows `ShowCursor` 隐藏循环上限，防止极端驱动状态导致无限循环。
 #[cfg(windows)]
@@ -154,7 +154,7 @@ pub fn reassert_hidden_cursor_if_active() {
         if should_reassert_macos_transparent_cursor(should_hide, applied, native_hide_failed())
             && is_gui_thread()
         {
-            nndesk_infrastructure::platform::mac_cursor::apply_transparent_nscursor();
+            nndesk_platform::platform::mac_cursor::apply_transparent_nscursor();
         }
     }
 }
@@ -419,8 +419,8 @@ fn macos_set_cursor_visible(visible: bool) -> bool {
         current_depth,
         hide_fn,
         show_fn,
-        nndesk_infrastructure::platform::mac_cursor::apply_transparent_nscursor,
-        nndesk_infrastructure::platform::mac_cursor::restore_arrow_and_invalidate_cursor_rects,
+        nndesk_platform::platform::mac_cursor::apply_transparent_nscursor,
+        nndesk_platform::platform::mac_cursor::restore_arrow_and_invalidate_cursor_rects,
     );
     MAC_HIDE_DEPTH.store(new_depth, Ordering::Release);
     confirmed

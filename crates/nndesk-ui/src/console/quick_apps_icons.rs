@@ -11,7 +11,7 @@ use gpui_kit::{
     prelude::*,
 };
 use image::{ImageDecoder, codecs::png::PngDecoder};
-use nndesk_domain::DeviceId;
+use nndesk_proto::DeviceId;
 
 use super::MainConsoleView;
 use crate::theme::ThemeTokens;

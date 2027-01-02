@@ -14,10 +14,10 @@ use gpui_kit::{
     component::{input::InputState, slider::SliderState},
     prelude::*,
 };
-use nndesk_application::{
+use nndesk_proto::{AccessMode, CursorMode, StreamProfile};
+use nndesk_session_core::{
     RemotePowerAction, ViewerSessionSnapshot, ports::media::VirtualDisplaySpec,
 };
-use nndesk_domain::{AccessMode, CursorMode, StreamProfile};
 
 use crate::{
     bridge::{AudioDeviceItem, PortForwardRuleView, SessionCommandBridge, ViewerCursorSnapshot},
@@ -205,7 +205,7 @@ pub struct RemoteSessionView {
     /// 鏈湴鍘熺敓鍏夋爣闅愯棌鏄惁宸茬‘璁ゅけ璐ワ紙鐢辨ˉ鎺ヤ笂鎶ワ級锛屽凡鐭ュけ璐ユ椂缁濅笉缁樺埗鑷畾涔夊彔鍔犮€?
     pub(crate) native_hide_failed: bool,
     /// 鏈€杩戜竴娆¤绠楀嚭鐨勬潈濞佹覆鏌撳喅绛栵紝渚涚粯鍒朵笌鍘熺敓鍏夋爣鍚屾鍏辩敤鍚屼竴鐪熷€笺€?
-    pub(crate) last_cursor_decision: nndesk_application::CursorRenderDecision,
+    pub(crate) last_cursor_decision: nndesk_session_core::CursorRenderDecision,
     /// OS 绐楀彛鐪熷疄婵€娲绘€侊紙鐢?`observe_window_activation` 鍥炶皟鍚屾锛夛紝
     /// 涓庨渶瑕?FullControl 鐨?`last_hook_state.canvas_active` 瑙ｈ€︼紝
     /// 纭繚 view-only 浼氳瘽涔熻兘姝ｇ‘娓叉煋瀹夸富鏉冨▉ RemoteOverlay銆?

@@ -39,18 +39,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_net::IrohTransportEndpoint;
+use nndesk_platform::{
+    EncryptedSecretVault, HostCloudBindingStateDto, SqliteDeviceRepository, TomlSettingsStore,
+};
+use nndesk_proto::{AccessPolicy, AccountScope, DeviceInfoItem, EndpointIdentity};
+use nndesk_session_core::{
     HostSessionOrchestrator,
     ports::{
         storage::AppSettings,
         transport::{PeerAddress, TransportEndpoint},
     },
 };
-use nndesk_domain::{AccessPolicy, AccountScope, DeviceInfoItem, EndpointIdentity};
-use nndesk_infrastructure::{
-    EncryptedSecretVault, HostCloudBindingStateDto, SqliteDeviceRepository, TomlSettingsStore,
-};
-use nndesk_transport::IrohTransportEndpoint;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
@@ -84,7 +84,7 @@ pub(crate) struct StoredAccountSession {
     #[serde(default)]
     pub(crate) relay_quic_cert_pem: Option<String>,
     #[serde(default)]
-    pub(crate) nat_discovery: Option<nndesk_infrastructure::cloud::server_client::NatDiscovery>,
+    pub(crate) nat_discovery: Option<nndesk_platform::cloud::server_client::NatDiscovery>,
 }
 
 /// 最近一次从 `/api/v1/health` 发现的自建中继元信息（含 QAD UDP 端口与证书固定 PEM）。
@@ -94,7 +94,7 @@ pub(crate) struct DiscoveredRelayInfo {
     pub(crate) relay_stun_ports: Option<[u16; 2]>,
     pub(crate) relay_quic_port: Option<u16>,
     pub(crate) relay_quic_cert_pem: Option<String>,
-    pub(crate) nat_discovery: Option<nndesk_infrastructure::cloud::server_client::NatDiscovery>,
+    pub(crate) nat_discovery: Option<nndesk_platform::cloud::server_client::NatDiscovery>,
 }
 
 /// 账号身份的显式三态；缺少 `user_id` 的旧会话不得被降级成未登录本地分支。
@@ -391,10 +391,10 @@ impl AccountSyncManager {
     pub(crate) fn session_sync_patch(
         &self,
         session_json: Option<String>,
-    ) -> nndesk_infrastructure::HostServiceConfigPatch {
-        nndesk_infrastructure::HostServiceConfigPatch {
-            account_session_json: nndesk_infrastructure::PatchValue::from_clearable(session_json),
-            ..nndesk_infrastructure::HostServiceConfigPatch::default()
+    ) -> nndesk_platform::HostServiceConfigPatch {
+        nndesk_platform::HostServiceConfigPatch {
+            account_session_json: nndesk_platform::PatchValue::from_clearable(session_json),
+            ..nndesk_platform::HostServiceConfigPatch::default()
         }
     }
 

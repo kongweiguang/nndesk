@@ -15,8 +15,8 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions, component::TitleBar, px, size,
 };
-use nndesk_application::{SystemControlKind, ports::storage::ThemePreference};
-use nndesk_domain::{DeviceId, SessionId};
+use nndesk_proto::{DeviceId, SessionId};
+use nndesk_session_core::{SystemControlKind, ports::storage::ThemePreference};
 use nndesk_ui::{
     ActiveThemePreferences, FileTransferView, RemoteSessionView, SystemControlAck,
     TerminalSessionBridge, TerminalView, i18n::tf, theme::apply_theme_preference,

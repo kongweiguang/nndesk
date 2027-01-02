@@ -2,14 +2,6 @@
 //! @author kongweiguang
 
 use super::*;
-use nndesk_application::{
-    DiscoveredWindow as Window, DiscoveredWindowKind as Kind, WindowCaptureTarget,
-    WindowDiscoveryPort,
-    host::standalone_app::{LaunchBook, LaunchPermit, WindowSession},
-};
-use nndesk_infrastructure::platform::{
-    DesktopKind, query_host_session_snapshot, win_window_discovery::WinWindowDiscoveryAdapter,
-};
 use nndesk_media::{
     input::win_window_input::{
         InputTarget, claims_input_ownership, held_window_input, inspect_window_input,
@@ -20,8 +12,16 @@ use nndesk_media::{
         window_media_retry_allowed,
     },
 };
-use nndesk_protocol::{AppWindowPauseReason as Pause, RemoteAppWindowState as CatalogState};
-use nndesk_transport::AbrController;
+use nndesk_net::AbrController;
+use nndesk_platform::platform::{
+    DesktopKind, query_host_session_snapshot, win_window_discovery::WinWindowDiscoveryAdapter,
+};
+use nndesk_proto::{AppWindowPauseReason as Pause, RemoteAppWindowState as CatalogState};
+use nndesk_session_core::{
+    DiscoveredWindow as Window, DiscoveredWindowKind as Kind, WindowCaptureTarget,
+    WindowDiscoveryPort,
+    host::standalone_app::{LaunchBook, LaunchPermit, WindowSession},
+};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     sync::Arc,
@@ -151,7 +151,7 @@ pub(super) fn resolve_input_binding(
     session: &mut WindowSession,
     binding: InputBindingRef,
     is_release: bool,
-    event: &nndesk_protocol::AppWindowInputEvent,
+    event: &nndesk_proto::AppWindowInputEvent,
     target: &Window,
 ) -> Option<(u16, u64, u64)> {
     let exact_bound = session
@@ -318,7 +318,7 @@ pub(super) fn run(
         crate::host_net_diag::peer_supports_live_preview(peer_capabilities.as_ref());
     let peer_supports_input_epoch = peer_capabilities
         .as_ref()
-        .is_some_and(|info| info.supports(nndesk_protocol::FEAT_STANDALONE_INPUT_EPOCH));
+        .is_some_and(|info| info.supports(nndesk_proto::FEAT_STANDALONE_INPUT_EPOCH));
     start
         .peer
         .set_video_target_bitrate_kbps(start.config.bitrate_kbps);
@@ -413,7 +413,7 @@ pub(super) fn run(
                 if state.start.cancel.is_cancelled() {
                     break;
                 }
-                if nndesk_application::host::standalone_app::input_matches_binding(
+                if nndesk_session_core::host::standalone_app::input_matches_binding(
                     &message, binding.0, binding.1, binding.2,
                 ) {
                     continue;

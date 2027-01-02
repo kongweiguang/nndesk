@@ -25,10 +25,10 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::FileTransferService;
-use nndesk_domain::{
+use nndesk_proto::{
     DeviceId, TransferDirection, TransferId, TransferState, TransferTask, TransportPathKind,
 };
+use nndesk_session_core::FileTransferService;
 use nndesk_ui::TransferProgressItem;
 use tokio::sync::Notify;
 

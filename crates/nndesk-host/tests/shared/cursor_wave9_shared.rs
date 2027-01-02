@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use nndesk_application::{CursorCaptureMode, CursorMode};
 use nndesk_media::CursorMailbox;
+use nndesk_session_core::{CursorCaptureMode, CursorMode};
 
 use super::shared_contract::host_cursor::CursorPublisher;
 use super::shared_contract::{

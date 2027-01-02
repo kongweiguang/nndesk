@@ -10,8 +10,8 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use nndesk_application::{MacKeyMapping, MacModifierTarget, ModifierMappingPolicy};
-use nndesk_domain::DeviceOs;
+use nndesk_proto::DeviceOs;
+use nndesk_session_core::{MacKeyMapping, MacModifierTarget, ModifierMappingPolicy};
 use nndesk_ui::current_local_os;
 
 use crate::viewer_session::LiveViewerSession;

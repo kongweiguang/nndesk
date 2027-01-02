@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use nndesk_application::{ControlMessage, resolve_h264_profile_hint};
 use nndesk_media::{EffectiveVideoFormat, EncoderSelectionRequest, HostEncoderRecoveryReceiver};
+use nndesk_session_core::{ControlMessage, resolve_h264_profile_hint};
 use tracing::warn;
 
 use super::rebuild::rebuild_media_runner_with_request;

@@ -5,12 +5,12 @@
 pub use super::session_types::*;
 use super::{OfferedRemoteFilesSummary, PortForwardRuleView, SystemControlAck};
 use crate::{AckOutcome, SystemControlAckTracker, TrackedSystemControlAck};
-use nndesk_application::{
+use nndesk_proto::{PrivacyScreenMode, StreamProfile};
+use nndesk_session_core::{
     DisplayModeDescriptor, IdrReason, LinkDiagReport, MacKeyMapping, ModifierMappingPolicy,
     PeerNetEnvSnapshot, ReliableInputEvent, RemotePowerAction, SessionTakeoverConflict,
     ports::media::VirtualDisplaySpec,
 };
-use nndesk_domain::{PrivacyScreenMode, StreamProfile};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 /// 独立远程桌面会话窗口的命令桥接接口，面向 `ViewerSessionOrchestrator` 与媒体管线解耦。

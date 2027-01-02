@@ -13,13 +13,13 @@ pub(crate) use ext_ops::{
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::tools::VirtualClipboardShelf;
 pub use nndesk_host_runtime::host_ext_handlers::WebRtcSessionSlot;
 use nndesk_host_runtime::host_ext_handlers::{GenericWebRtcOfferDeps, WebRtcBulkSpawner};
-use nndesk_infrastructure::HostFileAccessGuard;
 use nndesk_media::HostMediaRunner;
-use nndesk_protocol::WebRtcSignalKind;
-use nndesk_transport::{DisplayIdrNeededCallback, IrohPeerTransport};
+use nndesk_net::{DisplayIdrNeededCallback, IrohPeerTransport};
+use nndesk_platform::HostFileAccessGuard;
+use nndesk_proto::WebRtcSignalKind;
+use nndesk_session_core::tools::VirtualClipboardShelf;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -82,7 +82,7 @@ pub(crate) fn handle_desktop_webrtc_signal(
             peer_supports_resolved_path: Some(Arc::new(move || {
                 orch_webrtc
                     .peer_capabilities_ext(session_id)
-                    .is_some_and(|c| c.supports(nndesk_protocol::FEAT_TRANSFER_RESOLVED_PATH))
+                    .is_some_and(|c| c.supports(nndesk_proto::FEAT_TRANSFER_RESOLVED_PATH))
             })),
             cancel,
         };
@@ -107,13 +107,13 @@ pub(crate) fn handle_desktop_webrtc_signal(
 /// 接受浏览器 WebRTC `Offer` 时所需的桌面被控端会话依赖包。
 pub(crate) struct WebRtcOfferDeps {
     pub peer: Arc<IrohPeerTransport>,
-    pub session_id: nndesk_domain::SessionId,
+    pub session_id: nndesk_proto::SessionId,
     pub host_deps: HostRuntimeDeps,
     pub drop_target_resolver: Option<crate::host_bulk::DropTargetDirResolver>,
     pub file_guard: Arc<HostFileAccessGuard>,
     pub local_clip_shelf: Arc<VirtualClipboardShelf>,
     pub primary_runner: Arc<Mutex<Option<HostMediaRunner>>>,
     pub subordinate_runners: SubordinateDisplayMap,
-    pub granted_mode: nndesk_domain::AccessMode,
+    pub granted_mode: nndesk_proto::AccessMode,
     pub cancel: CancellationToken,
 }

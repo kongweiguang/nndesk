@@ -2,10 +2,10 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::AppError;
 use nndesk_media::{
     CaptureFactory, FrameBufferPool, HostMediaConfig, HostMediaRunner, SelectedEncoder,
 };
+use nndesk_session_core::AppError;
 
 use super::media_bootstrap::StartedHostMedia;
 use crate::host_net_diag::{capture_backend_short_label, default_platform_capture_backend_label};

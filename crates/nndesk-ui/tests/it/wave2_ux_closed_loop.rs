@@ -7,10 +7,10 @@
 
 use crate::support::InMemoryUiBridge;
 use chrono::Utc;
-use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::{
+use nndesk_proto::{
     ChromaSubsampling, Device, DeviceOs, EndpointIdentity, SessionPhase, VideoCodecKind,
 };
+use nndesk_session_core::ports::storage::AppSettings;
 use nndesk_ui::UiAppBridgeTools;
 use nndesk_ui::{
     PortForwardRuleView,

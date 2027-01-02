@@ -1,7 +1,7 @@
 //! 单窗口 BGRA 合成，所有相交计算只使用有效内容区而非编码器补边。
 //! @author kongweiguang
 
-use nndesk_application::{
+use nndesk_session_core::{
     DiscoveredWindow, DiscoveredWindowKind, DiscoveredWindowRect as Rect, WindowInstanceToken,
 };
 
@@ -79,7 +79,7 @@ pub fn composite(parent: Rect, output: &mut [u8], popup: Rect, pixels: &[u8]) ->
 #[cfg(windows)]
 pub(crate) mod native {
     use super::*;
-    use nndesk_application::{
+    use nndesk_session_core::{
         WindowCaptureError as Error, WindowCaptureTarget, WindowDiscoveryPort,
     };
     use windows::Win32::{

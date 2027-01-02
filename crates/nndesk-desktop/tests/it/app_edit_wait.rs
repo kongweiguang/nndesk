@@ -15,12 +15,12 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{ShutdownDeadline, ports::storage::DeviceRepository};
 use nndesk_desktop::{runtime::DesktopRuntime, ui_bridge::DesktopUiBridge};
-use nndesk_domain::{
+use nndesk_platform::DataDirLayout;
+use nndesk_proto::{
     Device, DeviceOs, EndpointIdentity, LocalDeviceProvenance, QuickAppLaunchMode, QuickLaunchApp,
 };
-use nndesk_infrastructure::DataDirLayout;
+use nndesk_session_core::{ShutdownDeadline, ports::storage::DeviceRepository};
 use tempfile::TempDir;
 
 /// 锁被占用直到界面超时后，迟到的编辑不能再修改持久化状态。

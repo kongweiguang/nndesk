@@ -4,11 +4,11 @@
 
 use std::time::Duration;
 
-use nndesk_domain::EndpointIdentity;
-use nndesk_infrastructure::{
+use nndesk_platform::{
     HOST_CONTROL_PIPE_NAME, HostServiceRequest, HostServiceResponse, HostServiceSnapshot,
     send_host_control_request,
 };
+use nndesk_proto::EndpointIdentity;
 
 pub(super) const INITIAL_PIPE_WAIT_BUDGET: Duration = Duration::from_secs(6);
 pub(super) const ADOPT_RESPAWN_WAIT_BUDGET: Duration = Duration::from_secs(8);

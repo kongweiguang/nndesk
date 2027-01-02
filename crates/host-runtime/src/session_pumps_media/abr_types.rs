@@ -4,14 +4,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{
+use nndesk_media::HostMediaRunner;
+use nndesk_net::{AbrController, IrohPeerTransport, RelayCapPolicy};
+use nndesk_proto::DisplayDescriptor;
+use nndesk_proto::SessionId;
+use nndesk_session_core::{
     HostSessionOrchestrator,
     ports::media::{DisplayInfo, EncoderConfig, InputInjector},
 };
-use nndesk_domain::SessionId;
-use nndesk_media::HostMediaRunner;
-use nndesk_protocol::DisplayDescriptor;
-use nndesk_transport::{AbrController, IrohPeerTransport, RelayCapPolicy};
 use tokio_util::sync::CancellationToken;
 
 use crate::{

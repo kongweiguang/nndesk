@@ -4,8 +4,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::RemotePowerAction;
-use nndesk_domain::{DeviceId, DeviceOs};
+use nndesk_proto::{DeviceId, DeviceOs};
+use nndesk_session_core::RemotePowerAction;
 
 use super::ConsoleModal;
 use crate::DeviceActionContext;
@@ -226,8 +226,8 @@ pub(super) fn all_modal_focus_policies() -> Vec<ConsoleModalFocusPolicy> {
             peer_name: "测试设备".to_owned(),
             peer_os: DeviceOs::Windows,
             target_input: "a".repeat(64),
-            access_mode: nndesk_domain::AccessMode::FullControl,
-            profile: nndesk_domain::StreamProfile::balanced(),
+            access_mode: nndesk_proto::AccessMode::FullControl,
+            profile: nndesk_proto::StreamProfile::balanced(),
             preferred_display_id: None,
         },
         ConsoleModal::ConfirmDisableHostService,

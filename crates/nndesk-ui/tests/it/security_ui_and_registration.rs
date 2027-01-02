@@ -3,9 +3,9 @@
 //! @author kongweiguang
 
 use crate::support::InMemoryUiBridge;
-use nndesk_application::ports::storage::AppSettings;
-use nndesk_application::ports::system::{PermissionStatus, PlatformPermissionState};
-use nndesk_domain::{AccessMode, DeviceOs, EndpointIdentity};
+use nndesk_proto::{AccessMode, DeviceOs, EndpointIdentity};
+use nndesk_session_core::ports::storage::AppSettings;
+use nndesk_session_core::ports::system::{PermissionStatus, PlatformPermissionState};
 use nndesk_ui::{
     HostPlatformCapabilities, RegistrationError, RegistrationErrorKind, RegistrationMode,
     SessionFeature, UiAppBridge,

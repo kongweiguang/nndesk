@@ -1,7 +1,7 @@
 //! 窗口级意图；由组合根绑定当前代次，不允许 UI 另选桌面或请求关闭远程进程。
 //! @author kongweiguang
 
-use nndesk_application::{KeyState, ModifierFlags, MouseButton, NormalizedCoord};
+use nndesk_session_core::{KeyState, ModifierFlags, MouseButton, NormalizedCoord};
 
 use super::AppWindowQualityPreset;
 

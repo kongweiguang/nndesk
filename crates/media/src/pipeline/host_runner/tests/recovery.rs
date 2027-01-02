@@ -10,14 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_proto::VideoCodecKind;
+use nndesk_session_core::{
     AppError, ShutdownDeadline,
     ports::media::{
         CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig, PixelFormat,
         ScreenCapturer, VideoEncoder,
     },
 };
-use nndesk_domain::VideoCodecKind;
 
 use super::fixtures::{NoopEncoder, RecordingCapturer};
 use crate::pipeline::{

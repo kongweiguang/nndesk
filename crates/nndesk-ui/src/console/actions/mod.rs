@@ -8,7 +8,7 @@ mod launch;
 mod refresh;
 
 use gpui_kit::Context;
-use nndesk_domain::{Device, DeviceId, DeviceInfoItem};
+use nndesk_proto::{Device, DeviceId, DeviceInfoItem};
 
 pub use super::actions_settings::relay_policy_matches_url;
 use crate::console::{
@@ -364,11 +364,11 @@ impl MainConsoleView {
 fn extract_recent_endpoint_key(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.starts_with("nnd1:") {
-        nndesk_application::ShareTicket::decode(trimmed)
+        nndesk_session_core::ShareTicket::decode(trimmed)
             .ok()
             .map(|t| t.address.endpoint_id.as_str().to_ascii_lowercase())
     } else {
-        nndesk_domain::EndpointIdentity::parse(trimmed)
+        nndesk_proto::EndpointIdentity::parse(trimmed)
             .ok()
             .map(|ep| ep.as_str().to_ascii_lowercase())
     }

@@ -4,7 +4,7 @@
 
 use std::sync::atomic::Ordering;
 
-use nndesk_application::AppError;
+use nndesk_session_core::AppError;
 use tracing::{error, warn};
 
 use super::{

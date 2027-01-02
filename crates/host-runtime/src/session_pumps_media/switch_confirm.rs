@@ -4,10 +4,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{ControlMessage, HostSessionOrchestrator};
-use nndesk_domain::SessionId;
 use nndesk_media::HostMediaRunner;
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::SessionId;
+use nndesk_session_core::{ControlMessage, HostSessionOrchestrator};
 use tracing::debug;
 
 use super::abr_types::{DisplaySwitchAction, MAX_DISPLAY_SWITCH_RETRIES, settle_display_switch};

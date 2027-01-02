@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::ports::media::{DecodedFrame, PixelFormat};
+use nndesk_session_core::ports::media::{DecodedFrame, PixelFormat};
 
 use super::PooledBuffer;
 

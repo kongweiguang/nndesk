@@ -4,16 +4,16 @@
 
 use std::{future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Instant};
 
-use nndesk_application::{
+use nndesk_net::{EndpointConfig, IrohPeerTransport, IrohTransportEndpoint};
+use nndesk_proto::EndpointIdentity;
+use nndesk_proto::{DatagramPacket, VideoFrameHeader};
+use nndesk_session_core::{
     AppError, BulkChannelKind, ControlMessage,
     ports::transport::{
         BulkStream, IncomingVideoFrame, PeerAddress, PeerConnectionStats, PeerPathIdentity,
         PeerTransport, TransportEndpoint,
     },
 };
-use nndesk_domain::EndpointIdentity;
-use nndesk_protocol::{DatagramPacket, VideoFrameHeader};
-use nndesk_transport::{EndpointConfig, IrohPeerTransport, IrohTransportEndpoint};
 use tracing::warn;
 
 use crate::shared_peer::SharedPeerTransport;
@@ -22,7 +22,7 @@ type BoxedPeerFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// 判断采集或远端断线错误是否属于 Windows 安全桌面（UAC/锁屏/非交互会话 `0x80070005`）权限拒绝。
 pub fn is_access_denied_or_uac_reason(reason: &str) -> bool {
-    nndesk_application::is_windows_access_denied_reason(reason)
+    nndesk_session_core::is_windows_access_denied_reason(reason)
 }
 
 /// 将实时 mDNS 局域网地址、设备簿私网缓存与云端地址提示智能合并并排序：
@@ -54,7 +54,7 @@ pub fn enrich_peer_address_with_hints(
         .iter()
         .chain(cloud_hint.into_iter().flat_map(|h| h.direct_addrs.iter()));
     for addr in secondary_iter {
-        let is_lan = nndesk_transport::has_lan_direct_addr(std::slice::from_ref(addr));
+        let is_lan = nndesk_net::has_lan_direct_addr(std::slice::from_ref(addr));
         if is_lan {
             push_unique(&mut lan_bucket, &wan_bucket, addr);
         } else {

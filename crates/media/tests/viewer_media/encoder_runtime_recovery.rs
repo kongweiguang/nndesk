@@ -8,16 +8,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError,
-    ports::media::{EncoderConfig, H264ProfileHint, VideoEncoder},
-};
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_media::{
     CodecBackendKind, ENCODER_RECOVERY_MIN_INTERVAL, ENCODER_RUNTIME_FAILURE_THRESHOLD,
     EffectiveVideoFormat, EncoderBackendChoice, EncoderCandidate, EncoderFailureKind,
     EncoderFailureTracker, EncoderSelectionOverride, EncoderSelectionRequest, select_encoder,
     set_hardware_codec_user_enabled,
+};
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
+use nndesk_session_core::{
+    AppError,
+    ports::media::{EncoderConfig, H264ProfileHint, VideoEncoder},
 };
 
 static GUARD_LOCK: Mutex<()> = Mutex::new(());

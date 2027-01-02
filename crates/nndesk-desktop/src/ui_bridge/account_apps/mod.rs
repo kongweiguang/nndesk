@@ -6,12 +6,12 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{
-    ControlMessage, InstalledAppDescriptor, ports::system::RemoteAppCatalogEntry,
-};
-use nndesk_domain::{
+use nndesk_proto::{
     AccessMode, Device, DeviceDiscoverySource, DeviceId, QuickAppLaunchMode, QuickLaunchApp,
     RegistrationError,
+};
+use nndesk_session_core::{
+    ControlMessage, InstalledAppDescriptor, ports::system::RemoteAppCatalogEntry,
 };
 use nndesk_ui::{AccountSessionSnapshot, ServerProbeResult, SessionLaunchRequest, i18n::t};
 use tracing::warn;
@@ -185,10 +185,10 @@ impl DesktopUiBridge {
     /// 等待锁时允许取消，开始写入后等待实际结果，避免超时后仍悄悄提交。
     fn persist_apps<F, Fut>(&self, device_id: DeviceId, apply: F) -> Result<Device, String>
     where
-        F: FnOnce(Arc<nndesk_application::DeviceDirectoryService>, DeviceId) -> Fut
+        F: FnOnce(Arc<nndesk_session_core::DeviceDirectoryService>, DeviceId) -> Fut
             + Send
             + 'static,
-        Fut: Future<Output = Result<Device, nndesk_application::AppError>> + Send + 'static,
+        Fut: Future<Output = Result<Device, nndesk_session_core::AppError>> + Send + 'static,
     {
         self.persist_apps_with_timeout(device_id, Duration::from_secs(12), apply)
     }
@@ -202,10 +202,10 @@ impl DesktopUiBridge {
         apply: F,
     ) -> Result<Device, String>
     where
-        F: FnOnce(Arc<nndesk_application::DeviceDirectoryService>, DeviceId) -> Fut
+        F: FnOnce(Arc<nndesk_session_core::DeviceDirectoryService>, DeviceId) -> Fut
             + Send
             + 'static,
-        Fut: Future<Output = Result<Device, nndesk_application::AppError>> + Send + 'static,
+        Fut: Future<Output = Result<Device, nndesk_session_core::AppError>> + Send + 'static,
     {
         self.persist_apps_with_timeout(device_id, timeout, apply)
     }
@@ -218,10 +218,10 @@ impl DesktopUiBridge {
         apply: F,
     ) -> Result<Device, String>
     where
-        F: FnOnce(Arc<nndesk_application::DeviceDirectoryService>, DeviceId) -> Fut
+        F: FnOnce(Arc<nndesk_session_core::DeviceDirectoryService>, DeviceId) -> Fut
             + Send
             + 'static,
-        Fut: Future<Output = Result<Device, nndesk_application::AppError>> + Send + 'static,
+        Fut: Future<Output = Result<Device, nndesk_session_core::AppError>> + Send + 'static,
     {
         if is_real_gui_thread() {
             return Err(t("desktop.bridge.gui_thread_io_blocked").to_owned());

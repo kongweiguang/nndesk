@@ -11,17 +11,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_session_core::{
     AppError, IdrReason,
     ports::{media::EncodedFrame, transport::IncomingVideoFrame},
 };
 
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     DEFAULT_FRAME_POOL_MAX_BYTES, DecoderFactory, FrameBufferPool, ViewerMediaRunner,
 };
-use nndesk_protocol::FrameFlags;
-use nndesk_transport::VideoRecvEvent;
+use nndesk_net::VideoRecvEvent;
+use nndesk_proto::FrameFlags;
+use nndesk_proto::VideoCodecKind;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -195,8 +195,8 @@ pub const fn first_frame_idr_retry_delay(attempt: u32) -> Duration {
 /// 「用户取消/会话关闭（调用方 cancel 已触发）」与「视频流意外 EOF/传输错误」，
 /// 避免后者吞掉错误后 UI 永久停留在 `SessionPhase::Streaming` 等待首帧黑屏。
 pub(super) async fn recv_next_video_event(
-    transport: &Arc<dyn nndesk_application::ports::transport::PeerTransport>,
-    iroh_peer: Option<&Arc<nndesk_transport::IrohPeerTransport>>,
+    transport: &Arc<dyn nndesk_session_core::ports::transport::PeerTransport>,
+    iroh_peer: Option<&Arc<nndesk_net::IrohPeerTransport>>,
 ) -> Result<Option<VideoRecvEvent>, AppError> {
     if let Some(peer) = iroh_peer {
         peer.recv_video_event().await
@@ -393,7 +393,7 @@ pub(super) async fn dispatch_to_secondary_decoder(
     session: &Arc<LiveViewerSession>,
     secondary_decoders: &Arc<Mutex<HashMap<u16, ViewerMediaRunner>>>,
     secondary_gates: &mut HashMap<u16, ViewerFrameRecoveryGate>,
-    active_negotiated: &Arc<Mutex<nndesk_application::StreamNegotiation>>,
+    active_negotiated: &Arc<Mutex<nndesk_session_core::StreamNegotiation>>,
     dispatch: SecondaryFrameDispatch,
     idr_dispatcher: &IdrRequestDispatcher,
 ) {

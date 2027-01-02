@@ -17,7 +17,24 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
+use nndesk_host::{
+    HeadlessHostConfig, HeadlessHostRuntime,
+    fs_browser::list_directory_blocking,
+    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
+};
+use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
+use nndesk_platform::{
+    DataDirLayout, MemoryClipboardBackend, MemoryMasterKeyProvider, SystemClipboardPort,
+};
+use nndesk_proto::{
+    AccessMode, DeviceOs, PrivacyScreenMode, StreamProfile, TransferId, VideoCodecKind,
+};
+use nndesk_proto::{
+    BulkFrame, CodecCapabilities, ControlMessage, FileBrowserFrame, FileTransferFrame,
+    HostPlatformCapabilities, ReliableInputEvent, RemoteFsEntryKind, SystemControlKind,
+    protocol::bulk::compute_blake3,
+};
+use nndesk_session_core::{
     AppError, AuthMethod, BulkChannelKind, RemotePowerAction, ShutdownDeadline,
     ViewerConnectRequest, ViewerSessionOrchestrator,
     ports::{
@@ -29,23 +46,6 @@ use nndesk_application::{
         transport::{PeerTransport, TransportEndpoint},
     },
 };
-use nndesk_domain::{
-    AccessMode, DeviceOs, PrivacyScreenMode, StreamProfile, TransferId, VideoCodecKind,
-};
-use nndesk_host::{
-    HeadlessHostConfig, HeadlessHostRuntime,
-    fs_browser::list_directory_blocking,
-    session_pumps::{CapturerFactoryFn, InjectorFactoryFn},
-};
-use nndesk_infrastructure::{
-    DataDirLayout, MemoryClipboardBackend, MemoryMasterKeyProvider, SystemClipboardPort,
-};
-use nndesk_protocol::{
-    BulkFrame, CodecCapabilities, ControlMessage, FileBrowserFrame, FileTransferFrame,
-    HostPlatformCapabilities, ReliableInputEvent, RemoteFsEntryKind, SystemControlKind,
-    bulk::compute_blake3,
-};
-use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -165,7 +165,7 @@ impl VirtualDisplayPort for NoopVirtualDisplay {
         Ok(VirtualDisplayHandle {
             display_id: 1,
             slot: 0,
-            mode: nndesk_domain::VirtualDisplayMode::Extend,
+            mode: nndesk_proto::VirtualDisplayMode::Extend,
             token: "noop-vdd".to_owned(),
         })
     }

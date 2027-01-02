@@ -4,8 +4,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::ports::storage::SecretVault;
-use nndesk_infrastructure::UNATTENDED_PASSWORD_HASH_KEY;
+use nndesk_platform::UNATTENDED_PASSWORD_HASH_KEY;
+use nndesk_session_core::ports::storage::SecretVault;
 use nndesk_ui::i18n::{t, tf};
 use zeroize::Zeroizing;
 
@@ -24,16 +24,16 @@ pub(super) struct LocalCredentialCheckpoint {
 /// 防止启动期 Vault 读取异常使 `ServiceHostClient` 记忆为 `Unchanged` 时在失败回滚后残留新密码。
 pub(super) fn checkpoint_secret_patch(
     checkpoint: &LocalCredentialCheckpoint,
-) -> nndesk_infrastructure::PatchValue<String> {
+) -> nndesk_platform::PatchValue<String> {
     match checkpoint
         .challenge_secret
         .as_ref()
         .filter(|sec| !sec.is_empty())
     {
-        Some(sec) => nndesk_infrastructure::PatchValue::Set(
-            nndesk_infrastructure::encode_host_secret_b64(sec.as_slice()),
-        ),
-        None => nndesk_infrastructure::PatchValue::Clear,
+        Some(sec) => nndesk_platform::PatchValue::Set(nndesk_platform::encode_host_secret_b64(
+            sec.as_slice(),
+        )),
+        None => nndesk_platform::PatchValue::Clear,
     }
 }
 
@@ -228,17 +228,17 @@ pub(super) async fn persist_auth_mode_fenced(
 pub(super) async fn rollback_committed_unattended_state(
     runtime: &DesktopRuntime,
     checkpoint: &LocalCredentialCheckpoint,
-    rollback_secret: nndesk_infrastructure::PatchValue<String>,
+    rollback_secret: nndesk_platform::PatchValue<String>,
     previous_auth_mode: nndesk_ui::AssistAuthMode,
 ) -> Result<(), String> {
     let local_result = restore_local_checkpoint(runtime, checkpoint).await;
     let service_result = if let Some(ref svc) = runtime.service_host {
-        let rollback_patch = nndesk_infrastructure::HostServiceConfigPatch {
+        let rollback_patch = nndesk_platform::HostServiceConfigPatch {
             unattended_secret_b64: rollback_secret,
             assist_auth_mode: Some(crate::service_host_client::map_ui_auth_mode_to_dto(
                 previous_auth_mode,
             )),
-            ..nndesk_infrastructure::HostServiceConfigPatch::default()
+            ..nndesk_platform::HostServiceConfigPatch::default()
         };
         match tokio::time::timeout(Duration::from_secs(3), svc.update_config(rollback_patch)).await
         {

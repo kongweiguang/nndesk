@@ -4,9 +4,9 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_application::{ControlMessage, ports::system::HostPowerControlPort};
-use nndesk_protocol::MobileViewportFitParams;
-use nndesk_transport::IrohPeerTransport;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::MobileViewportFitParams;
+use nndesk_session_core::{ControlMessage, ports::system::HostPowerControlPort};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 

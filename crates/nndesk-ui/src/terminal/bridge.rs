@@ -8,12 +8,12 @@
 use std::{collections::VecDeque, sync::Mutex};
 
 use gpui_kit::Keystroke;
-use nndesk_application::{
-    MAX_PERSISTENT_TERMINAL_SESSIONS, TerminalOutputChunk, TerminalSessionInfo,
-};
-use nndesk_domain::{
+use nndesk_proto::{
     MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS,
     validate_terminal_dimensions,
+};
+use nndesk_session_core::{
+    MAX_PERSISTENT_TERMINAL_SESSIONS, TerminalOutputChunk, TerminalSessionInfo,
 };
 
 /// 远程持久化终端视图与桌面宿主运行时之间的无运行时同步桥接接口。

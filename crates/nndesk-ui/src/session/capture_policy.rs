@@ -6,8 +6,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Keystroke, Window};
-use nndesk_application::RemotePowerAction;
-use nndesk_domain::{AccessMode, SessionPhase};
+use nndesk_proto::{AccessMode, SessionPhase};
+use nndesk_session_core::RemotePowerAction;
 
 use crate::bridge::SessionPointerLockMode;
 use crate::session::{

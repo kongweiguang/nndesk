@@ -16,7 +16,7 @@ pub struct SubordinateDisplayMap {
     pub(super) budget: Arc<nndesk_media::pipeline::stream_budget::StreamBudget>,
     pub(super) total: Arc<Mutex<EncoderConfig>>,
     pub(super) wire_seqs: Arc<Mutex<HashMap<u16, u64>>>,
-    pub(super) webrtc_bridge: Arc<Mutex<Option<nndesk_transport::WebRtcHostBridge>>>,
+    pub(super) webrtc_bridge: Arc<Mutex<Option<nndesk_net::WebRtcHostBridge>>>,
     /// 最近一次 ABR 观测到的真实主屏；默认 0 仅用于尚未取得会话拓扑的启动过渡。
     pub(super) primary_display_id: Arc<Mutex<u16>>,
     /// 会话传输弱绑定，供没有 peer 参数的退订、拔屏及恢复路径同步同一权威快照。
@@ -160,7 +160,7 @@ impl SubordinateDisplayMap {
     /// 处理首次或迟到的对端能力声明，并立即补发所有流的当前呈现与快照。
     pub fn handle_peer_capabilities(&self, feature_bits: u64) {
         self.set_still_refinement_enabled(
-            (feature_bits & nndesk_protocol::FEAT_STILL_REFINEMENT) != 0,
+            (feature_bits & nndesk_proto::FEAT_STILL_REFINEMENT) != 0,
         );
         let _ = self
             .cursor
