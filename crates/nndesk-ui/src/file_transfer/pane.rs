@@ -226,6 +226,7 @@ fn render_pane_toolbar(
                 .xsmall()
                 .disabled(!pane.can_go_back() || pane.loading)
                 .icon(IconName::ArrowLeft)
+                .tooltip(crate::i18n::t("tools.file_transfer.action.back"))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.go_back(side, cx);
                 })),
@@ -236,6 +237,7 @@ fn render_pane_toolbar(
                 .xsmall()
                 .disabled(!pane.can_go_up() || pane.loading)
                 .icon(IconName::ArrowUp)
+                .tooltip(crate::i18n::t("tools.file_transfer.tooltip.up"))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.go_up(side, cx);
                 })),
@@ -246,6 +248,7 @@ fn render_pane_toolbar(
                 .xsmall()
                 .disabled(pane.loading)
                 .icon(IconName::RefreshCw)
+                .tooltip(crate::i18n::t("tools.file_transfer.tooltip.refresh"))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.refresh_pane(side, cx);
                 })),
@@ -256,6 +259,7 @@ fn render_pane_toolbar(
                 .xsmall()
                 .disabled(pane.is_at_root() || pane.loading)
                 .icon(IconName::FolderPlus)
+                .tooltip(crate::i18n::t("tools.file_transfer.tooltip.new_folder"))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.toggle_new_folder_bar(side, window, cx);
                 })),

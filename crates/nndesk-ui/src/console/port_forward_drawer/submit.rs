@@ -36,6 +36,33 @@ pub use crate::console::port_forward_rules::{
     resolve_port_forward_toggle_feedback,
 };
 
+/// 复用 `MainConsoleView::pf_conflict_cache` 避免渲染热路径每帧执行 `TcpListener::bind`。
+pub(super) fn resolve_cached_port_conflict(
+    view: &MainConsoleView,
+    local_raw: &str,
+) -> Option<LocalPortConflictAdvice> {
+    let rules_sig: u64 =
+        view.port_forward_rules
+            .iter()
+            .fold(view.port_forward_rules.len() as u64, |acc, item| {
+                acc.wrapping_mul(31)
+                    .wrapping_add(u64::from(item.rule.bind_port))
+                    .wrapping_mul(3)
+                    .wrapping_add(u64::from(item.rule.enabled))
+            });
+    let mut cache = view.pf_conflict_cache.borrow_mut();
+    if let Some((cached_raw, cached_sig, advice)) = cache.as_ref()
+        && cached_raw == local_raw
+        && *cached_sig == rules_sig
+    {
+        advice.clone()
+    } else {
+        let next = evaluate_local_port_conflict(local_raw, view.bridge.as_ref());
+        *cache = Some((local_raw.to_owned(), rules_sig, next.clone()));
+        next
+    }
+}
+
 /// 渲染单条端口映射规则卡片：展示状态点、`rule.name`、内网跳板标记、等宽地址、`复制地址` 按钮、`Switch` 启停与删除按钮。
 pub(super) fn render_rule_card(
     item: &PortForwardRuleView,

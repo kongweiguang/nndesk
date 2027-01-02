@@ -103,7 +103,7 @@ impl Render for RemoteSessionView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(theme.hero_canvas_bg)
+            .bg(theme.stage_bg)
             .text_color(theme.foreground)
             .on_key_down(
                 cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
@@ -167,12 +167,21 @@ impl Render for RemoteSessionView {
                             window.prevent_default();
                         }
                     } else if matches!(key.as_str(), "enter" | "return")
+                        && view.focus_handle.is_focused(window)
                         && !view.has_blocking_overlay()
                         && (view.snapshot.phase == SessionPhase::Failed
                             || (view.snapshot.phase == SessionPhase::Closed
                                 && view.snapshot.last_error.is_some()))
                     {
-                        view.trigger_reconnect_from_overlay(cx);
+                        if view
+                            .bridge
+                            .last_takeover_conflict()
+                            .is_some_and(|c| c.takeover_allowed)
+                        {
+                            view.trigger_takeover_from_overlay(cx);
+                        } else {
+                            view.trigger_reconnect_from_overlay(cx);
+                        }
                         cx.stop_propagation();
                         window.prevent_default();
                     }

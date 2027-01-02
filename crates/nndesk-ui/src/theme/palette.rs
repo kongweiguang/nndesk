@@ -41,11 +41,8 @@ pub struct ThemePalette {
     pub window_close_hover: Hsla,
     pub hero_canvas_bg: Hsla,
     pub hero_canvas_offline_bg: Hsla,
-    pub hero_orb_outer: Hsla,
-    pub hero_orb_fill: Hsla,
-    pub hero_orb_inner: Hsla,
-    pub hero_orb_border: Hsla,
-    pub hero_orb_glow: Hsla,
+    /// 远控视频画布留白/黑边舞台底色（中性深灰黑，避免蓝偏色板干扰校色与画面观感）。
+    pub stage_bg: Hsla,
     pub hero_cta_bg: Hsla,
     pub hero_cta_border: Hsla,
     pub hero_spec_bg: Hsla,
@@ -94,9 +91,6 @@ fn light_palette() -> ThemePalette {
     let slate_900: Hsla = rgb(0x0F172A).into();
     let white: Hsla = rgb(0xFFFFFF).into();
     let hud_base: Hsla = rgb(0x0A0C10).into();
-    let hero_orb: Hsla = rgb(0x38BDF8).into();
-    let hero_blue: Hsla = rgb(0x2563EB).into();
-    let hero_indigo: Hsla = rgb(0x818CF8).into();
 
     ThemePalette {
         background: white,
@@ -130,11 +124,7 @@ fn light_palette() -> ThemePalette {
         window_close_hover: rgb(0xE81123).into(),
         hero_canvas_bg: rgb(0x070D1D).into(),
         hero_canvas_offline_bg: rgb(0x1B212D).into(),
-        hero_orb_outer: hero_blue.opacity(0.14),
-        hero_orb_fill: hero_orb.opacity(0.16),
-        hero_orb_inner: hero_indigo.opacity(0.18),
-        hero_orb_border: white.opacity(0.10),
-        hero_orb_glow: hero_blue.opacity(0.32),
+        stage_bg: rgb(0x0D1016).into(),
         hero_cta_bg: slate_900.opacity(0.58),
         hero_cta_border: white.opacity(0.28),
         hero_spec_bg: Hsla::from(rgb(0x000000)).opacity(0.42),
@@ -191,9 +181,6 @@ fn dark_palette() -> ThemePalette {
     let white: Hsla = rgb(0xFFFFFF).into();
     let black: Hsla = rgb(0x000000).into();
     let hud_base: Hsla = rgb(0x0A0C10).into();
-    let hero_orb: Hsla = rgb(0x38BDF8).into();
-    let hero_blue: Hsla = rgb(0x2563EB).into();
-    let hero_indigo: Hsla = rgb(0x818CF8).into();
     let slate_900: Hsla = rgb(0x0F172A).into();
 
     ThemePalette {
@@ -228,11 +215,7 @@ fn dark_palette() -> ThemePalette {
         window_close_hover: rgb(0xE81123).into(),
         hero_canvas_bg: rgb(0x070C1A).into(),
         hero_canvas_offline_bg: rgb(0x191E28).into(),
-        hero_orb_outer: hero_blue.opacity(0.13),
-        hero_orb_fill: hero_orb.opacity(0.15),
-        hero_orb_inner: hero_indigo.opacity(0.16),
-        hero_orb_border: white.opacity(0.10),
-        hero_orb_glow: hero_blue.opacity(0.30),
+        stage_bg: rgb(0x0A0C10).into(),
         hero_cta_bg: slate_900.opacity(0.64),
         hero_cta_border: white.opacity(0.28),
         hero_spec_bg: black.opacity(0.46),

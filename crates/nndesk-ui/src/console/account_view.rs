@@ -293,7 +293,7 @@ fn render_signed_in_card(
                         })
                         .child(
                             Button::new("account-sync-now")
-                                .primary()
+                                .outline()
                                 .small()
                                 .disabled(busy)
                                 .icon(IconName::RefreshCw)

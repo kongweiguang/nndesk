@@ -35,7 +35,7 @@ use crate::{
 use super::*;
 
 impl RemoteSessionView {
-    /// 鎷疯礉褰撳墠浼氳瘽绾у畨鍏ㄧ姸鎬佸揩鐓э紝渚涚粯鍒朵笌寮瑰眰閫昏緫璇诲彇锛岄伩鍏嶆寔鏈変簰鏂ラ攣璺?UI 鍥炶皟銆?
+    /// 拷贝当前会话级安全状态快照，供绘制与弹层逻辑读取，避免持有互斥锁跨 UI 回调。
     pub(crate) fn control_ack_snapshot(&self) -> SystemControlAckTracker {
         self.control_ack
             .lock()
@@ -43,7 +43,7 @@ impl RemoteSessionView {
             .clone()
     }
 
-    /// 鍦ㄤ簰鏂ヤ繚鎶や笅淇敼鍏变韩纭鐘舵€佹満锛岀‘淇濆鏄剧ず鍣ㄧ獥鍙ｅ鍚屼竴瀹夊叏鎿嶄綔鍙兘鎻愪氦涓€娆°€?
+    /// 在互斥保护下修改共享确认状态机，确保多显示器窗口对同一安全操作只能提交一次。
     pub(crate) fn with_control_ack<R>(
         &self,
         f: impl FnOnce(&mut SystemControlAckTracker) -> R,
@@ -52,7 +52,7 @@ impl RemoteSessionView {
         f(&mut guard)
     }
 
-    /// 鍒涘缓浼氳瘽鏃跺彧鍦ㄨ鍥句繚鐣欏凡纭妲戒綅锛屽湪閫旀寕杞介殢鎺у埗鍥炴墽缁熶竴鍒濆鍖栧拰鍥炴敹銆?
+    /// 创建会话时只在视图保留已确认槽位，在途挂载随控制回执统一初始化和回收。
     pub fn new(
         device_name: impl Into<String>,
         snapshot: ViewerSessionSnapshot,
@@ -149,6 +149,11 @@ impl RemoteSessionView {
                 .default_value("127.0.0.1")
         });
         let pf_remote_port_input = cx.new(|cx| InputState::new(window, cx).placeholder("5432"));
+        let failed_auth_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::i18n::t("session.overlays.failed_auth_placeholder"))
+                .masked(true)
+        });
         let mut subs = vec![br_sub, vol_sub];
         for pf_input in [
             &pf_name_input,
@@ -179,17 +184,17 @@ impl RemoteSessionView {
             view.reset_os_input_hooks();
             view.release_input_guard(cx);
         });
-        // 鐩戝惉 OS 绾х獥鍙ｅけ娲?婵€娲伙紙濡傛湰鏈烘埅鍥惧喕缁撹鐩栧眰寮瑰嚭銆佸垏绐椼€佺郴缁熷脊绐椼€佹渶灏忓寲鍒囧洖鍓嶅彴锛夛細
-        // - 澶辨椿鐬棿绔嬪埢鎭㈠鏈満绯荤粺鍏夋爣銆佽В闄や綆绾ч敭鐩橀挬瀛愪笌鎸囬拡閿侊紝骞堕噴鏀捐繙绔凡鎸変笅閿笌淇グ閿紱
-        // - 鍒囧洖鍓嶅彴鏃跺嵆浣?GPUI 鍦ㄥ悗鍙板け娲绘湡闂存竻绌轰簡鐒︾偣锛屼篃绔嬪埢鎭㈠鐢诲竷鐒︾偣涓庨敭榧犻挬瀛愶紝
-        //   骞跺湪鐪熷疄 `false -> true` 鍓嶅彴鎭㈠杈规部闈為樆濉炶ˉ鍙戜竴娆?`ManualRefresh` IDR锛岀‘淇濈敾闈㈢灛闂撮矞娲汇€?
+        // 监听 OS 级窗口失活/激活（如本机截图冻结覆盖层弹出、切窗、系统弹窗、最小化切回前台）：
+        // - 失活瞬间立刻恢复本机系统光标、解除低级键盘钩子与指针锁，并释放远端已按下键与修饰键；
+        // - 切回前台时即使 GPUI 在后台失活期间清空了焦点，也立刻恢复画布焦点与键鼠钩子，
+        //   并在真实 `false -> true` 前台恢复边沿非阻塞补发一次 `ManualRefresh` IDR，确保画面瞬间鲜活。
         let mut was_window_active = window.is_window_active();
         let activation_sub = cx.observe_window_activation(window, move |view, window, cx| {
             let is_active = window.is_window_active();
-            // 鍚屾鐪熷疄 OS 绐楀彛婵€娲绘€侊紝渚涘厜鏍囪鍐充娇鐢紙涓?FullControl 闂ㄦ帶鐨勯挬瀛愮姸鎬佽В鑰︼級銆?
+            // 同步真实 OS 窗口激活态，供光标裁决使用（与 FullControl 门控的钩子状态解耦）。
             view.window_active = is_active;
             if !is_active {
-                // 绐楀彛鐪熸澶辨椿鍚庝复鏃堕噴鏀鹃€冪敓宸插畬鎴愶紝涓嬫 Alt+Tab 鍒囧洖 nnDesk 搴旀仮澶嶆甯告崟鑾枫€?
+                // 窗口真正失活后临时释放逃生已完成，下次 Alt+Tab 切回 nnDesk 应恢复正常捕获。
                 view.input_temporarily_released = false;
                 if view.fullscreen_hud.is_active() {
                     view.close_control_center(cx);
@@ -324,6 +329,8 @@ impl RemoteSessionView {
             pf_local_port_input,
             pf_remote_host_input,
             pf_remote_port_input,
+            failed_auth_input,
+            failed_auth_remember: false,
             last_locale,
             uac_secure_desktop_warning: false,
             uac_warning_dismissed: false,
@@ -358,7 +365,7 @@ impl RemoteSessionView {
             _release_sub: release_sub,
             _slider_subs: subs,
         };
-        // 鑻ヨ鍥句互宸插缓閾句絾灏氭湭棣栧抚鐨?Streaming 蹇収鍒涘缓锛岀珛鍗冲惎鍔?8s 寤惰繜寮曞璁℃椂浠诲姟銆?
+        // 若视图以已建链但尚未首帧的 Streaming 快照创建，立即启动 8s 延迟引导计时任务。
         view.sync_waiting_first_frame_timer(cx);
         view
     }

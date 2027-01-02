@@ -170,25 +170,53 @@ impl RemoteSessionView {
 
     /// 从失败/中断覆盖层触发单次防重入重连请求，并挂载带尝试序号与代次守卫的有界 UI 保险丝。
     pub(crate) fn trigger_reconnect_from_overlay(&mut self, cx: &mut Context<Self>) {
-        self.trigger_overlay_reconnect_inner(false, cx);
+        self.trigger_overlay_reconnect_inner(false, None, cx);
     }
 
     /// 经用户在冲突覆盖层显式点击「确认接管」后发起带 `force_takeover = true` 的单次防重入接管重连。
     pub(crate) fn trigger_takeover_from_overlay(&mut self, cx: &mut Context<Self>) {
-        self.trigger_overlay_reconnect_inner(true, cx);
+        self.trigger_overlay_reconnect_inner(true, None, cx);
     }
 
-    /// 统一驱动覆盖层重连或显式接管重连，复用防重入、代次守卫与 25s UI 保险丝。
-    fn trigger_overlay_reconnect_inner(&mut self, force_takeover: bool, cx: &mut Context<Self>) {
-        if self.reconnect_in_flight {
+    /// 经用户在认证失败覆盖层重新输入凭据后发起原地重连；仅在桥接受理成功后清空输入框。
+    pub(crate) fn trigger_reconnect_with_credential_from_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw = self.failed_auth_input.read(cx).value().to_string();
+        let trimmed = raw.trim().to_owned();
+        if trimmed.is_empty() {
+            self.trigger_overlay_reconnect_inner(false, None, cx);
             return;
+        }
+        let remember = self.failed_auth_remember;
+        let ok = self.trigger_overlay_reconnect_inner(false, Some((trimmed, remember)), cx);
+        if ok {
+            self.failed_auth_input
+                .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+            self.failed_auth_remember = false;
+        }
+    }
+
+    /// 统一驱动覆盖层重连、显式接管重连或携新凭据重连，复用防重入、代次守卫与 25s UI 保险丝。
+    fn trigger_overlay_reconnect_inner(
+        &mut self,
+        force_takeover: bool,
+        credential: Option<(String, bool)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.reconnect_in_flight {
+            return false;
         }
         self.reconnect_in_flight = true;
         self.reconnect_attempt_id = self.reconnect_attempt_id.wrapping_add(1);
         let attempt_id = self.reconnect_attempt_id;
         self.reconnect_guard_timer = None;
         cx.notify();
-        let dispatch_res = if force_takeover {
+        let dispatch_res = if let Some((secret, remember)) = credential {
+            self.bridge.reconnect_with_credential(secret, remember)
+        } else if force_takeover {
             self.bridge.reconnect_with_takeover()
         } else {
             self.bridge.reconnect()
@@ -196,7 +224,7 @@ impl RemoteSessionView {
         if let Err(err) = dispatch_res {
             self.reconnect_in_flight = false;
             self.show_error_banner(err, cx);
-            return;
+            return false;
         }
         let generation = self.snapshot.generation;
         self.reconnect_guard_timer = Some(cx.spawn(async move |this, cx| {
@@ -216,6 +244,7 @@ impl RemoteSessionView {
                 view.show_error_banner(crate::i18n::t("session.actions.reconnect_ui_timeout"), cx);
             });
         }));
+        true
     }
 
     /// 鼠标与快捷键共享同一原生请求入口；合并在途请求，由窗口确认后的渲染帧统一切换布局。

@@ -240,7 +240,7 @@ fn render_add_rule_form(
         .value()
         .trim()
         .to_string();
-    let conflict = evaluate_local_port_conflict(&local_raw, view.bridge.as_ref());
+    let conflict = submit::resolve_cached_port_conflict(view, &local_raw);
     let is_lan_jump = !host_raw.is_empty() && host_raw != "127.0.0.1";
 
     let mut templates_row = div()
@@ -290,6 +290,7 @@ fn render_add_rule_form(
                     view.pf_remote_port_input.update(cx, |state, cx| {
                         state.set_value(tpl.remote_port.to_string(), window, cx);
                     });
+                    view.pf_conflict_cache.borrow_mut().take();
                     view.port_forward_error = None;
                     cx.notify();
                 }))
@@ -448,6 +449,7 @@ fn render_add_rule_form(
                                 view.pf_local_port_input.update(cx, |state, cx| {
                                     state.set_value(rec.to_string(), window, cx);
                                 });
+                                view.pf_conflict_cache.borrow_mut().take();
                                 view.port_forward_error = None;
                                 cx.notify();
                             })),

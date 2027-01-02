@@ -458,3 +458,28 @@ fn inmemory_bridge_probe_and_invite_registration_work_cleanly() {
     assert!(optional.signed_in);
     assert_eq!(optional.username.as_deref(), Some("bob"));
 }
+
+/// 回归测试（Wave 4A UX-3）：保留包含 password / invite code / forbidden 的合法多词英文认证错误，
+/// 同时继续拦截原始单 token、`snake_case` 枚举键、`.env` 与 `(forbidden)`。
+#[test]
+fn account_error_sanitizer_preserves_english_messages_and_blocks_leaks() {
+    let _g = crate::support::fixtures::lock_global_locale();
+    for msg in [
+        "Incorrect username or password.",
+        "Invalid invite code, please check with your admin.",
+        "Registration is forbidden on this server.",
+    ] {
+        let out = registration_error_guidance(&RegistrationError::other(msg));
+        assert_eq!(out, msg, "合法多词英文错误不应被吞掉：{msg}");
+    }
+    for leak in [
+        "invite_code_invalid",
+        "Request failed (forbidden)",
+        "passwd_mismatch",
+        "SECRET_TOKEN_LEAK",
+        "missing .env file",
+    ] {
+        let out = registration_error_guidance(&RegistrationError::other(leak));
+        assert_ne!(out, leak, "原始内部错误或密钥线索必须被净化：{leak}");
+    }
+}

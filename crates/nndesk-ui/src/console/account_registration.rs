@@ -131,9 +131,13 @@ pub fn registration_error_guidance(error: &RegistrationError) -> String {
     }
 }
 
-/// 将未知服务器错误收敛为简短中文；原始 technical token、密钥状单 token 和 `(forbidden)` 不得进入 UI。
+/// 将未知服务器错误收敛为简短可读提示；仅拦截原始枚举/键名、密钥状单 token、`.env` 与 `(forbidden)`，
+/// 保留包含 `password` / `invite code` / `forbidden` 的合法多词英文认证错误文案。
 fn sanitize_account_error_message(message: &str) -> String {
     let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return crate::i18n::t("console.account.err_generic").to_owned();
+    }
     let lower = trimmed.to_ascii_lowercase();
     let compact: String = lower
         .chars()
@@ -142,18 +146,14 @@ fn sanitize_account_error_message(message: &str) -> String {
     let has_raw_identifier = trimmed
         .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
         .any(|token| token.contains('_') && token.chars().any(|ch| ch.is_ascii_alphabetic()));
-    let is_raw_single_token =
-        !trimmed.is_empty() && trimmed.is_ascii() && !trimmed.chars().any(char::is_whitespace);
-    if compact.contains("forbidden")
-        || compact.contains("inputinjection")
-        || compact.contains("invitecode")
+    let is_raw_single_token = trimmed.is_ascii() && !trimmed.chars().any(char::is_whitespace);
+    let is_paren_forbidden = lower.contains("(forbidden)");
+    let is_leaked_internal_code = compact.contains("inputinjection")
+        || compact.contains("invitecodeinvalid")
         || compact.contains("registrationclosed")
-        || compact.contains("password")
-        || compact.contains("passwd")
-        || trimmed.contains(".env")
-        || has_raw_identifier
-        || is_raw_single_token
-    {
+        || lower.contains("passwd")
+        || trimmed.contains(".env");
+    if is_paren_forbidden || is_leaked_internal_code || has_raw_identifier || is_raw_single_token {
         crate::i18n::t("console.account.err_generic").to_owned()
     } else {
         trimmed.to_owned()

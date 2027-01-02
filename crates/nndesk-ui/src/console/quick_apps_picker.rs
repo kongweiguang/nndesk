@@ -414,7 +414,7 @@ pub(super) fn render(
                         Button::new("app-submit")
                             .primary()
                             .small()
-                            .w(theme.metrics.icon_size * 5.5)
+                            .min_w(theme.metrics.icon_size * 5.5)
                             .label(label)
                             .disabled(disabled)
                             .on_click(cx.listener(move |view, _, _, cx| view.submit_apps(id, cx))),

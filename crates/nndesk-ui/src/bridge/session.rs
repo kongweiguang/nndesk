@@ -193,6 +193,16 @@ pub trait SessionCommandBridge: Send + Sync {
     fn reconnect_with_takeover(&self) -> Result<(), String> {
         self.reconnect()
     }
+    /// 在认证失败覆盖层内由用户重新输入临时验证码或无人值守密码后原地重连。
+    ///
+    /// 默认回退 `reconnect()` 以兼容测试桩与旧桥接实现；桌面端覆盖为更新会话拨号凭据后再重连。
+    fn reconnect_with_credential(
+        &self,
+        _secret: String,
+        _remember_password: bool,
+    ) -> Result<(), String> {
+        self.reconnect()
+    }
     /// 触发有界优雅断开，回收所有远端与本地资源。
     fn disconnect(&self, reason: &str) -> Result<(), String>;
     /// 原子执行断开会话（可选先向远端发送锁屏指令再断开），消除前端串行调用竞态。

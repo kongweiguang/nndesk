@@ -267,7 +267,7 @@ fn diag_env_row(label: &'static str, value: String, theme: ThemeTokens) -> AnyEl
         .line_height(px(16.0))
         .child(
             div()
-                .w(px(46.0))
+                .min_w(px(46.0))
                 .flex_shrink_0()
                 .text_size(theme.text_xs)
                 .text_color(theme.subtle)

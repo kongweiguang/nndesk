@@ -137,6 +137,8 @@ pub(crate) fn render(
         .child(
             popup_surface(theme, px(card_w))
                 .id("session-port-forward-modal")
+                .tab_group()
+                .role(gpui_kit::Role::Dialog)
                 .max_h(px(max_card_h))
                 .p(px(16.0))
                 .gap(px(10.0))

@@ -476,11 +476,11 @@ fn delete_confirmation_copy_states_durable_unbinding_semantics() {
     assert!(modals.contains("console.modal.delete_local_body"));
     assert_eq!(
         nndesk_ui::i18n::t("console.modal.delete_cloud_body"),
-        "删除后将从当前账号的所有设备列表移除，如需恢复请在目标电脑上重新绑定。"
+        "删除「{name}」后将从当前账号的所有设备列表移除，如需恢复请在目标电脑上重新绑定。"
     );
     assert_eq!(
         nndesk_ui::i18n::t("console.modal.delete_local_body"),
-        "删除后将从本机移除，并同时删除关联的预设与快速应用，此操作不可恢复。"
+        "删除「{name}」后将从本机移除，并同时删除关联的预设与快速应用，此操作不可恢复。"
     );
     assert!(!modals.contains("需通过协助票据或局域网重新发现连接"));
     let account = include_str!("../../src/console/account_view.rs");

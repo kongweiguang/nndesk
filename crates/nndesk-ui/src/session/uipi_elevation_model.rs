@@ -43,7 +43,14 @@ pub fn is_passive_uipi_block_probe(ack: &SystemControlAck) -> bool {
         .filter(|s| !s.is_empty());
     match detail {
         None => true,
-        Some(text) => !text.contains("系统服务") && !text.contains("观看模式"),
+        Some(text) => {
+            let lower = text.to_ascii_lowercase();
+            !text.contains("系统服务")
+                && !text.contains("观看模式")
+                && !lower.contains("system service")
+                && !lower.contains("view-only")
+                && !lower.contains("view only")
+        }
     }
 }
 
@@ -160,10 +167,17 @@ pub fn evaluate_input_elevation_outcome(
     } else {
         let msg = match custom_detail {
             Some(detail)
-                if detail.contains("系统服务")
-                    || detail.contains("高权限")
-                    || detail.contains("提权")
-                    || detail.contains("平台") =>
+                if {
+                    let lower = detail.to_ascii_lowercase();
+                    detail.contains("系统服务")
+                        || detail.contains("高权限")
+                        || detail.contains("提权")
+                        || detail.contains("平台")
+                        || lower.contains("system service")
+                        || lower.contains("elevation")
+                        || lower.contains("elevated")
+                        || lower.contains("platform")
+                } =>
             {
                 detail.to_owned()
             }

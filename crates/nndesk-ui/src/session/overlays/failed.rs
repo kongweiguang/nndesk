@@ -1,6 +1,6 @@
-//! 远程会话连接失败 / 异常中断覆盖层（`overlays` 子模块）：
-//! 提供面向用户的分层可读中文主因提炼、针对性排障建议、等宽技术详情折叠展示、
-//! 一键复制诊断文本以及克制的 Apple HIG 原生卡片视觉呈现。
+//! 远程会话连接失败 / 异常中断覆盖层渲染（支持认证失败原地重输凭据）。
+//!
+//! 分类与文案模型拆离至 `session/overlays/failed_classify.rs`。
 //!
 //! @author kongweiguang
 
@@ -10,215 +10,20 @@ use gpui_kit::{
     component::{
         Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
+        input::Input,
     },
     div,
     prelude::*,
     px,
 };
 use nndesk_proto::SessionPhase;
-use nndesk_session_core::{
-    SessionTakeoverConflict, is_graphics_capture_unsupported_reason,
-    is_windows_access_denied_reason, strip_redundant_media_error_prefix,
-};
 
+pub use super::failed_classify::{
+    FailedCardPresentation, build_failed_card_copy_text, build_failed_card_presentation,
+    build_takeover_conflict_copy_text, build_takeover_conflict_presentation,
+    classify_failed_card_guidance, is_auth_failed_reason, is_taken_over_reason,
+};
 use crate::{session::RemoteSessionView, theme::ThemeTokens};
-
-/// 连接失败卡片的分层展示数据模型（零 GPUI 渲染依赖，便于独立单测校验文案与归类）。
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FailedCardPresentation {
-    /// 面向用户的简明中文主因，剥离嵌套错误前缀与裸英文 COM 异常。
-    pub summary: String,
-    /// 可选的针对性排查建议，以柔和次级提示块展示。
-    pub guidance: Option<&'static str>,
-    /// 当原始错误包含底层技术细节（如 Win32 HRESULT / 英文 API 报错）时保留精简等宽诊断行。
-    pub technical_detail: Option<String>,
-}
-
-/// 判断断开原因是否属于同账号其他设备主动接管（用于切换为中性/琥珀色「会话已被接管」标题）。
-pub fn is_taken_over_reason(reason: &str) -> bool {
-    reason.contains("已被您的另一台设备")
-        || (reason.contains("会话") && reason.contains("已被") && reason.contains("接管"))
-}
-
-/// 根据失败/中断原因区分锁屏安全桌面（`0x80070005`）、图形采集不支持（`0x887A0004`）、
-/// 无活跃显示器、UIPI 高权限窗口与鉴权错误，返回聚焦“下一步怎么做”的简明排障建议（不复述主因）。
-pub fn classify_failed_card_guidance(reason: &str) -> Option<&'static str> {
-    let lower = reason.to_ascii_lowercase();
-    if is_windows_access_denied_reason(reason) || reason.contains("锁屏") {
-        return Some(crate::i18n::t(
-            "session.overlays.failed_guide_access_denied",
-        ));
-    }
-    if is_graphics_capture_unsupported_reason(reason) {
-        return Some(crate::i18n::t(
-            "session.overlays.failed_guide_graphics_unsupported",
-        ));
-    }
-    if reason.contains("未检测到任何活跃的桌面")
-        || reason.contains("无可用活跃 DXGI 显示输出")
-        || reason.contains("未检测到可用显示输出")
-    {
-        return Some(crate::i18n::t("session.overlays.failed_guide_no_display"));
-    }
-    if lower.contains("uipi")
-        || lower.contains("sendinput")
-        || reason.contains("高权限窗口")
-        || reason.contains("管理员")
-    {
-        return Some(crate::i18n::t("session.overlays.failed_guide_uipi"));
-    }
-    if is_taken_over_reason(reason) {
-        return Some(crate::i18n::t("session.overlays.failed_guide_taken_over"));
-    }
-    if reason.contains("受信任设备免密接入") || reason.contains("TrustedPeerKey") {
-        return Some(crate::i18n::t("session.overlays.failed_guide_trusted_peer"));
-    }
-    if reason.contains("未启用所选鉴权方式") {
-        return Some(crate::i18n::t(
-            "session.overlays.failed_guide_auth_method_disabled",
-        ));
-    }
-    if reason.contains("鉴权")
-        || reason.contains("PIN")
-        || reason.contains("密码")
-        || reason.contains("验证码")
-    {
-        return Some(crate::i18n::t("session.overlays.failed_guide_auth_hint"));
-    }
-    None
-}
-
-/// 判断清理后的错误文本是否包含真正的底层技术异常（如 Win32 API 名或英文 COM 描述），
-/// 仅在确实携带技术线索时才展示等宽诊断行，避免将新版被控端已润色的中文引导再重复展示一遍。
-fn contains_raw_technical_detail(clean: &str) -> bool {
-    let lower = clean.to_ascii_lowercase();
-    lower.contains("d3d11createdevice")
-        || lower.contains("duplicateoutput")
-        || lower.contains("acquirenextframe")
-        || lower.contains("createdxgifactory")
-        || lower.contains("feature level")
-        || lower.contains("not supported")
-        || lower.contains("access is denied")
-        || lower.contains("e_accessdenied")
-        || lower.contains("dxgi_error_")
-        || lower.contains("hresult")
-}
-
-/// 规范化旧版错误中的 Rust 鉴权枚举名，保证失败卡片主文案只展示稳定的中文业务术语。
-///
-/// 保留原始诊断复制文本不变，仅净化直接呈现给用户的 `summary`，避免旧被控端也导致界面泄漏。
-fn localize_auth_method_enum_names(text: &str) -> String {
-    text.replace(
-        "TrustedPeerKey",
-        crate::i18n::t("session.overlays.auth_trusted_peer_key"),
-    )
-    .replace(
-        "TemporaryPin",
-        crate::i18n::t("session.overlays.auth_temporary_pin"),
-    )
-    .replace(
-        "UnattendedPassword",
-        crate::i18n::t("session.overlays.auth_unattended_password"),
-    )
-}
-
-/// 将底层会话错误文本提炼为分层展示模型：主文一句点明原因，引导只讲下一步，底层英文/API 异常退居等宽诊断行。
-///
-/// 设计取舍：
-/// - 连接旧版被控端（回传裸 `D3D11CreateDevice 失败 ... 0x887A0004`）时，自动提炼清晰中文主因并将底层异常下沉；
-/// - 连接新版被控端（已格式化为可读中文建议）时，不重复生成冗余等宽技术块，保持卡片极简无重复语义。
-pub fn build_failed_card_presentation(reason: &str) -> FailedCardPresentation {
-    let trimmed = reason.trim();
-    let clean = strip_redundant_media_error_prefix(trimmed);
-    let guidance = classify_failed_card_guidance(trimmed);
-
-    if is_graphics_capture_unsupported_reason(trimmed) {
-        let summary = crate::i18n::t("session.overlays.failed_summary_graphics").to_owned();
-        let technical_detail = contains_raw_technical_detail(clean).then(|| clean.to_owned());
-        return FailedCardPresentation {
-            summary,
-            guidance,
-            technical_detail,
-        };
-    }
-
-    if is_windows_access_denied_reason(trimmed) {
-        let summary = crate::i18n::t("session.overlays.failed_summary_access_denied").to_owned();
-        let technical_detail = contains_raw_technical_detail(clean).then(|| clean.to_owned());
-        return FailedCardPresentation {
-            summary,
-            guidance,
-            technical_detail,
-        };
-    }
-
-    let localized_clean = localize_auth_method_enum_names(clean);
-    let summary = if localized_clean.is_empty() {
-        crate::i18n::t("session.overlays.failed_summary_default").to_owned()
-    } else {
-        localized_clean
-    };
-    FailedCardPresentation {
-        summary,
-        guidance,
-        technical_detail: None,
-    }
-}
-
-/// 将结构化 `SessionTakeoverConflict` 提炼为冲突卡片展示模型（零 GPUI 依赖，便于独立单测）。
-///
-/// 设计约束：禁止接管且未提供占用设备名时，仅在 `reason` 为可读业务文案时复用通用失败提炼；
-/// 遇到空串或裸协议变体 `SessionConflict { ... }` 时回退到本地化拒绝兜底文案，绝不向用户泄漏内部结构。
-pub fn build_takeover_conflict_presentation(
-    conflict: &SessionTakeoverConflict,
-) -> FailedCardPresentation {
-    let holder = conflict.holder_name.trim();
-    if conflict.takeover_allowed {
-        let summary = if holder.is_empty() {
-            crate::i18n::t("session.overlays.takeover_conflict_allowed_summary_unknown").to_owned()
-        } else {
-            crate::i18n::tf(
-                "session.overlays.takeover_conflict_allowed_summary",
-                &[("holder", holder)],
-            )
-        };
-        return FailedCardPresentation {
-            summary,
-            guidance: Some(crate::i18n::t(
-                "session.overlays.takeover_conflict_guidance",
-            )),
-            technical_detail: None,
-        };
-    }
-
-    let clean_reason = conflict.reason.trim();
-    let has_readable_reason = !clean_reason.is_empty() && !clean_reason.contains("SessionConflict");
-    let summary = if !holder.is_empty() {
-        let base = crate::i18n::tf(
-            "session.overlays.takeover_conflict_denied_summary",
-            &[("holder", holder)],
-        );
-        if has_readable_reason {
-            format!("{base}\n{clean_reason}")
-        } else {
-            base
-        }
-    } else if has_readable_reason {
-        build_failed_card_presentation(clean_reason).summary
-    } else {
-        crate::i18n::t("session.overlays.takeover_conflict_denied_summary_unknown").to_owned()
-    };
-    let guidance = classify_failed_card_guidance(&conflict.reason);
-    FailedCardPresentation {
-        summary,
-        guidance,
-        technical_detail: None,
-    }
-}
-
-pub use crate::session::overlays_failed_copy::{
-    build_failed_card_copy_text, build_takeover_conflict_copy_text,
-};
 
 /// 渲染认证失败、远端拒绝接入或媒体管线启动失败后的克制 Apple HIG 恢复卡片。
 ///
@@ -260,6 +65,8 @@ pub(super) fn render_failed_card(
         }
         None => build_failed_card_copy_text(card_title, &view.device_name, &raw_reason),
     };
+    let show_auth_retry = !allow_takeover && !taken_over && is_auth_failed_reason(&raw_reason);
+    let remember_checked = view.failed_auth_remember;
     let retrying = view.reconnect_in_flight;
     let accent = if allow_takeover || taken_over {
         theme.warning
@@ -381,6 +188,36 @@ pub(super) fn render_failed_card(
                             )
                         }),
                 )
+                .when(show_auth_retry, |card| {
+                    card.child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Input::new(&view.failed_auth_input)
+                                    .id("session-failed-auth-input")
+                                    .disabled(retrying),
+                            )
+                            .child(
+                                div()
+                                    .id("session-failed-auth-remember")
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_size(theme.text_xs)
+                                    .text_color(theme.muted)
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.failed_auth_remember = !view.failed_auth_remember;
+                                        cx.notify();
+                                    }))
+                                    .child(if remember_checked { "☑" } else { "☐" })
+                                    .child(crate::i18n::t("session.overlays.failed_auth_remember")),
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .flex_shrink_0()
@@ -449,8 +286,14 @@ pub(super) fn render_failed_card(
                                         } else {
                                             crate::i18n::t("session.overlays.retry_connection")
                                         })
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            view.trigger_reconnect_from_overlay(cx);
+                                        .on_click(cx.listener(move |view, _, window, cx| {
+                                            if show_auth_retry {
+                                                view.trigger_reconnect_with_credential_from_overlay(
+                                                    window, cx,
+                                                );
+                                            } else {
+                                                view.trigger_reconnect_from_overlay(cx);
+                                            }
                                         }))
                                         .into_any_element()
                                 }),

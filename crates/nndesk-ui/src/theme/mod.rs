@@ -23,8 +23,7 @@ pub mod ui_surface;
 pub mod window_controls;
 
 pub use components::{
-    ActionButtonVariant, ModalShellSpec, StatusTone, action_button, modal_shell, setting_row_shell,
-    status_badge,
+    ActionButtonVariant, StatusTone, action_button, setting_row_shell, status_badge,
 };
 
 pub use metrics::UiMetrics;
@@ -77,11 +76,7 @@ pub struct ThemeTokens {
     pub window_close_hover: Hsla,
     pub hero_canvas_bg: Hsla,
     pub hero_canvas_offline_bg: Hsla,
-    pub hero_orb_outer: Hsla,
-    pub hero_orb_fill: Hsla,
-    pub hero_orb_inner: Hsla,
-    pub hero_orb_border: Hsla,
-    pub hero_orb_glow: Hsla,
+    pub stage_bg: Hsla,
     pub hero_cta_bg: Hsla,
     pub hero_cta_border: Hsla,
     pub hero_spec_bg: Hsla,
@@ -166,11 +161,7 @@ impl ThemeTokens {
             window_close_hover: colors.window_close_hover,
             hero_canvas_bg: colors.hero_canvas_bg,
             hero_canvas_offline_bg: colors.hero_canvas_offline_bg,
-            hero_orb_outer: colors.hero_orb_outer,
-            hero_orb_fill: colors.hero_orb_fill,
-            hero_orb_inner: colors.hero_orb_inner,
-            hero_orb_border: colors.hero_orb_border,
-            hero_orb_glow: colors.hero_orb_glow,
+            stage_bg: colors.stage_bg,
             hero_cta_bg: colors.hero_cta_bg,
             hero_cta_border: colors.hero_cta_border,
             hero_spec_bg: colors.hero_spec_bg,

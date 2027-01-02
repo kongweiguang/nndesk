@@ -422,7 +422,9 @@ fn wave3_modal_and_rebind_ui_sources_use_nonblocking_server_first_paths() {
     assert!(modals.contains("console.modal.deleting"));
     assert_eq!(nndesk_ui::i18n::t("console.modal.saving"), "保存中…");
     assert_eq!(nndesk_ui::i18n::t("console.modal.deleting"), "删除中…");
-    assert!(modals.contains("if self.rename_busy || self.delete_busy"));
+    assert!(modals.contains("self.rename_busy"));
+    assert!(modals.contains("self.delete_busy"));
+    assert!(modals.contains("self.power_busy"));
     assert!(
         !modals.contains("match self.bridge.rename_device("),
         "重命名不得在 GUI 线程同步等待服务端"
