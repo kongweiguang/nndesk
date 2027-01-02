@@ -1,0 +1,380 @@
+//! Windows 系统服务被控端（`nndesk-host --worker`）与交互桌面端（`nnDesk.exe`）之间的极简控制面 IPC。
+//!
+//! 设计约束：
+//! - 传输介质采用 Windows 命名管道 `\\.\pipe\nndesk-host-ctrl-v1` + 4 字节小端长度前缀 JSON 帧（单帧上限 256 KiB）；
+//! - 严格只依赖 `nndesk-domain` 与 `nndesk-application` 端口类型，不引入 `nndesk-protocol` 以遵守 DDD 依赖边界；
+//! - 帧编解码拆离至 `codec.rs`，Win32 管道安全描述符、`FILE_FLAG_FIRST_PIPE_INSTANCE` 防抢注与双向进程令牌核验拆离至 `win_impl.rs`。
+//!
+//! @author kongweiguang
+
+mod codec;
+#[cfg(windows)]
+mod win_impl;
+
+pub use codec::{
+    MAX_HOST_CONTROL_IPC_FRAME_BYTES, decode_host_ipc_frame, decode_host_secret_b64,
+    encode_host_ipc_frame, encode_host_secret_b64, endpoint_id_from_ed25519_seed,
+    read_host_ipc_frame, write_host_ipc_frame,
+};
+#[cfg(windows)]
+pub use win_impl::{
+    create_host_control_pipe_server, verify_host_control_pipe_client,
+    verify_host_control_pipe_server,
+};
+
+use std::time::Duration;
+
+use nndesk_application::ports::transport::RelayPolicy;
+use nndesk_domain::{AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, SessionId};
+use serde::{Deserialize, Serialize};
+
+use crate::error::InfraError;
+
+/// Windows 系统服务被控端默认控制面命名管道路径。
+pub const HOST_CONTROL_PIPE_NAME: &str = r"\\.\pipe\nndesk-host-ctrl-v1";
+
+/// 控制面命名管道内核 DACL：仅放行 LocalSystem (`SY`)、本机管理员 (`BA`) 与本地交互会话 (`IU`)。
+pub const HOST_CONTROL_PIPE_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)";
+
+/// 远程协助鉴权模式跨进程 DTO，映射应用层 `AssistAuthMode`。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostAssistAuthModeDto {
+    PinOnly,
+    UnattendedOnly,
+    Both,
+}
+
+/// 系统服务被控端当前云端绑定状态跨进程 DTO，供桌面端准确决定是否展示「重新绑定本机」。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostCloudBindingStateDto {
+    Unauthenticated,
+    Bound,
+    Unbound,
+}
+
+/// 正在远控本机系统服务的入站主控端会话快照 DTO。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HostIncomingControllerDto {
+    pub session_id: SessionId,
+    pub peer_endpoint: EndpointIdentity,
+    pub client_name: String,
+    pub client_os: DeviceOs,
+    pub access_mode: AccessMode,
+    pub same_account: bool,
+    pub connected_secs: u64,
+}
+
+/// 系统服务被控端硬件编解码运行态跨进程分类，与媒体层护盾状态一一对应但零跨 crate 依赖。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostHardwareCodecModeDto {
+    Active,
+    SoftwareOnlyNoHardware,
+    DisabledByUser,
+    DisabledByEnvOrCli,
+    /// 后台服务被启动配置或外部管理策略禁用，区别于本机环境变量/CLI。
+    DisabledByPolicy,
+    DriverFaultFallback,
+    ProbeUnavailable,
+}
+
+/// 系统服务被控端权威硬件编解码状态只读 DTO，供桌面端合并呈现并识别服务侧故障。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HostHardwareCodecDto {
+    pub mode: HostHardwareCodecModeDto,
+    /// 用户持久化的「硬件编解码加速」开关偏好（来自服务侧 `host_runtime_prefs.json`）。
+    pub user_enabled: bool,
+    /// 服务侧当前是否实际允许并已启用硬件编码器（已叠加配置禁用、用户关闭与驱动熔断）。
+    pub hw_encoder: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_code_hex: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_stage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_recorded_at_unix: Option<u64>,
+    #[serde(default)]
+    pub freshly_tripped_fault: bool,
+    /// 服务端所在平台暂不支持硬件编解码（采用可选布尔字段保持与旧版桌面端 JSON 向前/向后兼容）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform_unsupported: Option<bool>,
+}
+
+/// 系统服务被控端运行状态完整只读快照（供桌面端 0ms 缓存渲染主控制台与被控胶囊）。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HostServiceSnapshot {
+    pub endpoint_id: EndpointIdentity,
+    #[serde(default)]
+    pub direct_addrs: Vec<String>,
+    #[serde(default)]
+    pub relay_url: Option<String>,
+    #[serde(default)]
+    pub relay_connected: bool,
+    #[serde(default)]
+    pub observed_public_addrs: usize,
+    #[serde(default)]
+    pub relay_last_error: Option<String>,
+    pub host_name: String,
+    pub current_pin: String,
+    pub allow_incoming: bool,
+    pub allow_file_transfer: bool,
+    pub identity_adopted: bool,
+    #[serde(default)]
+    pub incoming_controllers: Vec<HostIncomingControllerDto>,
+    /// 服务侧权威硬件编解码状态；旧版服务缺失该字段时保持 `None` 由桌面端诚实降级提示。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_codec: Option<HostHardwareCodecDto>,
+    /// 最近一次完整配置同步的确认修订号；`Some(0)` 表示支持修订协议但尚未同步，
+    /// `None` 表示旧版服务不支持该回读能力。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_revision: Option<u64>,
+    /// 服务侧当前生效的外部验证模式；旧版服务缺失时保持 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assist_auth_mode: Option<HostAssistAuthModeDto>,
+    /// 服务侧当前生效的「允许同账号控制本设备」开关；旧版服务缺失时保持 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_same_account: Option<bool>,
+    /// 服务侧当前是否已配置固定无人值守密码；旧版服务缺失时保持 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unattended_password_configured: Option<bool>,
+    /// 服务侧当前云端绑定状态；旧版服务缺失时保持 `None`，桌面端不得臆测已绑定或未绑定。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_host_binding_state: Option<HostCloudBindingStateDto>,
+}
+
+/// 配置补丁字段的显式三态模型：
+///
+/// - `Unchanged`：字段在 JSON 中完全省略，服务侧保持现值；
+/// - `Clear`：字段显式编码为 `null`，服务侧清除对应持久化值与运行时状态；
+/// - `Set(T)`：字段携带非空值，服务侧更新为该值。
+///
+/// 设计原因：旧版 `Option<Option<T>>` 配合普通 Serde 会把 `Some(None)` 序列化为 `null`，
+/// 反序列化时又回读为外层 `None`，导致「清空」语义静默丢失（P0-04）。本枚举通过自定义
+/// `Serialize`/`Deserialize` 精确区分「字段缺失」「显式 null」「携带值」三种线缆形态：
+///
+/// - 字段缺失 → 由字段级 `#[serde(default)]` 回退为 `Unchanged`；
+/// - 显式 `null` → 精准解码为 `Clear`；
+/// - 非空值 → 精准解码为 `Set(value)`。
+///
+/// 同时保持与旧版 JSON 向后兼容（旧版 `null` 解码为 `Clear`，旧版字符串解码为 `Set`）。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum PatchValue<T> {
+    /// 字段缺失：不修改服务侧现值（序列化时整字段省略）。
+    #[default]
+    Unchanged,
+    /// 显式 `null`：清除服务侧对应持久化值与运行时状态。
+    Clear,
+    /// 携带非空值：更新服务侧为该值。
+    Set(T),
+}
+
+impl<T> PatchValue<T> {
+    /// 返回是否为「不修改」态，供 `skip_serializing_if` 省略字段。
+    pub fn is_unchanged(&self) -> bool {
+        matches!(self, Self::Unchanged)
+    }
+
+    /// 返回是否为「清除」态。
+    pub fn is_clear(&self) -> bool {
+        matches!(self, Self::Clear)
+    }
+
+    /// 若为 `Set(value)` 则返回 `Some(&value)`，否则返回 `None`。
+    pub fn as_set(&self) -> Option<&T> {
+        match self {
+            Self::Set(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// consuming 版本：若为 `Set(value)` 则返回 `Some(value)`，否则返回 `None`。
+    pub fn into_set(self) -> Option<T> {
+        match self {
+            Self::Set(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// 将 `Option<T>` 转换为补丁值：`None` → `Clear`，`Some(v)` → `Set(v)`。
+    /// 供调用方表达「明确清空或设置」语义（区别于 `Unchanged`）。
+    pub fn from_clearable(option: Option<T>) -> Self {
+        match option {
+            Some(value) => Self::Set(value),
+            None => Self::Clear,
+        }
+    }
+}
+
+impl<T> From<Option<T>> for PatchValue<T> {
+    /// 将 `Option<T>` 隐式转换为补丁值；调用方需显式区分 `Unchanged` 与 `Clear` 时请使用构造函数。
+    fn from(option: Option<T>) -> Self {
+        Self::from_clearable(option)
+    }
+}
+
+/// 自定义序列化：`Unchanged` 理论上被字段级 `skip_serializing_if` 拦截不会进入此处；
+/// `Clear` 编码为 JSON `null`；`Set(value)` 编码为值本身，确保线缆格式与旧版完全兼容。
+impl<T: Serialize> Serialize for PatchValue<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Unchanged | Self::Clear => serializer.serialize_none(),
+            Self::Set(value) => value.serialize(serializer),
+        }
+    }
+}
+
+/// 自定义反序列化：JSON `null` 精准解码为 `Clear`，非空值解码为 `Set(value)`；
+/// `Unchanged` 仅由字段缺失时的 `#[serde(default)]` 产生，绝不会从线缆数据解码出来，
+/// 彻底杜绝旧版 `Some(None)` 序列化后回读丢失「清除」语义的 P0 缺陷。
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for PatchValue<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let option = Option::<T>::deserialize(deserializer)?;
+        Ok(match option {
+            None => Self::Clear,
+            Some(value) => Self::Set(value),
+        })
+    }
+}
+
+/// 桌面端增量同步至系统服务被控端的配置补丁。
+/// 普通字段仍为 `Option<T>`（`None` = 不修改）；可清空字段使用 `PatchValue<T>` 显式三态。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HostServiceConfigPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_policy: Option<RelayPolicy>,
+    /// `None` 表示不修改；`Some(kbps)` 表示同步自建私有中继标称码率上限（4_000..=50_000）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_relay_cap_bitrate_kbps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_policy: Option<AccessPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enable_lan_discovery: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assist_auth_mode: Option<HostAssistAuthModeDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_file_transfer: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_same_account: Option<bool>,
+    /// 三态：`Unchanged` 省略字段；`Clear` 显式 `null` 清空无人值守密码；`Set(b64)` 更新挑战密钥。
+    #[serde(default, skip_serializing_if = "PatchValue::is_unchanged")]
+    pub unattended_secret_b64: PatchValue<String>,
+    /// 三态：`Unchanged` 省略字段；`Clear` 显式 `null` 清空云端会话；`Set(json)` 更新会话。
+    #[serde(default, skip_serializing_if = "PatchValue::is_unchanged")]
+    pub account_session_json: PatchValue<String>,
+    /// 三态：`Unchanged` 省略字段；`Clear` 显式 `null` 恢复自动虚拟显示驱动；`Set(id)` 指定驱动。
+    #[serde(default, skip_serializing_if = "PatchValue::is_unchanged")]
+    pub preferred_virtual_display: PatchValue<String>,
+    /// 三态：`Unchanged` 省略字段；`Clear` 显式 `null` 恢复自动虚拟声卡驱动；`Set(id)` 指定驱动。
+    #[serde(default, skip_serializing_if = "PatchValue::is_unchanged")]
+    pub preferred_virtual_audio: PatchValue<String>,
+    /// `None` 表示不修改；`Some(enabled)` 表示同步用户「硬件编解码加速」开关偏好。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_codec_enabled: Option<bool>,
+    /// `None` 表示不修改；`Some(enabled)` 表示同步用户「断开远控后保留虚拟显示器」开关偏好。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_virtual_displays_on_disconnect: Option<bool>,
+    /// 完整配置同步的单调修订号；普通增量补丁保持 `None`，服务端只接受不回退的修订。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_revision: Option<u64>,
+}
+
+impl HostServiceConfigPatch {
+    /// 版本化同步是否包含全部非加密 Vault 配置字段；局部补丁不得占用或推进全局配置 revision。
+    ///
+    /// 设计约束：
+    /// - 桌面端启动若遇到本地 Vault 临时读取异常，`unattended_secret_b64` 与
+    ///   `account_session_json` 必须保持 `PatchValue::Unchanged`（绝不折叠为 `Clear` 抹除
+    ///   服务端有效凭据），同时不得阻塞其余完整配置字段的正常版本化收敛；
+    /// - `custom_relay_cap_bitrate_kbps` 为 v2 新增的可选增量字段：刻意不纳入必填判定，
+    ///   确保旧版客户端发送的完整 v1 快照仍可兼容通过且不覆盖服务侧已配置的自定义上限。
+    pub fn is_complete_config_snapshot(&self) -> bool {
+        self.device_name.is_some()
+            && self.relay_policy.is_some()
+            && self.access_policy.is_some()
+            && self.enable_lan_discovery.is_some()
+            && self.assist_auth_mode.is_some()
+            && self.allow_file_transfer.is_some()
+            && self.allow_same_account.is_some()
+            && !self.preferred_virtual_display.is_unchanged()
+            && !self.preferred_virtual_audio.is_unchanged()
+            && self.hardware_codec_enabled.is_some()
+            && self.keep_virtual_displays_on_disconnect.is_some()
+    }
+}
+
+/// 首次开启系统服务时的平滑身份移交载荷（保留老用户原 `EndpointId`、云端绑定与全部安全策略）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HostServiceAdoptPayload {
+    /// 原始 32 字节 Ed25519 节点种子的无填充 Base64 编码。
+    pub node_seed_b64: String,
+    /// 随同身份一并迁移的配置与账号会话补丁。
+    #[serde(default)]
+    pub config: HostServiceConfigPatch,
+}
+
+/// 桌面端发往系统服务被控端的控制面单次请求枚举。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum HostServiceRequest {
+    GetSnapshot,
+    AdoptAndSync(HostServiceAdoptPayload),
+    UpdateConfig(HostServiceConfigPatch),
+    RotatePin,
+    KickSession {
+        session_id: SessionId,
+    },
+    KickAllSessions,
+    RefreshDriversAndBroadcast,
+    ReprobeHardwareCodecs,
+    AwaitHardwareCodecProbe,
+    ClearCloudSession,
+    /// 一次性显式重绑定本机云端账号；普通配置同步不得夹带重绑定语义。
+    /// 成功返回最新 `HostServiceResponse::Snapshot`，失败返回 `HostServiceResponse::Error { message }`。
+    RebindLocalHost {
+        server_url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_id: Option<String>,
+        operation_id: String,
+    },
+}
+
+/// 系统服务被控端返回的控制面单次响应枚举。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum HostServiceResponse {
+    /// 使用 `Box` 避免大快照撑大整个枚举（serde JSON 线缆格式保持完全不变）。
+    Snapshot(Box<HostServiceSnapshot>),
+    PinRotated {
+        pin: String,
+    },
+    AdoptedRestarting,
+    Ok,
+    Error {
+        message: String,
+    },
+}
+
+/// 向系统服务控制面命名管道发送单条请求并在给定超时内等待完整响应（含服务端身份核验与 `ERROR_PIPE_BUSY` 短重试）。
+pub async fn send_host_control_request(
+    pipe_name: &str,
+    request: &HostServiceRequest,
+    timeout: Duration,
+) -> Result<HostServiceResponse, InfraError> {
+    #[cfg(windows)]
+    {
+        win_impl::send_host_control_request_win(pipe_name, request, timeout).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pipe_name, request, timeout);
+        Err(InfraError::Unsupported {
+            feature: "send_host_control_request",
+            reason: "当前平台不支持 Windows 后台系统服务控制面命名管道".to_owned(),
+        })
+    }
+}
