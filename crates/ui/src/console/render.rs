@@ -36,53 +36,80 @@ impl Render for MainConsoleView {
             self.driver_selects_dirty = true;
             self.unattended_placeholder_dirty = true;
         }
-        let should_clear_lan_credential = !matches!(
-            &self.active_modal,
-            Some(
-                modals::ConsoleModal::ConnectLanPeer { .. }
-                    | modals::ConsoleModal::PromptPeerPassword { .. }
-            )
-        ) && (self.lan_connect_error.is_some()
-            || !self
-                .lan_connect_credential_input
-                .read(cx)
-                .value()
-                .is_empty());
-        if should_clear_lan_credential {
-            self.clear_lan_connect_credential(window, cx);
-        }
-        if self.pending_root_focus {
-            self.pending_root_focus = false;
-            if matches!(
-                self.active_modal,
-                Some(modals::ConsoleModal::PortForward { .. })
-            ) {
-                // 端口映射入口暂无 Window 参数，在首帧渲染前捕获触发前焦点并迁入规则名输入框，而非归还根节点。
-                let modal_focus = self.pf_rule_name_input.read(cx).focus_handle(cx);
-                self.begin_modal_focus(&modal_focus, window, cx);
-            } else {
-                let target = self
-                    .app_return_focus
-                    .take()
-                    .unwrap_or_else(|| self.focus_handle.clone());
-                window.focus(&target, cx);
-            }
-        }
-        if self.settings_ui_sync_dirty {
-            self.settings_ui_sync_dirty = false;
-            self.sync_settings_ui_with_window(window, cx);
-        }
-        if self.unattended_placeholder_dirty {
-            self.unattended_placeholder_dirty = false;
-            settings_view::security_tab::sync_unattended_password_placeholder(self, window, cx);
-        }
-        if self.driver_selects_dirty {
-            self.driver_selects_dirty = false;
-            settings_drivers_actions::sync_driver_select_states(self, window, cx);
-        }
-        if self.pending_driver_silent_refresh {
-            self.pending_driver_silent_refresh = false;
-            settings_drivers_actions::trigger_silent_refresh_peripheral_drivers(self, window, cx);
+        let has_deferred_sync = self.pending_root_focus
+            || self.settings_ui_sync_dirty
+            || self.unattended_placeholder_dirty
+            || self.driver_selects_dirty
+            || self.pending_driver_silent_refresh
+            || (!matches!(
+                &self.active_modal,
+                Some(
+                    modals::ConsoleModal::ConnectLanPeer { .. }
+                        | modals::ConsoleModal::PromptPeerPassword { .. }
+                )
+            ) && (self.lan_connect_error.is_some()
+                || !self
+                    .lan_connect_credential_input
+                    .read(cx)
+                    .value()
+                    .is_empty()));
+        if has_deferred_sync {
+            let entity = cx.entity().downgrade();
+            window.defer(cx, move |window, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    let should_clear_lan_credential = !matches!(
+                        &view.active_modal,
+                        Some(
+                            modals::ConsoleModal::ConnectLanPeer { .. }
+                                | modals::ConsoleModal::PromptPeerPassword { .. }
+                        )
+                    ) && (view.lan_connect_error.is_some()
+                        || !view
+                            .lan_connect_credential_input
+                            .read(cx)
+                            .value()
+                            .is_empty());
+                    if should_clear_lan_credential {
+                        view.clear_lan_connect_credential(window, cx);
+                    }
+                    if view.pending_root_focus {
+                        view.pending_root_focus = false;
+                        if matches!(
+                            view.active_modal,
+                            Some(modals::ConsoleModal::PortForward { .. })
+                        ) {
+                            // 端口映射入口暂无 Window 参数，在首帧后捕获触发前焦点并迁入规则名输入框。
+                            let modal_focus = view.pf_rule_name_input.read(cx).focus_handle(cx);
+                            view.begin_modal_focus(&modal_focus, window, cx);
+                        } else {
+                            let saved = view.app_return_focus.take();
+                            if !kong_gpui_primitives::restore_focus_if_rendered(saved, window, cx) {
+                                window.focus(&view.focus_handle, cx);
+                            }
+                        }
+                    }
+                    if view.settings_ui_sync_dirty {
+                        view.settings_ui_sync_dirty = false;
+                        view.sync_settings_ui_with_window(window, cx);
+                    }
+                    if view.unattended_placeholder_dirty {
+                        view.unattended_placeholder_dirty = false;
+                        settings_view::security_tab::sync_unattended_password_placeholder(
+                            view, window, cx,
+                        );
+                    }
+                    if view.driver_selects_dirty {
+                        view.driver_selects_dirty = false;
+                        settings_drivers_actions::sync_driver_select_states(view, window, cx);
+                    }
+                    if view.pending_driver_silent_refresh {
+                        view.pending_driver_silent_refresh = false;
+                        settings_drivers_actions::trigger_silent_refresh_peripheral_drivers(
+                            view, window, cx,
+                        );
+                    }
+                });
+            });
         }
         let theme = ThemeTokens::current(window, cx);
         let main_pane = match &self.active_nav {
@@ -168,17 +195,36 @@ impl Render for MainConsoleView {
                     NoticeKind::Info => crate::theme::ui_surface::ToastTone::Info,
                 };
                 let update_panel_visible = !self.file_drawer_open && self.update_panel.is_open();
+                let right_inset = if update_panel_visible {
+                    crate::console::CONSOLE_NOTICE_AVOID_UPDATE_PANEL_RIGHT_PX
+                } else {
+                    0.0
+                };
+                let close_cb = cx.listener(|view, _, _, cx| {
+                    view.dismiss_notice(cx);
+                });
+                let role = if matches!(tone, crate::theme::ui_surface::ToastTone::Error) {
+                    gpui_kit::Role::Alert
+                } else {
+                    gpui_kit::Role::Status
+                };
                 root.child(
-                    crate::theme::ui_surface::render_toast_overlay(
+                    crate::theme::ui_surface::render_toast_overlay_closable(
                         theme,
                         tone,
                         notice.text.clone(),
                         20.0,
                         if update_panel_visible { 16.0 } else { 0.0 },
-                        if update_panel_visible { 392.0 } else { 0.0 },
+                        right_inset,
+                        if matches!(tone, crate::theme::ui_surface::ToastTone::Error) {
+                            Some(("console-notice-close", Box::new(close_cb)))
+                        } else {
+                            None
+                        },
                     )
                     .id("console-notice")
                     .test_support()
+                    .role(role)
                     .aria_label(notice.text),
                 )
             })

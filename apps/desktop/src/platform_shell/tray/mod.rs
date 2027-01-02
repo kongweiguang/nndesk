@@ -50,7 +50,7 @@ struct TrayAppliedState {
 
 /// 进程级系统托盘句柄：持有 `kong_desktop_platform::DesktopTray` 与缓存的两态 RGBA 图标。
 pub struct DesktopTray {
-    tray: KongTray,
+    tray: RefCell<KongTray>,
     normal_rgba: Vec<u8>,
     controlled_rgba: Vec<u8>,
     state: RefCell<TrayAppliedState>,
@@ -93,7 +93,7 @@ impl DesktopTray {
 
         match KongTray::try_create(&config) {
             Ok(Some(tray)) => Some(Self {
-                tray,
+                tray: RefCell::new(tray),
                 normal_rgba,
                 controlled_rgba,
                 state: RefCell::new(TrayAppliedState {
@@ -116,7 +116,7 @@ impl DesktopTray {
 
     /// 返回当前托盘后端是否支持无主窗口静默启动到托盘。
     pub fn supports_silent_startup(&self) -> bool {
-        self.tray.supports_silent_startup()
+        self.tray.borrow().supports_silent_startup()
     }
 
     /// 将入站控制器快照同步到图标、菜单和提示。
@@ -175,6 +175,7 @@ impl DesktopTray {
             };
             match self
                 .tray
+                .borrow()
                 .set_icon_rgba(rgba, TRAY_ICON_SIZE, TRAY_ICON_SIZE)
             {
                 Ok(()) => self.state.borrow_mut().icon_active = Some(next_active),
@@ -183,7 +184,11 @@ impl DesktopTray {
         }
         let mut menu_ok = !menu_changed;
         if menu_changed {
-            match self.tray.set_menu(&build_menu_entries(next_active)) {
+            match self
+                .tray
+                .borrow_mut()
+                .set_menu(&build_menu_entries(next_active))
+            {
                 Ok(()) => {
                     self.state.borrow_mut().menu_active = Some(next_active);
                     menu_ok = true;
@@ -193,7 +198,7 @@ impl DesktopTray {
         }
         let mut tooltip_ok = !tooltip_changed;
         if tooltip_changed {
-            match self.tray.set_tooltip(&next_tooltip) {
+            match self.tray.borrow().set_tooltip(&next_tooltip) {
                 Ok(()) => {
                     self.state.borrow_mut().tooltip = Some(next_tooltip);
                     tooltip_ok = true;
@@ -208,7 +213,7 @@ impl DesktopTray {
 
     /// 非阻塞轮询一次菜单或图标点击，并按固定菜单 ID 映射桌面动作。
     pub fn poll_action(&self) -> Option<TrayAction> {
-        while let Some(event) = self.tray.poll_event() {
+        while let Some(event) = self.tray.borrow().poll_event() {
             match event {
                 TrayEvent::MenuClicked(id) => {
                     if id == TRAY_MENU_BEING_CONTROLLED_ID {

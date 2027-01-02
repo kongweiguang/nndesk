@@ -267,8 +267,10 @@ pub fn render_display_picker_popover(
     );
     let max_body_height = (f32::from(window.viewport_size().height) - 48.0).max(80.0);
 
-    let mut panel = popup_surface(theme, px(284.0))
+    let mut panel = div()
         .id("session-display-picker-scroll")
+        .flex()
+        .flex_col()
         .p(px(8.0))
         .max_h(px(max_body_height))
         .overflow_y_scroll();
@@ -393,6 +395,10 @@ pub fn render_display_picker_popover(
         .pt(px(6.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(panel)
+        .child(
+            popup_surface(theme, px(284.0))
+                .padding(px(0.0))
+                .child(panel),
+        )
         .into_any_element()
 }

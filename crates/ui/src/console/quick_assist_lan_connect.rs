@@ -167,7 +167,7 @@ impl MainConsoleView {
         }
     }
 
-    /// 关闭模态并立即清除 LAN 凭据，成功、取消、右上角关闭和 Escape 共用此敏感数据回收路径。
+    /// 关闭模态并立即清除 LAN 凭据，同时在事件处理器内安全归还触发前焦点（避免滞留在已销毁控件上）。
     pub(crate) fn close_modal_and_clear_lan_credential(
         &mut self,
         window: &mut Window,
@@ -175,6 +175,13 @@ impl MainConsoleView {
     ) {
         self.close_modal(cx);
         self.clear_lan_connect_credential(window, cx);
+        if self.active_modal.is_none() && self.pending_root_focus {
+            self.pending_root_focus = false;
+            let saved = self.app_return_focus.take();
+            if !kong_gpui_primitives::restore_focus_if_rendered(saved, window, cx) {
+                window.focus(&self.focus_handle, cx);
+            }
+        }
     }
 }
 
@@ -236,115 +243,127 @@ pub(super) fn render_lan_connect_modal(
 ) -> AnyElement {
     let error_note = view.lan_connect_error.clone();
     popup_surface(theme, px(420.0))
-        .p(px(18.0))
-        .gap(px(12.0))
-        .child(render_modal_header(
-            theme,
-            IconName::Link2,
-            theme.accent,
-            crate::i18n::t("console.lan_connect.modal_title"),
-            "modal-lan-connect-close",
-            false,
-            cx,
-        ))
+        .padding(px(18.0))
         .child(
             div()
                 .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(os_badge(theme, peer_os, true))
+                .flex_col()
+                .gap(px(12.0))
+                .child(render_modal_header(
+                    theme,
+                    IconName::Link2,
+                    theme.accent,
+                    crate::i18n::t("console.lan_connect.modal_title"),
+                    "modal-lan-connect-close",
+                    false,
+                    cx,
+                ))
                 .child(
                     div()
-                        .min_w_0()
-                        .flex_1()
                         .flex()
-                        .flex_col()
-                        .gap(px(2.0))
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(os_badge(theme, peer_os, true))
                         .child(
                             div()
-                                .text_size(theme.text_heading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground)
-                                .truncate()
-                                .child(peer_name.to_owned()),
-                        )
-                        .child(
-                            div()
-                                .text_size(theme.text_xs)
-                                .text_color(theme.muted)
-                                .truncate()
-                                .child(format!(
-                                    "{} · {}",
-                                    lan_peer_os_label(peer_os),
-                                    peer_address_label
-                                )),
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(theme.text_heading)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.foreground)
+                                        .truncate()
+                                        .child(peer_name.to_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme.text_xs)
+                                        .text_color(theme.muted)
+                                        .truncate()
+                                        .child(format!(
+                                            "{} · {}",
+                                            lan_peer_os_label(peer_os),
+                                            peer_address_label
+                                        )),
+                                ),
                         ),
+                )
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .line_height(gpui_kit::relative(1.45))
+                        .text_color(theme.muted)
+                        .child(crate::i18n::t("console.lan_connect.credential_help")),
+                )
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.subtle)
+                        .child(crate::i18n::t("console.lan_connect.ephemeral_note")),
+                )
+                .child(
+                    Input::new(&view.lan_connect_credential_input)
+                        .id("lan_connect_credential_input"),
+                )
+                .child(
+                    div().flex().items_center().child(
+                        gpui_kit::component::checkbox::Checkbox::new(
+                            "lan-connect-remember-password",
+                        )
+                        .checked(view.lan_connect_remember_password)
+                        .label(crate::i18n::t("console.quick_assist.remember_password"))
+                        .on_click(cx.listener(
+                            |view, checked: &bool, _, cx| {
+                                view.lan_connect_remember_password = *checked;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                )
+                .when_some(error_note, |card, err| {
+                    card.child(
+                        div()
+                            .id("lan_connect_error")
+                            .test_support()
+                            .role(Role::Alert)
+                            .aria_label(err.clone())
+                            .text_size(theme.text_xs)
+                            .text_color(theme.danger)
+                            .child(err),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .pt(px(4.0))
+                        .child(crate::theme::action_button(
+                            "modal-lan-connect-cancel",
+                            crate::theme::ActionButtonVariant::Secondary,
+                            crate::i18n::t("console.lan_connect.cancel"),
+                            None,
+                            false,
+                            cx.listener(|view, _, window, cx| {
+                                view.close_modal_and_clear_lan_credential(window, cx);
+                            }),
+                        ))
+                        .child(crate::theme::action_button(
+                            "modal-lan-connect-submit",
+                            crate::theme::ActionButtonVariant::Primary,
+                            crate::i18n::t("console.lan_connect.submit"),
+                            None,
+                            false,
+                            cx.listener(|view, _, window, cx| {
+                                submit_lan_connection(view, window, cx);
+                            }),
+                        )),
                 ),
-        )
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .line_height(gpui_kit::relative(1.45))
-                .text_color(theme.muted)
-                .child(crate::i18n::t("console.lan_connect.credential_help")),
-        )
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .text_color(theme.subtle)
-                .child(crate::i18n::t("console.lan_connect.ephemeral_note")),
-        )
-        .child(Input::new(&view.lan_connect_credential_input).id("lan_connect_credential_input"))
-        .child(
-            div().flex().items_center().child(
-                gpui_kit::component::checkbox::Checkbox::new("lan-connect-remember-password")
-                    .checked(view.lan_connect_remember_password)
-                    .label(crate::i18n::t("console.quick_assist.remember_password"))
-                    .on_click(cx.listener(|view, checked: &bool, _, cx| {
-                        view.lan_connect_remember_password = *checked;
-                        cx.notify();
-                    })),
-            ),
-        )
-        .when_some(error_note, |card, err| {
-            card.child(
-                div()
-                    .id("lan_connect_error")
-                    .test_support()
-                    .role(Role::Alert)
-                    .aria_label(err.clone())
-                    .text_size(theme.text_xs)
-                    .text_color(theme.danger)
-                    .child(err),
-            )
-        })
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(8.0))
-                .pt(px(4.0))
-                .child(crate::theme::action_button(
-                    "modal-lan-connect-cancel",
-                    crate::theme::ActionButtonVariant::Secondary,
-                    crate::i18n::t("console.lan_connect.cancel"),
-                    None,
-                    false,
-                    cx.listener(|view, _, window, cx| {
-                        view.close_modal_and_clear_lan_credential(window, cx);
-                    }),
-                ))
-                .child(crate::theme::action_button(
-                    "modal-lan-connect-submit",
-                    crate::theme::ActionButtonVariant::Primary,
-                    crate::i18n::t("console.lan_connect.submit"),
-                    None,
-                    false,
-                    cx.listener(|view, _, window, cx| {
-                        submit_lan_connection(view, window, cx);
-                    }),
-                )),
         )
         .into_any_element()
 }

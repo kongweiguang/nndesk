@@ -51,7 +51,7 @@ pub fn estimate_topbar_left_tabs_budget_px(
     let policy = compute_topbar_layout_policy(viewport_width_px, mini_window_mode);
     let budget = session_topbar_budget(os, window_control_width_px, control_button_count);
     let left_gap = if mini_window_mode { 4.0 } else { 6.0 };
-    let mut left_fixed = budget.left_inset_px + 20.0 + left_gap;
+    let mut left_fixed = budget.left_inset_px() + 20.0 + left_gap;
     if policy.show_device_name {
         left_fixed += if policy.compact_bar { 76.0 } else { 120.0 } + left_gap;
     }
@@ -92,10 +92,10 @@ pub fn estimate_topbar_left_tabs_budget_px(
         icon_btn_w
     });
 
-    let win_ctrl_total = if budget.show_right_window_controls {
-        budget.right_controls_width_px + 9.0
+    let win_ctrl_total = if budget.show_right_controls() {
+        budget.right_controls_width_px() + 9.0
     } else {
-        budget.right_edge_padding_px
+        budget.right_edge_padding_px()
     };
 
     (viewport_width_px - left_fixed - right_items_w - win_ctrl_total).max(0.0)

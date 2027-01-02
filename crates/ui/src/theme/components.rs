@@ -194,7 +194,7 @@ pub enum ToastTone {
     Error,
 }
 
-/// 渲染全局统一的语义浮层提示胶囊（带语义图标、清晰背景对比度与最大宽度防溢出）。
+/// 渲染全局统一的语义浮层提示胶囊（错误级别自动换行并支持显式关闭按钮，避免截断丢失排障信息）。
 pub fn toast_pill(
     theme: ThemeTokens,
     icon: IconName,
@@ -203,11 +203,36 @@ pub fn toast_pill(
     border: gpui_kit::Hsla,
     text: impl Into<SharedString>,
 ) -> AnyElement {
+    toast_pill_inner(theme, icon, bg, fg, border, text, false, None)
+}
+
+/// 可关闭浮层轻提示的 `(close_button_id, click_handler)` 回调签名别名。
+pub type ToastCloseAction = (
+    &'static str,
+    Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+);
+
+#[allow(clippy::too_many_arguments)]
+fn toast_pill_inner(
+    theme: ThemeTokens,
+    icon: IconName,
+    bg: gpui_kit::Hsla,
+    fg: gpui_kit::Hsla,
+    border: gpui_kit::Hsla,
+    text: impl Into<SharedString>,
+    multiline: bool,
+    close: Option<ToastCloseAction>,
+) -> AnyElement {
+    let radius = if multiline {
+        theme.radius_panel
+    } else {
+        px(999.0)
+    };
     div()
         .max_w(px(520.0))
         .px(px(14.0))
         .py(px(8.0))
-        .rounded_full()
+        .rounded(radius)
         .border_1()
         .border_color(border)
         .bg(bg)
@@ -218,11 +243,24 @@ pub fn toast_pill(
         .items_center()
         .gap(px(7.0))
         .child(div().flex_shrink_0().child(Icon::new(icon).size(px(14.0))))
-        .child(div().min_w_0().truncate().child(text.into()))
+        .child(if multiline {
+            div().min_w_0().flex_1().child(text.into())
+        } else {
+            div().min_w_0().truncate().child(text.into())
+        })
+        .when_some(close, |pill, (close_id, on_close)| {
+            pill.child(
+                Button::new(close_id)
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .on_click(move |ev, window, cx| on_close(ev, window, cx)),
+            )
+        })
         .into_any_element()
 }
 
-/// 渲染带定位容器的跨窗口统一底部轻提示浮层（消除控制台/文件传输/终端重复样板与错误绿底缺陷）。
+/// 渲染带定位容器的跨窗口统一底部轻提示浮层。
 pub fn render_toast_overlay(
     theme: ThemeTokens,
     tone: ToastTone,
@@ -231,6 +269,28 @@ pub fn render_toast_overlay(
     left_inset_px: f32,
     right_inset_px: f32,
 ) -> Div {
+    render_toast_overlay_closable(
+        theme,
+        tone,
+        text,
+        bottom_px,
+        left_inset_px,
+        right_inset_px,
+        None,
+    )
+}
+
+/// 渲染支持可选关闭按钮与多行错误展示的跨窗口统一底部轻提示浮层。
+pub fn render_toast_overlay_closable(
+    theme: ThemeTokens,
+    tone: ToastTone,
+    text: impl Into<SharedString>,
+    bottom_px: f32,
+    left_inset_px: f32,
+    right_inset_px: f32,
+    close: Option<ToastCloseAction>,
+) -> Div {
+    let multiline = matches!(tone, ToastTone::Error);
     let (icon, bg, fg, border) = match tone {
         ToastTone::Success => (
             IconName::CircleCheck,
@@ -258,5 +318,7 @@ pub fn render_toast_overlay(
         .right(px(right_inset_px))
         .flex()
         .justify_center()
-        .child(toast_pill(theme, icon, bg, fg, border, text))
+        .child(toast_pill_inner(
+            theme, icon, bg, fg, border, text, multiline, close,
+        ))
 }

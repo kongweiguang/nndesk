@@ -16,8 +16,9 @@ use std::{
 
 use ed25519_dalek::VerifyingKey;
 use kong_updater::{
-    ArchiveExpectation, ArchiveExtractOptions, AsyncUpdateTransport, MAX_ENVELOPE_BYTES,
-    TransportConfig, parse_and_verify_envelope, safe_tar_gz_extract, verify_artifact_file,
+    ArchiveExpectation, ArchiveExtractOptions, AsyncUpdateTransport, BoundedTransferOutcome,
+    MAX_ENVELOPE_BYTES, StagingPaths, TransportConfig, parse_and_verify_envelope,
+    safe_tar_gz_extract, verify_artifact_file,
 };
 use uuid::Uuid;
 
@@ -181,17 +182,25 @@ where
     let archive_path = staging_dir.join(archive_name);
 
     let result = async {
-        let mut file = fs::File::create(&archive_path)
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(&archive_path)
             .map_err(|error| InfraError::storage_io("create_update_archive", error))?;
         on_progress(0, release.size_bytes);
-        let cancel_check = Arc::clone(&cancel_flag);
-        transport
+        let cancel_pause = Arc::clone(&cancel_flag);
+        let cancel_progress = Arc::clone(&cancel_flag);
+        let report = transport
             .download_to_writer(
                 &release.download_url,
+                None,
                 release.size_bytes,
                 &mut file,
+                || cancel_pause.load(Ordering::Acquire),
                 |received| {
-                    if !cancel_check.load(Ordering::Acquire) {
+                    if !cancel_progress.load(Ordering::Acquire) {
                         on_progress(received, release.size_bytes);
                     }
                 },
@@ -203,7 +212,9 @@ where
         file.sync_all()
             .map_err(|error| InfraError::storage_io("sync_update_archive", error))?;
         drop(file);
-        if cancel_flag.load(Ordering::Acquire) {
+        if matches!(report.outcome(), BoundedTransferOutcome::Paused { .. })
+            || cancel_flag.load(Ordering::Acquire)
+        {
             return Err(InfraError::Update {
                 reason: "update download cancelled".to_owned(),
             });
@@ -222,6 +233,46 @@ where
     }
 
     Ok((staging_dir, archive_path))
+}
+
+/// 通过 `kong_updater::AsyncUpdateTransport::stage_artifact` 执行支持 HTTP 200/206/416
+/// 断点续传与 `PartialMetadata` 持久化的隔离暂存下载，并返回最终 `artifact.ready` 路径。
+pub async fn stage_update_archive<F>(
+    transport: &AsyncUpdateTransport,
+    release: &VerifiedUpdateRelease,
+    staging_root: &Path,
+    transaction_id: &str,
+    cancel_flag: Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<(StagingPaths, BoundedTransferOutcome), InfraError>
+where
+    F: FnMut(u64, u64),
+{
+    let paths = StagingPaths::for_transaction(staging_root, &release.version, transaction_id)
+        .map_err(|error| InfraError::Update {
+            reason: error.to_string(),
+        })?;
+    let cancel_pause = Arc::clone(&cancel_flag);
+    let cancel_progress = Arc::clone(&cancel_flag);
+    on_progress(0, release.size_bytes);
+    let outcome = transport
+        .stage_artifact(
+            &paths,
+            &release.download_url,
+            release.size_bytes,
+            &release.sha256,
+            || cancel_pause.load(Ordering::Acquire),
+            |received| {
+                if !cancel_progress.load(Ordering::Acquire) {
+                    on_progress(received, release.size_bytes);
+                }
+            },
+        )
+        .await
+        .map_err(|error| InfraError::Update {
+            reason: error.to_string(),
+        })?;
+    Ok((paths, outcome))
 }
 
 /// 按发布产物格式完成魔数校验或安全解压（复用 `kong_updater::safe_tar_gz_extract`，修 Bug #17）。

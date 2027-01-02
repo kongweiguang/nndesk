@@ -25,7 +25,7 @@ pub use components::{
     ActionButtonVariant, StatusTone, action_button, setting_row_shell, status_badge,
 };
 
-pub use kong_gpui_theme::{OpacityTransition, UI_TRANSITION_DURATION, motion_allowed};
+pub use kong_gpui_theme::{UI_TRANSITION_DURATION, motion_allowed};
 pub use metrics::UiMetrics;
 pub use palette::{
     ThemePalette, contrast_ratio, contrasting_foreground, resolve_palette,
@@ -40,6 +40,35 @@ pub struct ActiveThemePreferences {
 }
 
 impl Global for ActiveThemePreferences {}
+
+/// 缓存当前 `(dark, rem_size)` 对应的 `ThemeTokens` 与 `kong_gpui_theme::ThemeTokens`，
+/// 避免每次 `render()` 与每个浮层行重复重建百余字段色板。
+#[derive(Clone, Debug)]
+struct CachedThemeBundle {
+    dark: bool,
+    rem_bits: u32,
+    tokens: ThemeTokens,
+    kong_tokens: kong_gpui_theme::ThemeTokens,
+}
+
+impl Global for CachedThemeBundle {}
+
+impl CachedThemeBundle {
+    fn from_dark(dark: bool, rem_size: Pixels) -> Self {
+        let tokens = ThemeTokens::from_dark(dark, rem_size);
+        let kong_tokens = tokens.build_kong_tokens();
+        Self {
+            dark,
+            rem_bits: rem_size.as_f32().to_bits(),
+            tokens,
+            kong_tokens,
+        }
+    }
+
+    fn matches(&self, dark: bool, rem_size: Pixels) -> bool {
+        self.dark == dark && self.rem_bits == rem_size.as_f32().to_bits()
+    }
+}
 
 /// 跨主控制台与远程桌面会话窗口共享的语义令牌集合。
 #[derive(Clone, Copy, Debug)]
@@ -188,10 +217,10 @@ impl ThemeTokens {
             term_cursor: colors.term_cursor,
             term_selection: colors.term_selection,
             term_ansi: colors.term_ansi,
-            radius_sm: px(4.0),
-            radius_ctrl: px(6.0),
-            radius_panel: px(10.0),
-            radius_window: px(12.0),
+            radius_sm: px(4.0 * scale),
+            radius_ctrl: px(6.0 * scale),
+            radius_panel: px(10.0 * scale),
+            radius_window: px(12.0 * scale),
             text_xs: px(12.0 * scale),
             text_sm: px(13.0 * scale),
             text_body: px(14.0 * scale),
@@ -202,17 +231,42 @@ impl ThemeTokens {
         }
     }
 
-    /// 从当前窗口 `rem` 与 `gpui-kit` 活跃主题投影完整语义令牌。
+    /// 从当前窗口 `rem` 与 `gpui-kit` 活跃主题读取缓存语义令牌（键不变时零色板重建）。
     pub fn current(window: &Window, cx: &App) -> Self {
         let dark = cx
             .try_global::<KitTheme>()
             .map(|theme| theme.mode == KitThemeMode::Dark)
             .unwrap_or_else(|| is_dark_appearance(window.appearance()));
-        Self::from_dark(dark, window.rem_size())
+        let rem_size = window.rem_size();
+        if let Some(cached) = cx.try_global::<CachedThemeBundle>()
+            && cached.matches(dark, rem_size)
+        {
+            return cached.tokens;
+        }
+        Self::from_dark(dark, rem_size)
+    }
+
+    /// 获取与当前 `ThemeTokens` 同源的共享 `kong_gpui_theme::ThemeTokens` 缓存副本。
+    pub fn kong_tokens_cached(window: &Window, cx: &App) -> kong_gpui_theme::ThemeTokens {
+        let dark = cx
+            .try_global::<KitTheme>()
+            .map(|theme| theme.mode == KitThemeMode::Dark)
+            .unwrap_or_else(|| is_dark_appearance(window.appearance()));
+        let rem_size = window.rem_size();
+        if let Some(cached) = cx.try_global::<CachedThemeBundle>()
+            && cached.matches(dark, rem_size)
+        {
+            return cached.kong_tokens;
+        }
+        Self::from_dark(dark, rem_size).build_kong_tokens()
     }
 
     /// 投影为共享 `kong_gpui_theme::ThemeTokens`，供 `kong-gpui-primitives` 通用浮层与窗控组件消费。
     pub fn to_kong_tokens(self) -> kong_gpui_theme::ThemeTokens {
+        self.build_kong_tokens()
+    }
+
+    fn build_kong_tokens(self) -> kong_gpui_theme::ThemeTokens {
         let palette = kong_gpui_theme::SemanticPalette::builder(self.dark)
             .background(self.background)
             .surface(self.surface)
@@ -372,7 +426,9 @@ pub fn apply_theme_preference<T: 'static>(
         KitThemeMode::Light
     };
     KitTheme::change(kit_mode, None, cx.borrow_mut());
-    let tokens = ThemeTokens::from_dark(dark, font_size);
+    let bundle = CachedThemeBundle::from_dark(dark, font_size);
+    let tokens = bundle.tokens;
+    cx.set_global(bundle);
     KitTheme::update(cx.borrow_mut(), |theme| {
         kit::apply_kit_palette(theme, tokens);
         theme.font_size = font_size;

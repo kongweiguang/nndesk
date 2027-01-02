@@ -670,18 +670,18 @@ fn native_one_to_one_dpi_scaling_and_cursor_overlay_math_are_exact() {
 #[test]
 fn macos_titlebar_layout_budget_and_cross_platform_fonts_are_consistent() {
     let mac_console = console_titlebar_budget(DeviceOs::MacOs, 46.0, 3);
-    assert_eq!(mac_console.left_inset_px, MACOS_TRAFFIC_LIGHT_INSET_PX);
-    assert!(!mac_console.show_right_window_controls);
-    assert_eq!(mac_console.right_controls_width_px, 0.0);
+    assert_eq!(mac_console.left_inset_px(), MACOS_TRAFFIC_LIGHT_INSET_PX);
+    assert!(!mac_console.show_right_controls());
+    assert_eq!(mac_console.right_controls_width_px(), 0.0);
 
     let mac_session = session_topbar_budget(DeviceOs::MacOs, 46.0, 3);
-    assert_eq!(mac_session.left_inset_px, 76.0);
-    assert!(!mac_session.show_right_window_controls);
+    assert_eq!(mac_session.left_inset_px(), 76.0);
+    assert!(!mac_session.show_right_controls());
 
     let win_session = session_topbar_budget(DeviceOs::Windows, 46.0, 3);
-    assert_eq!(win_session.left_inset_px, 10.0);
-    assert!(win_session.show_right_window_controls);
-    assert_eq!(win_session.right_controls_width_px, 138.0);
+    assert_eq!(win_session.left_inset_px(), 10.0);
+    assert!(win_session.show_right_controls());
+    assert_eq!(win_session.right_controls_width_px(), 138.0);
 
     // 控制中心右锚点：macOS 贴齐右边距 10px 绝不右偏，Windows 按按钮数量动态偏移
     assert_eq!(

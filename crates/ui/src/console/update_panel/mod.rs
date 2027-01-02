@@ -13,15 +13,16 @@ mod state;
 pub use state::UpdatePanelUiState;
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, MouseButton, SharedString,
+    AnyElement, Context, FontWeight, MouseButton, SharedString, TestSupportExt as _,
     assets::IconName,
     component::{
         Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
+        progress::Progress,
     },
     div,
     prelude::*,
-    px, relative,
+    px,
 };
 
 use crate::{
@@ -33,6 +34,9 @@ use crate::{
     i18n::{t, tf},
     theme::{ThemeTokens, ui_surface::mono_meta_badge},
 };
+
+/// 主控制台右下角轻量更新浮层固定宽度（供底部轻提示避让常量共享）。
+pub const UPDATE_PANEL_WIDTH_PX: f32 = 360.0;
 
 /// 渲染主控制台右下角 `360px` 轻量非阻塞应用更新浮层。
 pub fn render(
@@ -125,15 +129,16 @@ pub fn render(
     };
 
     let body = render_panel_body(status, theme);
-    let footer = footer::render_panel_footer(status, cx);
+    let footer = footer::render_panel_footer(status, view.update_action_busy, cx);
 
     Some(
         div()
             .id("console-update-panel")
+            .test_support()
             .absolute()
             .right(px(16.0))
             .bottom(px(16.0))
-            .w(px(360.0))
+            .w(px(UPDATE_PANEL_WIDTH_PX))
             .occlude()
             .p(px(14.0))
             .rounded(theme.radius_panel)
@@ -242,12 +247,6 @@ fn render_panel_body(status: &UpdateStatusSnapshot, theme: ThemeTokens) -> AnyEl
             total_bytes,
             ..
         } => {
-            let ratio = if *total_bytes > 0 {
-                (*received_bytes as f32 / *total_bytes as f32).clamp(0.04, 1.0)
-            } else {
-                // 总大小未知时保持柔和的最小可见进度条，避免呈现看似卡死的 0% 空白槽。
-                0.22
-            };
             let progress_label = if *total_bytes > 0 {
                 let pct = ((*received_bytes as f32 / *total_bytes as f32).clamp(0.0, 1.0) * 100.0)
                     .round() as u32;
@@ -264,6 +263,24 @@ fn render_panel_body(status: &UpdateStatusSnapshot, theme: ThemeTokens) -> AnyEl
                     &[("bytes", downloaded.as_str())],
                 )
             };
+            let bar: AnyElement = if *total_bytes > 0 {
+                let pct = (*received_bytes as f32 / *total_bytes as f32).clamp(0.0, 1.0) * 100.0;
+                Progress::new("update-panel-progress")
+                    .value(pct)
+                    .into_any_element()
+            } else {
+                // 总大小未知时渲染真实不确定态进度条，绝不伪造 22% 或 4% 假进度。
+                div()
+                    .id("update-panel-progress-indeterminate")
+                    .test_support()
+                    .h(px(6.0))
+                    .w_full()
+                    .rounded_full()
+                    .bg(theme.hover)
+                    .border_1()
+                    .border_color(theme.accent.opacity(0.35))
+                    .into_any_element()
+            };
             div()
                 .flex()
                 .flex_col()
@@ -275,21 +292,7 @@ fn render_panel_body(status: &UpdateStatusSnapshot, theme: ThemeTokens) -> AnyEl
                         .text_color(theme.accent)
                         .child(progress_label),
                 )
-                .child(
-                    div()
-                        .h(px(6.0))
-                        .w_full()
-                        .rounded_full()
-                        .bg(theme.hover)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(ratio))
-                                .rounded_full()
-                                .bg(theme.accent),
-                        ),
-                )
+                .child(bar)
                 .into_any_element()
         }
         UpdatePhase::ReadyToInstall { notes, .. } => {

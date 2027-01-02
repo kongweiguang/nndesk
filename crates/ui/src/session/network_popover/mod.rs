@@ -7,6 +7,8 @@
 pub(super) mod model;
 mod upgrade_row;
 
+use self::upgrade_row::stat_row;
+
 pub use super::network_popover_model::{NetworkPopoverInput, NetworkPopoverModel};
 pub use model::{
     MetricSeverity, P2pUpgradeActionModel, SignalQualitySummary, SignalQualityTone,
@@ -220,8 +222,10 @@ pub fn render_network_stats_popover(
     let max_body_height = (f32::from(window.viewport_size().height) - 48.0).max(80.0);
     let copy_summary = model.format_copy_summary();
 
-    let panel = popup_surface(theme, px(312.0))
+    let panel = div()
         .id("session-network-popover-scroll")
+        .flex()
+        .flex_col()
         .px(px(8.0))
         .py(px(10.0))
         .max_h(px(max_body_height))
@@ -458,41 +462,10 @@ pub fn render_network_stats_popover(
         .pt(px(6.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(panel)
-        .into_any_element()
-}
-
-/// 渲染详情浮层内双列对齐的键值对行：左侧固定 `86px` 弱标签列，右侧等宽数据列防溢出截断。
-fn stat_row(
-    label: &'static str,
-    value: String,
-    value_color: Hsla,
-    theme: ThemeTokens,
-) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .min_w_0()
-        .line_height(px(18.0))
         .child(
-            div()
-                .w(px(108.0))
-                .flex_shrink_0()
-                .truncate()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(label),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_family(ThemeTokens::mono_font_family())
-                .text_size(theme.text_xs)
-                .text_color(value_color)
-                .child(value),
+            popup_surface(theme, px(312.0))
+                .padding(px(0.0))
+                .child(panel),
         )
         .into_any_element()
 }

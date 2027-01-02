@@ -94,23 +94,19 @@ impl gpui_kit::Render for WindowControlsHarness {
     /// 渲染原生窗口三键组，供真实 GPUI 点击派发验证全屏显式动作。
     fn render(
         &mut self,
-        window: &mut gpui_kit::Window,
+        _window: &mut gpui_kit::Window,
         _cx: &mut gpui_kit::Context<Self>,
     ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::prelude::*;
         let theme = ThemeTokens::from_dark(false, gpui_kit::px(16.0));
-        div().size_full().child(
-            div()
+        gpui_kit::div().size_full().child(
+            gpui_kit::div()
                 .id("wc-test-host")
                 .flex()
                 .flex_shrink_0()
                 .w(theme.metrics.window_control_width * 3.0)
                 .h(gpui_kit::px(44.0))
-                .child(native_window_controls(
-                    "wc-test",
-                    gpui_kit::px(44.0),
-                    window,
-                    theme,
-                ))
+                .child(native_window_controls("wc-test", gpui_kit::px(44.0), theme))
                 .test_support(),
         )
     }

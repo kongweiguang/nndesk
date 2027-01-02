@@ -395,11 +395,14 @@ impl UiAppBridgeTools for InMemoryUiBridge {
                     size_bytes,
                     ..
                 } => {
-                    guard.update_status.phase = nndesk_ui::bridge::UpdatePhase::Downloading {
-                        version: version.clone(),
-                        received_bytes: 0,
-                        total_bytes: *size_bytes,
-                    };
+                    guard.download_update_calls += 1;
+                    if !guard.defer_download_transition {
+                        guard.update_status.phase = nndesk_ui::bridge::UpdatePhase::Downloading {
+                            version: version.clone(),
+                            received_bytes: 0,
+                            total_bytes: *size_bytes,
+                        };
+                    }
                     Ok(())
                 }
                 nndesk_ui::bridge::UpdatePhase::Downloading { .. }

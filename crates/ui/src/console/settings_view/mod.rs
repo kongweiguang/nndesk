@@ -8,7 +8,16 @@ mod general_tab;
 pub mod security_tab;
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, SharedString, component::tooltip::Tooltip, div, prelude::*, px,
+    AnyElement, Context, FontWeight, KeyDownEvent, Role, SharedString, TestSupportExt as _,
+    assets::IconName,
+    component::{
+        Sizable as _,
+        button::{Button, ButtonVariants as _},
+        tooltip::Tooltip,
+    },
+    div,
+    prelude::*,
+    px,
 };
 
 use crate::{
@@ -179,7 +188,7 @@ pub fn render(
                                 .font_weight(FontWeight::BOLD)
                                 .child(t("settings.title")),
                         )
-                        .child(render_save_status_banner(view, theme)),
+                        .child(render_save_status_banner(view, theme, cx)),
                 )
                 .child(render_tabs_bar(
                     effective_tab,
@@ -192,14 +201,18 @@ pub fn render(
         .into_any_element()
 }
 
-/// 渲染顶部紧凑下划线分页栏：`常规` | `安全` | `键盘` | `网络` | `驱动` | `关于`；有可用更新时在「关于」旁显示强调色提示圆点。
+/// 渲染顶部紧凑下划线分页栏（具备 `Role::TabList` / `Role::Tab`、键盘焦点环、方向键与回车/空格切换）。
 fn render_tabs_bar(
     active: SettingsTab,
     has_actionable_update: bool,
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
+    let tabs = SettingsTab::visible_tabs();
+    let tab_count = tabs.len();
     let mut bar = div()
+        .id("settings-tabs-bar")
+        .role(Role::TabList)
         .flex()
         .flex_row()
         .flex_wrap()
@@ -209,15 +222,24 @@ fn render_tabs_bar(
         .border_b_1()
         .border_color(theme.border);
 
-    for (tab, id, label) in SettingsTab::visible_tabs() {
+    for (idx, (tab, id, label)) in tabs.iter().copied().enumerate() {
         let is_active = tab == active;
         let show_dot = tab == SettingsTab::About && has_actionable_update;
+        let prev_tab = tabs[(idx + tab_count - 1) % tab_count].0;
+        let next_tab = tabs[(idx + 1) % tab_count].0;
         bar = bar.child(
             div()
                 .id(id)
+                .test_support()
+                .role(Role::Tab)
+                .aria_label(label)
+                .aria_selected(is_active)
+                .tab_stop(true)
                 .relative()
                 .pb(px(9.0))
                 .pt(px(4.0))
+                .px(px(2.0))
+                .rounded(theme.radius_sm)
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -230,22 +252,23 @@ fn render_tabs_bar(
                 })
                 .text_color(if is_active { theme.accent } else { theme.muted })
                 .hover(move |style| style.text_color(theme.foreground))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.settings_tab = tab;
-                    if tab == SettingsTab::General {
-                        view.host_service_status = view.bridge.host_service_status();
-                        view.hardware_codec_status = view.bridge.hardware_codec_status();
-                    } else if tab == SettingsTab::Security {
-                        view.sync_security_tab_snapshot();
-                    } else if tab == SettingsTab::About {
-                        view.update_status = view.bridge.update_status();
-                        view.update_panel.dismiss(&view.update_status);
-                    } else if tab == SettingsTab::Drivers {
-                        settings_drivers_actions::trigger_silent_refresh_peripheral_drivers(
-                            view, window, cx,
-                        );
+                .focus_visible(move |style| style.border_1().border_color(theme.accent))
+                .on_key_down(cx.listener(move |view, ev: &KeyDownEvent, window, cx| {
+                    let key = ev.keystroke.key.to_ascii_lowercase();
+                    let target = match key.as_str() {
+                        "right" | "arrowright" => Some(next_tab),
+                        "left" | "arrowleft" => Some(prev_tab),
+                        "enter" | "space" | " " => Some(tab),
+                        _ => None,
+                    };
+                    if let Some(target) = target {
+                        switch_settings_tab(view, target, window, cx);
+                        cx.stop_propagation();
+                        window.prevent_default();
                     }
-                    cx.notify();
+                }))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    switch_settings_tab(view, tab, window, cx);
                 }))
                 .child(label)
                 .when(show_dot, |el| {
@@ -267,6 +290,28 @@ fn render_tabs_bar(
     }
 
     bar.into_any_element()
+}
+
+/// 统一设置页签切换动作：同步对应快照并在切到「关于」时收起重复浮层。
+fn switch_settings_tab(
+    view: &mut MainConsoleView,
+    tab: SettingsTab,
+    window: &mut gpui_kit::Window,
+    cx: &mut Context<MainConsoleView>,
+) {
+    view.settings_tab = tab;
+    if tab == SettingsTab::General {
+        view.host_service_status = view.bridge.host_service_status();
+        view.hardware_codec_status = view.bridge.hardware_codec_status();
+    } else if tab == SettingsTab::Security {
+        view.sync_security_tab_snapshot();
+    } else if tab == SettingsTab::About {
+        view.update_status = view.bridge.update_status();
+        view.update_panel.dismiss(&view.update_status);
+    } else if tab == SettingsTab::Drivers {
+        settings_drivers_actions::trigger_silent_refresh_peripheral_drivers(view, window, cx);
+    }
+    cx.notify();
 }
 
 /// 设置页顶部状态条语义色调分类。
@@ -327,8 +372,13 @@ pub fn describe_settings_status_banner(
     }
 }
 
-/// 固定高度自动保存/同步状态提示：失败告警并保留草稿，正常显示修订号，「关于」分页保持同高静默占位防止切换抖动。
-fn render_save_status_banner(view: &MainConsoleView, theme: ThemeTokens) -> AnyElement {
+/// 固定高度自动保存/同步状态提示：失败告警时保留草稿并提供「重试」恢复动作；
+/// 「关于」分页在无错误时保持同高静默占位防止切换抖动。
+fn render_save_status_banner(
+    view: &MainConsoleView,
+    theme: ThemeTokens,
+    cx: &mut Context<MainConsoleView>,
+) -> AnyElement {
     if view.settings_tab == SettingsTab::About
         && view.settings_save_error.is_none()
         && view.settings_sync_error.is_none()
@@ -341,6 +391,10 @@ fn render_save_status_banner(view: &MainConsoleView, theme: ThemeTokens) -> AnyE
         view.settings_status_note.as_deref(),
         view.settings_committed_revision,
     );
+    let show_retry = matches!(
+        banner.tone,
+        SettingsBannerTone::Danger | SettingsBannerTone::Warning
+    );
     let color = match banner.tone {
         SettingsBannerTone::Danger => theme.danger,
         SettingsBannerTone::Warning => theme.warning_text,
@@ -351,16 +405,34 @@ fn render_save_status_banner(view: &MainConsoleView, theme: ThemeTokens) -> AnyE
 
     div()
         .id("settings-save-status-banner")
+        .test_support()
         .flex_1()
         .min_w_0()
-        .h(px(20.0))
+        .h(px(24.0))
         .flex()
         .items_center()
         .justify_end()
+        .gap(px(6.0))
         .text_size(theme.text_xs)
         .text_color(color)
         .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
         .child(div().min_w_0().truncate().child(banner.text))
+        .when(show_retry, |row| {
+            row.child(
+                Button::new("settings-banner-retry-sync")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::RefreshCw)
+                    .label(t("console.quick_apps.retry"))
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        if view.settings_save_error.is_some() {
+                            let _ = view.commit_settings_change(|_| {}, window, cx);
+                        } else if view.settings_sync_error.is_some() {
+                            view.retry_host_service_connection_async(cx);
+                        }
+                    })),
+            )
+        })
         .into_any_element()
 }
 

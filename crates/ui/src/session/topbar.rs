@@ -116,8 +116,8 @@ pub fn render(
         .h(height)
         .w_full()
         .flex_shrink_0()
-        .pl(px(budget.left_inset_px))
-        .pr(px(budget.right_edge_padding_px))
+        .pl(px(budget.left_inset_px()))
+        .pr(px(budget.right_edge_padding_px()))
         .bg(theme.sidebar)
         .border_b_1()
         .border_color(theme.border)
@@ -449,15 +449,10 @@ pub fn render(
                         })
                 })
                 // 7. 细竖线 + 原生窗口三键
-                .when(budget.show_right_window_controls, |right| {
+                .when(budget.show_right_controls(), |right| {
                     right
                         .child(titlebar_separator(theme))
-                        .child(native_window_controls(
-                            "session-win-ctrl",
-                            height,
-                            window,
-                            theme,
-                        ))
+                        .child(native_window_controls("session-win-ctrl", height, theme))
                 }),
         )
         .into_any_element()

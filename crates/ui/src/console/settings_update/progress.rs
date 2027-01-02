@@ -5,20 +5,21 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, SharedString,
+    AnyElement, Context, FontWeight, SharedString, TestSupportExt as _,
     assets::IconName,
     component::{
         Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
+        progress::Progress,
     },
     div,
     prelude::*,
     px,
 };
 
-use super::{format_version_tag, release_page_button_label, run_update_action};
+use super::{format_version_tag, release_page_button_label};
 use crate::{
-    console::MainConsoleView,
+    console::{MainConsoleView, NoticeKind},
     i18n::{t, tf},
     theme::{ThemeTokens, ui_surface::mono_meta_badge},
 };
@@ -83,21 +84,22 @@ pub(super) fn render_downloading_body(
                         .child(progress_text),
                 ),
         )
-        .child(
+        .child(if total_bytes > 0 {
+            Progress::new("settings-update-progress")
+                .value(ratio * 100.0)
+                .into_any_element()
+        } else {
             div()
+                .id("settings-update-progress-indeterminate")
+                .test_support()
                 .h(px(6.0))
                 .w_full()
                 .rounded_full()
                 .bg(theme.hover)
-                .overflow_hidden()
-                .child(
-                    div()
-                        .h_full()
-                        .w(gpui_kit::relative(ratio))
-                        .rounded_full()
-                        .bg(theme.accent),
-                ),
-        )
+                .border_1()
+                .border_color(theme.accent.opacity(0.35))
+                .into_any_element()
+        })
         .child(
             div()
                 .flex()
@@ -137,6 +139,7 @@ pub(super) fn render_ready_to_install_body(
     version: &str,
     release_tag: &str,
     notes: &str,
+    action_busy: bool,
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
@@ -222,9 +225,16 @@ pub(super) fn render_ready_to_install_body(
                     Button::new("settings-update-install")
                         .primary()
                         .small()
+                        .loading(action_busy)
+                        .disabled(action_busy)
                         .icon(IconName::RotateCw)
                         .label(t("settings.update.restart_and_install"))
                         .on_click(cx.listener(|view, _, _, cx| {
+                            if view.update_action_busy {
+                                return;
+                            }
+                            let _ticket = view.update_action_gate.begin();
+                            view.update_action_busy = true;
                             let res = view.bridge.install_update_and_restart();
                             run_update_action(view, res, cx);
                         })),
@@ -271,6 +281,7 @@ pub(super) fn render_installing_body(version: &str, theme: ThemeTokens) -> AnyEl
 /// 渲染更新流程可恢复错误态：红色告警说明 + `重试检查` 与统一命名的 `前往发布页` 恢复动作。
 pub(super) fn render_error_body(
     message: &str,
+    action_busy: bool,
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
@@ -320,9 +331,16 @@ pub(super) fn render_error_body(
                 .child(
                     Button::new("settings-update-retry")
                         .small()
+                        .loading(action_busy)
+                        .disabled(action_busy)
                         .icon(IconName::RefreshCw)
                         .label(t("settings.update.retry_check"))
                         .on_click(cx.listener(|view, _, _, cx| {
+                            if view.update_action_busy {
+                                return;
+                            }
+                            let _ticket = view.update_action_gate.begin();
+                            view.update_action_busy = true;
                             let res = view.bridge.check_for_updates();
                             run_update_action(view, res, cx);
                         })),
@@ -343,3 +361,33 @@ pub(super) fn render_error_body(
 }
 
 pub(crate) use kong_gpui_workbench::{format_bytes, summarize_release_notes};
+
+/// 在点击更新动作后立即同步桥接状态快照与浮层可见性；失败时通过底部错误轻提示反馈并刷新界面。
+pub(crate) fn run_update_action(
+    view: &mut MainConsoleView,
+    result: Result<(), String>,
+    cx: &mut Context<MainConsoleView>,
+) {
+    let next_status = view.bridge.update_status();
+    let phase_changed = std::mem::discriminant(&next_status.phase)
+        != std::mem::discriminant(&view.update_status.phase);
+    view.update_status = next_status;
+    if result.is_err() || phase_changed {
+        view.update_action_busy = false;
+        view.update_action_gate.cancel();
+    }
+    let suppress_auto_open = view.is_viewing_about_settings();
+    view.update_panel
+        .sync_with_snapshot(&view.update_status, suppress_auto_open);
+    if view.update_panel.take_up_to_date_notice() {
+        view.show_notice(
+            NoticeKind::Success,
+            t("settings.update.up_to_date_notice"),
+            cx,
+        );
+    }
+    if let Err(err) = result {
+        view.show_notice(NoticeKind::Error, err, cx);
+    }
+    cx.notify();
+}

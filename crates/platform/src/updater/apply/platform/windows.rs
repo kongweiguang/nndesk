@@ -76,7 +76,9 @@ pub(crate) fn spawn_windows_update_helper(
 
     use kong_desktop_platform::{WindowsElevationState, current_process_elevation_state};
     use kong_updater::{ApplyPlanV2, InstallScope, write_apply_plan_v2};
-    use kong_updater_apply::{EXPLORER_STARTUP_ACK_TIMEOUT, spawn_via_explorer_with_ack};
+    use kong_updater_apply::{
+        EXPLORER_STARTUP_ACK_TIMEOUT, HELPER_STARTUP_ACK_FILE, spawn_via_explorer_with_ack,
+    };
     use uuid::Uuid;
 
     use crate::error::InfraError;
@@ -136,7 +138,7 @@ pub(crate) fn spawn_windows_update_helper(
         current_process_elevation_state().unwrap_or(WindowsElevationState::StandardUser);
     match elevation {
         WindowsElevationState::RestrictedElevatedToken => {
-            let ack_path = tx_dir.join("startup.ack");
+            let ack_path = tx_dir.join(HELPER_STARTUP_ACK_FILE);
             spawn_via_explorer_with_ack(
                 &helper_exe,
                 &args,
@@ -149,7 +151,7 @@ pub(crate) fn spawn_windows_update_helper(
             })
         }
         WindowsElevationState::RealAdmin => {
-            let ack_path = tx_dir.join("startup.ack");
+            let ack_path = tx_dir.join(HELPER_STARTUP_ACK_FILE);
             if spawn_via_explorer_with_ack(
                 &helper_exe,
                 &args,

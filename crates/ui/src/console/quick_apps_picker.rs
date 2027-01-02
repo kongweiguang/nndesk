@@ -24,17 +24,20 @@ pub(super) fn frame(
     theme: ThemeTokens,
     window: &Window,
     cx: &mut Context<MainConsoleView>,
-) -> Div {
+) -> (gpui_kit::Pixels, Div) {
     let viewport = window.viewport_size();
     let unit = theme.metrics.icon_size;
     let margin = unit * 3.;
     let width = (viewport.width - margin).max(px(0.)).min(unit * 31.);
     let preferred_height = unit * if compact { 16.0 } else { 37.5 };
     let height = (viewport.height - margin).max(px(0.)).min(preferred_height);
-    popup_surface(theme, width)
+    let inner = div()
+        .w_full()
         .h(height)
         .p(theme.metrics.panel_padding)
         .gap(theme.metrics.gap)
+        .flex()
+        .flex_col()
         .overflow_hidden()
         .child(
             div()
@@ -58,7 +61,8 @@ pub(super) fn frame(
                         .tooltip(crate::i18n::t("console.quick_apps.close"))
                         .on_click(cx.listener(|view, _, _, cx| view.close_modal(cx))),
                 ),
-        )
+        );
+    (width, inner)
 }
 
 /// 错误提示预留固定行，避免提交失败导致鼠标下方按钮移动。
@@ -284,7 +288,7 @@ pub(super) fn render(
     let online = view.apps_online(id);
     let count = picker.selected.len();
     let unavailable = !manual && (!online || picker.quota == 0);
-    let mut card = frame(
+    let (width, mut card) = frame(
         crate::i18n::tf(
             "console.quick_apps.picker_title",
             &[("mode", mode_label(picker.mode))],
@@ -367,7 +371,8 @@ pub(super) fn render(
             &[("count", &count.to_string())],
         )
     };
-    card.child(feedback(view, theme))
+    let card = card
+        .child(feedback(view, theme))
         .child(
             div()
                 .flex_shrink_0()
@@ -421,6 +426,9 @@ pub(super) fn render(
                     )
                 }),
         )
-        .child(div().absolute().track_focus(&view.app_modal_end))
+        .child(div().absolute().track_focus(&view.app_modal_end));
+    popup_surface(theme, width)
+        .padding(px(0.0))
+        .child(card)
         .into_any_element()
 }

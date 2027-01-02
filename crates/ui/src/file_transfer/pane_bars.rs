@@ -74,21 +74,27 @@ pub(super) fn render_quick_jump_menu(
     cx: &mut Context<FileTransferView>,
 ) -> AnyElement {
     let prefix = side.id_prefix();
-    let mut surface = popup_surface(theme, px(248.0)).child(
-        menu_item_row(
-            SharedString::from(format!("ft-{prefix}-jump-root")),
-            theme,
-            IconName::Monitor,
-            crate::i18n::t("tools.file_transfer.path.this_pc"),
-            None,
-            false,
-            false,
-        )
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.close_quick_jump(cx);
-            view.navigate_to(side, String::new(), true, cx);
-        })),
-    );
+    let mut surface = div()
+        .id(SharedString::from(format!("ft-{prefix}-quick-jump-list")))
+        .flex()
+        .flex_col()
+        .max_h(px(280.0))
+        .overflow_y_scroll()
+        .child(
+            menu_item_row(
+                SharedString::from(format!("ft-{prefix}-jump-root")),
+                theme,
+                IconName::Monitor,
+                crate::i18n::t("tools.file_transfer.path.this_pc"),
+                None,
+                false,
+                false,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.close_quick_jump(cx);
+                view.navigate_to(side, String::new(), true, cx);
+            })),
+        );
 
     if !roots.is_empty() {
         surface = surface.child(popup_divider(theme));
@@ -121,12 +127,7 @@ pub(super) fn render_quick_jump_menu(
         .pt(px(4.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(
-            surface
-                .id(SharedString::from(format!("ft-{prefix}-quick-jump-list")))
-                .max_h(px(280.0))
-                .overflow_y_scroll(),
-        )
+        .child(popup_surface(theme, px(248.0)).child(surface))
         .into_any_element()
 }
 

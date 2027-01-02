@@ -10,7 +10,13 @@ pub mod platform;
 use std::path::Path;
 
 use kong_desktop_platform::open_external_url_safe;
-use kong_updater_apply::cleanup_stale_update_artifacts;
+use kong_updater::{
+    ApplyPlanV2, ApplyResultV2, read_apply_plan_v2, read_apply_result_v2,
+    write_startup_acknowledgement,
+};
+use kong_updater_apply::{
+    LastUpdateReceipt, cleanup_stale_update_artifacts, take_last_update_receipt,
+};
 
 use crate::{
     error::InfraError,
@@ -21,6 +27,73 @@ use crate::{
 };
 
 pub use platform::unix_relaunch_wait_script;
+
+/// 升级重启后首帧维护收集到的确认与结果回执。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AppliedUpdateFeedback {
+    /// 是否刚刚为某个匹配当前版本的在途事务写入了 `plan.acknowledgement_path()`。
+    /// 为 `true` 时调用方应跳过本次 `apply/` 目录清理，避免与仍在收尾的 helper 竞态。
+    pub wrote_acknowledgement: bool,
+    /// 消费到的最近一次升级回执（优先来自 `last-update-receipt.json`）。
+    pub receipt: Option<LastUpdateReceipt>,
+    /// 若无回执文件但存在已落盘的终态 `ApplyResultV2`，在此返回作为兜底。
+    pub terminal_result: Option<ApplyResultV2>,
+}
+
+/// 扫描 `updates_root/apply/v*/transactions/*/apply-plan.json`：
+/// 1. 为尚未产生终态结果且 `target_version == current_version` 的事务原子写入启动确认文件，
+///    解除 `kong_updater_apply::apply_staged_update` 的 30 秒等待；
+/// 2. 读取已落盘的 `ApplyResultV2` 并一次性消费 `last-update-receipt.json`。
+pub fn acknowledge_applied_update_and_collect_feedback(
+    updates_root: &Path,
+    current_version: &str,
+) -> AppliedUpdateFeedback {
+    let mut feedback = AppliedUpdateFeedback::default();
+    let apply_root = updates_root.join("apply");
+    let Ok(version_entries) = std::fs::read_dir(&apply_root) else {
+        feedback.receipt = take_last_update_receipt(updates_root);
+        return feedback;
+    };
+    for version_entry in version_entries.flatten() {
+        let version_dir = version_entry.path();
+        if std::fs::symlink_metadata(&version_dir).is_err_and(|_| true)
+            || !is_regular_dir(&version_dir)
+        {
+            continue;
+        }
+        let tx_root = version_dir.join(ApplyPlanV2::TRANSACTIONS_DIR_NAME);
+        let Ok(tx_entries) = std::fs::read_dir(&tx_root) else {
+            continue;
+        };
+        for tx_entry in tx_entries.flatten() {
+            let tx_dir = tx_entry.path();
+            if !is_regular_dir(&tx_dir) {
+                continue;
+            }
+            let plan_path = tx_dir.join(ApplyPlanV2::PLAN_FILE_NAME);
+            let Ok(plan) = read_apply_plan_v2(&plan_path) else {
+                continue;
+            };
+            if let Ok(result) = read_apply_result_v2(plan.result_path()) {
+                feedback.terminal_result = Some(result);
+                continue;
+            }
+            if plan.target_version() == current_version
+                && write_startup_acknowledgement(plan.acknowledgement_path(), current_version)
+                    .is_ok()
+            {
+                feedback.wrote_acknowledgement = true;
+            }
+        }
+    }
+    feedback.receipt = take_last_update_receipt(updates_root);
+    feedback
+}
+
+fn is_regular_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_dir())
+}
 
 /// 清理历史更新遗留的 `.old`、`.stale/*.old`、`staging/` 与 `apply/` 目录。
 pub fn cleanup_stale_update_files(updates_root: &Path, current_exe: Option<&Path>) {

@@ -17,7 +17,7 @@ use super::{
     quick_apps::mode_label,
     quick_apps_picker::{feedback, frame},
 };
-use crate::theme::ThemeTokens;
+use crate::theme::{ThemeTokens, ui_popup::popup_surface};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -145,7 +145,7 @@ pub(super) fn render(
             ),
         );
     }
-    frame(
+    let (width, card) = frame(
         crate::i18n::tf(
             "console.quick_apps.manage_title",
             &[("mode", mode_label(mode))],
@@ -154,40 +154,44 @@ pub(super) fn render(
         theme,
         window,
         cx,
-    )
-    .child(list)
-    .child(feedback(view, theme))
-    .child(
-        div()
-            .flex_shrink_0()
-            .flex()
-            .justify_end()
-            .pt(theme.metrics.gap)
-            .border_t_1()
-            .border_color(theme.border)
-            .gap(theme.metrics.gap)
-            .when(view.picker.save_error.is_some(), |footer| {
-                footer.child(
-                    Button::new("manage-retry")
-                        .outline()
+    );
+    let card = card
+        .child(list)
+        .child(feedback(view, theme))
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .justify_end()
+                .pt(theme.metrics.gap)
+                .border_t_1()
+                .border_color(theme.border)
+                .gap(theme.metrics.gap)
+                .when(view.picker.save_error.is_some(), |footer| {
+                    footer.child(
+                        Button::new("manage-retry")
+                            .outline()
+                            .small()
+                            .label(crate::i18n::t("console.quick_apps.retry"))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if let Some(edit) = view.picker.last_edit.clone() {
+                                    view.manage_edit(id, edit, cx);
+                                }
+                            })),
+                    )
+                })
+                .child(
+                    Button::new("manage-done")
+                        .primary()
                         .small()
-                        .label(crate::i18n::t("console.quick_apps.retry"))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            if let Some(edit) = view.picker.last_edit.clone() {
-                                view.manage_edit(id, edit, cx);
-                            }
-                        })),
-                )
-            })
-            .child(
-                Button::new("manage-done")
-                    .primary()
-                    .small()
-                    .label(crate::i18n::t("console.quick_apps.done"))
-                    .disabled(busy)
-                    .on_click(cx.listener(|view, _, _, cx| view.close_modal(cx))),
-            ),
-    )
-    .child(div().absolute().track_focus(&view.app_modal_end))
-    .into_any_element()
+                        .label(crate::i18n::t("console.quick_apps.done"))
+                        .disabled(busy)
+                        .on_click(cx.listener(|view, _, _, cx| view.close_modal(cx))),
+                ),
+        )
+        .child(div().absolute().track_focus(&view.app_modal_end));
+    popup_surface(theme, width)
+        .padding(gpui_kit::px(0.0))
+        .child(card)
+        .into_any_element()
 }

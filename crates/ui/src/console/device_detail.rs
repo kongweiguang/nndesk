@@ -6,8 +6,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, MouseButton, SharedString, TestSupportExt as _, assets::IconName, div,
-    prelude::*, px,
+    AnyElement, Context, MouseButton, SharedString, assets::IconName, div, prelude::*, px,
 };
 use nndesk_core::RemotePowerAction;
 use nndesk_proto::{DeviceId, DeviceStatus};
@@ -180,7 +179,6 @@ pub(crate) fn render_device_context_menu(
                             false,
                             false,
                         )
-                        .test_support()
                         .on_click(cx.listener(
                             move |view, _, window, cx| {
                                 view.device_menu_open = false;
@@ -206,7 +204,6 @@ pub(crate) fn render_device_context_menu(
                         false,
                         false,
                     )
-                    .test_support()
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.device_menu_open = false;
                         view.open_rename_modal(device_id, &rename_name, window, cx);
@@ -223,7 +220,6 @@ pub(crate) fn render_device_context_menu(
                             false,
                             false,
                         )
-                        .test_support()
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.device_menu_open = false;
                             let bridge = std::sync::Arc::clone(&view.bridge);
@@ -254,42 +250,46 @@ pub(crate) fn render_device_context_menu(
                 })
                 .child(popup_divider(theme))
                 .child(
-                    menu_item_row(
-                        "dev-menu-remove",
-                        theme,
-                        IconName::Trash,
-                        if delete_disabled {
-                            crate::i18n::t("console.device_detail.menu_delete_busy")
-                        } else {
-                            crate::i18n::t("console.device_detail.menu_delete")
-                        },
-                        None,
-                        false,
-                        !delete_disabled,
-                    )
-                    .test_support()
-                    .when(delete_disabled, |row| row.opacity(0.45))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.device_menu_open = false;
-                        if delete_disabled {
-                            view.show_notice(
-                                NoticeKind::Info,
-                                crate::i18n::t("console.device_detail.delete_in_session_notice"),
-                                cx,
-                            );
-                        } else {
-                            let context = view.account_snapshot.device_action_context();
-                            view.open_confirm_modal(
-                                ConsoleModal::ConfirmDeleteDevice {
-                                    device_id,
-                                    device_name: device_name.clone(),
-                                    context,
-                                },
-                                window,
-                                cx,
-                            );
-                        }
-                    })),
+                    div().when(delete_disabled, |row| row.opacity(0.45)).child(
+                        menu_item_row(
+                            "dev-menu-remove",
+                            theme,
+                            IconName::Trash,
+                            if delete_disabled {
+                                crate::i18n::t("console.device_detail.menu_delete_busy")
+                            } else {
+                                crate::i18n::t("console.device_detail.menu_delete")
+                            },
+                            None,
+                            false,
+                            !delete_disabled,
+                        )
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.device_menu_open = false;
+                                if delete_disabled {
+                                    view.show_notice(
+                                        NoticeKind::Info,
+                                        crate::i18n::t(
+                                            "console.device_detail.delete_in_session_notice",
+                                        ),
+                                        cx,
+                                    );
+                                } else {
+                                    let context = view.account_snapshot.device_action_context();
+                                    view.open_confirm_modal(
+                                        ConsoleModal::ConfirmDeleteDevice {
+                                            device_id,
+                                            device_name: device_name.clone(),
+                                            context,
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            },
+                        )),
+                    ),
                 ),
         )
         .into_any_element()
@@ -316,36 +316,42 @@ pub(crate) fn render_more_actions_popover(
         .child(
             popup_surface(theme, px(200.0))
                 .child(
-                    menu_item_row(
-                        "hero-more-wol",
-                        theme,
-                        IconName::Wifi,
-                        if wake_busy {
-                            crate::i18n::t("console.device_detail.menu_wol_sending")
-                        } else {
-                            crate::i18n::t("console.device_detail.menu_wol")
-                        },
-                        None,
-                        false,
-                        false,
-                    )
-                    .test_support()
-                    .when(!has_wol || wake_busy, |row| row.opacity(0.45))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.more_actions_open = false;
-                        if wake_busy {
-                            return;
-                        }
-                        if !has_wol {
-                            view.show_notice(
-                                NoticeKind::Info,
-                                crate::i18n::t("console.device_detail.wol_unconfigured_notice"),
-                                cx,
-                            );
-                            return;
-                        }
-                        view.wake_device_async(device_id, cx);
-                    })),
+                    div()
+                        .when(!has_wol || wake_busy, |row| row.opacity(0.45))
+                        .child(
+                            menu_item_row(
+                                "hero-more-wol",
+                                theme,
+                                IconName::Wifi,
+                                if wake_busy {
+                                    crate::i18n::t("console.device_detail.menu_wol_sending")
+                                } else {
+                                    crate::i18n::t("console.device_detail.menu_wol")
+                                },
+                                None,
+                                false,
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    view.more_actions_open = false;
+                                    if wake_busy {
+                                        return;
+                                    }
+                                    if !has_wol {
+                                        view.show_notice(
+                                            NoticeKind::Info,
+                                            crate::i18n::t(
+                                                "console.device_detail.wol_unconfigured_notice",
+                                            ),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    view.wake_device_async(device_id, cx);
+                                },
+                            )),
+                        ),
                 )
                 .child(
                     menu_item_row(
@@ -357,7 +363,6 @@ pub(crate) fn render_more_actions_popover(
                         false,
                         false,
                     )
-                    .test_support()
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.more_actions_open = false;
                         view.open_wol_config_modal(device_id, window, cx);
@@ -365,68 +370,82 @@ pub(crate) fn render_more_actions_popover(
                 )
                 .child(popup_divider(theme))
                 .child(
-                    menu_item_row(
-                        "hero-more-restart",
-                        theme,
-                        IconName::RotateCw,
-                        crate::i18n::t("console.device_detail.menu_restart"),
-                        None,
-                        false,
-                        remote_reachable,
-                    )
-                    .when(!remote_reachable, |row| row.opacity(0.45))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.more_actions_open = false;
-                        if !remote_reachable {
-                            view.show_notice(
-                                NoticeKind::Info,
-                                crate::i18n::t("console.device_detail.offline_restart_notice"),
-                                cx,
-                            );
-                            return;
-                        }
-                        view.open_confirm_modal(
-                            ConsoleModal::ConfirmPowerAction {
-                                device_id,
-                                device_name: restart_name.clone(),
-                                action: RemotePowerAction::Restart,
-                            },
-                            window,
-                            cx,
-                        );
-                    })),
+                    div()
+                        .when(!remote_reachable, |row| row.opacity(0.45))
+                        .child(
+                            menu_item_row(
+                                "hero-more-restart",
+                                theme,
+                                IconName::RotateCw,
+                                crate::i18n::t("console.device_detail.menu_restart"),
+                                None,
+                                false,
+                                remote_reachable,
+                            )
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    view.more_actions_open = false;
+                                    if !remote_reachable {
+                                        view.show_notice(
+                                            NoticeKind::Info,
+                                            crate::i18n::t(
+                                                "console.device_detail.offline_restart_notice",
+                                            ),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    view.open_confirm_modal(
+                                        ConsoleModal::ConfirmPowerAction {
+                                            device_id,
+                                            device_name: restart_name.clone(),
+                                            action: RemotePowerAction::Restart,
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )),
+                        ),
                 )
                 .child(
-                    menu_item_row(
-                        "hero-more-shutdown",
-                        theme,
-                        IconName::Power,
-                        crate::i18n::t("console.device_detail.menu_shutdown"),
-                        None,
-                        false,
-                        remote_reachable,
-                    )
-                    .when(!remote_reachable, |row| row.opacity(0.45))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.more_actions_open = false;
-                        if !remote_reachable {
-                            view.show_notice(
-                                NoticeKind::Info,
-                                crate::i18n::t("console.device_detail.offline_shutdown_notice"),
-                                cx,
-                            );
-                            return;
-                        }
-                        view.open_confirm_modal(
-                            ConsoleModal::ConfirmPowerAction {
-                                device_id,
-                                device_name: device_name.clone(),
-                                action: RemotePowerAction::Shutdown,
-                            },
-                            window,
-                            cx,
-                        );
-                    })),
+                    div()
+                        .when(!remote_reachable, |row| row.opacity(0.45))
+                        .child(
+                            menu_item_row(
+                                "hero-more-shutdown",
+                                theme,
+                                IconName::Power,
+                                crate::i18n::t("console.device_detail.menu_shutdown"),
+                                None,
+                                false,
+                                remote_reachable,
+                            )
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    view.more_actions_open = false;
+                                    if !remote_reachable {
+                                        view.show_notice(
+                                            NoticeKind::Info,
+                                            crate::i18n::t(
+                                                "console.device_detail.offline_shutdown_notice",
+                                            ),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    view.open_confirm_modal(
+                                        ConsoleModal::ConfirmPowerAction {
+                                            device_id,
+                                            device_name: device_name.clone(),
+                                            action: RemotePowerAction::Shutdown,
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )),
+                        ),
                 ),
         )
         .into_any_element()

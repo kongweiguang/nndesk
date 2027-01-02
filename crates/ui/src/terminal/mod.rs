@@ -373,6 +373,12 @@ impl Render for TerminalView {
                 let is_esc = matches!(key.as_str(), "escape" | "esc");
                 if !view.terminal_passthrough() {
                     if is_esc {
+                        // IME 组字期间严禁由 Esc 清除终端页签重命名态。
+                        if view.renaming_session_id.is_some()
+                            && crate::is_ime_composing(&view.rename_input, window, cx)
+                        {
+                            return;
+                        }
                         if view.renaming_session_id.take().is_some() {
                             window.focus(&view.focus_handle, cx);
                         } else if view.shell_menu_open {

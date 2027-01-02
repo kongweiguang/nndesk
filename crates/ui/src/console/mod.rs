@@ -125,12 +125,28 @@ pub struct ConsoleNotice {
     pub text: String,
 }
 
-/// 控制台轻提示自动消失时长：启动故障提示与交互提示统一复用同一 2.8s 过期计时。
+/// 控制台轻提示自动消失时长：普通提示复用 2.8s 过期计时；错误提示强制粘滞（不自动消失）。
 pub const CONSOLE_NOTICE_DURATION: Duration = Duration::from_millis(2800);
 
-/// 判断到期定时器是否仍应清除当前轻提示：仅当代次匹配时清除，防止旧定时器误清后续新提示。
+/// 右下角更新浮层显示时，底部轻提示右侧避让距离（等于浮层宽度 360 + 两侧间距 16 + 16）。
+pub const CONSOLE_NOTICE_AVOID_UPDATE_PANEL_RIGHT_PX: f32 =
+    update_panel::UPDATE_PANEL_WIDTH_PX + 32.0;
+
+/// 判断到期定时器是否仍应清除当前轻提示：
+/// 错误级别委托 `kong_gpui_primitives::ToastItem::effective_autohide()` 强制粘滞，绝不自动消失；
+/// 其余级别仅当代次匹配时清除，防止旧定时器误清后续新提示。
 pub fn console_notice_should_expire(current: Option<&ConsoleNotice>, generation: u64) -> bool {
-    current.is_some_and(|item| item.generation == generation)
+    current.is_some_and(|item| {
+        if item.generation != generation {
+            return false;
+        }
+        let severity = match item.kind {
+            NoticeKind::Info => kong_gpui_primitives::ToastSeverity::Info,
+            NoticeKind::Success => kong_gpui_primitives::ToastSeverity::Success,
+            NoticeKind::Error => kong_gpui_primitives::ToastSeverity::Error,
+        };
+        kong_gpui_primitives::ToastItem::new(severity, item.text.clone()).effective_autohide()
+    })
 }
 
 /// 主控制台窗口根视图，面向 `UiAppBridge` 契约维护设备列表、账号状态、草稿与浮层状态。
@@ -172,6 +188,9 @@ pub struct MainConsoleView {
     pub(crate) account_snapshot: AccountSessionSnapshot,
     pub(crate) update_status: UpdateStatusSnapshot,
     pub(crate) update_panel: update_panel::UpdatePanelUiState,
+    /// 防双击更新请求闸门与在途标志：快照阶段切换或失败返回时自动复位。
+    pub(crate) update_action_gate: kong_gpui_primitives::RequestGate,
+    pub(crate) update_action_busy: bool,
     pub(crate) host_service_status: crate::bridge::HostServiceStatusSnapshot,
     pub(crate) host_service_busy: Option<settings_host_service::HostServiceActionKind>,
     pub(crate) hardware_codec_status: crate::bridge::HardwareCodecStatusSnapshot,
@@ -301,6 +320,7 @@ pub struct MainConsoleView {
     pub(crate) editing_custom_relay: bool,
     pub(crate) link_diag: crate::link_diagnostics_panel::LinkDiagViewState,
     pub(crate) link_diag_has_remote: bool,
+    pub(crate) toast_host: kong_gpui_primitives::ToastHost,
     pub(crate) notice: Option<ConsoleNotice>,
     pub(crate) notice_generation: u64,
     pub(crate) last_locale: crate::i18n::Locale,
@@ -386,3 +406,7 @@ impl MainConsoleView {
         settings_view::security_tab::sync_unattended_password_placeholder(self, window, cx);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/suites/wave_b2_internal.rs"]
+mod wave_b2_internal_tests;

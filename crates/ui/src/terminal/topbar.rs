@@ -283,8 +283,8 @@ pub(super) fn render_topbar(
         .flex()
         .items_center()
         .justify_between()
-        .pl(px(budget.left_inset_px))
-        .when(!budget.show_right_window_controls, |bar| bar.pr(px(10.0)))
+        .pl(px(budget.left_inset_px()))
+        .when(!budget.show_right_controls(), |bar| bar.pr(px(10.0)))
         .when(menu_open, |drag| {
             drag.on_press(cx.listener(
                 |view: &mut TerminalView, _: &MouseDownEvent, _window, cx| {
@@ -347,8 +347,8 @@ pub(super) fn render_topbar(
                         .child(Icon::new(IconName::ClipboardPaste).size(px(12.0)))
                         .child(crate::i18n::t("tools.terminal.action.paste")),
                 )
-                .when(budget.show_right_window_controls, |right| {
-                    right.child(native_window_controls("terminal", px(38.0), window, theme))
+                .when(budget.show_right_controls(), |right| {
+                    right.child(native_window_controls("terminal", px(38.0), theme))
                 }),
         )
         .into_any_element()
@@ -360,7 +360,7 @@ fn render_shell_and_attach_popover(
     theme: ThemeTokens,
     cx: &mut Context<TerminalView>,
 ) -> AnyElement {
-    let mut panel = popup_surface(theme, px(280.0)).p(px(8.0));
+    let mut panel = popup_surface(theme, px(280.0)).padding(px(8.0));
     let shells = [
         (
             "term-open-default",

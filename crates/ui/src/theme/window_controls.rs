@@ -3,7 +3,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{AnyElement, Decorations, Pixels, Window, WindowControls, div, prelude::*};
+use gpui_kit::{AnyElement, Decorations, IntoElement as _, Pixels, WindowControls};
 pub use kong_gpui_primitives::{
     CaptionLabels, HostPlatform, WindowCaptionAction, WindowCaptionButtons, WindowCloseRegistry,
     caption_action_for_area, register_window_should_close, renders_window_caption_buttons,
@@ -50,13 +50,8 @@ pub const fn visible_window_control_count_for(
 pub fn native_window_controls(
     id_prefix: &'static str,
     height: Pixels,
-    window: &Window,
     theme: ThemeTokens,
 ) -> AnyElement {
-    let _ = window;
-    if cfg!(target_os = "macos") {
-        return div().into_any_element();
-    }
     let labels = CaptionLabels::builder()
         .minimize(crate::i18n::t("common.window.minimize"))
         .maximize(crate::i18n::t("common.window.maximize"))

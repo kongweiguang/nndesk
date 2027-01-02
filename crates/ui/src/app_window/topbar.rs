@@ -87,7 +87,7 @@ pub(super) fn render(
         .items_center()
         .flex_shrink_0()
         .h(metrics.session_topbar_height)
-        .pl(px(budget.left_inset_px))
+        .pl(px(budget.left_inset_px()))
         .bg(theme.surface)
         .border_b_1()
         .border_color(theme.border)
@@ -152,7 +152,6 @@ pub(super) fn render(
         .child(native_window_controls(
             "standalone",
             metrics.session_topbar_height,
-            window,
             theme,
         ))
         .into_any_element()

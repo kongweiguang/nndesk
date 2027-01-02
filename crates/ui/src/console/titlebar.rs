@@ -7,10 +7,12 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, Hsla, MouseButton, Role, SharedString, TestSupportExt as _,
-    Window,
+    AnyElement, Context, FontWeight, Hsla, MouseButton, SharedString, Window,
     assets::IconName,
-    component::{Icon, Sizable as _, tooltip::Tooltip},
+    component::{
+        Icon, Selectable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+    },
     div,
     prelude::*,
     px,
@@ -69,8 +71,8 @@ pub fn render(
         .h(height)
         .w_full()
         .flex_shrink_0()
-        .pl(px(budget.left_inset_px))
-        .pr(px(budget.right_edge_padding_px))
+        .pl(px(budget.left_inset_px()))
+        .pr(px(budget.right_edge_padding_px()))
         .bg(theme.background)
         .border_b_1()
         .border_color(theme.border)
@@ -157,15 +159,10 @@ pub fn render(
                         view.toggle_settings_nav(cx);
                     }),
                 ))
-                .when(budget.show_right_window_controls, |right| {
+                .when(budget.show_right_controls(), |right| {
                     right
                         .child(titlebar_separator(theme))
-                        .child(native_window_controls(
-                            "console-win-ctrl",
-                            height,
-                            window,
-                            theme,
-                        ))
+                        .child(native_window_controls("console-win-ctrl", height, theme))
                 }),
         )
         .into_any_element()
@@ -182,8 +179,8 @@ struct TitlebarIconButtonSpec {
 }
 
 /// 渲染标题栏右侧 `32×30` 图标功能按钮：
-/// 激活态保持清晰的选中底色与语义色，悬停时维持语义前景与柔和强调底色而不退化为中性灰；
-/// 精确命中框通过 `.titlebar_occlude()` 排除外层标题栏拖动区，防止按钮被 Windows 原生 `HTCAPTION` 或显式拖动抢占。
+/// 基于 `gpui_kit::component::button::Button` 提供完整键盘焦点、focus-visible 环与 Enter/Space 激活，
+/// 外层精确 `.titlebar_occlude()` 排除外层标题栏拖动区，防止按钮被原生 `HTCAPTION` 或显式拖动抢占。
 fn titlebar_icon_button(
     spec: TitlebarIconButtonSpec,
     theme: ThemeTokens,
@@ -191,40 +188,33 @@ fn titlebar_icon_button(
 ) -> AnyElement {
     let tip = spec.tooltip.clone();
     let active_color = spec.active_color;
-    let active_hover_bg = active_color.opacity(if theme.is_dark() { 0.22 } else { 0.14 });
+    let icon_color = if spec.active {
+        active_color
+    } else {
+        theme.muted
+    };
 
     div()
-        .id(spec.id)
-        .test_support()
+        .id((spec.id, 0u32))
         .titlebar_occlude()
-        .role(Role::Button)
-        .aria_label(spec.tooltip)
         .relative()
         .w(px(32.0))
         .h(px(30.0))
-        .rounded(theme.radius_ctrl)
-        .cursor_pointer()
         .flex()
         .items_center()
         .justify_center()
-        .text_color(if spec.active {
-            active_color
-        } else {
-            theme.muted
-        })
-        .when(spec.active, |btn| {
-            btn.bg(theme.selected)
-                .hover(move |style| style.bg(active_hover_bg).text_color(active_color))
-        })
-        .when(!spec.active, |btn| {
-            btn.hover(move |style| style.bg(theme.hover).text_color(theme.foreground))
-        })
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(on_click)
-        .child(Icon::new(spec.icon).small())
-        .when_some(spec.badge_dot_color, |btn, dot_color| {
-            btn.child(
+        .child(
+            Button::new(spec.id)
+                .ghost()
+                .small()
+                .selected(spec.active)
+                .icon(Icon::new(spec.icon).small().text_color(icon_color))
+                .tooltip(tip)
+                .on_click(on_click),
+        )
+        .when_some(spec.badge_dot_color, |wrap, dot_color| {
+            wrap.child(
                 div()
                     .id((spec.id, 1u32))
                     .absolute()

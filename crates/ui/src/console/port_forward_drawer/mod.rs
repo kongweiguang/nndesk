@@ -133,92 +133,97 @@ pub(crate) fn render_port_forward_modal_card(
     }
 
     popup_surface(theme, px(card_w))
-        .id("console-port-forward-modal")
-        .max_h(px(max_card_h))
-        .p(px(18.0))
-        .gap(px(12.0))
+        .padding(px(18.0))
         .child(
             div()
-                .flex_shrink_0()
+                .id("console-port-forward-modal")
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
+                .flex_col()
+                .max_h(px(max_card_h))
+                .gap(px(12.0))
                 .child(
                     div()
-                        .min_w_0()
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
+                        .justify_between()
                         .gap(px(8.0))
                         .child(
-                            Icon::new(IconName::Network)
-                                .small()
-                                .text_color(theme.accent),
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    Icon::new(IconName::Network)
+                                        .small()
+                                        .text_color(theme.accent),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme.text_heading)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.foreground)
+                                        .truncate()
+                                        .child(crate::i18n::tf(
+                                            "console.port_forward.title",
+                                            &[("name", &target_name)],
+                                        )),
+                                ),
                         )
                         .child(
-                            div()
-                                .text_size(theme.text_heading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground)
-                                .truncate()
-                                .child(crate::i18n::tf(
-                                    "console.port_forward.title",
-                                    &[("name", &target_name)],
-                                )),
+                            Button::new("pf-modal-close")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::X)
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.close_modal(cx);
+                                })),
                         ),
                 )
                 .child(
-                    Button::new("pf-modal-close")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::X)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.close_modal(cx);
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .id("console-port-forward-modal-body")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(render_add_rule_form(view, target_device_id, theme, cx))
-                .child(list),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .pt(px(2.0))
-                .child(
-                    Button::new("pf-modal-refresh")
-                        .ghost()
-                        .small()
-                        .icon(IconName::RefreshCw)
-                        .label(crate::i18n::t("console.port_forward.refresh_status"))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.refresh_port_forward_rules_for(target_device_id);
-                            view.show_notice(
-                                NoticeKind::Info,
-                                crate::i18n::t("console.port_forward.refreshed_notice"),
-                                cx,
-                            );
-                        })),
+                    div()
+                        .id("console-port-forward-modal-body")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(render_add_rule_form(view, target_device_id, theme, cx))
+                        .child(list),
                 )
                 .child(
-                    Button::new("pf-modal-done")
-                        .small()
-                        .label(crate::i18n::t("console.port_forward.done"))
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.close_modal(cx);
-                        })),
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .pt(px(2.0))
+                        .child(
+                            Button::new("pf-modal-refresh")
+                                .ghost()
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .label(crate::i18n::t("console.port_forward.refresh_status"))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.refresh_port_forward_rules_for(target_device_id);
+                                    view.show_notice(
+                                        NoticeKind::Info,
+                                        crate::i18n::t("console.port_forward.refreshed_notice"),
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .child(
+                            Button::new("pf-modal-done")
+                                .small()
+                                .label(crate::i18n::t("console.port_forward.done"))
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.close_modal(cx);
+                                })),
+                        ),
                 ),
         )
         .into_any_element()

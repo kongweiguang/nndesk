@@ -9,7 +9,9 @@ use std::{
 };
 
 use kong_core::strip_verbatim_prefix;
-use kong_desktop_platform::{RegistryHive, WindowsNamedMutex, read_windows_registry_sz};
+use kong_desktop_platform::WindowsNamedMutex;
+#[cfg(windows)]
+use kong_desktop_platform::{RegistryHive, read_windows_registry_sz};
 use uuid::Uuid;
 
 /// NNDesk Windows 管理员 Inno Setup 固定 AppId（与 `resources/windows/nndesk.iss` 严格一致）。
@@ -102,7 +104,6 @@ pub fn detect_current_install_kind() -> CurrentInstallKind {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = (RegistryHive::Hklm, read_windows_registry_sz);
         let appimage_env = std::env::var_os("APPIMAGE").map(PathBuf::from);
         detect_linux_install_kind(&current_exe, appimage_env.as_deref())
     }

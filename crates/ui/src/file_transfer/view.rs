@@ -5,8 +5,8 @@
 use super::state::FilePaneSide;
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, MouseButton, Render, Window, div,
-    prelude::*, px,
+    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, MouseButton, Render, Role,
+    TestSupportExt as _, Window, div, prelude::*, px,
 };
 
 use crate::{
@@ -41,8 +41,8 @@ fn render_titlebar(view: &FileTransferView, theme: ThemeTokens, window: &Window)
         .h(height)
         .w_full()
         .flex_shrink_0()
-        .pl(px(budget.left_inset_px))
-        .pr(px(budget.right_edge_padding_px))
+        .pl(px(budget.left_inset_px()))
+        .pr(px(budget.right_edge_padding_px()))
         .bg(theme.background)
         .border_b_1()
         .border_color(theme.border)
@@ -77,11 +77,10 @@ fn render_titlebar(view: &FileTransferView, theme: ThemeTokens, window: &Window)
                 .min_w(px(48.0))
                 .h_full(),
         )
-        .when(budget.show_right_window_controls, |bar| {
+        .when(budget.show_right_controls(), |bar| {
             bar.child(native_window_controls(
                 "file-transfer-win-ctrl",
                 height,
-                window,
                 theme,
             ))
         })
@@ -146,6 +145,18 @@ impl Render for FileTransferView {
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.to_ascii_lowercase();
                 if matches!(key.as_str(), "escape" | "esc") {
+                    // IME 组字期间严禁由 Esc 取消路径编辑或新建文件夹输入。
+                    let ime_active = (view.local_pane.editing_path
+                        && crate::is_ime_composing(&view.local_path_input, window, cx))
+                        || (view.remote_pane.editing_path
+                            && crate::is_ime_composing(&view.remote_path_input, window, cx))
+                        || (view.local_pane.creating_folder
+                            && crate::is_ime_composing(&view.local_new_folder_input, window, cx))
+                        || (view.remote_pane.creating_folder
+                            && crate::is_ime_composing(&view.remote_new_folder_input, window, cx));
+                    if ime_active {
+                        return;
+                    }
                     let mut handled = true;
                     if view.local_quick_jump_open || view.remote_quick_jump_open {
                         view.close_quick_jump(cx);
@@ -222,9 +233,29 @@ impl Render for FileTransferView {
                     NoticeKind::Success => crate::theme::ui_surface::ToastTone::Success,
                     NoticeKind::Error => crate::theme::ui_surface::ToastTone::Error,
                 };
-                root.child(crate::theme::ui_surface::render_toast_overlay(
-                    theme, tone, text, 16.0, 0.0, 0.0,
-                ))
+                let is_error = matches!(tone, crate::theme::ui_surface::ToastTone::Error);
+                let close_cb = cx.listener(|view, _, _, cx| {
+                    view.dismiss_notice(cx);
+                });
+                root.child(
+                    crate::theme::ui_surface::render_toast_overlay_closable(
+                        theme,
+                        tone,
+                        text.clone(),
+                        16.0,
+                        0.0,
+                        0.0,
+                        if is_error {
+                            Some(("ft-notice-close", Box::new(close_cb)))
+                        } else {
+                            None
+                        },
+                    )
+                    .id("ft-notice")
+                    .test_support()
+                    .role(if is_error { Role::Alert } else { Role::Status })
+                    .aria_label(text),
+                )
             })
     }
 }

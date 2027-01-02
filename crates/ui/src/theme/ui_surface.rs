@@ -315,20 +315,11 @@ pub fn empty_state(
         })
 }
 
-/// macOS 系统原生红绿灯窗口控制区左侧预留宽度（委托 `kong_gpui_primitives`）。
+/// macOS 系统原生红绿灯窗口控制区左侧预留宽度与跨平台布局预算（直接重导出 `kong_gpui_primitives`）。
 pub use kong_gpui_primitives::{
     CONSOLE_TITLEBAR_LEFT_INSET_PX, DEFAULT_RIGHT_MARGIN_PX as CONTROL_CENTER_RIGHT_MARGIN_PX,
-    MACOS_TRAFFIC_LIGHT_INSET_PX, SESSION_TOPBAR_LEFT_INSET_PX,
+    MACOS_TRAFFIC_LIGHT_INSET_PX, SESSION_TOPBAR_LEFT_INSET_PX, TitlebarLayoutBudget,
 };
-
-/// 跨平台标题栏/会话顶栏布局预算：统一描述左侧红绿灯避让、右侧原生三键显隐与右侧宽度占用。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TitlebarLayoutBudget {
-    pub left_inset_px: f32,
-    pub right_edge_padding_px: f32,
-    pub show_right_window_controls: bool,
-    pub right_controls_width_px: f32,
-}
 
 /// 按目标平台与窗口按钮数计算通用标题栏布局预算（委托 `kong_gpui_primitives`）。
 pub fn titlebar_layout_budget(
@@ -337,18 +328,12 @@ pub fn titlebar_layout_budget(
     window_control_width_px: f32,
     control_button_count: usize,
 ) -> TitlebarLayoutBudget {
-    let budget = kong_gpui_primitives::titlebar_layout_budget(
+    kong_gpui_primitives::titlebar_layout_budget(
         crate::theme::window_controls::host_platform_from_device_os(os),
         default_left_inset_px,
         window_control_width_px,
         control_button_count,
-    );
-    TitlebarLayoutBudget {
-        left_inset_px: budget.left_inset_px(),
-        right_edge_padding_px: budget.right_edge_padding_px(),
-        show_right_window_controls: budget.show_right_controls(),
-        right_controls_width_px: budget.right_controls_width_px(),
-    }
+    )
 }
 
 /// 计算主控台 `40px` 自定义标题栏的平台布局预算。
@@ -390,10 +375,10 @@ pub fn control_center_right_offset_px(
         return 16.0;
     }
     let budget = session_topbar_budget(os, window_control_width_px, control_button_count);
-    if budget.show_right_window_controls {
-        budget.right_controls_width_px + CONTROL_CENTER_RIGHT_MARGIN_PX
+    if budget.show_right_controls() {
+        budget.right_controls_width_px() + CONTROL_CENTER_RIGHT_MARGIN_PX
     } else {
-        budget.right_edge_padding_px
+        budget.right_edge_padding_px()
     }
 }
 
@@ -418,4 +403,6 @@ pub fn titlebar_separator(theme: ThemeTokens) -> Div {
         .bg(theme.border)
 }
 
-pub use super::components::{ToastTone, render_toast_overlay, toast_pill};
+pub use super::components::{
+    ToastTone, render_toast_overlay, render_toast_overlay_closable, toast_pill,
+};

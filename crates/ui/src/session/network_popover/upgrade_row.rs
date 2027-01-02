@@ -77,3 +77,38 @@ pub(super) fn render(
         )
         .into_any_element()
 }
+
+/// 渲染详情浮层内双列对齐的键值对行：左侧固定 `108px` 弱标签列，右侧等宽数据列防溢出截断。
+pub(super) fn stat_row(
+    label: &'static str,
+    value: String,
+    value_color: gpui_kit::Hsla,
+    theme: ThemeTokens,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .min_w_0()
+        .line_height(px(18.0))
+        .child(
+            div()
+                .w(px(108.0))
+                .flex_shrink_0()
+                .truncate()
+                .text_size(theme.text_xs)
+                .text_color(theme.muted)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_family(ThemeTokens::mono_font_family())
+                .text_size(theme.text_xs)
+                .text_color(value_color)
+                .child(value),
+        )
+        .into_any_element()
+}

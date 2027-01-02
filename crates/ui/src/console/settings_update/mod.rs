@@ -19,14 +19,14 @@ use gpui_kit::{
     px,
 };
 
-pub(crate) use self::progress::{format_bytes, summarize_release_notes};
+pub(crate) use self::progress::{format_bytes, run_update_action, summarize_release_notes};
 use self::progress::{
     render_downloading_body, render_error_body, render_installing_body,
     render_ready_to_install_body,
 };
 use crate::{
     bridge::UpdatePhase,
-    console::{MainConsoleView, NoticeKind},
+    console::MainConsoleView,
     i18n::{t, tf},
     theme::{
         ThemeTokens,
@@ -46,14 +46,15 @@ pub(crate) fn render_update_card(
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
     let status = &view.update_status;
+    let action_busy = view.update_action_busy;
     let current_version = format_version_tag(&status.current_version);
     let body = if !status.configured {
         render_unconfigured_body(status.unavailable_reason.as_deref(), theme, cx)
     } else {
         match &status.phase {
-            UpdatePhase::Idle => render_idle_or_up_to_date_body(None, theme, cx),
+            UpdatePhase::Idle => render_idle_or_up_to_date_body(None, action_busy, theme, cx),
             UpdatePhase::UpToDate { checked_at } => {
-                render_idle_or_up_to_date_body(Some(checked_at.as_str()), theme, cx)
+                render_idle_or_up_to_date_body(Some(checked_at.as_str()), action_busy, theme, cx)
             }
             UpdatePhase::Checking => render_checking_body(theme),
             UpdatePhase::Available {
@@ -71,6 +72,7 @@ pub(crate) fn render_update_card(
                     size_bytes: *size_bytes,
                     can_self_install: status.can_self_install,
                     manual_update_reason: status.manual_update_reason.as_deref(),
+                    action_busy,
                 },
                 theme,
                 cx,
@@ -84,9 +86,9 @@ pub(crate) fn render_update_card(
                 version,
                 release_tag,
                 notes,
-            } => render_ready_to_install_body(version, release_tag, notes, theme, cx),
+            } => render_ready_to_install_body(version, release_tag, notes, action_busy, theme, cx),
             UpdatePhase::Installing { version } => render_installing_body(version, theme),
-            UpdatePhase::Error { message } => render_error_body(message, theme, cx),
+            UpdatePhase::Error { message } => render_error_body(message, action_busy, theme, cx),
         }
     };
 
@@ -174,6 +176,7 @@ fn render_unconfigured_body(
 /// 渲染空闲或已是最新版本态：展示最新确认文案（含上次检查时间）、`检查更新` 与 `前往发布页`。
 fn render_idle_or_up_to_date_body(
     checked_at: Option<&str>,
+    action_busy: bool,
     theme: ThemeTokens,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
@@ -232,9 +235,16 @@ fn render_idle_or_up_to_date_body(
                 .child(
                     Button::new("settings-update-check")
                         .small()
+                        .loading(action_busy)
+                        .disabled(action_busy)
                         .icon(IconName::RefreshCw)
                         .label(t("settings.update.check_button"))
                         .on_click(cx.listener(|view, _, _, cx| {
+                            if view.update_action_busy {
+                                return;
+                            }
+                            let _ticket = view.update_action_gate.begin();
+                            view.update_action_busy = true;
                             let res = view.bridge.check_for_updates();
                             run_update_action(view, res, cx);
                         })),
@@ -286,6 +296,7 @@ struct AvailableUpdateView<'a> {
     size_bytes: u64,
     can_self_install: bool,
     manual_update_reason: Option<&'a str>,
+    action_busy: bool,
 }
 
 /// 渲染发现新版本高亮提示区：按 `can_self_install` 决定展示“下载更新”或“前往发布页”引导。
@@ -336,9 +347,16 @@ fn render_available_body(
                 Button::new("settings-update-download")
                     .primary()
                     .small()
+                    .loading(info.action_busy)
+                    .disabled(info.action_busy)
                     .icon(IconName::Download)
                     .label(t("settings.update.download_button"))
                     .on_click(cx.listener(|view, _, _, cx| {
+                        if view.update_action_busy {
+                            return;
+                        }
+                        let _ticket = view.update_action_gate.begin();
+                        view.update_action_busy = true;
                         let res = view.bridge.download_update();
                         run_update_action(view, res, cx);
                     })),
@@ -456,29 +474,6 @@ fn render_available_body(
         )
         .child(action_row)
         .into_any_element()
-}
-
-/// 在点击更新动作后立即同步桥接状态快照与浮层可见性；失败时通过底部错误轻提示反馈并刷新界面。
-pub(crate) fn run_update_action(
-    view: &mut MainConsoleView,
-    result: Result<(), String>,
-    cx: &mut Context<MainConsoleView>,
-) {
-    view.update_status = view.bridge.update_status();
-    let suppress_auto_open = view.is_viewing_about_settings();
-    view.update_panel
-        .sync_with_snapshot(&view.update_status, suppress_auto_open);
-    if view.update_panel.take_up_to_date_notice() {
-        view.show_notice(
-            NoticeKind::Success,
-            t("settings.update.up_to_date_notice"),
-            cx,
-        );
-    }
-    if let Err(err) = result {
-        view.show_notice(NoticeKind::Error, err, cx);
-    }
-    cx.notify();
 }
 
 /// 将版本号规范化为单 `v` 前缀标签（委托 `kong_gpui_workbench::format_version_tag`）。

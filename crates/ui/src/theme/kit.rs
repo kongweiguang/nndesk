@@ -9,7 +9,7 @@ use super::{ThemeTokens, UI_TRANSITION_DURATION};
 /// 将 NNDesk 语义令牌投影到 `gpui-kit` 主题颜色、圆角、字体与短过渡时长。
 ///
 /// Windows 普通界面固定使用 `Segoe UI`（由 DirectWrite 自动回退中文），
-/// 统一关闭外扩焦点光晕以维持紧凑桌面几何。
+/// 统一启用焦点环以保障键盘导航可达性。
 pub fn apply_kit_palette(theme: &mut KitTheme, tokens: ThemeTokens) {
     let dark = tokens.is_dark();
     let colors = &mut theme.colors;

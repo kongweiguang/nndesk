@@ -84,5 +84,7 @@ mod viewport_geometry;
 mod waiting_overlay_recovery;
 #[path = "it/wave2_ux_closed_loop.rs"]
 mod wave2_ux_closed_loop;
+#[path = "it/wave_b2_ui_regressions.rs"]
+mod wave_b2_ui_regressions;
 #[path = "it/wave_c_device_actions.rs"]
 mod wave_c_device_actions;

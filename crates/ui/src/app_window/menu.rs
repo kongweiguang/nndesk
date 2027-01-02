@@ -214,7 +214,9 @@ pub(super) fn render(
                 label,
                 snapshot.quality_preset == preset,
                 selected,
-            ),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| view.activate(action, window, cx)))
+            .into_any_element(),
             Action::Clipboard => {
                 let switch = popup_switch_row(
                     PopupSwitchRowSpec {
@@ -250,32 +252,30 @@ pub(super) fn render(
                 None,
                 selected,
                 false,
-            ),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| view.activate(action, window, cx)))
+            .into_any_element(),
         };
-        list = list.child(
-            row.on_click(cx.listener(move |view, _, window, cx| view.activate(action, window, cx))),
-        );
+        list = list.child(row);
     }
-    let mut panel = popup_surface(theme, metrics.cc_menu_width)
-        .occlude()
-        .max_h(viewport.height - metrics.session_topbar_height - metrics.gap * 2.0)
+    let panel_surface = popup_surface(theme, metrics.cc_menu_width)
+        .max_height(viewport.height - metrics.session_topbar_height - metrics.gap * 2.0)
         .child(submenu_group_title(
             theme,
             crate::i18n::t("tools.app_window.menu.quality_group"),
         ))
         .child(list)
-        .when_some(connection_summary(snapshot), |panel, summary| {
-            panel.child(
-                div()
-                    .px(metrics.gap)
-                    .py(metrics.gap_sm)
-                    .flex_shrink_0()
-                    .truncate()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.muted)
-                    .child(summary),
-            )
-        });
+        .children(connection_summary(snapshot).map(|summary| {
+            div()
+                .px(metrics.gap)
+                .py(metrics.gap_sm)
+                .flex_shrink_0()
+                .truncate()
+                .text_size(theme.text_xs)
+                .text_color(theme.muted)
+                .child(summary)
+        }));
+    let mut panel = div().occlude().child(panel_surface);
     let mut backdrop = div().id("app-backdrop").absolute().inset_0().occlude();
     for button in MouseButton::all() {
         panel = panel.on_mouse_down(button, |_, _, cx| cx.stop_propagation());
@@ -292,7 +292,7 @@ pub(super) fn render(
             anchored()
                 .anchor(Anchor::TopRight)
                 .position(point(
-                    viewport.width - px(budget.right_controls_width_px),
+                    viewport.width - px(budget.right_controls_width_px()),
                     metrics.session_topbar_height,
                 ))
                 .snap_to_window_with_margin(metrics.gap_sm)

@@ -136,12 +136,16 @@ pub(crate) fn render(
         .justify_center()
         .child(
             popup_surface(theme, px(card_w))
-                .id("session-port-forward-modal")
-                .tab_group()
-                .role(gpui_kit::Role::Dialog)
-                .max_h(px(max_card_h))
-                .p(px(16.0))
-                .gap(px(10.0))
+                .padding(px(16.0))
+                .child(
+                    div()
+                        .id("session-port-forward-modal")
+                        .tab_group()
+                        .role(gpui_kit::Role::Dialog)
+                        .flex()
+                        .flex_col()
+                        .max_h(px(max_card_h))
+                        .gap(px(10.0))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -402,6 +406,7 @@ pub(crate) fn render(
                                 })),
                         ),
                 ),
+        ),
         )
         .into_any_element()
 }

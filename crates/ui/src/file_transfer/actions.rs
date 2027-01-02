@@ -17,29 +17,48 @@ use crate::{
 };
 
 impl FileTransferView {
-    /// 展示窗口底部自动淡出的轻提示条，每次递增代次防止旧定时器误清后续消息。
+    /// 展示窗口底部轻提示条：普通/成功提示按代次自动过期；错误提示通过 `ToastItem` 策略强制粘滞直到手动关闭。
     pub(crate) fn show_notice(
         &mut self,
         kind: NoticeKind,
         text: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
+        let text = text.into();
+        let severity = match kind {
+            NoticeKind::Info => kong_gpui_primitives::ToastSeverity::Info,
+            NoticeKind::Success => kong_gpui_primitives::ToastSeverity::Success,
+            NoticeKind::Error => kong_gpui_primitives::ToastSeverity::Error,
+        };
+        let item = kong_gpui_primitives::ToastItem::new(severity, text.clone())
+            .timeout(crate::console::CONSOLE_NOTICE_DURATION);
+        let should_autohide = item.effective_autohide();
         self.notice_generation = self.notice_generation.saturating_add(1);
         let generation = self.notice_generation;
-        self.notice = Some((generation, kind, text.into()));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(2600))
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.notice.as_ref().is_some_and(|n| n.0 == generation) {
-                    view.notice = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        self.notice = Some((generation, kind, text));
+        if should_autohide {
+            let delay = item
+                .effective_timeout(crate::console::CONSOLE_NOTICE_DURATION)
+                .unwrap_or(Duration::from_millis(2800));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |view, cx| {
+                    if view.notice.as_ref().is_some_and(|n| n.0 == generation) {
+                        view.notice = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    /// 手动关闭文件传输窗口底部轻提示（用于粘滞错误提示）。
+    pub(crate) fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        if self.notice.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// 异步加载指定侧的目录或「此电脑」根列表，递增窗格导航代次并丢弃晚到的过期回执，避免阻塞 GPUI 主渲染线程。

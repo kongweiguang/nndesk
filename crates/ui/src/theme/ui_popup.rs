@@ -7,7 +7,7 @@
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, MouseButton, SharedString, Stateful,
-    Window,
+    TestSupportExt as _, Window,
     assets::IconName,
     component::{Icon, Sizable as _},
     div,
@@ -15,26 +15,15 @@ use gpui_kit::{
     px,
 };
 use kong_gpui_primitives::{
-    DisabledReasonRow, PopupDivider, PopupSurface, PopupSwitchRow, SubmenuCascadeRow,
+    DisabledReasonRow, MenuItemRow, PopupDivider, PopupSurface, PopupSwitchRow, SubmenuCascadeRow,
     SubmenuGroupTitle,
 };
 
 use crate::theme::ThemeTokens;
 
-/// 构造浮层弹出菜单面板容器（委托 `kong_gpui_primitives::PopupSurface`）。
-pub fn popup_surface(theme: ThemeTokens, width: gpui_kit::Pixels) -> Div {
-    let _ = PopupSurface::new(theme.to_kong_tokens(), width);
-    div()
-        .w(width)
-        .flex()
-        .flex_col()
-        .p(px(6.0))
-        .rounded(theme.radius_panel)
-        .border_1()
-        .border_color(theme.popup_border)
-        .bg(theme.popup_surface)
-        .text_color(theme.foreground)
-        .shadow_lg()
+/// 构造浮层弹出菜单面板容器（直接委托 `kong_gpui_primitives::PopupSurface`）。
+pub fn popup_surface(theme: ThemeTokens, width: gpui_kit::Pixels) -> PopupSurface {
+    PopupSurface::new(theme.to_kong_tokens(), width)
 }
 
 /// 构造浮层菜单内细分隔线（委托 `kong_gpui_primitives::PopupDivider`）。
@@ -47,7 +36,7 @@ pub fn submenu_group_title(theme: ThemeTokens, title: impl Into<SharedString>) -
     SubmenuGroupTitle::new(theme.to_kong_tokens(), title)
 }
 
-/// 构造带图标、标签、右侧快捷键或子菜单箭头的菜单条目行。
+/// 构造带图标、标签、右侧快捷键或子菜单箭头的菜单条目行（直接委托 `kong_gpui_primitives::MenuItemRow`）。
 pub fn menu_item_row(
     id: impl Into<ElementId>,
     theme: ThemeTokens,
@@ -56,57 +45,20 @@ pub fn menu_item_row(
     trailing: Option<SharedString>,
     highlighted: bool,
     danger: bool,
-) -> Stateful<Div> {
-    let fg = if danger {
-        theme.danger
-    } else {
-        theme.foreground
-    };
+) -> MenuItemRow {
     let icon_color = if danger { theme.danger } else { theme.muted };
-    let hover_bg = if danger {
-        theme.danger_hover
-    } else {
-        theme.hover
-    };
-
-    div()
-        .id(id)
-        .h(theme.metrics.cc_item_height)
-        .flex_shrink_0()
-        .px(px(10.0))
-        .rounded(theme.radius_ctrl)
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .cursor_pointer()
-        .text_size(theme.text_sm)
-        .text_color(fg)
-        .when(highlighted, |row| row.bg(hover_bg))
-        .hover(move |style| style.bg(hover_bg))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .gap(px(10.0))
-                .min_w_0()
-                .child(Icon::new(icon).small().text_color(icon_color))
-                .child(div().flex_1().min_w_0().truncate().child(label.into())),
-        )
-        .when_some(trailing, |row, trailing| {
-            row.child(
-                div()
-                    .flex_shrink_0()
-                    .font_family(ThemeTokens::mono_font_family())
-                    .text_size(px(11.5))
-                    .text_color(if danger { theme.danger } else { theme.subtle })
-                    .child(trailing),
-            )
-        })
+    let mut row = MenuItemRow::new(id, theme.to_kong_tokens(), label)
+        .leading(Icon::new(icon).small().text_color(icon_color))
+        .highlighted(highlighted)
+        .danger(danger);
+    if let Some(trailing) = trailing {
+        row = row.trailing(trailing);
+    }
+    row
 }
 
-/// 构造二级/三级子菜单单选/动作选项行，勾选态在右侧以强调色 `✓` 呈现。
+/// 构造二级/三级子菜单单选/动作选项行，勾选态在右侧以强调色矢量 `IconName::Check` 呈现，
+/// 圆角采用同心内圆角 `theme.radius_sm`（外 `10px` - 内距 `6px` - 边 `1px`）。
 pub fn submenu_option_row(
     id: impl Into<ElementId>,
     theme: ThemeTokens,
@@ -119,13 +71,13 @@ pub fn submenu_option_row(
         .h(theme.metrics.cc_sub_item_height)
         .flex_shrink_0()
         .px(px(8.0))
-        .rounded(px(5.0))
+        .rounded(theme.radius_sm)
         .flex()
         .items_center()
         .justify_between()
         .gap(px(8.0))
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(theme.text_sm)
         .text_color(theme.foreground)
         .when(highlighted, |row| row.bg(theme.hover))
         .hover(move |style| style.bg(theme.hover))
@@ -135,13 +87,12 @@ pub fn submenu_option_row(
                 div()
                     .flex_shrink_0()
                     .text_color(theme.accent)
-                    .font_weight(FontWeight::BOLD)
-                    .child("✓"),
+                    .child(Icon::new(IconName::Check).xsmall()),
             )
         })
 }
 
-/// 构造二级/三级子菜单危险操作行。
+/// 构造二级/三级子菜单危险操作行（采用同心内圆角 `theme.radius_sm`）。
 pub fn submenu_option_row_danger(
     id: impl Into<ElementId>,
     theme: ThemeTokens,
@@ -152,13 +103,13 @@ pub fn submenu_option_row_danger(
         .h(theme.metrics.cc_sub_item_height)
         .flex_shrink_0()
         .px(px(8.0))
-        .rounded(px(5.0))
+        .rounded(theme.radius_sm)
         .flex()
         .items_center()
         .justify_between()
         .gap(px(8.0))
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(theme.text_sm)
         .text_color(theme.danger)
         .hover(move |style| style.bg(theme.danger_hover).text_color(theme.danger))
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
@@ -273,10 +224,11 @@ pub fn compact_pill(
 ) -> AnyElement {
     div()
         .id(id)
+        .test_support()
         .flex_1()
         .h(px(26.0))
         .px(px(6.0))
-        .rounded(px(5.0))
+        .rounded(theme.radius_sm)
         .border_1()
         .border_color(if selected { theme.accent } else { theme.border })
         .bg(if selected {
@@ -288,7 +240,7 @@ pub fn compact_pill(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .text_size(px(11.5))
+        .text_size(theme.text_xs)
         .font_weight(if selected {
             FontWeight::SEMIBOLD
         } else {

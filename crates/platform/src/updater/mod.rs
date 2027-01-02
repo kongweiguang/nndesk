@@ -9,13 +9,15 @@ pub mod payload;
 pub mod release_manifest;
 
 pub use kong_updater::{
-    MAX_ENVELOPE_BYTES, MAX_PAYLOAD_BYTES, SignedEnvelopeV1, VerifiedEnvelope,
-    parse_and_verify_envelope, verifying_key_from_base64,
+    ApplyResultV2, MAX_ENVELOPE_BYTES, MAX_PAYLOAD_BYTES, SignedEnvelopeV1, VerifiedEnvelope,
+    parse_and_verify_envelope, read_apply_result_v2, verifying_key_from_base64,
+    write_startup_acknowledgement,
 };
 pub use kong_updater_apply::{
-    InnoLogFailureKind, WindowsInnoOptions, await_startup_ack_with_cancel, build_inno_args,
-    cleanup_stale_update_artifacts, format_inno_quoted_switch, parse_inno_log_failure,
-    read_inno_log_failure, spawn_via_explorer_with_ack,
+    HELPER_STARTUP_ACK_FILE, InnoLogFailureKind, LastUpdateReceipt, WindowsInnoOptions,
+    await_startup_ack_with_cancel, build_inno_args, cleanup_stale_update_artifacts,
+    format_inno_quoted_switch, parse_inno_log_failure, read_inno_log_failure,
+    spawn_via_explorer_with_ack, take_last_update_receipt,
 };
 
 pub use apply::platform::{
@@ -23,6 +25,7 @@ pub use apply::platform::{
     take_last_update_failure_notice,
 };
 pub use apply::{
+    AppliedUpdateFeedback, acknowledge_applied_update_and_collect_feedback,
     apply_extracted_update_and_relaunch, apply_prepared_update_and_relaunch,
     cleanup_stale_update_files, is_install_dir_writable, open_url_in_browser,
     unix_relaunch_wait_script,
@@ -36,7 +39,7 @@ pub use install_kind::{
 pub use payload::{
     ExtractedUpdatePayload, PreparedUpdatePayload, build_updater_transport,
     download_and_verify_archive, extract_and_validate_binaries, fetch_signed_manifest,
-    prepare_update_payload,
+    prepare_update_payload, stage_update_archive,
 };
 pub use release_manifest::{
     ALLOWED_DOWNLOAD_URL_PREFIX, DEFAULT_MANIFEST_URL, MAX_ARCHIVE_BYTES,

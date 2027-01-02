@@ -36,7 +36,6 @@ pub(super) fn render_tab_context_menu(
                     false,
                     false,
                 )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.close_topbar_popovers();
                     view.merge_display_to_main_window(display_id, cx);
@@ -54,7 +53,6 @@ pub(super) fn render_tab_context_menu(
                     false,
                     false,
                 )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.close_topbar_popovers();
                     view.detach_display_to_window(display_id, cx);
@@ -64,25 +62,25 @@ pub(super) fn render_tab_context_menu(
         }
     } else {
         panel = panel.child(
-            menu_item_row(
-                "tab-ctx-single-hint",
-                theme,
-                IconName::Info,
-                crate::i18n::t("session.topbar.single_tab_hint"),
-                None,
-                false,
-                false,
-            )
-            .opacity(0.6)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.dismiss_menus_restoring_capture(window, cx);
-                view.show_banner_with_tone(
-                    BannerTone::Info,
-                    crate::i18n::t("session.topbar.single_tab_hint_toast"),
-                    cx,
-                );
-            })),
+            div().opacity(0.6).child(
+                menu_item_row(
+                    "tab-ctx-single-hint",
+                    theme,
+                    IconName::Info,
+                    crate::i18n::t("session.topbar.single_tab_hint"),
+                    None,
+                    false,
+                    false,
+                )
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.dismiss_menus_restoring_capture(window, cx);
+                    view.show_banner_with_tone(
+                        BannerTone::Info,
+                        crate::i18n::t("session.topbar.single_tab_hint_toast"),
+                        cx,
+                    );
+                })),
+            ),
         );
     }
 
@@ -101,7 +99,6 @@ pub(super) fn render_tab_context_menu(
                 false,
                 true,
             )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.dismiss_menus_restoring_capture(window, cx);
                 if is_super_screen {

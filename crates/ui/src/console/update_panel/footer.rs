@@ -23,6 +23,7 @@ use crate::{
 /// 渲染轻量更新浮层底部操作栏：左侧安静直达「更新详情」，右侧呈现当前阶段主次动作。
 pub(super) fn render_panel_footer(
     status: &UpdateStatusSnapshot,
+    action_busy: bool,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
     let detail_btn = Button::new("update-panel-open-about")
@@ -53,9 +54,16 @@ pub(super) fn render_panel_footer(
                 Button::new("update-panel-download")
                     .primary()
                     .small()
+                    .loading(action_busy)
+                    .disabled(action_busy)
                     .icon(IconName::Download)
                     .label(t("settings.update.download_button"))
                     .on_click(cx.listener(|view, _, _, cx| {
+                        if view.update_action_busy {
+                            return;
+                        }
+                        let _ticket = view.update_action_gate.begin();
+                        view.update_action_busy = true;
                         let res = view.bridge.download_update();
                         run_update_action(view, res, cx);
                     })),
@@ -89,6 +97,7 @@ pub(super) fn render_panel_footer(
         UpdatePhase::Checking => div().flex().items_center().child(
             Button::new("update-panel-checking")
                 .small()
+                .loading(true)
                 .disabled(true)
                 .icon(IconName::RefreshCw)
                 .label(t("settings.update.checking_button")),
@@ -114,6 +123,8 @@ pub(super) fn render_panel_footer(
                     .icon(IconName::X)
                     .label(t("settings.update.cancel_download"))
                     .on_click(cx.listener(|view, _, _, cx| {
+                        view.update_action_busy = false;
+                        view.update_action_gate.cancel();
                         let res = view.bridge.cancel_update_download();
                         run_update_action(view, res, cx);
                     })),
@@ -137,9 +148,16 @@ pub(super) fn render_panel_footer(
                 Button::new("update-panel-install")
                     .primary()
                     .small()
+                    .loading(action_busy)
+                    .disabled(action_busy)
                     .icon(IconName::RotateCw)
                     .label(t("settings.update.restart_and_install"))
                     .on_click(cx.listener(|view, _, _, cx| {
+                        if view.update_action_busy {
+                            return;
+                        }
+                        let _ticket = view.update_action_gate.begin();
+                        view.update_action_busy = true;
                         let res = view.bridge.install_update_and_restart();
                         run_update_action(view, res, cx);
                     })),
@@ -148,6 +166,7 @@ pub(super) fn render_panel_footer(
             Button::new("update-panel-installing")
                 .primary()
                 .small()
+                .loading(true)
                 .disabled(true)
                 .icon(IconName::RotateCw)
                 .label(t("settings.update.installing_button")),
@@ -171,9 +190,16 @@ pub(super) fn render_panel_footer(
             .child(
                 Button::new("update-panel-retry")
                     .small()
+                    .loading(action_busy)
+                    .disabled(action_busy)
                     .icon(IconName::RefreshCw)
                     .label(t("settings.update.retry_check"))
                     .on_click(cx.listener(|view, _, _, cx| {
+                        if view.update_action_busy {
+                            return;
+                        }
+                        let _ticket = view.update_action_gate.begin();
+                        view.update_action_busy = true;
                         view.update_panel.begin_manual_check_from_panel();
                         let res = view.bridge.check_for_updates();
                         run_update_action(view, res, cx);

@@ -36,8 +36,9 @@ use nndesk_platform::{
     InnoLogFailureKind, LastUpdateFailure, take_last_update_failure,
     updater::{
         CurrentInstallKind, OFFICIAL_RELEASES_PAGE_URL, PreparedUpdatePayload,
-        VerifiedUpdateRelease, cleanup_stale_update_files, current_platform_key,
-        detect_current_install_kind, open_url_in_browser,
+        VerifiedUpdateRelease, acknowledge_applied_update_and_collect_feedback,
+        cleanup_stale_update_files, current_platform_key, detect_current_install_kind,
+        open_url_in_browser,
     },
 };
 use nndesk_ui::i18n::t;
@@ -63,6 +64,8 @@ pub(super) struct UpdateManagerState {
     /// 启动维护消费 `last-update-error.txt` 后置位：阻止 5 秒后台静默检查覆写尚未被用户确认的一次性失败回显，
     /// 直至用户主动点击重试检查或发起下载时才清除。
     pub(super) preserve_startup_error: bool,
+    /// 启动消费到成功升级回执后记录目标版本号，供 UI 层一次性呈现升级完成提示。
+    pub(super) last_update_success_version: Option<String>,
 }
 
 /// 桌面端应用内签名自更新管理器：向 `DesktopUiBridge` 提供纯同步查询与异步任务编排。
@@ -126,6 +129,7 @@ impl UpdateManager {
                 prepared_payload: None,
                 download_cancel: None,
                 preserve_startup_error: false,
+                last_update_success_version: None,
             }),
         })
     }
@@ -137,11 +141,69 @@ impl UpdateManager {
     }
 
     /// 执行启动维护：
-    /// 1. 优先一次性读取并消费 `last-update-error.txt`（在清理暂存目录之前执行），若存在上次更新失败原因（如 UAC 被取消），
-    ///    立即切入 `UpdatePhase::Error` 并发送 `WindowCommand::RefreshConsoleSnapshots` 通知界面回显；
-    /// 2. 清理历史 `.old` 备份与过期 `staging/`、`apply/` 暂存目录；
-    /// 3. 不阻塞后续后台探测，在正式模式且已配置公钥时启动“延迟 5 秒首次静默检查 + 每 6 小时周期静默检查”循环。
+    /// 1. 优先为匹配当前版本的在途 `ApplyPlanV2` 写入启动确认文件，解除 helper 30s 等待，
+    ///    并读取 `ApplyResultV2` / 一次性消费 `last-update-receipt.json`；
+    /// 2. 兼容一次性读取并消费 `last-update-error.txt`（在清理暂存目录之前执行），
+    ///    若存在上次更新失败原因立即切入 `UpdatePhase::Error` 并通知界面回显；
+    /// 3. 仅在本次未刚写入启动确认文件时清理历史 `.old` 备份与过期 `staging/`、`apply/` 暂存目录；
+    /// 4. 不阻塞后续后台探测，在正式模式且已配置公钥时启动静默检查循环。
     pub fn run_startup_maintenance(self: &Arc<Self>, enable_silent_check: bool) {
+        let feedback = acknowledge_applied_update_and_collect_feedback(
+            &self.updates_root,
+            &self.current_version,
+        );
+        if feedback.wrote_acknowledgement {
+            info!(
+                version = %self.current_version,
+                "已为在途更新事务写入启动确认标记，等待更新助手完成结果回执"
+            );
+        }
+
+        let mut recorded_startup_error = false;
+        if let Some(receipt) = feedback.receipt {
+            if receipt.is_succeeded() {
+                info!(
+                    from = %receipt.from_version(),
+                    to = %receipt.to_version(),
+                    tx = %receipt.transaction_id(),
+                    "已消费上次自更新成功回执"
+                );
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                state.last_update_success_version = Some(receipt.to_version().to_owned());
+            } else {
+                let notice = receipt
+                    .detail()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| t("desktop.update.admin_privilege_required").to_owned());
+                warn!("检测到上次自更新失败回执，已回显错误提示：{notice}");
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                state.prepared_payload = None;
+                state.preserve_startup_error = true;
+                state.snapshot.phase = UpdatePhase::Error { message: notice };
+                recorded_startup_error = true;
+            }
+        } else if let Some(result) = feedback.terminal_result {
+            if result.is_succeeded() {
+                info!(
+                    from = %result.from_version(),
+                    to = %result.to_version(),
+                    tx = %result.transaction_id(),
+                    "检测到上次自更新已完成"
+                );
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                state.last_update_success_version = Some(result.to_version().to_owned());
+            } else if !result.message().trim().is_empty() {
+                let notice = result.message().trim().to_owned();
+                warn!("检测到上次自更新终态失败记录，已回显错误提示：{notice}");
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                state.prepared_payload = None;
+                state.preserve_startup_error = true;
+                state.snapshot.phase = UpdatePhase::Error { message: notice };
+                recorded_startup_error = true;
+            }
+        }
+
         if let Some(failure) = take_last_update_failure(&self.updates_root) {
             let notice = match failure {
                 LastUpdateFailure::InnoLog(InnoLogFailureKind::AdminPrivilegeRequired) => {
@@ -158,10 +220,16 @@ impl UpdateManager {
                 state.preserve_startup_error = true;
                 state.snapshot.phase = UpdatePhase::Error { message: notice };
             }
+            recorded_startup_error = true;
+        }
+
+        if recorded_startup_error {
             self.notify_console_refresh();
         }
 
-        cleanup_stale_update_files(&self.updates_root, std::env::current_exe().ok().as_deref());
+        if !feedback.wrote_acknowledgement {
+            cleanup_stale_update_files(&self.updates_root, std::env::current_exe().ok().as_deref());
+        }
 
         if !enable_silent_check {
             return;
@@ -274,6 +342,15 @@ impl UpdateManager {
                 warn!("后台静默检查更新失败（保持原状态不打扰用户）：{err}");
             }
         }
+    }
+
+    /// 一次性消费上次自更新成功回执的目标版本号，供 UI 层展示更新完成提示。
+    pub fn take_last_update_success_version(&self) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .last_update_success_version
+            .take()
     }
 
     /// 返回当前更新状态只读快照，供设置页与主控制台徽标轮询渲染。

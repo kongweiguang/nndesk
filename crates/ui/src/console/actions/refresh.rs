@@ -139,7 +139,13 @@ impl MainConsoleView {
         let next_update = self.bridge.update_status();
         let update_changed = next_update != self.update_status;
         if update_changed {
+            let phase_changed = std::mem::discriminant(&next_update.phase)
+                != std::mem::discriminant(&self.update_status.phase);
             self.update_status = next_update;
+            if phase_changed && self.update_action_busy {
+                self.update_action_busy = false;
+                self.update_action_gate.cancel();
+            }
             ui_changed = true;
         }
         let suppress_update_panel = self.is_viewing_about_settings();

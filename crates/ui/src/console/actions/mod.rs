@@ -280,33 +280,54 @@ impl MainConsoleView {
         self.show_notice(kind, text, cx);
     }
 
-    /// 展示底部自动淡出的轻提示条，每次展示递增代次防止旧定时器误清后续消息。
+    /// 展示底部轻提示条：普通/成功提示按代次自动过期；错误提示通过 `ToastHost` 策略强制粘滞直到用户关闭。
     pub(crate) fn show_notice(
         &mut self,
         kind: NoticeKind,
         text: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
+        let text = text.into();
+        let severity = match kind {
+            NoticeKind::Info => kong_gpui_primitives::ToastSeverity::Info,
+            NoticeKind::Success => kong_gpui_primitives::ToastSeverity::Success,
+            NoticeKind::Error => kong_gpui_primitives::ToastSeverity::Error,
+        };
+        let item = kong_gpui_primitives::ToastItem::new(severity, text.clone())
+            .timeout(CONSOLE_NOTICE_DURATION);
+        let should_autohide = item.effective_autohide();
+        let _ = self.toast_host.register_dedupe(&item);
         self.notice_generation = self.notice_generation.saturating_add(1);
         let generation = self.notice_generation;
         self.notice = Some(ConsoleNotice {
             generation,
             kind,
-            text: text.into(),
+            text,
         });
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(CONSOLE_NOTICE_DURATION)
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if console_notice_should_expire(view.notice.as_ref(), generation) {
-                    view.notice = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        if should_autohide {
+            let delay = item
+                .effective_timeout(CONSOLE_NOTICE_DURATION)
+                .unwrap_or(CONSOLE_NOTICE_DURATION);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |view, cx| {
+                    if console_notice_should_expire(view.notice.as_ref(), generation) {
+                        view.notice = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    /// 手动关闭当前底部轻提示（尤其是粘滞错误提示）。
+    pub(crate) fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        if self.notice.take().is_some() {
+            self.toast_host.clear_keys();
+            cx.notify();
+        }
     }
 
     /// 复制只读设备信息页文本并在剪贴板真正成功后触发代次感知的短暂行内「已复制」反馈。

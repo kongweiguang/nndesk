@@ -84,143 +84,148 @@ pub(crate) fn render_wol_modal_card(
         .unwrap_or_else(|| crate::i18n::t("console.wol.target_device_fallback").to_string());
 
     popup_surface(theme, px(420.0))
-        .id("console-wol-modal")
-        .p(px(18.0))
-        .gap(px(12.0))
-        .child(render_modal_header(
-            theme,
-            IconName::Wifi,
-            theme.accent,
-            crate::i18n::t("console.wol.modal_title"),
-            "modal-wol-close",
-            busy,
-            cx,
-        ))
+        .padding(px(18.0))
         .child(
             div()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(crate::i18n::tf(
-                    "console.wol.modal_desc",
-                    &[("name", &device_name)],
-                )),
-        )
-        .child(
-            div()
+                .id("console-wol-modal")
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(crate::i18n::t("console.wol.field_mac")),
-                )
-                .child(
-                    Input::new(&view.wol_mac_input)
-                        .id("wol-mac-input")
-                        .disabled(busy),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(crate::i18n::t("console.wol.field_broadcast")),
-                )
-                .child(
-                    Input::new(&view.wol_broadcast_input)
-                        .id("wol-broadcast-input")
-                        .disabled(busy),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(crate::i18n::t("console.wol.field_port")),
-                )
-                .child(
-                    Input::new(&view.wol_port_input)
-                        .id("wol-port-input")
-                        .disabled(busy),
-                ),
-        )
-        .when_some(error_note, |card, err| {
-            card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        Icon::new(IconName::CircleAlert)
-                            .small()
-                            .text_color(theme.danger),
-                    )
-                    .child(
-                        div()
-                            .id("modal-wol-error")
-                            .test_support()
-                            .role(Role::Alert)
-                            .aria_label(err.clone())
-                            .text_size(theme.text_xs)
-                            .text_color(theme.danger)
-                            .child(err),
-                    ),
-            )
-        })
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .pt(px(4.0))
-                .child(crate::theme::action_button(
-                    "modal-wol-clear",
-                    crate::theme::ActionButtonVariant::Secondary,
-                    crate::i18n::t("console.wol.clear_button"),
-                    None,
+                .gap(px(12.0))
+                .child(render_modal_header(
+                    theme,
+                    IconName::Wifi,
+                    theme.accent,
+                    crate::i18n::t("console.wol.modal_title"),
+                    "modal-wol-close",
                     busy,
-                    cx.listener(move |view, _, _, cx| view.clear_wol_config(target_id, cx)),
+                    cx,
                 ))
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(crate::i18n::tf(
+                            "console.wol.modal_desc",
+                            &[("name", &device_name)],
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.muted)
+                                .child(crate::i18n::t("console.wol.field_mac")),
+                        )
+                        .child(
+                            Input::new(&view.wol_mac_input)
+                                .id("wol-mac-input")
+                                .disabled(busy),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.muted)
+                                .child(crate::i18n::t("console.wol.field_broadcast")),
+                        )
+                        .child(
+                            Input::new(&view.wol_broadcast_input)
+                                .id("wol-broadcast-input")
+                                .disabled(busy),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.muted)
+                                .child(crate::i18n::t("console.wol.field_port")),
+                        )
+                        .child(
+                            Input::new(&view.wol_port_input)
+                                .id("wol-port-input")
+                                .disabled(busy),
+                        ),
+                )
+                .when_some(error_note, |card, err| {
+                    card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                Icon::new(IconName::CircleAlert)
+                                    .small()
+                                    .text_color(theme.danger),
+                            )
+                            .child(
+                                div()
+                                    .id("modal-wol-error")
+                                    .test_support()
+                                    .role(Role::Alert)
+                                    .aria_label(err.clone())
+                                    .text_size(theme.text_xs)
+                                    .text_color(theme.danger)
+                                    .child(err),
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .flex()
                         .items_center()
+                        .justify_between()
                         .gap(px(8.0))
+                        .pt(px(4.0))
                         .child(crate::theme::action_button(
-                            "modal-wol-cancel",
+                            "modal-wol-clear",
                             crate::theme::ActionButtonVariant::Secondary,
-                            crate::i18n::t("console.wol.cancel"),
+                            crate::i18n::t("console.wol.clear_button"),
                             None,
                             busy,
-                            cx.listener(|view, _, _, cx| view.close_modal(cx)),
+                            cx.listener(move |view, _, _, cx| view.clear_wol_config(target_id, cx)),
                         ))
-                        .child(crate::theme::action_button(
-                            "modal-wol-save",
-                            crate::theme::ActionButtonVariant::Primary,
-                            if busy {
-                                crate::i18n::t("console.wol.saving")
-                            } else {
-                                crate::i18n::t("console.wol.save_button")
-                            },
-                            None,
-                            busy,
-                            cx.listener(move |view, _, _, cx| {
-                                view.submit_wol_config(target_id, cx)
-                            }),
-                        )),
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(crate::theme::action_button(
+                                    "modal-wol-cancel",
+                                    crate::theme::ActionButtonVariant::Secondary,
+                                    crate::i18n::t("console.wol.cancel"),
+                                    None,
+                                    busy,
+                                    cx.listener(|view, _, _, cx| view.close_modal(cx)),
+                                ))
+                                .child(crate::theme::action_button(
+                                    "modal-wol-save",
+                                    crate::theme::ActionButtonVariant::Primary,
+                                    if busy {
+                                        crate::i18n::t("console.wol.saving")
+                                    } else {
+                                        crate::i18n::t("console.wol.save_button")
+                                    },
+                                    None,
+                                    busy,
+                                    cx.listener(move |view, _, _, cx| {
+                                        view.submit_wol_config(target_id, cx)
+                                    }),
+                                )),
+                        ),
                 ),
         )
         .into_any_element()

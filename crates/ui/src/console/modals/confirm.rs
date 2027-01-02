@@ -29,7 +29,7 @@ use crate::{
     theme::{ActionButtonVariant, ThemeTokens, action_button, ui_popup::popup_surface},
 };
 
-/// 渲染模态弹层统一标题行（左侧语义图标 + 标题，右侧固定 `X` 关闭按钮）。
+/// 模态弹层 `X` 关闭按钮、重命名表单壳及 Danger 确认弹层（含 `.loading(busy)` 与关闭 tooltip）。
 pub(in crate::console) fn render_modal_header(
     theme: ThemeTokens,
     icon: IconName,
@@ -65,6 +65,7 @@ pub(in crate::console) fn render_modal_header(
                 .xsmall()
                 .disabled(close_disabled)
                 .icon(IconName::X)
+                .tooltip(t("console.quick_apps.close"))
                 .on_click(cx.listener(|view, _, window, cx| {
                     view.close_modal_and_clear_lan_credential(window, cx);
                 })),
@@ -104,67 +105,75 @@ pub(super) fn render_rename_modal(
     let cancel_id = format!("{id_prefix}-cancel");
     let save_id = format!("{id_prefix}-save");
     popup_surface(theme, px(384.0))
-        .p(px(18.0))
-        .gap(px(12.0))
-        .child(render_modal_header(
-            theme,
-            IconName::Pencil,
-            theme.accent,
-            title,
-            close_id,
-            busy,
-            cx,
-        ))
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(hint),
-        )
-        .child(
-            Input::new(&view.rename_device_input)
-                .id("rename_device_input")
-                .disabled(busy),
-        )
-        .when_some(error_note, |box_el, err| {
-            box_el.child(
-                div()
-                    .id(error_id)
-                    .test_support()
-                    .role(gpui_kit::Role::Alert)
-                    .aria_label(err.clone())
-                    .text_size(theme.text_xs)
-                    .text_color(theme.danger)
-                    .child(err),
-            )
-        })
+        .padding(px(18.0))
         .child(
             div()
                 .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(8.0))
-                .pt(px(4.0))
-                .child(action_button(
-                    cancel_id,
-                    ActionButtonVariant::Secondary,
-                    t("console.modal.cancel"),
-                    None,
+                .flex_col()
+                .gap(px(12.0))
+                .child(render_modal_header(
+                    theme,
+                    IconName::Pencil,
+                    theme.accent,
+                    title,
+                    close_id,
                     busy,
-                    cx.listener(|view, _, _, cx| view.close_modal(cx)),
+                    cx,
                 ))
-                .child(action_button(
-                    save_id,
-                    ActionButtonVariant::Primary,
-                    if busy {
-                        t("console.modal.saving")
-                    } else {
-                        t("console.modal.save")
-                    },
-                    None,
-                    busy,
-                    on_save,
-                )),
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(hint),
+                )
+                .child(
+                    Input::new(&view.rename_device_input)
+                        .id("rename_device_input")
+                        .disabled(busy),
+                )
+                .when_some(error_note, |box_el, err| {
+                    box_el.child(
+                        div()
+                            .id(error_id)
+                            .test_support()
+                            .role(gpui_kit::Role::Alert)
+                            .aria_label(err.clone())
+                            .text_size(theme.text_xs)
+                            .text_color(theme.danger)
+                            .child(err),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .pt(px(4.0))
+                        .child(action_button(
+                            cancel_id,
+                            ActionButtonVariant::Secondary,
+                            t("console.modal.cancel"),
+                            None,
+                            busy,
+                            cx.listener(|view, _, _, cx| view.close_modal(cx)),
+                        ))
+                        .child(
+                            action_button(
+                                save_id,
+                                ActionButtonVariant::Primary,
+                                if busy {
+                                    t("console.modal.saving")
+                                } else {
+                                    t("console.modal.save")
+                                },
+                                None,
+                                busy,
+                                on_save,
+                            )
+                            .loading(busy),
+                        ),
+                ),
         )
         .into_any_element()
 }
@@ -202,46 +211,54 @@ pub(super) fn render_confirm_modal(
         confirm_disabled,
     } = spec;
     popup_surface(theme, width)
-        .p(px(18.0))
-        .gap(px(12.0))
-        .child(render_modal_header(
-            theme,
-            IconName::TriangleAlert,
-            icon_color,
-            title,
-            close_id,
-            confirm_disabled,
-            cx,
-        ))
-        .child(
-            div()
-                .text_size(theme.text_sm)
-                .text_color(theme.muted)
-                .child(body),
-        )
+        .padding(px(18.0))
         .child(
             div()
                 .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(8.0))
-                .pt(px(4.0))
-                .child(action_button(
-                    cancel_id,
-                    ActionButtonVariant::Secondary,
-                    t("console.modal.cancel"),
-                    None,
+                .flex_col()
+                .gap(px(12.0))
+                .child(render_modal_header(
+                    theme,
+                    IconName::TriangleAlert,
+                    icon_color,
+                    title,
+                    close_id,
                     confirm_disabled,
-                    cx.listener(|view, _, _, cx| view.close_modal(cx)),
+                    cx,
                 ))
-                .child(action_button(
-                    confirm_id,
-                    ActionButtonVariant::Danger,
-                    confirm_label.to_owned(),
-                    None,
-                    confirm_disabled,
-                    on_confirm,
-                )),
+                .child(
+                    div()
+                        .text_size(theme.text_sm)
+                        .text_color(theme.muted)
+                        .child(body),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .pt(px(4.0))
+                        .child(action_button(
+                            cancel_id,
+                            ActionButtonVariant::Secondary,
+                            t("console.modal.cancel"),
+                            None,
+                            confirm_disabled,
+                            cx.listener(|view, _, _, cx| view.close_modal(cx)),
+                        ))
+                        .child(
+                            action_button(
+                                confirm_id,
+                                ActionButtonVariant::Danger,
+                                confirm_label.to_owned(),
+                                None,
+                                confirm_disabled,
+                                on_confirm,
+                            )
+                            .loading(confirm_disabled),
+                        ),
+                ),
         )
         .into_any_element()
 }

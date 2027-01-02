@@ -30,7 +30,7 @@ impl gpui_kit::Render for DragDispatchHarness {
     /// 固定几何下渲染各控件与间隙，通过 `test_support()` 暴露可观测边界供真实指针事件派发。
     fn render(
         &mut self,
-        window: &mut gpui_kit::Window,
+        _window: &mut gpui_kit::Window,
         cx: &mut gpui_kit::Context<Self>,
     ) -> impl gpui_kit::IntoElement {
         let theme = ThemeTokens::from_dark(false, px(16.0));
@@ -160,12 +160,7 @@ impl gpui_kit::Render for DragDispatchHarness {
                         .flex()
                         .flex_shrink_0()
                         .h(px(44.0))
-                        .child(native_window_controls(
-                            "test-win-ctrl",
-                            px(44.0),
-                            window,
-                            theme,
-                        ))
+                        .child(native_window_controls("test-win-ctrl", px(44.0), theme))
                         .test_support(),
                 ),
         )
@@ -329,9 +324,9 @@ fn real_gpui_dispatch_occludes_controls_and_keeps_margins_and_gaps_draggable(
             }
         });
         let budget = session_topbar_budget(DeviceOs::Linux, 42.0, 0);
-        assert!(!budget.show_right_window_controls);
-        assert_eq!(budget.right_controls_width_px, 0.0);
-        assert_eq!(budget.right_edge_padding_px, 10.0);
+        assert!(!budget.show_right_controls());
+        assert_eq!(budget.right_controls_width_px(), 0.0);
+        assert_eq!(budget.right_edge_padding_px(), 10.0);
     }
 }
 

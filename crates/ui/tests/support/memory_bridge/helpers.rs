@@ -70,6 +70,8 @@ pub(crate) struct InMemoryBridgeState {
     pub(crate) update_status: nndesk_ui::bridge::UpdateStatusSnapshot,
     pub(crate) opened_releases_count: usize,
     pub(crate) install_restart_count: usize,
+    pub(crate) download_update_calls: usize,
+    pub(crate) defer_download_transition: bool,
 }
 
 impl InMemoryUiBridge {
@@ -131,8 +133,23 @@ impl InMemoryUiBridge {
                 update_status: nndesk_ui::bridge::UpdateStatusSnapshot::default(),
                 opened_releases_count: 0,
                 install_restart_count: 0,
+                download_update_calls: 0,
+                defer_download_transition: false,
             }),
         }
+    }
+
+    /// 返回 `download_update` 被调用的累计次数（用于防双击回归断言）。
+    pub fn download_update_calls(&self) -> usize {
+        self.read_or_default(|g| g.download_update_calls)
+    }
+
+    /// 模拟后台异步下载尚未同步翻转阶段快照的窗口期，用于验证按钮防双击闸门。
+    pub fn set_defer_download_transition(&self, defer: bool) {
+        let _ = self.with_mut(|g| {
+            g.defer_download_transition = defer;
+            Ok(())
+        });
     }
 
     /// 获取可变状态锁并执行闭包，统一收敛互斥锁异常为可读中文错误。
