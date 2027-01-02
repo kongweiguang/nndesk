@@ -5,7 +5,6 @@
 //! @author kongweiguang
 
 use std::{
-    collections::BTreeMap,
     error::Error,
     fs,
     path::PathBuf,
@@ -21,9 +20,9 @@ use nndesk_application::ports::system::{ClipboardPayload, ClipboardPort, MobileV
 use nndesk_infrastructure::{
     ActiveConsoleUserDirs, ClipboardLoopSuppressor, ClipboardReadDecision, ConsoleIdentityProbe,
     DisconnectOutcome, FileAccessOperation, FileSessionTrust, HostFileAccessGuard,
-    HostFileAccessPolicy, HostViewportFitController, InfraError, OwnerKind, SystemClipboardPort,
-    VirtualFileDescriptor, VirtualFileDragOutcome, WindowFitBackend, WindowRect, WindowState,
-    canonical_clipboard_digest, is_path_within_root, spawn_virtual_file_drag_with_runner,
+    HostFileAccessPolicy, HostViewportFitController, OwnerKind, SystemClipboardPort,
+    VirtualFileDescriptor, VirtualFileDragOutcome, WindowRect, canonical_clipboard_digest,
+    is_path_within_root, spawn_virtual_file_drag_with_runner,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -253,72 +252,7 @@ fn p0_6_file_access_guard_blocks_vault_traversal_and_enforces_system_and_offer_r
     Ok(())
 }
 
-/// 纯内存窗口后端，用于验证 `HostViewportFitController` 后台定时器、断网宽限、服务交接与冷启动自愈。
-struct FakeFitBackend {
-    foreground: Mutex<Option<u64>>,
-    windows: Mutex<BTreeMap<u64, WindowState>>,
-}
-
-impl FakeFitBackend {
-    fn with_window(id: u64, rect: WindowRect) -> Arc<Self> {
-        let mut windows = BTreeMap::new();
-        windows.insert(
-            id,
-            WindowState {
-                pid: 4242,
-                rect,
-                maximized: false,
-                minimized: false,
-            },
-        );
-        Arc::new(Self {
-            foreground: Mutex::new(Some(id)),
-            windows: Mutex::new(windows),
-        })
-    }
-
-    fn rect(&self, id: u64) -> WindowRect {
-        self.windows.lock().unwrap().get(&id).unwrap().rect
-    }
-}
-
-impl WindowFitBackend for FakeFitBackend {
-    fn foreground_window(&self) -> Result<Option<u64>, InfraError> {
-        Ok(*self.foreground.lock().unwrap())
-    }
-
-    fn window_state(&self, window_id: u64) -> Result<Option<WindowState>, InfraError> {
-        Ok(self.windows.lock().unwrap().get(&window_id).copied())
-    }
-
-    fn set_rect(&self, id: u64, rect: WindowRect) -> Result<(), InfraError> {
-        if let Some(s) = self.windows.lock().unwrap().get_mut(&id) {
-            s.rect = rect;
-        }
-        Ok(())
-    }
-    fn restore_normal(&self, id: u64) -> Result<(), InfraError> {
-        if let Some(s) = self.windows.lock().unwrap().get_mut(&id) {
-            (s.maximized, s.minimized) = (false, false);
-        }
-        Ok(())
-    }
-    fn set_maximized(&self, id: u64) -> Result<(), InfraError> {
-        if let Some(s) = self.windows.lock().unwrap().get_mut(&id) {
-            s.maximized = true;
-        }
-        Ok(())
-    }
-    fn set_minimized(&self, id: u64) -> Result<(), InfraError> {
-        if let Some(s) = self.windows.lock().unwrap().get_mut(&id) {
-            s.minimized = true;
-        }
-        Ok(())
-    }
-    fn send_zoom_steps(&self, _: u64, _: i32) -> Result<(), InfraError> {
-        Ok(())
-    }
-}
+use super::support::StubWindowFitBackend;
 
 fn sample_fit_params(enabled: bool) -> MobileViewportFitParams {
     MobileViewportFitParams {
@@ -339,7 +273,7 @@ fn p0_7_8_9_viewport_controller_grace_poller_handoff_and_startup_self_heal() -> 
     let dir = tempfile::tempdir()?;
     let ledger_path = dir.path().join("viewport_ledger.json");
     let orig = WindowRect::new(100, 80, 1440, 900);
-    let backend = FakeFitBackend::with_window(1, orig);
+    let backend = StubWindowFitBackend::with_window(1, 4242, orig);
 
     // 1. 适配窗口 -> 非主动断网进 80ms 宽限期 -> 后台轮询线程到期自动还原至原矩形。
     let ctrl = HostViewportFitController::with_backend_and_options(

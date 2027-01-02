@@ -7,6 +7,7 @@
 use std::time::{Duration, Instant};
 
 use super::server_errors::{ServerRequestError, parse_server_error};
+use nndesk_application::AppError;
 use nndesk_domain::RegistrationError;
 use reqwest::{
     Client, Method,
@@ -57,6 +58,7 @@ struct AuthRequest<'a> {
 #[derive(Clone)]
 pub struct ServerApiClient {
     http: Client,
+    default_base_url: Option<String>,
 }
 
 impl ServerApiClient {
@@ -68,7 +70,40 @@ impl ServerApiClient {
             .timeout(DEFAULT_HTTP_TIMEOUT)
             .build()
             .map_err(|err| format!("初始化 HTTP 客户端失败：{err}"))?;
-        Ok(Self { http })
+        Ok(Self {
+            http,
+            default_base_url: None,
+        })
+    }
+
+    /// 使用调用方预配置的 `rustls::ClientConfig`（如移动端 `webpki-roots` 与自签 PEM 固定）
+    /// 与已校验的基础服务器地址构造共享 HTTP 客户端，确保零桌面级系统证书库依赖泄露。
+    ///
+    /// 设计约束：先校验 `base_url` 合法性再构建连接池，避免无效地址消耗 TLS/HTTP 初始化开销；
+    /// 同时兼容 `reqwest 0.13` 的 `tls_backend_preconfigured` 接口并保留 `default_base_url` 供移动端复用。
+    pub fn new_with_tls_config(
+        base_url: &str,
+        tls_config: rustls::ClientConfig,
+    ) -> Result<Self, AppError> {
+        let normalized = Self::normalize_base_url(base_url).map_err(AppError::InvalidState)?;
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let http = Client::builder()
+            .connect_timeout(DEFAULT_HTTP_CONNECT_TIMEOUT)
+            .timeout(DEFAULT_HTTP_TIMEOUT)
+            .tls_backend_preconfigured(tls_config)
+            .build()
+            .map_err(|err| {
+                AppError::Transport(format!("初始化预配置 TLS HTTP 客户端失败：{err}"))
+            })?;
+        Ok(Self {
+            http,
+            default_base_url: Some(normalized),
+        })
+    }
+
+    /// 返回通过 `new_with_tls_config` 绑定的已规范化服务器基础地址（默认 `new()` 构造返回 `None`）。
+    pub fn base_url(&self) -> Option<&str> {
+        self.default_base_url.as_deref()
     }
 
     /// 规范化并校验服务器基础 URL（仅允许 `http://` 或 `https://`，自动剥离尾部斜杠）。
