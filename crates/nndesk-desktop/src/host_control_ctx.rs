@@ -132,6 +132,10 @@ pub(crate) struct ControlRxContext {
     pub elevation_in_progress: Arc<AtomicBool>,
     pub window_cmd_tx: Option<crossbeam_channel::Sender<crate::runtime::WindowCommand>>,
     pub service_adopt_patch_builder: Option<crate::host_service::ServiceAdoptPatchBuilder>,
+    /// 主屏运行器致命退出监听任务守卫（P3-6）。
+    pub(crate) fatal_watcher: Mutex<Option<nndesk_host_runtime::session_control::AbortOnDrop>>,
+    /// 主屏运行器编码器恢复监听任务守卫（P3-6）。
+    pub(crate) recovery_watcher: Mutex<Option<nndesk_host_runtime::session_control::AbortOnDrop>>,
 }
 
 impl From<ControlRxArgs> for ControlRxContext {
@@ -203,6 +207,8 @@ impl From<ControlRxArgs> for ControlRxContext {
             elevation_in_progress: args.elevation_in_progress,
             window_cmd_tx: args.window_cmd_tx,
             service_adopt_patch_builder: args.service_adopt_patch_builder,
+            fatal_watcher: Mutex::new(None),
+            recovery_watcher: Mutex::new(None),
         }
     }
 }

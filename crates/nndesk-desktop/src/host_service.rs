@@ -266,6 +266,8 @@ pub struct HostRuntimeService {
     pub(super) window_cmd_tx:
         StdMutex<Option<crossbeam_channel::Sender<crate::runtime::WindowCommand>>>,
     pub(super) service_adopt_patch_builder: StdMutex<Option<ServiceAdoptPatchBuilder>>,
+    /// 标记 `shutdown()` 是否已执行完收尾恢复；`Drop` 兜底据此避免重复或遗漏紧急资源复原（P3-2）。
+    shutdown_completed: AtomicBool,
 }
 
 /// 在所有被控端/桌面组合根首次使用系统安全控制前安装共享 `WinSendInputWorker` 执行器。
@@ -320,6 +322,7 @@ impl HostRuntimeService {
             elevation_in_progress: Arc::new(AtomicBool::new(false)),
             window_cmd_tx: StdMutex::new(None),
             service_adopt_patch_builder: StdMutex::new(None),
+            shutdown_completed: AtomicBool::new(false),
         });
 
         let svc_weak = Arc::downgrade(&service);
@@ -363,6 +366,7 @@ impl HostRuntimeService {
             elevation_in_progress: Arc::new(AtomicBool::new(false)),
             window_cmd_tx: StdMutex::new(None),
             service_adopt_patch_builder: StdMutex::new(None),
+            shutdown_completed: AtomicBool::new(false),
         })
     }
 
@@ -388,12 +392,11 @@ impl HostRuntimeService {
             let remaining = deadline.remaining();
             if remaining.is_zero() {
                 task.abort();
-                let _ = task.await;
                 continue;
             }
             if tokio::time::timeout(remaining, &mut task).await.is_err() {
                 task.abort();
-                let _ = task.await;
+                let _ = tokio::time::timeout(Duration::from_millis(250), &mut task).await;
             }
         }
         let reclaim_tasks: Vec<JoinHandle<()>> = self
@@ -406,12 +409,11 @@ impl HostRuntimeService {
             let remaining = deadline.remaining();
             if remaining.is_zero() {
                 task.abort();
-                let _ = task.await;
                 continue;
             }
             if tokio::time::timeout(remaining, &mut task).await.is_err() {
                 task.abort();
-                let _ = task.await;
+                let _ = tokio::time::timeout(Duration::from_millis(250), &mut task).await;
             }
         }
         // 按与 reclaim_session / handle_accepted_peer 相同的锁序等待在途桌面媒体回收完成，
@@ -442,6 +444,8 @@ impl HostRuntimeService {
         }
         let orch_res = self.deps.orchestrator.shutdown_all(deadline).await;
         let security_res = self.deps.system_control.reconcile_security_resources();
+        self.shutdown_completed
+            .store(true, std::sync::atomic::Ordering::Release);
         orch_res.and(security_res)
     }
 }
@@ -480,5 +484,6 @@ impl Drop for HostRuntimeService {
                 session.cancel_and_abort_for_drop();
             }
         }
+        self.emergency_restore_on_drop();
     }
 }

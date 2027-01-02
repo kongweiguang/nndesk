@@ -109,6 +109,9 @@ pub(crate) fn spawn_hot_profile_update_op(
     let update = HostProfileUpdate::new(generation, tx);
     tokio::spawn(async move {
         let _runner_guard = ctx.runner_op_lock.lock().await;
+        if ctx.cancel.is_cancelled() {
+            return;
+        }
         apply_hot_profile_update(&ctx, &update).await;
     });
 }
@@ -184,8 +187,7 @@ pub(super) async fn apply_hot_profile_update(
         let prev_chroma = cfg.chroma;
         let prev_depth = cfg.color_depth;
         let mut next_cfg = cfg.clone();
-        next_cfg.width = clamped.width;
-        next_cfg.height = clamped.height;
+        // 同编码热更新保留当前运行器实时采集分辨率，避免覆盖已生效的显示模式或动态缩放尺寸（P3-4）。
         next_cfg.target_fps = fps.min(clamped.target_fps.max(1));
         next_cfg.bitrate_kbps = bitrate_kbps;
         next_cfg.chroma = clamped.chroma;
@@ -194,8 +196,10 @@ pub(super) async fn apply_hot_profile_update(
         (prev_codec, prev_chroma, prev_depth, next_cfg, next_abr)
     };
 
+    let prev_runner_hw_allowed = ctx.active_runner_hw_allowed.load(Ordering::Acquire);
+    let hw_recovery_needed = prefer_hw && !prev_runner_hw_allowed;
     let color_format_changed = clamped.chroma != prev_chroma || clamped.color_depth != prev_depth;
-    if clamped.selected_codec != prev_codec || color_format_changed {
+    if clamped.selected_codec != prev_codec || hw_recovery_needed || color_format_changed {
         match rebuild_media_runner(
             ctx,
             clamped.selected_codec,

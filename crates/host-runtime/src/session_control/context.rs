@@ -123,6 +123,8 @@ pub(crate) struct ControlContext {
     pub(crate) active_enc_cfg: Arc<Mutex<EncoderConfig>>,
     pub(crate) active_codec: Arc<Mutex<VideoCodecKind>>,
     pub(crate) active_hw_encode: Arc<AtomicBool>,
+    /// 当前主屏运行器启动/重建时实际获得的门控硬编准入值（用于护盾恢复后从软编自动切回硬编，P3-4）。
+    pub(crate) active_runner_hw_allowed: Arc<AtomicBool>,
     pub(crate) active_capture_backend: Arc<Mutex<&'static str>>,
     pub(crate) capture_backend: &'static str,
     pub(crate) video_caps_notify: Option<Arc<Notify>>,
@@ -147,10 +149,15 @@ pub(crate) struct ControlContext {
     pub(crate) primary_recovery_exhausted: Arc<AtomicBool>,
     pub(crate) voice_op_lock: Arc<AsyncMutex<()>>,
     pub(crate) input_uipi_blocked: Arc<InputUipiBlockTracker>,
+    /// 主屏运行器致命退出监听任务守卫（P3-6）。
+    pub(crate) fatal_watcher: Mutex<Option<AbortOnDrop>>,
+    /// 主屏运行器编码器恢复监听任务守卫（P3-6）。
+    pub(crate) recovery_watcher: Mutex<Option<AbortOnDrop>>,
 }
 
 impl From<ControlRxArgs> for ControlContext {
     fn from(args: ControlRxArgs) -> Self {
+        let initial_hw_allowed = args.deps.prefer_hardware_encoder;
         let primary_runner_generation = args.subordinate_runners.primary_runner_generation_handle();
         if !args
             .control_state
@@ -191,6 +198,7 @@ impl From<ControlRxArgs> for ControlContext {
             active_enc_cfg: args.active_enc_cfg,
             active_codec: args.active_codec,
             active_hw_encode: args.active_hw_encode,
+            active_runner_hw_allowed: Arc::new(AtomicBool::new(initial_hw_allowed)),
             active_capture_backend: args.active_capture_backend,
             capture_backend: args.capture_backend,
             video_caps_notify: args.video_caps_notify,
@@ -211,6 +219,8 @@ impl From<ControlRxArgs> for ControlContext {
             primary_recovery_exhausted: Arc::new(AtomicBool::new(false)),
             voice_op_lock: args.voice_op_lock,
             input_uipi_blocked: args.input_uipi_blocked,
+            fatal_watcher: Mutex::new(None),
+            recovery_watcher: Mutex::new(None),
         }
     }
 }
@@ -277,7 +287,7 @@ pub(super) fn is_keyboard_injection_message(msg: &ControlMessage) -> bool {
 }
 
 /// 后台子任务 RAII 守卫：外层控制任务正常退出或被 `abort()` 时均确定性中止子任务，避免孤儿任务泄漏。
-pub(super) struct AbortOnDrop(pub(super) JoinHandle<()>);
+pub struct AbortOnDrop(pub JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
@@ -286,9 +296,9 @@ impl Drop for AbortOnDrop {
 }
 
 /// 剪贴板异步写盘任务 RAII 守卫：退出、替换写手或外层任务被 `abort()` 时同步取消令牌并中止工作任务。
-pub(super) struct ClipWriterTaskGuard {
-    pub(super) handle: JoinHandle<()>,
-    pub(super) token: CancellationToken,
+pub struct ClipWriterTaskGuard {
+    pub handle: JoinHandle<()>,
+    pub token: CancellationToken,
 }
 
 impl Drop for ClipWriterTaskGuard {

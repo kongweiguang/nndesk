@@ -49,15 +49,16 @@ pub(crate) fn spawn_datagram_rx_task(mut args: DatagramRxArgs) -> JoinHandle<()>
         // 高频指针移动只在首次与周期性复核时转移剪贴板归属，避免每帧抢编排器全局状态锁。
         let mut claimed = false;
         let mut moves_since_claim = 0_u32;
+        let mut webrtc_open = true;
         loop {
             let pkt = tokio::select! {
                 _ = args.cancel.cancelled() => break,
-                maybe_p2p = args.webrtc_dgram_rx.recv() => match maybe_p2p {
+                maybe_p2p = args.webrtc_dgram_rx.recv(), if webrtc_open => match maybe_p2p {
                     Some(pkt) => pkt,
-                    None => match args.peer.recv_datagram().await {
-                        Ok(Some(pkt)) => pkt,
-                        Ok(None) | Err(_) => break,
-                    },
+                    None => {
+                        webrtc_open = false;
+                        continue;
+                    }
                 },
                 received = args.peer.recv_datagram() => match received {
                     Ok(Some(pkt)) => pkt,
@@ -167,7 +168,7 @@ pub(crate) fn spawn_datagram_rx_task(mut args: DatagramRxArgs) -> JoinHandle<()>
 }
 
 /// 非阻塞保序上报无头被控端高频指针输入命中的 UIPI 提权拦截上升沿：
-/// 鼠标移动/相对位移的 `Ok(())` 绝不清除阻断态，避免光标滑过普通像素或 `Skip` 造成顶缘横幅闪烁。
+/// 仅当通知成功入队时才锁存阻断状态，防止背压丢包后永不再提示；鼠标移动 `Ok(())` 绝不清除阻断态。
 fn sync_uipi_blocked_edge(
     peer: &IrohPeerTransport,
     webrtc_slot: &WebRtcSessionSlot,
@@ -176,15 +177,16 @@ fn sync_uipi_blocked_edge(
     result: Result<(), AppError>,
 ) {
     if let Err(AppError::PermissionDenied(reason)) = result
-        && uipi_blocked.record_blocked(attempt_seq)
-    {
-        let _ = webrtc_slot.try_enqueue_or_p2p(
+        && !uipi_blocked.is_blocked()
+        && webrtc_slot.try_enqueue_or_p2p(
             peer,
             ControlMessage::SystemControlAck {
                 action: SystemControlKind::InputElevationRequired,
                 accepted: false,
                 detail: Some(reason),
             },
-        );
+        )
+    {
+        let _ = uipi_blocked.record_blocked(attempt_seq);
     }
 }

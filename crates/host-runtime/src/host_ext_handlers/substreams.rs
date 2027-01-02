@@ -4,7 +4,10 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use nndesk_net::WebRtcHostBridge;
@@ -15,8 +18,8 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc};
 const MAX_CLOSED_SUBSTREAM_TOMBSTONES: usize = 256;
 /// 单会话 WebRTC `nndesk-bulk` 并发子流硬上限，阻断对端海量开流帧耗尽宿主内存（B02）。
 pub const MAX_ACTIVE_BULK_SUBSTREAMS: usize = 32;
-/// 单条 WebRTC `nndesk-bulk` 入站子流有界队列容量，慢消费者溢出时复位该子流而不阻塞控制面（B02）。
-pub const BULK_SUBSTREAM_CHANNEL_CAPACITY: usize = 64;
+/// 单条 WebRTC `nndesk-bulk` 入站子流有界队列容量，慢消费者溢出时复位该子流并向接收端报告传输错误而不阻塞控制面（B02）。
+pub const BULK_SUBSTREAM_CHANNEL_CAPACITY: usize = 256;
 
 /// 单条 WebRTC `nndesk-bulk` 入站子流投递裁决结果。
 #[derive(Debug, PartialEq, Eq)]
@@ -31,14 +34,23 @@ pub enum BulkDispatchOutcome {
     ResetAndTombstoned(&'static str),
 }
 
+/// 新建有界批量子流返回的接收端与共享溢出错误锁存标志。
+pub type OpenedBulkSubstream = (mpsc::Receiver<BulkFrame>, Arc<AtomicBool>);
+
+struct ActiveBulkSubstream {
+    tx: mpsc::Sender<BulkFrame>,
+    overflowed: Arc<AtomicBool>,
+}
+
 /// 受并发上限与有界通道约束的 WebRTC `nndesk-bulk` 子流表（B02 核心防线）。
 ///
 /// 设计约束：
 /// - 任何新子流必须同时满足「首帧合法」且「当前活跃子流数 < `MAX_ACTIVE_BULK_SUBSTREAMS`」；
-/// - 向活跃子流投递时统一使用 `try_send`，队列满溢立即摘除并记入 Tombstone（触发接收端 EOF 关闭），
-///   既将单会话内存严格锁定在 `32 * 64` 帧以内，又避免单条慢磁盘子流拖死同循环的键鼠/控制事件。
+/// - 向活跃子流投递时统一使用 `try_send`，队列满溢时先置位 `overflowed` 错误锁存再摘除并记入
+///   Tombstone（使接收端返回 `Err(AppError::Transport("bulk substream buffer overflow"))` 而非伪 EOF `Ok(None)`），
+///   既将单会话内存锁定在 `32 * 256` 帧以内，又避免单条慢磁盘子流拖死同循环的键鼠/控制事件。
 pub struct BoundedBulkSubstreams {
-    active: HashMap<u32, mpsc::Sender<BulkFrame>>,
+    active: HashMap<u32, ActiveBulkSubstream>,
     tombstones: BoundedStreamTombstones,
 }
 
@@ -85,13 +97,26 @@ impl BoundedBulkSubstreams {
         frame: BulkFrame,
         is_valid_opening: bool,
     ) -> (BulkDispatchOutcome, Option<mpsc::Receiver<BulkFrame>>) {
+        let (outcome, opened) = self.dispatch_with_overflow(stream_id, frame, is_valid_opening);
+        (outcome, opened.map(|(rx, _)| rx))
+    }
+
+    /// 与 [`Self::dispatch`] 相同，但额外返回随子流共享的溢出错误锁存标志，确保队列满溢绝不伪装成正常 EOF。
+    pub fn dispatch_with_overflow(
+        &mut self,
+        stream_id: u32,
+        frame: BulkFrame,
+        is_valid_opening: bool,
+    ) -> (BulkDispatchOutcome, Option<OpenedBulkSubstream>) {
         if self.tombstones.contains(stream_id) {
             return (BulkDispatchOutcome::IgnoredTombstoned, None);
         }
-        if let Some(tx) = self.active.get(&stream_id) {
-            return match tx.try_send(frame) {
+        if let Some(sub) = self.active.get(&stream_id) {
+            return match sub.tx.try_send(frame) {
                 Ok(()) => (BulkDispatchOutcome::Delivered, None),
                 Err(mpsc::error::TrySendError::Full(_)) => {
+                    // 必须在摘除 Sender 唤醒接收端之前 Release 写入溢出锁存，防止 recv_frame 竞态误读为正常 EOF。
+                    sub.overflowed.store(true, Ordering::Release);
                     self.close_and_tombstone(stream_id);
                     (
                         BulkDispatchOutcome::ResetAndTombstoned("substream queue overflow"),
@@ -129,8 +154,15 @@ impl BoundedBulkSubstreams {
                 None,
             );
         }
-        self.active.insert(stream_id, tx);
-        (BulkDispatchOutcome::Opened, Some(rx))
+        let overflowed = Arc::new(AtomicBool::new(false));
+        self.active.insert(
+            stream_id,
+            ActiveBulkSubstream {
+                tx,
+                overflowed: Arc::clone(&overflowed),
+            },
+        );
+        (BulkDispatchOutcome::Opened, Some((rx, overflowed)))
     }
 }
 
@@ -167,6 +199,7 @@ pub(super) struct WebRtcSubstreamBulkAdapter {
     pub(super) kind: BulkChannelKind,
     pub(super) stream_id: u32,
     pub(super) rx: AsyncMutex<mpsc::Receiver<BulkFrame>>,
+    pub(super) overflowed: Arc<AtomicBool>,
     pub(super) on_close: SubstreamCloseHook,
 }
 
@@ -210,7 +243,15 @@ impl nndesk_session_core::ports::transport::BulkStream for WebRtcSubstreamBulkAd
         'life0: 'async_trait,
         Self: 'async_trait,
     {
-        Box::pin(async move { Ok(self.rx.lock().await.recv().await) })
+        Box::pin(async move {
+            match self.rx.lock().await.recv().await {
+                Some(frame) => Ok(Some(frame)),
+                None if self.overflowed.load(Ordering::Acquire) => Err(AppError::Transport(
+                    "bulk substream buffer overflow".to_owned(),
+                )),
+                None => Ok(None),
+            }
+        })
     }
 
     fn close<'life0, 'async_trait>(

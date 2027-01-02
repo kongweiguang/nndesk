@@ -317,13 +317,15 @@ pub(super) async fn rebuild_media_runner_with_request(
     if let Some(mode) = cursor_mode {
         ctx.subordinate_runners.set_cursor_requested_mode(mode);
     }
-    drop(crate::session_pumps::spawn_host_media_fatal_watcher(
+    let fatal_handle = crate::session_pumps::spawn_host_media_fatal_watcher(
         started.runner.fatal_exit_receiver(),
         Arc::clone(&ctx.peer),
         Arc::clone(&ctx.orchestrator),
         ctx.session_id,
         ctx.cancel.clone(),
-    ));
+    );
+    *ctx.fatal_watcher.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some(crate::session_control::AbortOnDrop(fatal_handle));
     let recovery_rx = started.runner.encoder_recovery_receiver();
     *ctx.active_codec.lock().unwrap_or_else(|p| p.into_inner()) = effective.codec;
     let mut committed_cfg = started.encoder_config.clone();
@@ -331,6 +333,8 @@ pub(super) async fn rebuild_media_runner_with_request(
     *ctx.active_enc_cfg.lock().unwrap_or_else(|p| p.into_inner()) = committed_cfg;
     ctx.active_hw_encode
         .store(effective.hw_accelerated, Ordering::Release);
+    ctx.active_runner_hw_allowed
+        .store(started.effective_hw_allowed, Ordering::Release);
     *ctx.active_capture_backend
         .lock()
         .unwrap_or_else(|p| p.into_inner()) = started.capture_backend;
@@ -390,11 +394,12 @@ pub(super) async fn rebuild_media_runner_with_request(
     let generation = primary_generation;
     ctx.primary_recovery_exhausted
         .store(false, Ordering::Release);
-    drop(spawn_primary_encoder_recovery_watcher(
-        Arc::clone(ctx),
-        recovery_rx,
-        generation,
-    ));
+    let recovery_handle =
+        spawn_primary_encoder_recovery_watcher(Arc::clone(ctx), recovery_rx, generation);
+    *ctx.recovery_watcher
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) =
+        Some(crate::session_control::AbortOnDrop(recovery_handle));
 
     Ok(negotiation)
 }

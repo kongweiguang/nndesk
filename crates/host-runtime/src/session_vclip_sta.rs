@@ -87,7 +87,7 @@ mod win_sta {
     }
 
     struct StaWorkerHandle {
-        tx: Mutex<mpsc::Sender<StaClipboardCmd>>,
+        tx: Mutex<mpsc::SyncSender<StaClipboardCmd>>,
         thread_id: u32,
     }
 
@@ -97,7 +97,7 @@ mod win_sta {
     fn ensure_sta_worker() -> Option<&'static StaWorkerHandle> {
         HOST_STA_WORKER
             .get_or_init(|| {
-                let (cmd_tx, cmd_rx) = mpsc::channel::<StaClipboardCmd>();
+                let (cmd_tx, cmd_rx) = mpsc::sync_channel::<StaClipboardCmd>(64);
                 let (tid_tx, tid_rx) = mpsc::sync_channel::<u32>(1);
                 let spawned = std::thread::Builder::new()
                     .name("nndesk-host-vfile-ole-sta".to_owned())
@@ -192,7 +192,7 @@ mod win_sta {
             .tx
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .send(cmd)
+            .try_send(cmd)
             .is_ok();
         if sent {
             // SAFETY: `worker.thread_id` 已在启动握手完成队列初始化，安全发送用户消息唤醒阻塞中的 `GetMessageW`。

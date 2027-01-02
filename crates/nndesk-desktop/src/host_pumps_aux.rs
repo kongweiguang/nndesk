@@ -94,6 +94,9 @@ pub(crate) struct DatagramRxArgs {
     pub mic_player_dgram: Arc<Mutex<Option<Box<dyn AudioPlayer>>>>,
     pub input_uipi_blocked: Arc<InputUipiBlockTracker>,
     pub granted_mode: AccessMode,
+    /// 编排器与会话身份：已获接受的前台指针交互才能转移剪贴板归属。
+    pub orchestrator: Arc<nndesk_session_core::HostSessionOrchestrator>,
+    pub session_id: nndesk_proto::SessionId,
     pub cancel_dgram: CancellationToken,
 }
 
@@ -184,15 +187,19 @@ pub(crate) fn spawn_primary_video_bridge(
 /// 生成单会话 Plane 1 Datagram 接收泵（回传真实 `host_encode_us`，兼容 WebRTC `nndesk-media` 升级后入站包）。
 pub(crate) fn spawn_datagram_rx_task(mut args: DatagramRxArgs) -> JoinHandle<()> {
     tokio::spawn(async move {
+        // 高频指针移动只在首次与周期性复核时转移剪贴板归属，避免每帧抢编排器全局状态锁。
+        let mut claimed = false;
+        let mut moves_since_claim = 0_u32;
+        let mut webrtc_open = true;
         loop {
             let pkt = tokio::select! {
                 _ = args.cancel_dgram.cancelled() => break,
-                maybe_p2p = args.webrtc_dgram_rx.recv() => match maybe_p2p {
+                maybe_p2p = args.webrtc_dgram_rx.recv(), if webrtc_open => match maybe_p2p {
                     Some(pkt) => pkt,
-                    None => match args.peer_dgram.recv_datagram().await {
-                        Ok(Some(pkt)) => pkt,
-                        Ok(None) | Err(_) => break,
-                    },
+                    None => {
+                        webrtc_open = false;
+                        continue;
+                    }
                 },
                 received = args.peer_dgram.recv_datagram() => match received {
                     Ok(Some(pkt)) => pkt,
@@ -216,6 +223,13 @@ pub(crate) fn spawn_datagram_rx_task(mut args: DatagramRxArgs) -> JoinHandle<()>
                         let _ = inj.take_last_input_dispatched();
                         (attempt_seq, res)
                     };
+                    if res.is_ok() {
+                        moves_since_claim = moves_since_claim.wrapping_add(1);
+                        if !claimed || moves_since_claim >= 32 {
+                            moves_since_claim = 0;
+                            claimed = args.orchestrator.set_clipboard_owner(args.session_id);
+                        }
+                    }
                     sync_uipi_blocked_edge(
                         &args.peer_dgram,
                         &args.webrtc_slot,
@@ -237,6 +251,13 @@ pub(crate) fn spawn_datagram_rx_task(mut args: DatagramRxArgs) -> JoinHandle<()>
                         let _ = inj.take_last_input_dispatched();
                         (attempt_seq, res)
                     };
+                    if res.is_ok() {
+                        moves_since_claim = moves_since_claim.wrapping_add(1);
+                        if !claimed || moves_since_claim >= 32 {
+                            moves_since_claim = 0;
+                            claimed = args.orchestrator.set_clipboard_owner(args.session_id);
+                        }
+                    }
                     sync_uipi_blocked_edge(
                         &args.peer_dgram,
                         &args.webrtc_slot,
@@ -296,7 +317,7 @@ pub(crate) fn spawn_datagram_rx_task(mut args: DatagramRxArgs) -> JoinHandle<()>
 }
 
 /// 非阻塞保序上报被控端高频指针输入命中的 UIPI 提权拦截上升沿：
-/// 鼠标移动/相对位移的 `Ok(())` 绝不清除阻断态，避免光标滑过普通像素或 `Skip` 造成顶缘横幅闪烁。
+/// 仅当通知成功入队时才锁存阻断状态，防止背压丢包后永不再提示；鼠标移动 `Ok(())` 绝不清除阻断态。
 fn sync_uipi_blocked_edge(
     peer: &IrohPeerTransport,
     webrtc_slot: &WebRtcSessionSlot,
@@ -305,16 +326,17 @@ fn sync_uipi_blocked_edge(
     result: Result<(), AppError>,
 ) {
     if let Err(AppError::PermissionDenied(reason)) = result
-        && uipi_blocked.record_blocked(attempt_seq)
-    {
-        let _ = webrtc_slot.try_enqueue_or_p2p(
+        && !uipi_blocked.is_blocked()
+        && webrtc_slot.try_enqueue_or_p2p(
             peer,
             ControlMessage::SystemControlAck {
                 action: SystemControlKind::InputElevationRequired,
                 accepted: false,
                 detail: Some(reason),
             },
-        );
+        )
+    {
+        let _ = uipi_blocked.record_blocked(attempt_seq);
     }
 }
 

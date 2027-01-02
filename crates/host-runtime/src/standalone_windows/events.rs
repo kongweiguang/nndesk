@@ -196,7 +196,7 @@ impl Session {
         let events = self.events.clone();
         tokio::task::spawn_blocking(move || {
             let result = discovery::resolve(&app_id, &executable_path, system.as_ref());
-            let _ = events.send(Event::Ready(
+            let _ = events.try_send(Event::Ready(
                 request_id,
                 app_id,
                 target_window_id,
@@ -272,7 +272,7 @@ impl Session {
                             && (desktop().is_err()
                                 || system.launch_remote_app(&name, &path, &args).is_err())
                         {
-                            let _ = events.send(Event::Failed(id, app));
+                            let _ = events.try_send(Event::Failed(id, app));
                         }
                     });
                 }

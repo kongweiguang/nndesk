@@ -375,6 +375,8 @@ pub async fn spawn_session_pumps(
             mic_player_dgram: Arc::clone(&mic_player),
             input_uipi_blocked: Arc::clone(&input_uipi_blocked),
             granted_mode: record.granted_mode,
+            orchestrator: Arc::clone(&deps.orchestrator),
+            session_id: record.session_id,
             cancel_dgram: session_cancel.clone(),
         }));
 

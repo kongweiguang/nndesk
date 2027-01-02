@@ -213,7 +213,7 @@ pub(super) struct Session {
     launches: BTreeMap<u64, Arc<LaunchPermit>>,
     session: WindowSession,
     runners: BTreeMap<u16, WindowMediaRunner>,
-    events: mpsc::Sender<Event>,
+    events: mpsc::SyncSender<Event>,
     abr: AbrController,
     since: Instant,
     retry: BTreeMap<u64, Instant>,
@@ -298,10 +298,10 @@ pub(super) fn run(
     clean: Arc<AtomicBool>,
     input: InputPumpState,
 ) {
-    let (events, incoming) = mpsc::channel();
+    let (events, incoming) = mpsc::sync_channel(256);
     let requests = events.clone();
     start.peer.set_on_display_idr_needed(Arc::new(move |slot| {
-        let _ = requests.send(Event::Idr(slot));
+        let _ = requests.try_send(Event::Idr(slot));
     }));
     let owner = (
         format!(
