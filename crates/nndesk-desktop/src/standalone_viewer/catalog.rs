@@ -184,7 +184,14 @@ impl Actor {
                     request_reattach: false,
                     candidate_request: None,
                     candidates: Vec::new(),
-                    bridge: Bridge::new(shell, None, None, None, self.sender.clone()),
+                    bridge: Bridge::with_input_hub(
+                        shell,
+                        None,
+                        None,
+                        None,
+                        self.sender.clone(),
+                        Arc::clone(&self.input_hub),
+                    ),
                 },
             );
         }

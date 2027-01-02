@@ -345,6 +345,10 @@ impl LiveViewerSession {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clear();
+        self.surface_capture
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear_all();
         *self
             .offered_remote_files
             .lock()

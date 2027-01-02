@@ -13,7 +13,7 @@ use std::{
 };
 
 use chrono::Utc;
-use crossbeam_channel::unbounded;
+use crossbeam_channel::bounded;
 use nndesk_net::IrohTransportEndpoint;
 use nndesk_platform::{
     DataDirLayout, SqliteDeviceRepository, SystemClipboardPort, SystemVirtualDisplayPort,
@@ -120,7 +120,8 @@ impl DesktopRuntime {
         } = load_startup_foundation(&layout, &settings_store, isolated_env).await?;
         let host_seed = identity_store.load_or_create_seed().await?;
         let ui_prefs = prefs.ui_preferences();
-        let (window_cmd_tx, window_cmd_rx) = unbounded();
+        const WINDOW_CMD_CHANNEL_CAPACITY: usize = 1024;
+        let (window_cmd_tx, window_cmd_rx) = bounded(WINDOW_CMD_CHANNEL_CAPACITY);
 
         let loaded_secrets = bootstrap::load_vault_service_secrets(vault.as_ref()).await;
         let has_saved_account_session = loaded_secrets.account_session_json.is_some();

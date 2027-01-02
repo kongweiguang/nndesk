@@ -2,29 +2,24 @@
 //! 在宿主 `HWND` 上挂载 `IDCompositionVisual` + `CreateSwapChainForComposition`
 //! （`DXGI_SWAP_EFFECT_FLIP_DISCARD` + `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`），
 //! 经 `ID3D11VideoProcessorBlt` 在 GPU 显存内零 CPU 拷贝完成 NV12 / P010 / AYUV / BGRA 缩放与色彩空间转换；
-//! 跨设备但同属同一 `AdapterLuid` 时自动经 `shared::SharedTextureCache`（`OpenSharedResource` +
-//! `IDXGIKeyedMutex` RAII 守卫）导入显存零拷贝直出。
+//! 支持 `IDXGIFactory4::EnumAdapterByLuid` 匹配解码适配器（P1-A）、`SetClip` 裁剪矩形（P1-B）与按需 staging 回读（P1-F）。
 //!
 //! @author kongweiguang
 
 #![cfg(target_os = "windows")]
 
+mod present;
+mod readback;
 mod shared;
 mod viewport;
-
-use std::{mem::ManuallyDrop, ptr};
 
 use windows::{
     Win32::{
         Foundation::HWND,
         Graphics::{
             Direct3D11::{
-                D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
-                D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-                D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
-                D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device,
-                ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D, ID3D11VideoContext,
-                ID3D11VideoContext1, ID3D11VideoDevice,
+                ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, ID3D11VideoContext,
+                ID3D11VideoDevice,
             },
             DirectComposition::{
                 DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget,
@@ -32,7 +27,7 @@ use windows::{
             },
             Dxgi::{
                 Common::{DXGI_ALPHA_MODE_IGNORE, DXGI_SAMPLE_DESC},
-                DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+                DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
                 DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISwapChain1,
                 IDXGISwapChain3,
@@ -42,6 +37,7 @@ use windows::{
     core::{IUnknown, Interface},
 };
 
+pub use readback::readback_d3d11_surface_bgra;
 pub use shared::{
     CONSUMER_KEYED_MUTEX_TIMEOUT_MS, KeyedMutexGuard, SharedTextureCache, SharedTextureRoute,
     decide_shared_texture_route, query_device_adapter_luid,
@@ -50,9 +46,7 @@ pub use viewport::{
     PhysicalVideoViewport, extract_hwnd, is_device_lost_hr, requires_swapchain_reconfig,
     select_swapchain_format_and_colorspace, select_vp_dxgi_colorspaces, texture_matches_device,
 };
-use viewport::{
-    VideoProcessorSpec, VideoProcessorState, build_video_processor_state, create_d3d11_video_device,
-};
+use viewport::{VideoProcessorState, create_d3d11_video_device_for_luid};
 
 /// Windows DirectComposition 独立硬件翻转交换链视频呈现器（`topmost = false` 置于 GPUI 控件层之下）。
 pub struct WinVideoSurfacePresenter {
@@ -68,6 +62,7 @@ pub struct WinVideoSurfacePresenter {
     swap_chain: IDXGISwapChain3,
     shared_cache: SharedTextureCache,
     viewport: PhysicalVideoViewport,
+    last_clip: (f32, f32, f32, f32),
     is_hdr10: bool,
     visible: bool,
     vp_state: Option<VideoProcessorState>,
@@ -77,16 +72,27 @@ pub struct WinVideoSurfacePresenter {
 unsafe impl Send for WinVideoSurfacePresenter {}
 
 impl WinVideoSurfacePresenter {
-    /// 在指定 `HWND` 下挂载 DirectComposition 硬件翻转视频呈现层。
+    /// 在指定 `HWND` 下挂载 DirectComposition 硬件翻转视频呈现层（默认自动选择硬件适配器）。
     pub fn new(
         hwnd: HWND,
         viewport: PhysicalVideoViewport,
         is_hdr10: bool,
     ) -> Result<Self, String> {
+        Self::new_for_luid(hwnd, viewport, is_hdr10, None)
+    }
+
+    /// 按可选解码适配器 `LUID` 创建呈现器并设置 `IDCompositionVisual::SetClip` 视口裁剪（P1-A/B）。
+    pub fn new_for_luid(
+        hwnd: HWND,
+        viewport: PhysicalVideoViewport,
+        is_hdr10: bool,
+        preferred_luid: Option<(u32, i32)>,
+    ) -> Result<Self, String> {
         if hwnd.0.is_null() {
             return Err("WinVideoSurfacePresenter 拒绝空 HWND".to_owned());
         }
-        let (device, context, video_device, video_context) = create_d3d11_video_device()?;
+        let (device, context, video_device, video_context) =
+            create_d3d11_video_device_for_luid(preferred_luid)?;
         let adapter_luid = query_device_adapter_luid(&device);
         let dxgi_device: IDXGIDevice = device
             .cast()
@@ -142,6 +148,17 @@ impl WinVideoSurfacePresenter {
             comp_visual
                 .SetOffsetY2(viewport.y as f32)
                 .map_err(|e| format!("SetOffsetY 失败：{e}"))?;
+            let clip = comp_device
+                .CreateRectangleClip()
+                .map_err(|e| format!("CreateRectangleClip 失败：{e}"))?;
+            clip.SetLeft2(0.0)
+                .and_then(|()| clip.SetTop2(0.0))
+                .and_then(|()| clip.SetRight2(viewport.width as f32))
+                .and_then(|()| clip.SetBottom2(viewport.height as f32))
+                .map_err(|e| format!("设置 DirectComposition 裁剪矩形失败：{e}"))?;
+            comp_visual
+                .SetClip(&clip)
+                .map_err(|e| format!("SetClip 失败：{e}"))?;
             comp_target
                 .SetRoot(&comp_visual)
                 .map_err(|e| format!("SetRoot 失败：{e}"))?;
@@ -151,6 +168,7 @@ impl WinVideoSurfacePresenter {
             (comp_device, comp_target, comp_visual)
         };
 
+        let initial_clip = (0.0, 0.0, viewport.width as f32, viewport.height as f32);
         Ok(Self {
             hwnd,
             device,
@@ -164,20 +182,34 @@ impl WinVideoSurfacePresenter {
             swap_chain,
             shared_cache: SharedTextureCache::default(),
             viewport,
+            last_clip: initial_clip,
             is_hdr10,
             visible: true,
             vp_state: None,
         })
     }
 
-    /// 同步物理像素视口偏移与交换链尺寸；尺寸未变时仅更新视觉偏移并提交。
+    /// 同步物理像素视口偏移、交换链尺寸与 `comp_visual.SetClip` 裁剪矩形（P1-B）。
     pub fn sync_viewport(&mut self, viewport: PhysicalVideoViewport) -> Result<(), String> {
-        if self.viewport == viewport {
+        self.sync_viewport_with_clip(
+            viewport,
+            (0.0, 0.0, viewport.width as f32, viewport.height as f32),
+        )
+    }
+
+    /// 同步视口及相对于交换链原点的图像裁剪矩形 `(left, top, right, bottom)`。
+    pub fn sync_viewport_with_clip(
+        &mut self,
+        viewport: PhysicalVideoViewport,
+        image_bounds: (f32, f32, f32, f32),
+    ) -> Result<(), String> {
+        if self.viewport == viewport && self.last_clip == image_bounds {
             return Ok(());
         }
         let size_changed =
             self.viewport.width != viewport.width || self.viewport.height != viewport.height;
         self.viewport = viewport;
+        self.last_clip = image_bounds;
         if size_changed && viewport.is_non_empty() {
             self.vp_state = None;
             let (format, _) = select_swapchain_format_and_colorspace(self.is_hdr10);
@@ -200,6 +232,18 @@ impl WinVideoSurfacePresenter {
             self.comp_visual
                 .SetOffsetY2(viewport.y as f32)
                 .map_err(|e| format!("SetOffsetY 失败：{e}"))?;
+            let clip = self
+                .comp_device
+                .CreateRectangleClip()
+                .map_err(|e| format!("CreateRectangleClip 失败：{e}"))?;
+            clip.SetLeft2(image_bounds.0)
+                .and_then(|()| clip.SetTop2(image_bounds.1))
+                .and_then(|()| clip.SetRight2(image_bounds.2.max(image_bounds.0)))
+                .and_then(|()| clip.SetBottom2(image_bounds.3.max(image_bounds.1)))
+                .map_err(|e| format!("设置 DirectComposition 裁剪矩形失败：{e}"))?;
+            self.comp_visual
+                .SetClip(&clip)
+                .map_err(|e| format!("SetClip 失败：{e}"))?;
             self.comp_device
                 .Commit()
                 .map_err(|e| format!("DirectComposition Commit 失败：{e}"))?;
@@ -207,7 +251,7 @@ impl WinVideoSurfacePresenter {
         Ok(())
     }
 
-    /// 控制硬件视频层可见性（软解回退、截屏或 `LOSSLESS_STILL` 时立即隐藏）。
+    /// 控制硬件视频层可见性（软解回退、截屏或 `LOSSLESS_STILL` 时隐藏）。
     pub fn set_visible(&mut self, visible: bool) -> Result<(), String> {
         if self.visible == visible {
             return Ok(());
@@ -311,107 +355,10 @@ impl WinVideoSurfacePresenter {
         self.blit_and_present(src_texture, array_slice, src_width, src_height, is_hdr10)
     }
 
-    /// 在 GPU 显存内执行 `ID3D11VideoProcessorBlt` 缩放色彩转换并翻转呈现；`Ok(false)` 表示设备丢失。
-    fn blit_and_present(
-        &mut self,
-        src_texture: &ID3D11Texture2D,
-        array_slice: u32,
-        src_width: u32,
-        src_height: u32,
-        is_hdr10: bool,
-    ) -> Result<bool, String> {
-        if !self.visible {
-            self.set_visible(true)?;
-        }
-        self.ensure_video_processor(src_width, src_height, is_hdr10)?;
-        let Some(vp) = self.vp_state.as_ref() else {
-            return Err("VideoProcessor 状态未就绪".to_owned());
-        };
-        let back_buffer: ID3D11Texture2D = unsafe { self.swap_chain.GetBuffer(0) }
-            .map_err(|e| format!("GetBuffer(0) 失败：{e}"))?;
-        let out_res: ID3D11Resource = back_buffer
-            .cast()
-            .map_err(|e| format!("BackBuffer 转 Resource 失败：{e}"))?;
-        let src_res: ID3D11Resource = src_texture
-            .cast()
-            .map_err(|e| format!("源纹理转 Resource 失败：{e}"))?;
-        let in_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
-            FourCC: 0,
-            ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
-            Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_VPIV {
-                    MipSlice: 0,
-                    ArraySlice: array_slice,
-                },
-            },
-        };
-        let out_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-            ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
-            },
-        };
-        let (mut in_view, mut out_view) = (None, None);
-        unsafe {
-            self.video_device
-                .CreateVideoProcessorInputView(
-                    &src_res,
-                    &vp.enumerator,
-                    &in_desc,
-                    Some(&mut in_view),
-                )
-                .map_err(|e| format!("CreateVideoProcessorInputView(present) 失败：{e}"))?;
-            self.video_device
-                .CreateVideoProcessorOutputView(
-                    &out_res,
-                    &vp.enumerator,
-                    &out_desc,
-                    Some(&mut out_view),
-                )
-                .map_err(|e| format!("CreateVideoProcessorOutputView(present) 失败：{e}"))?;
-            let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
-                Enable: true.into(),
-                OutputIndex: 0,
-                InputFrameOrField: 0,
-                PastFrames: 0,
-                FutureFrames: 0,
-                ppPastSurfaces: ptr::null_mut(),
-                pInputSurface: ManuallyDrop::new(in_view),
-                ppFutureSurfaces: ptr::null_mut(),
-                ppPastSurfacesRight: ptr::null_mut(),
-                pInputSurfaceRight: ManuallyDrop::new(None),
-                ppFutureSurfacesRight: ptr::null_mut(),
-            };
-            let blt_res = self.video_context.VideoProcessorBlt(
-                &vp.processor,
-                out_view.as_ref().ok_or_else(|| "输出视图为空".to_owned())?,
-                0,
-                std::slice::from_ref(&stream),
-            );
-            let _ = ManuallyDrop::take(&mut stream.pInputSurface);
-            let _ = ManuallyDrop::take(&mut stream.pInputSurfaceRight);
-            if let Err(err) = blt_res {
-                return if is_device_lost_hr(err.code()) {
-                    Ok(false)
-                } else {
-                    Err(format!("VideoProcessorBlt(present) 失败：{err}"))
-                };
-            }
-            // DirectComposition 交换链不支持 `DXGI_PRESENT_ALLOW_TEARING`，使用零延迟标志 `0`。
-            let hr = self.swap_chain.Present(0, DXGI_PRESENT(0));
-            if is_device_lost_hr(hr) {
-                return Ok(false);
-            }
-            hr.ok()
-                .map_err(|e| format!("SwapChain Present 失败：{e}"))?;
-        }
-        Ok(true)
-    }
-
-    /// 遇到设备丢失/重置后原地清空共享缓存并重建 D3D11 设备、交换链与 DirectComposition 视觉层。
+    /// 遇到设备丢失/重置后原地清空共享缓存并按原适配器 `LUID` 重建 D3D11 设备与交换链。
     pub fn recreate_on_device_lost(&mut self) -> Result<(), String> {
         self.shared_cache.clear();
-        *self = Self::new(self.hwnd, self.viewport, self.is_hdr10)?;
+        *self = Self::new_for_luid(self.hwnd, self.viewport, self.is_hdr10, self.adapter_luid)?;
         Ok(())
     }
 
@@ -419,53 +366,6 @@ impl WinVideoSurfacePresenter {
     #[allow(dead_code)]
     pub fn device(&self) -> &ID3D11Device {
         &self.device
-    }
-
-    fn ensure_video_processor(
-        &mut self,
-        src_width: u32,
-        src_height: u32,
-        is_hdr10: bool,
-    ) -> Result<(), String> {
-        let (dst_width, dst_height) = (self.viewport.width.max(2), self.viewport.height.max(2));
-        let vc1: Option<ID3D11VideoContext1> = self.video_context.cast().ok();
-        let effective_hdr10 = is_hdr10 && vc1.is_some();
-        if self.is_hdr10 != effective_hdr10 {
-            let (format, sc_cs) = select_swapchain_format_and_colorspace(effective_hdr10);
-            unsafe {
-                self.swap_chain
-                    .ResizeBuffers(
-                        2,
-                        dst_width,
-                        dst_height,
-                        format,
-                        DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
-                    )
-                    .map_err(|e| format!("HDR10 切换 ResizeBuffers 失败：{e}"))?;
-                self.swap_chain
-                    .SetColorSpace1(sc_cs)
-                    .map_err(|e| format!("HDR10 切换 SetColorSpace1 失败：{e}"))?;
-            }
-            self.is_hdr10 = effective_hdr10;
-            self.vp_state = None;
-        }
-        let spec = VideoProcessorSpec {
-            src_width,
-            src_height,
-            dst_width,
-            dst_height,
-            is_hdr10: effective_hdr10,
-        };
-        if self.vp_state.as_ref().is_some_and(|vp| vp.spec == spec) {
-            return Ok(());
-        }
-        self.vp_state = Some(build_video_processor_state(
-            &self.video_device,
-            &self.video_context,
-            vc1.as_ref(),
-            spec,
-        )?);
-        Ok(())
     }
 }
 

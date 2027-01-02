@@ -99,11 +99,13 @@ impl LiveViewerSession {
 
         let cancel = session_cancel.child_token();
         let (frame_tx, mut frame_rx) = mpsc::channel(16);
-        let (dev_cmd_tx, dev_cmd_rx) = crossbeam_channel::bounded::<Option<String>>(4);
+        let (dev_cmd_tx, mut dev_cmd_rx) =
+            tokio::sync::watch::channel::<Option<String>>(self.selected_local_audio_input_device());
         let cap_cancel = cancel.clone();
         tokio::task::spawn_blocking(move || {
             while !cap_cancel.is_cancelled() {
-                while let Ok(next_dev) = dev_cmd_rx.try_recv() {
+                if dev_cmd_rx.has_changed().unwrap_or(false) {
+                    let next_dev = dev_cmd_rx.borrow_and_update().clone();
                     if let Err(err) = capturer.select_device(next_dev.as_deref()) {
                         warn!("热切换本机麦克风输入设备失败：{err}");
                     }

@@ -231,7 +231,7 @@ impl LiveViewerSession {
             .unwrap_or_else(|p| p.into_inner())
             .as_ref()
         {
-            let _ = tx.try_send(normalized);
+            let _ = tx.send(normalized);
         }
         Ok(())
     }

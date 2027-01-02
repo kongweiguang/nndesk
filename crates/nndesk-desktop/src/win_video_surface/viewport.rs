@@ -11,9 +11,12 @@ use std::ffi::c_void;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{
     Win32::{
-        Foundation::{HWND, RECT},
+        Foundation::{HWND, LUID, RECT},
         Graphics::{
-            Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1},
+            Direct3D::{
+                D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0,
+                D3D_FEATURE_LEVEL_11_1,
+            },
             Direct3D11::{
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 D3D11_SDK_VERSION, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
@@ -31,7 +34,8 @@ use windows::{
                     DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020, DXGI_FORMAT,
                     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_RATIONAL,
                 },
-                DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+                CreateDXGIFactory1, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+                IDXGIAdapter1, IDXGIFactory4,
             },
         },
     },
@@ -244,8 +248,11 @@ pub fn extract_hwnd(window: &impl HasWindowHandle) -> Result<HWND, String> {
     }
 }
 
-/// 创建带多线程保护与视频扩展接口的硬件 D3D11 设备。
-pub(super) fn create_d3d11_video_device() -> Result<
+/// 创建带多线程保护与视频扩展接口的硬件 D3D11 设备；
+/// 指定 `preferred_luid` 时优先经 `IDXGIFactory4::EnumAdapterByLuid` 精确匹配解码适配器（P1-A）。
+pub(super) fn create_d3d11_video_device_for_luid(
+    preferred_luid: Option<(u32, i32)>,
+) -> Result<
     (
         ID3D11Device,
         ID3D11DeviceContext,
@@ -255,22 +262,50 @@ pub(super) fn create_d3d11_video_device() -> Result<
     String,
 > {
     let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
-    let (mut device, mut context) = (None, None);
-    // SAFETY: 标准硬件 D3D11 视频设备创建并启用 `ID3D11Multithread` 锁保护。
-    unsafe {
-        D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_HARDWARE,
-            Default::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-            Some(&levels),
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            Some(&mut context),
-        )
-        .map_err(|e| format!("D3D11CreateDevice(present) 失败：{e}"))?;
-    }
+    let preferred_adapter: Option<IDXGIAdapter1> = preferred_luid.and_then(|(low, high)| {
+        // SAFETY: 按 DXGI LUID 查询匹配物理显卡适配器，失败时平滑回退默认硬件适配器。
+        unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory1().ok()?;
+            factory
+                .EnumAdapterByLuid(LUID {
+                    LowPart: low,
+                    HighPart: high,
+                })
+                .ok()
+        }
+    });
+    let try_create = |adapter: Option<&IDXGIAdapter1>| -> windows::core::Result<(
+        Option<ID3D11Device>,
+        Option<ID3D11DeviceContext>,
+    )> {
+        let (mut dev, mut ctx) = (None, None);
+        // SAFETY: 按适配器或默认硬件创建支持 BGRA 与视频加速的 D3D11 设备。
+        unsafe {
+            let (driver_type, base_adapter) = match adapter {
+                Some(a) => (D3D_DRIVER_TYPE_UNKNOWN, a.cast().ok()),
+                None => (D3D_DRIVER_TYPE_HARDWARE, None),
+            };
+            D3D11CreateDevice(
+                base_adapter.as_ref(),
+                driver_type,
+                Default::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&mut dev),
+                None,
+                Some(&mut ctx),
+            )?;
+        }
+        Ok((dev, ctx))
+    };
+    let (device, context) = match try_create(preferred_adapter.as_ref()) {
+        Ok(pair) => pair,
+        Err(_) if preferred_adapter.is_some() => {
+            try_create(None).map_err(|e| format!("D3D11CreateDevice(present) 失败：{e}"))?
+        }
+        Err(e) => return Err(format!("D3D11CreateDevice(present) 失败：{e}")),
+    };
     let device = device.ok_or_else(|| "D3D11CreateDevice 返回空设备".to_owned())?;
     let context = context.ok_or_else(|| "D3D11CreateDevice 返回空上下文".to_owned())?;
     if let Ok(mt) = device.cast::<ID3D11Multithread>() {

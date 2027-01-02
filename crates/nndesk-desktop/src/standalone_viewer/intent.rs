@@ -234,6 +234,7 @@ impl Actor {
                 }
             }
             Intent::Cancel(shell) | Intent::Detach(shell) => {
+                self.input_hub.remove_shell(shell);
                 self.retire_pending_for_shell(shell);
                 let mut write_failed = false;
                 if let Some(state) = self.windows.remove(&shell) {
@@ -361,16 +362,52 @@ impl Actor {
         true
     }
 
-    /// 终态仍保留窗口的操作通道，只有用户明确重试才重新拨号。
+    /// 终态仍保留窗口的操作通道，只有用户明确重试才重新拨号；同时消费兜底生命周期队列防止拥塞漏关。
     pub(super) async fn wait_retry(&mut self) -> bool {
+        let input_hub = Arc::clone(&self.input_hub);
         loop {
+            for urgent in input_hub.drain_urgent() {
+                match urgent {
+                    Intent::Reconnect(shell)
+                        if self.windows.contains_key(&shell) && self.has_active_shells() =>
+                    {
+                        return true;
+                    }
+                    Intent::Relaunch(shell) => {
+                        if self.prepare_retry(shell).is_some() {
+                            return true;
+                        }
+                    }
+                    Intent::Detach(shell) | Intent::Cancel(shell) => {
+                        input_hub.remove_shell(shell);
+                        self.retire_pending_for_shell(shell);
+                        self.router.remove(shell);
+                        self.windows.remove(&shell);
+                        let _ =
+                            self.runtime
+                                .window_command_sender()
+                                .send(WindowCommand::Standalone(Box::new(
+                                    StandaloneCommand::Close { shell_id: shell },
+                                )));
+                        if self.router.is_empty() {
+                            return false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let hub_notified = input_hub.urgent_notified();
+            tokio::pin!(hub_notified);
+            hub_notified.as_mut().enable();
             tokio::select! {
                 _ = self.cancel.cancelled() => return false,
+                _ = &mut hub_notified => continue,
                 intent = self.receiver.recv() => match intent {
                     Some(Intent::Reconnect(shell)) if self.windows.contains_key(&shell) && self.has_active_shells() => return true,
                     Some(Intent::Relaunch(shell)) => if self.prepare_retry(shell).is_some() { return true; },
                     Some(Intent::Launch(app)) => { self.add(app); if self.has_active_shells() { return true; } },
                     Some(Intent::Detach(shell) | Intent::Cancel(shell)) => {
+                        input_hub.remove_shell(shell);
                         self.retire_pending_for_shell(shell);
                         self.router.remove(shell);
                         self.windows.remove(&shell);

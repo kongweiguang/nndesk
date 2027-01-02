@@ -24,6 +24,14 @@ pub(crate) fn take_latest_surface(
     LiveViewerSession::take_latest_surface(session_id, secondary_display_id)
 }
 
+/// 清空指定 `(session_id, secondary_display_id)` 表面槽内的旧帧但保留槽位注册（主窗切屏防断流）。
+pub(crate) fn clear_surface_slot(
+    session_id: nndesk_proto::SessionId,
+    secondary_display_id: Option<u16>,
+) {
+    LiveViewerSession::clear_surface_slot(session_id, secondary_display_id);
+}
+
 /// 在窗口关闭或流退订时注销对应帧槽，防止跨会话句柄或显存表面泄漏。
 pub(crate) fn remove_surface_slot(
     session_id: nndesk_proto::SessionId,
@@ -37,6 +45,17 @@ pub(crate) fn remove_all_surface_slots_for_session(session_id: nndesk_proto::Ses
     LiveViewerSession::remove_all_surface_slots_for_session(session_id);
 }
 
+/// 连续 `SkippedNative` 失败触发动态停用零拷贝表面槽并切回 `CpuBgra` 的阈值（P1-D）。
+pub(crate) const MAX_SKIPPED_NATIVE_BEFORE_FALLBACK: u32 = 3;
+
+/// 停用指定 `(session_id, secondary_display_id)` 零拷贝表面槽并通知解码器切回 `latest_frame_slot()`。
+pub(crate) fn disable_surface_slot(
+    session_id: nndesk_proto::SessionId,
+    secondary_display_id: Option<u16>,
+) {
+    LiveViewerSession::disable_surface_slot(session_id, secondary_display_id);
+}
+
 /// 单个远程会话窗口持有的原生零拷贝视频表面呈现器状态。
 #[derive(Default)]
 pub(crate) struct WindowNativeSurfaceState {
@@ -44,6 +63,7 @@ pub(crate) struct WindowNativeSurfaceState {
     win_presenter: Option<crate::win_video_surface::WinVideoSurfacePresenter>,
     native_active: bool,
     last_resolution: (u32, u32),
+    consecutive_skipped_native: u32,
 }
 
 /// 单帧 `DecodedSurface` 分发后的高层结果，供窗口泵决定是否回退 BGRA 渲染或切换镂空态。
@@ -53,6 +73,8 @@ pub(crate) enum SurfaceDispatchOutcome {
         frame_seq: u64,
         resolution: (u32, u32),
         state_changed: bool,
+        #[cfg(target_os = "windows")]
+        surface: nndesk_media::frame_pool::D3d11SharedVideoSurface,
     },
     /// macOS 零拷贝 `CVPixelBuffer` 交由 `RemoteSessionView::push_mac_pixel_buffer` 直通 Metal。
     #[cfg(target_os = "macos")]
@@ -68,6 +90,12 @@ impl WindowNativeSurfaceState {
     #[allow(dead_code)]
     pub(crate) const fn is_native_active(&self) -> bool {
         self.native_active
+    }
+
+    /// 累计一次 `SkippedNative` 失败并在连续达到阈值（3 次）时返回 `true` 以触发动态回退 `CpuBgra`（P1-D）。
+    pub(crate) fn record_skipped_native(&mut self) -> bool {
+        self.consecutive_skipped_native = self.consecutive_skipped_native.saturating_add(1);
+        self.consecutive_skipped_native >= MAX_SKIPPED_NATIVE_BEFORE_FALLBACK
     }
 
     /// 隐藏原生硬件视频层并重置活跃标记（切换回 CPU `RenderImage` 或关闭会话时调用）。
@@ -104,7 +132,10 @@ impl WindowNativeSurfaceState {
         }
     }
 
-    /// 消费一帧 `DecodedSurface`：GPU 表面优先零拷贝直出，失败或 `CpuBgra` 时无缝隐藏硬件层并回退。
+    /// 消费一帧 `DecodedSurface`：
+    /// - GPU 表面优先零拷贝直出并清零连续跳过计数；
+    /// - `CpuBgra`（含 `LOSSLESS_STILL`）**不在本方法内提前隐藏原生硬件层**（P1-G），
+    ///   由窗口泵在 `RenderImage` 提交回调完成后再调用 `hide_native()`，避免切帧闪烁黑屏。
     pub(crate) fn dispatch_surface(
         &mut self,
         surface: DecodedSurface,
@@ -115,11 +146,12 @@ impl WindowNativeSurfaceState {
     ) -> SurfaceDispatchOutcome {
         match surface {
             DecodedSurface::CpuBgra(frame) => {
-                let _ = self.hide_native();
+                self.consecutive_skipped_native = 0;
                 SurfaceDispatchOutcome::FallbackCpu(frame)
             }
             #[cfg(target_os = "macos")]
             DecodedSurface::GpuMac(mac) => {
+                self.consecutive_skipped_native = 0;
                 self.native_active = true;
                 self.last_resolution = (mac.width, mac.height);
                 SurfaceDispatchOutcome::PresentedMac(mac)
@@ -141,10 +173,11 @@ impl WindowNativeSurfaceState {
                     if self.win_presenter.is_none() {
                         let hwnd_win =
                             windows::Win32::Foundation::HWND(hwnd_raw as *mut core::ffi::c_void);
-                        match crate::win_video_surface::WinVideoSurfacePresenter::new(
+                        match crate::win_video_surface::WinVideoSurfacePresenter::new_for_luid(
                             hwnd_win,
                             vp,
                             win.is_hdr10,
+                            win.adapter_luid,
                         ) {
                             Ok(p) => self.win_presenter = Some(p),
                             Err(err) => {
@@ -161,6 +194,7 @@ impl WindowNativeSurfaceState {
                     let _ = presenter.sync_viewport(vp);
                     match presenter.present_shared_surface(&win) {
                         Ok(true) => {
+                            self.consecutive_skipped_native = 0;
                             let _ = presenter.set_visible(true);
                             let res = (win.width, win.height);
                             let state_changed = !self.native_active || self.last_resolution != res;
@@ -170,6 +204,7 @@ impl WindowNativeSurfaceState {
                                 frame_seq: win.frame_seq,
                                 resolution: res,
                                 state_changed,
+                                surface: win,
                             }
                         }
                         Ok(false) => {
@@ -249,5 +284,71 @@ mod tests {
             LiveViewerSession::should_enable_zero_copy_surface_slot(),
             cfg!(target_os = "macos")
         );
+    }
+
+    /// P1-D & P1-G：连续 3 次 `SkippedNative` 触发降级；`CpuBgra` 不提前隐藏原生层（延后至上传回调）。
+    #[test]
+    fn skipped_native_threshold_and_deferred_hide_on_cpu_bgra() {
+        let mut state = WindowNativeSurfaceState::default();
+        assert!(!state.record_skipped_native());
+        assert!(!state.record_skipped_native());
+        assert!(state.record_skipped_native());
+
+        state.native_active = true;
+        let frame = DecodedFrame {
+            frame_seq: 7,
+            capture_timestamp_us: 1,
+            decode_time_us: 1,
+            width: 2,
+            height: 2,
+            stride: 8,
+            pixel_format: PixelFormat::Bgra8,
+            data: vec![0; 16],
+        };
+        let outcome = state.dispatch_surface(
+            DecodedSurface::CpuBgra(frame),
+            #[cfg(target_os = "windows")]
+            None,
+            #[cfg(target_os = "windows")]
+            None,
+        );
+        assert!(matches!(outcome, SurfaceDispatchOutcome::FallbackCpu(_)));
+        assert!(state.is_native_active());
+        assert_eq!(state.consecutive_skipped_native, 0);
+        assert!(state.hide_native());
+        assert!(!state.is_native_active());
+        // 主窗切屏调用 `clear_surface_slot` 仅清旧帧但保留槽位注册，确保后续帧仍可正常拉取。
+        let sid = SessionId::new();
+        let slot = Arc::new(AtomicLatestFrameSlot::new());
+        LiveViewerSession::bind_surface_slot(sid, None, Arc::clone(&slot));
+        let _ = slot.push(DecodedSurface::CpuBgra(DecodedFrame {
+            frame_seq: 11,
+            capture_timestamp_us: 1,
+            decode_time_us: 1,
+            width: 2,
+            height: 2,
+            stride: 8,
+            pixel_format: PixelFormat::Bgra8,
+            data: vec![0; 16],
+        }));
+        clear_surface_slot(sid, None);
+        assert!(take_latest_surface(sid, None).is_none());
+        let _ = slot.push(DecodedSurface::CpuBgra(DecodedFrame {
+            frame_seq: 12,
+            capture_timestamp_us: 1,
+            decode_time_us: 1,
+            width: 2,
+            height: 2,
+            stride: 8,
+            pixel_format: PixelFormat::Bgra8,
+            data: vec![0; 16],
+        }));
+        assert_eq!(
+            take_latest_surface(sid, None)
+                .expect("still registered")
+                .frame_seq(),
+            12
+        );
+        remove_surface_slot(sid, None);
     }
 }

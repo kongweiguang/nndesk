@@ -270,6 +270,41 @@ impl DesktopSessionBridge {
         Ok(())
     }
 
+    /// 更新当前会话的无人值守拨号凭据与记忆偏好，随即发起一次有界手动重连。
+    ///
+    /// 设计原因：供 `SessionCommandBridge::reconnect_with_credential` 在合并接线时直接委托调用，
+    /// 集中处理旧回退方式与错误槽清理，避免重试弹窗在 UI 层重复拼装会话请求。
+    pub fn reconnect_with_credential_inner(
+        &self,
+        secret: String,
+        remember_password: bool,
+    ) -> Result<(), String> {
+        let trimmed = secret.trim().to_owned();
+        if trimmed.is_empty() {
+            return Err("请输入有效的无人值守密码".to_owned());
+        }
+        {
+            let mut req = self
+                .session
+                .request
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            req.auth_method = nndesk_session_core::AuthMethod::UnattendedPassword;
+            req.credential = trimmed.as_bytes().to_vec();
+        }
+        *self
+            .session
+            .fallback_auth_method
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
+        self.session
+            .used_saved_password
+            .store(false, Ordering::Release);
+        self.session
+            .configure_remember_password(remember_password, Some(&trimmed));
+        self.reconnect_cmd()
+    }
+
     /// 轮询上次游标之后的新系统控制回执并推进游标。
     pub(super) fn poll_system_control_acks_cmd(&self) -> Vec<SystemControlAck> {
         let after = self.last_seen_ack_seq.load(Ordering::Acquire);

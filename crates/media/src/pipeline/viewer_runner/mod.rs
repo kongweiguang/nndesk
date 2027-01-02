@@ -146,6 +146,12 @@ impl ViewerMediaRunner {
         self.latest_surface_slot.take_latest()
     }
 
+    /// 停用零拷贝表面槽并切回 `latest_frame_slot()`（连续原生呈现失败后动态降级 `CpuBgra`）。
+    pub fn disable_surface_slot(&self) {
+        self.surface_slot_enabled.store(false, Ordering::Release);
+        let _ = self.latest_surface_slot.clear();
+    }
+
     /// 返回当前解码统计快照。
     pub fn stats(&self) -> ViewerMediaStats {
         self.counters.snapshot()
