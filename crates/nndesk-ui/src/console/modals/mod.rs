@@ -16,13 +16,14 @@ use crate::{
     console::{MainConsoleView, NoticeKind},
 };
 
+mod confirm;
 mod focus;
 mod render;
 
+pub(super) use confirm::render_modal_header;
 pub use focus::ConsoleModalFocusPolicy;
 pub(crate) use focus::{ModalInputScope, modal_focus_policy, modal_input_scope};
 pub use render::render_console_modal;
-pub(super) use render::render_modal_header;
 
 /// 主控制台当前激活的轻量交互弹层类型。
 #[derive(Clone, Debug, Eq, PartialEq)]

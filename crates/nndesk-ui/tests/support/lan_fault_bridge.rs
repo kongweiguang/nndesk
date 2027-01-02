@@ -12,6 +12,7 @@ use nndesk_application::{
 use nndesk_domain::{Device, DeviceId, QuickLaunchPreset, TransferId};
 use nndesk_ui::{
     DeviceActionContext, LocalNodeStatus, SessionLaunchRequest, TransferProgressItem, UiAppBridge,
+    bridge::UiAppBridgeTools,
 };
 
 pub(crate) const INJECTED_OPEN_SESSION_ERROR: &str = "注入的 LAN 会话启动失败";
@@ -172,3 +173,5 @@ impl UiAppBridge for OpenSessionFaultBridge {
         self.inner.retry_transfer(transfer_id)
     }
 }
+
+impl UiAppBridgeTools for OpenSessionFaultBridge {}

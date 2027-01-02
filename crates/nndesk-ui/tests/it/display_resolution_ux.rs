@@ -14,11 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    DisplayDescriptor, DisplayModeDescriptor, IdrReason, ReliableInputEvent, RemotePowerAction,
-    SystemControlKind, ports::media::VirtualDisplaySpec,
-};
-use nndesk_domain::StreamProfile;
+use nndesk_application::{DisplayDescriptor, DisplayModeDescriptor, SystemControlKind};
 use nndesk_ui::{
     BannerTone, SessionCommandBridge, SystemControlAck, SystemControlAckTracker,
     session::{
@@ -35,41 +31,7 @@ use nndesk_ui::{
     },
 };
 
-/// 仅实现必填方法的最小会话命令桥接桩，用于验证 `request_input_elevation` 的向后兼容默认实现。
-struct MinimalSessionBridgeStub;
-
-macro_rules! stub_ok_methods {
-    ($(fn $name:ident(&self $(, $arg:ident : $ty:ty)*) -> $ret:ty = $val:expr;)*) => {
-        $(fn $name(&self $(, $arg : $ty)*) -> $ret { $val })*
-    };
-}
-
-impl SessionCommandBridge for MinimalSessionBridgeStub {
-    stub_ok_methods! {
-        fn send_reliable_input(&self, _e: ReliableInputEvent) -> Result<(), String> = Ok(());
-        fn send_mouse_move(&self, _d: u16, _x: u16, _y: u16) -> Result<(), String> = Ok(());
-        fn send_mouse_relative(&self, _dx: i16, _dy: i16) -> Result<(), String> = Ok(());
-        fn release_all_modifiers(&self) -> Result<(), String> = Ok(());
-        fn switch_display(&self, _id: u16) -> Result<(), String> = Ok(());
-        fn request_virtual_display(&self, _s: VirtualDisplaySpec) -> Result<(), String> = Ok(());
-        fn restore_physical_displays(&self) -> Result<(), String> = Ok(());
-        fn update_profile(&self, _p: StreamProfile) -> Result<(), String> = Ok(());
-        fn request_idr(&self, _r: IdrReason) -> Result<(), String> = Ok(());
-        fn set_privacy_screen(&self, _e: bool) -> Result<(), String> = Ok(());
-        fn set_lock_remote_input(&self, _l: bool) -> Result<(), String> = Ok(());
-        fn set_host_muted(&self, _m: bool) -> Result<(), String> = Ok(());
-        fn set_mic_passthrough(&self, _e: bool) -> Result<(), String> = Ok(());
-        fn set_always_on_top(&self, _e: bool) -> Result<(), String> = Ok(());
-        fn send_power_action(&self, _a: RemotePowerAction) -> Result<(), String> = Ok(());
-        fn capture_screenshot(&self) -> Result<String, String> = Ok(String::new());
-        fn export_diagnostics(&self) -> Result<String, String> = Ok(String::new());
-        fn upload_dropped_files(&self, _p: Vec<String>) -> Result<(), String> = Ok(());
-        fn open_file_transfer(&self) -> Result<(), String> = Ok(());
-        fn open_port_forward(&self) -> Result<(), String> = Ok(());
-        fn reconnect(&self) -> Result<(), String> = Ok(());
-        fn disconnect(&self, _r: &str) -> Result<(), String> = Ok(());
-    }
-}
+use crate::support::fixtures::NoopSessionBridge as MinimalSessionBridgeStub;
 
 /// 构造测试用显示器描述符。
 fn make_display(
@@ -80,15 +42,7 @@ fn make_display(
     is_primary: bool,
     is_virtual: bool,
 ) -> DisplayDescriptor {
-    DisplayDescriptor {
-        id,
-        name: name.to_owned(),
-        width,
-        height,
-        is_primary,
-        is_virtual,
-        ..DisplayDescriptor::default()
-    }
+    crate::support::fixtures::display(id, name, width, height, is_primary, is_virtual)
 }
 
 /// 构造测试用显示模式描述符。
@@ -307,11 +261,11 @@ fn uipi_elevation_bridge_default_and_active_vs_passive_ack_feedback_work() {
 
     // 2. 用户主动点击「启用高权限控制」后的结构化 EnableHostService 成功与取消回执给出清晰中文反馈
     let active_ok = tracker.apply_input_elevation_ack(
-        &SystemControlAck {
-            action: SystemControlKind::EnableHostService,
-            accepted: true,
-            detail: Some("被控端已运行于系统服务高权限模式".to_owned()),
-        },
+        &crate::support::fixtures::ack(
+            SystemControlKind::EnableHostService,
+            true,
+            Some("被控端已运行于系统服务高权限模式"),
+        ),
         true,
     );
     assert_eq!(active_ok.tone, BannerTone::Success);
@@ -440,11 +394,11 @@ fn uipi_active_elevation_ignores_passive_mouse_probes_and_auto_resets_after_30s(
     );
 
     // 远端用户点击取消 UAC 的结构化 EnableHostService 主动回执：立即消费清除在途态并给出中文错误引导
-    let cancel_ack = SystemControlAck {
-        action: SystemControlKind::EnableHostService,
-        accepted: false,
-        detail: Some("远端用户取消了系统服务提权确认".to_owned()),
-    };
+    let cancel_ack = crate::support::fixtures::ack(
+        SystemControlKind::EnableHostService,
+        false,
+        Some("远端用户取消了系统服务提权确认"),
+    );
     assert!(!is_passive_uipi_block_probe(&cancel_ack));
     let cancel_out = tracker.consume_ack(&cancel_ack);
     assert_eq!(cancel_out.tone, BannerTone::Error);
@@ -666,11 +620,11 @@ fn uipi_banner_state_matrix_keeps_un_dismissed_banner_sticky_and_resets_after_di
         crate::support::fixtures::ack(SystemControlKind::EnableHostService, true, None);
     let service_takeover =
         crate::support::fixtures::ack(SystemControlKind::HostServiceTakeover, true, None);
-    let service_rejected = SystemControlAck {
-        action: SystemControlKind::EnableHostService,
-        accepted: false,
-        detail: Some("用户取消".to_owned()),
-    };
+    let service_rejected = crate::support::fixtures::ack(
+        SystemControlKind::EnableHostService,
+        false,
+        Some("用户取消"),
+    );
     let unrelated = crate::support::fixtures::ack(SystemControlKind::MuteHostAudio, true, None);
 
     // 1. 被动阻断激活横幅；无关与非阻断拒绝不改变状态

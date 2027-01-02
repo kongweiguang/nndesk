@@ -412,8 +412,9 @@ fn device_info_ui_state_copy_generation_expand_and_reset() {
 #[test]
 fn wave3_modal_and_rebind_ui_sources_use_nonblocking_server_first_paths() {
     let modals = format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         include_str!("../../src/console/modals/mod.rs"),
+        include_str!("../../src/console/modals/confirm.rs"),
         include_str!("../../src/console/modals/render.rs")
     );
     assert!(modals.contains("background_executor()"));

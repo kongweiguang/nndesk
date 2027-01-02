@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use nndesk_domain::PrivacyScreenMode;
 
 mod apply;
+mod apply_display;
 mod tracked;
 
 #[cfg(test)]

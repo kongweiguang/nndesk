@@ -8,6 +8,7 @@
 //! @author kongweiguang
 
 use crate::support::InMemoryUiBridge;
+use nndesk_ui::UiAppBridgeTools;
 use std::time::{Duration, Instant};
 
 use nndesk_application::{
@@ -16,8 +17,7 @@ use nndesk_application::{
 use nndesk_domain::{DeviceOs, EndpointIdentity};
 use nndesk_ui::{
     BannerTone, DriverChoiceOption, DriverReadiness, PeripheralDriverSnapshot, SessionFeature,
-    SystemControlAck, SystemControlAckTracker, UiAppBridge, VirtualAudioDriverSummary,
-    VirtualDisplayDriverSummary,
+    SystemControlAckTracker, UiAppBridge, VirtualAudioDriverSummary, VirtualDisplayDriverSummary,
     console::settings_drivers::{
         AudioDriverAction, DRIVER_AUTO_VALUE, DisplayDriverAction, DriverActionTarget,
         DriverBusyState, build_audio_driver_select_items, build_display_driver_select_items,
@@ -115,11 +115,11 @@ fn ack_tracker_voice_intercom_mutual_exclusion_timeout_and_reset() {
     let _ = tracker.begin_voice_intercom_at(true, t0);
     assert!(tracker.pending_voice_intercom.is_some());
     assert!(tracker.mic_passthrough_enabled);
-    let intercom_err = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::VoiceIntercom,
-        accepted: false,
-        detail: Some("被控端扬声器设备忙".to_owned()),
-    });
+    let intercom_err = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::VoiceIntercom,
+        false,
+        Some("被控端扬声器设备忙"),
+    ));
     assert_eq!(intercom_err.tone, BannerTone::Error);
     assert!(!tracker.voice_intercom_enabled);
     assert!(tracker.mic_passthrough_enabled);
@@ -421,11 +421,11 @@ fn ack_tracker_forces_off_on_unsolicited_runtime_failure_and_ignores_late_succes
     assert!(tracker.pending_mic_passthrough.is_none());
 
     // 2. 无 pending 时收到运行期故障回执（USB 麦拔出 / 发送中断）-> 强制归位关麦，不再卡死开启态
-    let runtime_drop = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::MicPassthrough,
-        accepted: false,
-        detail: Some("本地麦克风设备已断开".to_owned()),
-    });
+    let runtime_drop = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::MicPassthrough,
+        false,
+        Some("本地麦克风设备已断开"),
+    ));
     assert_eq!(runtime_drop.tone, BannerTone::Error);
     assert!(!tracker.mic_passthrough_enabled);
     assert!(runtime_drop.message.contains("本地麦克风设备已断开"));
@@ -449,11 +449,11 @@ fn ack_tracker_forces_off_on_unsolicited_runtime_failure_and_ignores_late_succes
     ));
     assert!(tracker.voice_intercom_enabled);
 
-    let intercom_drop = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::VoiceIntercom,
-        accepted: false,
-        detail: Some("音频发送链路中断".to_owned()),
-    });
+    let intercom_drop = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::VoiceIntercom,
+        false,
+        Some("音频发送链路中断"),
+    ));
     assert_eq!(intercom_drop.tone, BannerTone::Error);
     assert!(!tracker.voice_intercom_enabled);
 

@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 use crate::support::InMemoryUiBridge;
+use nndesk_ui::UiAppBridgeTools;
 use std::{
     fs,
     path::{Path, PathBuf},

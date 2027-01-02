@@ -11,8 +11,9 @@ use nndesk_application::ports::storage::AppSettings;
 use nndesk_domain::{
     ChromaSubsampling, Device, DeviceOs, EndpointIdentity, SessionPhase, VideoCodecKind,
 };
+use nndesk_ui::UiAppBridgeTools;
 use nndesk_ui::{
-    PortForwardRuleView, UiAppBridge,
+    PortForwardRuleView,
     console::{
         NoticeKind,
         port_forward_drawer::{
