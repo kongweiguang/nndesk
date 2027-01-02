@@ -18,6 +18,8 @@ pub mod frame;
 pub mod hid;
 pub mod hid_modifiers;
 pub mod hid_table;
+mod hid_table_extended;
+mod hid_table_primary;
 pub mod input;
 pub mod webrtc_chunk;
 mod wire_read;
