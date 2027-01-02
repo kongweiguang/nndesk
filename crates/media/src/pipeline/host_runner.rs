@@ -2007,13 +2007,18 @@ impl HostLoopState {
                 let mut non_kf_attempts = self.idr_reencode_non_keyframe_attempts;
                 let encoded_tx = self.encoded_tx.clone();
                 let counters = Arc::clone(&self.counters);
+                let encoded_cap = self.encoded_scratch.len().max(64 * 1024);
+                let payload = std::mem::replace(
+                    &mut self.encoded_scratch,
+                    Vec::with_capacity(encoded_cap),
+                );
                 let input = PacketDispatchInput {
                     codec: self.encoder.kind(),
                     display_id: frame.display_id,
                     capture_timestamp_us: frame.capture_timestamp_us,
                     meta,
                     is_keepalive,
-                    payload: self.encoded_scratch.clone(),
+                    payload,
                     cursor_capture_epoch,
                     cursor_mode: Some(self.cursor_mode.as_ref()),
                     encoded_tx: &encoded_tx,

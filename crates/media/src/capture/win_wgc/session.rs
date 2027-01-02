@@ -96,10 +96,18 @@ impl Session {
             let _ = wake.try_send(());
             Ok(())
         }))?;
-        let frame_cookie = pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
+        let frame_cookie = match pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
             let _ = signal.try_send(());
             Ok(())
-        }))?;
+        })) {
+            Ok(cookie) => cookie,
+            Err(err) => {
+                let _ = item.RemoveClosed(closed_cookie);
+                let _ = session.Close();
+                let _ = pool.Close();
+                return Err(err);
+            }
+        };
         let active = Self {
             item,
             pool,

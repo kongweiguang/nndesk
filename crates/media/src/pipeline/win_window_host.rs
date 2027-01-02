@@ -476,10 +476,10 @@ fn run(spec: &WindowMediaSpec, control: &Control) -> Result<WindowMediaStatus, A
     let initial = picker.next(&spec.config, true)?;
     let mut encoder = Some(initial.encoder);
     let mut effective = initial.effective;
-    let mut capturer = Some(create_capturer(
-        spec,
-        encoder.as_ref().expect("窗口编码器刚安装"),
-    )?);
+    let Some(enc_ref) = encoder.as_ref() else {
+        return Err(AppError::InvalidState("窗口编码器初始化后缺失".to_owned()));
+    };
+    let mut capturer = Some(create_capturer(spec, enc_ref)?);
     let mut last: Option<Frame> = None;
 
     // 初始显存编码器依赖 GPU 共享；采集器不支持时先释放硬件会话，再回退同代码的 CPU 输入硬件候选。
@@ -528,11 +528,10 @@ fn run(spec: &WindowMediaSpec, control: &Control) -> Result<WindowMediaStatus, A
         desired.chroma = effective.chroma;
         desired.color_depth = effective.color_depth;
         if desired != current {
-            let reconfigured = encoder
-                .as_mut()
-                .expect("窗口编码器有效")
-                .reconfigure(&desired)
-                .is_ok();
+            let Some(active_enc) = encoder.as_mut() else {
+                return Err(AppError::InvalidState("窗口编码器热重配前缺失".to_owned()));
+            };
+            let reconfigured = active_enc.reconfigure(&desired).is_ok();
             if reconfigured {
                 current = desired;
                 consecutive_encode_errors = 0;
@@ -564,22 +563,21 @@ fn run(spec: &WindowMediaSpec, control: &Control) -> Result<WindowMediaStatus, A
             }
         }
         next = now + Duration::from_secs_f64(1.0 / f64::from(current.target_fps.max(1)));
-        let active = encoder.as_ref().expect("窗口编码器有效");
+        let Some(active) = encoder.as_ref() else {
+            return Err(AppError::InvalidState("窗口编码器缺失".to_owned()));
+        };
         let active_is_gpu = matches!(active, Encoder::Gpu(_));
+        let Some(cap) = capturer.as_mut() else {
+            return Err(AppError::InvalidState("窗口采集器缺失".to_owned()));
+        };
         let result = match active_is_gpu {
             true => capture(
-                capturer
-                    .as_mut()
-                    .expect("窗口采集器有效")
-                    .capture_next_gpu(16)
+                cap.capture_next_gpu(16)
                     .map_err(|error| AppError::Media(error.to_string()))?,
                 Frame::Gpu,
             ),
             false => capture(
-                capturer
-                    .as_mut()
-                    .expect("窗口采集器有效")
-                    .capture_next(16)
+                cap.capture_next(16)
                     .map_err(|error| AppError::Media(error.to_string()))?,
                 Frame::Cpu,
             ),
@@ -618,7 +616,9 @@ fn run(spec: &WindowMediaSpec, control: &Control) -> Result<WindowMediaStatus, A
             return Ok(WindowMediaStatus::Resized(width, height));
         }
         let mut payload = Vec::new();
-        let active = encoder.as_mut().expect("窗口编码器有效");
+        let Some(active) = encoder.as_mut() else {
+            return Err(AppError::InvalidState("窗口编码器编码前缺失".to_owned()));
+        };
         let meta = match (active, frame, force) {
             (Encoder::Gpu(gpu), Frame::Gpu(raw), force) => {
                 if force {
@@ -716,7 +716,10 @@ fn run(spec: &WindowMediaSpec, control: &Control) -> Result<WindowMediaStatus, A
         if !(spec.allowed)() {
             return Ok(WindowMediaStatus::Denied);
         }
-        let active_kind = encoder.as_ref().expect("窗口编码器有效").kind();
+        let Some(active_enc) = encoder.as_ref() else {
+            return Err(AppError::InvalidState("窗口编码器读取类型前缺失".to_owned()));
+        };
+        let active_kind = active_enc.kind();
         let header = window_video_frame_header(
             sequence,
             timestamp,

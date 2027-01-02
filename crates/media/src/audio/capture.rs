@@ -314,19 +314,27 @@ impl AudioCapturer for CpalAudioCapturer {
             LoopbackBackend::Wasapi(s) => s
                 .receiver()
                 .recv_timeout(timeout)
-                .map(|c| RawPcmCaptureChunk::new(c.samples, c.timestamp_us)),
-            LoopbackBackend::Cpal { rx, .. } => rx.recv_timeout(timeout),
+                .map(|c| (RawPcmCaptureChunk::new(c.samples, c.timestamp_us), true)),
+            LoopbackBackend::Cpal { rx, .. } => rx.recv_timeout(timeout).map(|c| (c, false)),
         };
 
         match recv_result {
-            Ok(mut chunk) => {
+            Ok((mut chunk, from_wasapi_pool)) => {
                 apply_hotswap_fade_in(
                     &mut chunk.samples,
                     usize::from(STREAM_AUDIO_CHANNELS),
                     &mut self.fade_in_remaining,
                 );
-                self.encoder
-                    .encode_10ms_frame(&chunk.samples, &mut self.opus_payload_scratch)?;
+                let encode_res = self
+                    .encoder
+                    .encode_10ms_frame(&chunk.samples, &mut self.opus_payload_scratch);
+                #[cfg(windows)]
+                if from_wasapi_pool && let LoopbackBackend::Wasapi(s) = backend {
+                    s.recycle_chunk(std::mem::take(&mut chunk.samples));
+                }
+                #[cfg(not(windows))]
+                let _ = from_wasapi_pool;
+                encode_res?;
                 Ok(Some(AudioFrame {
                     seq: self.seq.fetch_add(1, Ordering::Relaxed),
                     timestamp_us: chunk.timestamp_us,

@@ -670,7 +670,7 @@ fn run_vram_host_loop(ctx: VramHostLoopContext) {
                     .still_pacing
                     .next_monotonic_timestamp_us(frame.capture_timestamp_us);
                 state.counters.in_keepalive.store(false, Ordering::Release);
-                let (disconnected, device_changed) = state.encode_and_dispatch(
+                let (disconnected, device_changed, _bytes) = state.encode_and_dispatch(
                     &frame.texture,
                     frame.display_id,
                     ts,
