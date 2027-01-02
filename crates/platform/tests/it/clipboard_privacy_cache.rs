@@ -7,7 +7,7 @@
 
 use std::sync::OnceLock;
 
-use nndesk_platform::platform::clipboard_privacy::{
+use nndesk_platform::clipboard_privacy::{
     WIN_CLIPBOARD_VIEWER_IGNORE_FORMAT, WIN_EXCLUDE_FROM_MONITOR_FORMAT, clipboard_changed_since,
     resolve_privacy_marked_with,
 };

@@ -624,7 +624,7 @@ fn xml_pipe_access_denied_remains_authoritative_over_pnp_ready() {
 #[test]
 fn xml_patch_deduplicates_and_caps_bloated_resolutions_preserving_default_and_requested()
 -> TestResult {
-    use nndesk_platform::platform::win_mtt_settings::MTT_VDD_MAX_RESOLUTIONS;
+    use nndesk_platform::win_mtt_settings::MTT_VDD_MAX_RESOLUTIONS;
 
     let mut entries = String::new();
     // 构造 24 条不重复分辨率 + 2 条非默认重复项（共 26 条，模拟折叠屏反复切换后撑爆 MttVDD 模式表）。

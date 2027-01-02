@@ -12,7 +12,7 @@ use std::{
 };
 
 use nndesk_core::ports::system::{InstalledAppDescriptor, SleepInhibitPort};
-use nndesk_platform::platform::{
+use nndesk_platform::{
     mac_power::{self, app_names, app_running, apps},
     win_apps::{
         AppCatalogEntryV2Info, AppScanDirInputs, MAX_WINDOW_TITLES_PER_APP, WinProcessInfo,
@@ -520,7 +520,7 @@ fn mac_running_snapshot_matching_v2_assembly_and_power_exports() -> TestResult {
 #[cfg(windows)]
 #[test]
 fn standalone_catalog_rejects_unresolvable_targets() {
-    use nndesk_platform::platform::win_apps::standalone_target_path;
+    use nndesk_platform::win_apps::standalone_target_path;
     assert!(standalone_target_path(r"C:\Windows\notepad.exe").is_some());
     for path in [
         "relative.exe",
@@ -536,7 +536,7 @@ fn standalone_catalog_rejects_unresolvable_targets() {
 #[cfg(windows)]
 #[test]
 fn standalone_target_path_expands_interactive_user_environment() -> TestResult {
-    use nndesk_platform::platform::{
+    use nndesk_platform::{
         win_apps::standalone_target_path, win_session::current_process_non_system_user_sid,
         win_user_process::InteractiveUserContext,
     };

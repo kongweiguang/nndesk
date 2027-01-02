@@ -15,7 +15,7 @@ use std::{
 };
 
 use nndesk_core::ports::system::HostPowerControlPort;
-use nndesk_platform::platform::privacy_lifecycle::{
+use nndesk_platform::privacy_lifecycle::{
     CurtainSlotInitialVisibility, decide_curtain_slot_initial_visibility,
     plan_curtain_slot_initial_visibilities,
 };

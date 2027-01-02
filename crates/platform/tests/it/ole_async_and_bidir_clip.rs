@@ -16,7 +16,7 @@ use std::{
 };
 
 use nndesk_core::ports::system::{ClipboardPayload, ClipboardPort};
-use nndesk_platform::platform::{
+use nndesk_platform::{
     clipboard::{ClipboardBackend, MemoryClipboardBackend, SystemClipboardPort},
     virtual_file_source::{
         SequentialVirtualFileStream, VirtualFileDescriptor, VirtualSeekOrigin,
@@ -191,7 +191,7 @@ mod win_dual_vtable_and_async_cancel_tests {
         time::{Duration, Instant},
     };
 
-    use nndesk_platform::platform::{
+    use nndesk_platform::{
         virtual_file_source::VirtualFileDescriptor,
         win_virtual_file_drop::{
             HRESULT_E_ABORT_CODE, clipboard_format_virtual_origin,
@@ -224,9 +224,9 @@ mod win_dual_vtable_and_async_cancel_tests {
 
     #[test]
     fn worker_com_security_accepts_absolute_sd_without_invalid_arg() {
-        nndesk_platform::platform::win_virtual_file_drop::validate_worker_com_absolute_security_descriptor()
+        nndesk_platform::win_virtual_file_drop::validate_worker_com_absolute_security_descriptor()
             .expect("MakeAbsoluteSD 转换结果必须通过 IsValidSecurityDescriptor 校验");
-        let _guard = nndesk_platform::platform::configure_service_worker_com_security()
+        let _guard = nndesk_platform::configure_service_worker_com_security()
             .expect("CoInitializeSecurity 应接受经 MakeAbsoluteSD 转换后的绝对安全描述符");
     }
 

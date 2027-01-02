@@ -11,7 +11,7 @@ use std::sync::{Condvar, Mutex, mpsc};
 #[cfg(windows)]
 use std::time::Duration;
 
-use nndesk_platform::platform::virtual_file_source::{
+use nndesk_platform::virtual_file_source::{
     VirtualFileChunkSource, VirtualFileError, promise_cache::PasteboardPromiseTreeEntry,
 };
 

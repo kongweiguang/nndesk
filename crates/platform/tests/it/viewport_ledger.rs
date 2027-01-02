@@ -626,7 +626,7 @@ fn platform_helpers_and_unsupported_backends_behave_honestly() {
 
     #[cfg(not(target_os = "macos"))]
     {
-        use nndesk_platform::platform::mac_window_fit::MacWindowFitBackend;
+        use nndesk_platform::mac_window_fit::MacWindowFitBackend;
         let mac = MacWindowFitBackend::new();
         assert_eq!(mac.foreground_window().unwrap(), None);
         assert_unsupported(mac.set_rect(enc, ORIG_1));

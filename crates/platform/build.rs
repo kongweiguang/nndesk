@@ -1,5 +1,5 @@
 //! `nndesk-platform` 构建脚本：仅在 macOS 目标且启用 `desktop` 特性时，
-//! 调用系统 `clang -fobjc-arc` 自动编译 `src/platform/` 下存在的 `.m` 桥接源码并链接系统框架；
+//! 调用系统 `clang -fobjc-arc` 自动编译 `src/` 下存在的 `.m` 桥接源码并链接系统框架；
 //! Windows / Linux / 移动端目标下零外部命令调用、零副作用。
 //!
 //! @author kongweiguang
@@ -12,10 +12,10 @@ use std::{
 
 /// 候选的 macOS Objective-C 平台桥接文件列表（含虚拟屏、防窥幕布、透明光标抑制及可选剪贴板延迟承诺桥接）。
 const MACOS_OBJC_SOURCES: &[&str] = &[
-    "src/platform/display_virtual/mac_virtual_display.m",
-    "src/platform/privacy_curtain/mac_privacy_curtain.m",
-    "src/platform/clipboard/mac_pasteboard_promise.m",
-    "src/platform/window_host/mac_cursor.m",
+    "src/display_virtual/mac_virtual_display.m",
+    "src/privacy_curtain/mac_privacy_curtain.m",
+    "src/clipboard/mac_pasteboard_promise.m",
+    "src/window_host/mac_cursor.m",
 ];
 
 /// 构建入口：注册 `.m` 源文件变更追踪，并按目标平台条件编译 Objective-C 静态库。

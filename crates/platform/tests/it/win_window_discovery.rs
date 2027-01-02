@@ -4,7 +4,7 @@ use nndesk_core::{
     DiscoveredWindow as Window, DiscoveredWindowKind as Kind, DiscoveredWindowRect as Rect,
     NativeWindowHandle, WindowInstanceToken,
 };
-use nndesk_platform::platform::win_window_discovery::classify::*;
+use nndesk_platform::win_window_discovery::classify::*;
 
 /// 固定进程实例，只让各用例改变与判断有关的属性。
 fn candidate(handle: u64, class: &str, left: i32) -> (Window, WindowHints) {
@@ -137,7 +137,7 @@ fn recycled_handle_gets_new_id_and_transient_omission_keeps_grace_id() {
 #[test]
 fn hooks_start_rescan_and_join() {
     use nndesk_core::{WindowDiscoveryPort, WindowLifecycleEvent};
-    use nndesk_platform::platform::WinWindowDiscoveryAdapter;
+    use nndesk_platform::WinWindowDiscoveryAdapter;
     let discovery = WinWindowDiscoveryAdapter::default();
     let mut subscription = discovery.subscribe().unwrap();
     subscription.request_rescan().unwrap();
@@ -300,9 +300,8 @@ fn relationship_matrix_separates_modal_transient_weak_overlay_and_sibling() {
 #[cfg(windows)]
 #[test]
 fn running_snapshot_reports_process_enumeration_result() {
-    let snapshot =
-        nndesk_platform::platform::win_apps::running::try_collect_windows_running_snapshot()
-            .expect("EnumProcesses 快照应成功");
+    let snapshot = nndesk_platform::win_apps::running::try_collect_windows_running_snapshot()
+        .expect("EnumProcesses 快照应成功");
     assert!(
         snapshot
             .processes

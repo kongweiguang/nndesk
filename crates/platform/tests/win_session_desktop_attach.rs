@@ -4,7 +4,7 @@
 
 use std::thread;
 
-use nndesk_platform::platform::win_session::sync_current_thread_to_active_input_desktop;
+use nndesk_platform::win_session::sync_current_thread_to_active_input_desktop;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {

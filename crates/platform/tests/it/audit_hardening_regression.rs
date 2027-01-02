@@ -406,10 +406,7 @@ fn file_guard_blocks_unc_ads_and_win_apps_utf8_never_panics() {
     }
 
     assert_eq!(
-        nndesk_platform::platform::win_apps::infer_windows_english_name(
-            "微信",
-            Some(r"C:\Apps\微信ab")
-        ),
+        nndesk_platform::win_apps::infer_windows_english_name("微信", Some(r"C:\Apps\微信ab")),
         None
     );
 }
