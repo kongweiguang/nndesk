@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use super::win_cursor_lock::{RawMouseDeltaCallback, emit_split_raw_delta};
+use super::{RawMouseDeltaCallback, emit_split_raw_delta};
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {

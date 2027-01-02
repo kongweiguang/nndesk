@@ -3,8 +3,6 @@
 
 #[cfg(target_os = "macos")]
 pub mod mac_window_ops;
-#[cfg(target_os = "macos")]
-pub mod macos_cursor_lock;
 pub mod single_instance;
 pub mod tray;
 pub mod update_manager;
@@ -16,5 +14,3 @@ pub mod win_taskbar_identity;
 pub mod win_video_surface;
 pub mod win_window_icon;
 pub mod win_window_ops;
-#[cfg(target_os = "linux")]
-pub mod x11_cursor_lock;

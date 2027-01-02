@@ -47,12 +47,8 @@ pub use embedded_host::{
 };
 #[cfg(target_os = "macos")]
 pub use platform_shell::mac_window_ops;
-#[cfg(target_os = "macos")]
-pub use platform_shell::macos_cursor_lock;
 #[cfg(target_os = "windows")]
 pub use platform_shell::win_video_surface;
-#[cfg(target_os = "linux")]
-pub use platform_shell::x11_cursor_lock;
 pub use platform_shell::{
     single_instance, tray, update_manager, win_cursor_lock, win_key_hook, win_key_message,
     win_taskbar_identity, win_window_icon, win_window_ops,
