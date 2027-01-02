@@ -30,7 +30,7 @@ use windows::{
                 D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
                 D3D11_VPOV_DIMENSION_TEXTURE2D, D3D11CreateDevice, ID3D11Device,
                 ID3D11DeviceContext, ID3D11Multithread, ID3D11Resource, ID3D11Texture2D,
-                ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor,
+                ID3D11VideoContext, ID3D11VideoContext1, ID3D11VideoDevice, ID3D11VideoProcessor,
                 ID3D11VideoProcessorEnumerator,
             },
             DirectComposition::{
@@ -40,15 +40,17 @@ use windows::{
             Dxgi::{
                 Common::{
                     DXGI_ALPHA_MODE_IGNORE, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
-                    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_COLOR_SPACE_TYPE,
+                    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
+                    DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
+                    DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020, DXGI_COLOR_SPACE_TYPE,
                     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM,
                     DXGI_RATIONAL, DXGI_SAMPLE_DESC,
                 },
                 DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_PRESENT,
-                DXGI_PRESENT_ALLOW_TEARING, DXGI_SCALING_STRETCH,
-                DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_CHAIN_DESC1,
-                DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice,
-                IDXGIFactory2, IDXGISwapChain1, IDXGISwapChain3,
+                DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
+                DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISwapChain1,
+                IDXGISwapChain3,
             },
         },
     },
@@ -57,7 +59,36 @@ use windows::{
 
 const CS_RGB_FULL_709: u32 = (1 << 2) | (2 << 4);
 const CS_YUV_LIMITED_709: u32 = (1 << 2) | (1 << 4);
-const CS_YUV_LIMITED_2020: u32 = (1 << 2) | (1 << 4) | (1 << 6);
+
+/// 根据 HDR10 标志返回 `ID3D11VideoContext1` 精确 `(输入, 输出)` DXGI 色彩空间组合，
+/// 杜绝 HDR10 P2020 输入与硬编码 BT.709 输出混配导致的色彩失真。
+pub const fn select_vp_dxgi_colorspaces(is_hdr10: bool) -> (DXGI_COLOR_SPACE_TYPE, DXGI_COLOR_SPACE_TYPE) {
+    if is_hdr10 {
+        (DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+    } else {
+        (DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
+    }
+}
+
+/// 校验源纹理与目标呈现器是否同属一个 `ID3D11Device`（跨设备纹理必须显式回退或经共享句柄导入）。
+pub fn texture_matches_device(src_texture: &ID3D11Texture2D, target: &ID3D11Device) -> bool {
+    // SAFETY: `GetDevice` 仅返回 COM 引用计数对象，比较 `IUnknown` 原始指针判定同设备。
+    unsafe {
+        src_texture
+            .GetDevice()
+            .is_ok_and(|owner| owner.as_raw() == target.as_raw())
+    }
+}
+
+/// 判断切换 HDR10 状态或视口尺寸时是否必须重建交换链缓冲与色彩空间。
+pub const fn requires_swapchain_reconfig(
+    current_hdr10: bool,
+    next_hdr10: bool,
+    current_vp: PhysicalVideoViewport,
+    next_vp: PhysicalVideoViewport,
+) -> bool {
+    current_hdr10 != next_hdr10 || current_vp.width != next_vp.width || current_vp.height != next_vp.height
+}
 
 /// 物理像素整数对齐后的视频呈现视口矩形。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -234,6 +265,11 @@ impl WinVideoSurfacePresenter {
         is_hdr10: bool,
     ) -> Result<bool, String> {
         if !self.viewport.is_non_empty() || src_width < 2 || src_height < 2 { return Ok(true); }
+        // 拦截跨设备 `ID3D11Texture2D`，避免传入 `CreateVideoProcessorInputView` 触发 `E_INVALIDARG`，
+        // 让调用方无缝回退到池化 BGRA `RenderImage` 路径。
+        if !texture_matches_device(src_texture, &self.device) {
+            return Err("源纹理与 DirectComposition 呈现器不在同一 D3D11 设备，回退 BGRA8".to_owned());
+        }
         if !self.visible { self.set_visible(true)?; }
         self.ensure_video_processor(src_width, src_height, is_hdr10)?;
         let Some(vp) = self.vp_state.as_ref() else { return Err("VideoProcessor 状态未就绪".to_owned()); };
@@ -269,10 +305,10 @@ impl WinVideoSurfacePresenter {
             if let Err(err) = blt_res {
                 return if is_device_lost_hr(err.code()) { Ok(false) } else { Err(format!("VideoProcessorBlt(present) 失败：{err}")) };
             }
-            let hr = self.swap_chain.Present(0, DXGI_PRESENT_ALLOW_TEARING);
-            let final_hr = if hr.is_err() && !is_device_lost_hr(hr) { self.swap_chain.Present(0, DXGI_PRESENT(0)) } else { hr };
-            if is_device_lost_hr(final_hr) { return Ok(false); }
-            final_hr.ok().map_err(|e| format!("SwapChain Present 失败：{e}"))?;
+            // DirectComposition 交换链不支持 `DXGI_PRESENT_ALLOW_TEARING`，直接走零延迟翻页标志 `0`。
+            let hr = self.swap_chain.Present(0, DXGI_PRESENT(0));
+            if is_device_lost_hr(hr) { return Ok(false); }
+            hr.ok().map_err(|e| format!("SwapChain Present 失败：{e}"))?;
         }
         Ok(true)
     }
@@ -288,9 +324,25 @@ impl WinVideoSurfacePresenter {
 
     fn ensure_video_processor(&mut self, src_width: u32, src_height: u32, is_hdr10: bool) -> Result<(), String> {
         let (dst_width, dst_height) = (self.viewport.width.max(2), self.viewport.height.max(2));
+        // 若 HDR10 开关发生动态变化，必须先同步重配交换链像素格式与 DXGI 色彩空间，再重建 VideoProcessor。
+        let vc1: Option<ID3D11VideoContext1> = self.video_context.cast().ok();
+        let effective_hdr10 = is_hdr10 && vc1.is_some();
+        if self.is_hdr10 != effective_hdr10 {
+            let (format, sc_cs) = select_swapchain_format_and_colorspace(effective_hdr10);
+            unsafe {
+                self.swap_chain
+                    .ResizeBuffers(2, dst_width, dst_height, format, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+                    .map_err(|e| format!("HDR10 切换 ResizeBuffers 失败：{e}"))?;
+                self.swap_chain
+                    .SetColorSpace1(sc_cs)
+                    .map_err(|e| format!("HDR10 切换 SetColorSpace1 失败：{e}"))?;
+            }
+            self.is_hdr10 = effective_hdr10;
+            self.vp_state = None;
+        }
         if self.vp_state.as_ref().is_some_and(|vp| {
             vp.src_width == src_width && vp.src_height == src_height
-                && vp.dst_width == dst_width && vp.dst_height == dst_height && vp.is_hdr10 == is_hdr10
+                && vp.dst_width == dst_width && vp.dst_height == dst_height && vp.is_hdr10 == effective_hdr10
         }) {
             return Ok(());
         }
@@ -307,10 +359,16 @@ impl WinVideoSurfacePresenter {
                 .map_err(|e| format!("CreateVideoProcessorEnumerator(present) 失败：{e}"))?;
             let processor = self.video_device.CreateVideoProcessor(&enumerator, 0)
                 .map_err(|e| format!("CreateVideoProcessor(present) 失败：{e}"))?;
-            let in_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: if is_hdr10 { CS_YUV_LIMITED_2020 } else { CS_YUV_LIMITED_709 } };
-            let out_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: CS_RGB_FULL_709 };
-            self.video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &in_cs);
-            self.video_context.VideoProcessorSetOutputColorSpace(&processor, &out_cs);
+            if let Some(ctx1) = vc1.as_ref() {
+                let (in_cs, out_cs) = select_vp_dxgi_colorspaces(effective_hdr10);
+                ctx1.VideoProcessorSetStreamColorSpace1(&processor, 0, in_cs);
+                ctx1.VideoProcessorSetOutputColorSpace1(&processor, out_cs);
+            } else {
+                let in_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: CS_YUV_LIMITED_709 };
+                let out_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: CS_RGB_FULL_709 };
+                self.video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &in_cs);
+                self.video_context.VideoProcessorSetOutputColorSpace(&processor, &out_cs);
+            }
             self.video_context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
             let src_rect = RECT { left: 0, top: 0, right: src_width as i32, bottom: src_height as i32 };
             let dst_rect = RECT { left: 0, top: 0, right: dst_width as i32, bottom: dst_height as i32 };
@@ -319,8 +377,7 @@ impl WinVideoSurfacePresenter {
             self.video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&dst_rect));
             (enumerator, processor)
         };
-        self.is_hdr10 = is_hdr10;
-        self.vp_state = Some(VideoProcessorState { src_width, src_height, dst_width, dst_height, is_hdr10, enumerator, processor });
+        self.vp_state = Some(VideoProcessorState { src_width, src_height, dst_width, dst_height, is_hdr10: effective_hdr10, enumerator, processor });
         Ok(())
     }
 }
@@ -378,5 +435,20 @@ mod tests {
     #[test]
     fn rejects_zero_or_nan_viewport_safely() {
         assert!(!PhysicalVideoViewport::from_logical(f32::NAN, -0.0, 0.0, f32::INFINITY, 0.0).is_non_empty());
+    }
+
+    #[test]
+    fn vp_colorspaces_and_hdr_reconfig_match_contract() {
+        assert_eq!(
+            select_vp_dxgi_colorspaces(true),
+            (DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+        );
+        assert_eq!(
+            select_vp_dxgi_colorspaces(false),
+            (DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
+        );
+        let vp = PhysicalVideoViewport { x: 0, y: 0, width: 1920, height: 1080 };
+        assert!(!requires_swapchain_reconfig(false, false, vp, vp));
+        assert!(requires_swapchain_reconfig(false, true, vp, vp));
     }
 }
