@@ -9,6 +9,7 @@
 //!
 //! @author kongweiguang
 
+#[cfg(any(all(windows, feature = "desktop"), target_os = "macos", target_os = "linux"))]
 use tracing::debug;
 
 /// 实时音频线程优先级提升结果诊断标签。
@@ -78,9 +79,13 @@ impl Drop for AudioRtGuard {
 ///
 /// 失败绝不 panic 或中止音频流，而是安全降级并返回 `AudioRtPriorityLevel::Unchanged` 供诊断记录。
 pub fn elevate_audio_rt_thread() -> AudioRtGuard {
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "desktop"))]
     {
         elevate_windows_mmcss_pro_audio()
+    }
+    #[cfg(all(windows, not(feature = "desktop")))]
+    {
+        AudioRtGuard::plain(AudioRtPriorityLevel::Unchanged)
     }
     #[cfg(target_os = "macos")]
     {
@@ -98,7 +103,7 @@ pub fn elevate_audio_rt_thread() -> AudioRtGuard {
 
 /// Windows 平台优先申请 MMCSS `"Pro Audio"`（进程级 `OnceLock` 缓存 `avrt.dll` 防止引用计数泄漏），
 /// 不可用时回退 `THREAD_PRIORITY_TIME_CRITICAL`。
-#[cfg(windows)]
+#[cfg(all(windows, feature = "desktop"))]
 fn elevate_windows_mmcss_pro_audio() -> AudioRtGuard {
     use core::ffi::{c_char, c_void};
     use std::sync::OnceLock;

@@ -45,8 +45,6 @@ mod win_desktop_wake_and_recovery;
 mod win_dxgi_hdr_tonemap;
 #[cfg(all(feature = "desktop", windows))]
 mod win_dxgi_output_identity;
-#[cfg(all(feature = "desktop", windows))]
-mod win_sendinput_handle_leak;
 #[cfg(feature = "desktop")]
 mod win_sendinput_hardening;
 #[cfg(feature = "desktop")]

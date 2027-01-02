@@ -219,6 +219,8 @@ impl CrossAdapterSharedNt {
             )
         };
         if cons_hr.0 != WAIT_OBJECT_0.0 as i32 {
+            // 释放异常/超时键槽 pair，允许下一帧重新建立健康共享句柄而非永久滞留 Staging。
+            self.pair = None;
             return None;
         }
         unsafe {

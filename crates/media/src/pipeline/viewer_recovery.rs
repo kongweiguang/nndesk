@@ -16,7 +16,7 @@ use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 
 use crate::{
     codec::annex_b::ParameterSetCache,
-    frame_pool::{AtomicLatestFrameSlot, FrameBufferPool},
+    frame_pool::{AtomicLatestFrameSlot, DecodedSurface, FrameBufferPool},
     pipeline::viewer_runner::{
         SharedViewerCounters, VIEWER_IDR_STALL_RETRY_INTERVAL, ViewerIdrNeededCallback,
     },
@@ -115,11 +115,13 @@ impl ViewerIdrRecoveryState {
     }
 }
 
-/// 记录成功解码帧及其编码+解码耗时，并原子推入最新帧槽。
+/// 记录成功解码帧及其编码+解码耗时，并按消费者绑定模式原子推入 `latest_surface_slot` 或 `latest_slot`。
 pub(crate) fn publish_decoded_frame(
     decoded: DecodedFrame,
     encode_time_us: u32,
     latest_slot: &AtomicLatestFrameSlot<DecodedFrame>,
+    latest_surface_slot: &AtomicLatestFrameSlot<DecodedSurface>,
+    surface_slot_enabled: &AtomicBool,
     recycle_pool: Option<&FrameBufferPool>,
     counters: &SharedViewerCounters,
 ) {
@@ -130,12 +132,19 @@ pub(crate) fn publish_decoded_frame(
         .last_decode_time_us
         .store(decoded.decode_time_us, Ordering::Relaxed);
     counters.decoded_frames.fetch_add(1, Ordering::Relaxed);
-    if let Some(overwritten) = latest_slot.push(decoded) {
+    let overwritten_buf = if surface_slot_enabled.load(Ordering::Acquire) {
+        latest_surface_slot
+            .push(DecodedSurface::CpuBgra(decoded))
+            .and_then(DecodedSurface::into_recyclable_cpu_buf)
+    } else {
+        latest_slot.push(decoded).map(|old| old.data)
+    };
+    if let Some(buf) = overwritten_buf {
         counters
             .overwritten_decoded_frames
             .fetch_add(1, Ordering::Relaxed);
         if let Some(pool) = recycle_pool {
-            pool.recycle(overwritten.data);
+            pool.recycle(buf);
         }
     }
 }

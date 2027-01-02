@@ -28,7 +28,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     codec::annex_b::ParameterSetCache,
-    frame_pool::{AtomicLatestFrameSlot, FrameBufferPool},
+    frame_pool::{AtomicLatestFrameSlot, DecodedSurface, FrameBufferPool},
     pipeline::{
         DECODER_REBUILD_ERROR_THRESHOLD, VIEWER_IDR_STALL_RETRY_INTERVAL,
         still_refinement::decode_lossless_still_to_bgra,
@@ -47,6 +47,8 @@ pub(crate) struct ViewerDecodeRuntime {
     pub(crate) initial_prefer_hardware: bool,
     pub(crate) rebuilder: DecoderRebuilder,
     pub(crate) latest_slot: Arc<AtomicLatestFrameSlot<DecodedFrame>>,
+    pub(crate) latest_surface_slot: Arc<AtomicLatestFrameSlot<DecodedSurface>>,
+    pub(crate) surface_slot_enabled: Arc<AtomicBool>,
     pub(crate) needs_idr: Arc<AtomicBool>,
     pub(crate) on_idr_needed: Arc<Mutex<Option<ViewerIdrNeededCallback>>>,
     pub(crate) recycle_pool: Option<FrameBufferPool>,
@@ -90,6 +92,12 @@ impl ViewerDecodeRuntime {
             && let Some(pool) = &self.recycle_pool
         {
             pool.recycle(old.data);
+        }
+        if let Some(old_surface) = self.latest_surface_slot.clear()
+            && let Some(buf) = old_surface.into_recyclable_cpu_buf()
+            && let Some(pool) = &self.recycle_pool
+        {
+            pool.recycle(buf);
         }
     }
 
@@ -147,6 +155,8 @@ impl ViewerDecodeRuntime {
             decoded,
             packet.header.encode_time_us,
             &self.latest_slot,
+            &self.latest_surface_slot,
+            &self.surface_slot_enabled,
             self.recycle_pool.as_ref(),
             &self.counters,
         );
@@ -322,6 +332,8 @@ impl ViewerDecodeRuntime {
                         recovered,
                         packet.header.encode_time_us,
                         &self.latest_slot,
+                        &self.latest_surface_slot,
+                        &self.surface_slot_enabled,
                         self.recycle_pool.as_ref(),
                         &self.counters,
                     );
@@ -391,6 +403,8 @@ impl ViewerDecodeRuntime {
                         decoded,
                         packet.header.encode_time_us,
                         &self.latest_slot,
+                        &self.latest_surface_slot,
+                        &self.surface_slot_enabled,
                         self.recycle_pool.as_ref(),
                         &self.counters,
                     );

@@ -96,7 +96,6 @@ pub(crate) struct CrossAdapterTextureBridge {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/bridge_ring.rs"]
 mod bridge_tests;
 
 impl CrossAdapterTextureBridge {

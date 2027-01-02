@@ -11,13 +11,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nndesk_application::ports::media::{CapturedFrame, DisplayInfo, PixelFormat, ScreenCapturer};
 
+pub(crate) use self::core::HostMediaCore;
 pub use self::counters::HostMediaStats;
 pub(crate) use self::counters::SharedHostCounters;
 pub(crate) use self::dispatch::{
     EncoderPipelineShape, LosslessStillDispatchInput, PacketDispatchInput, PacketDispatchOutcome,
     dispatch_encoded_packet, dispatch_lossless_still_packet,
     pin_reconfigure_to_captured_dimensions, sleep_for_frame_pacing, target_frame_interval,
-    track_captured_dimensions,
 };
 use crate::frame_pool::FrameBufferPool;
 

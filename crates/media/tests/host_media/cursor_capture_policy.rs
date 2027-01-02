@@ -137,8 +137,12 @@ fn sck_source_never_hardcodes_cursor_and_confirms_epoch_flush() {
     assert!(bridge.contains("dispatch_async(self->_sampleQueue"));
     assert!(!bridge.contains("dispatch_sync(_sampleQueue"));
 
-    let rust = std::fs::read_to_string(root.join("src/capture/mac_sck.rs"))
-        .expect("read SCK Rust capturer");
+    let mut rust = std::fs::read_to_string(root.join("src/capture/mac_sck/mod.rs"))
+        .expect("read SCK Rust capturer mod");
+    rust.push_str(
+        &std::fs::read_to_string(root.join("src/capture/mac_sck/stream.rs"))
+            .expect("read SCK Rust capturer stream"),
+    );
     assert!(rust.contains("nndesk_sck_set_shows_cursor"));
     assert!(rust.contains("CursorCaptureMode::Embedded"));
     assert!(rust.contains("map_sck_cursor_error"));
@@ -152,7 +156,7 @@ fn sck_source_never_hardcodes_cursor_and_confirms_epoch_flush() {
     assert!(bridge.contains("nndesk_sck_recover_cursor"));
     assert!(bridge.contains("nndesk_sck_cursor_config_indeterminate"));
     assert!(bridge.contains("nndesk_sck_cursor_config_shows_cursor"));
-    let ffi = std::fs::read_to_string(root.join("src/capture/mac_sck_ffi.rs"))
+    let ffi = std::fs::read_to_string(root.join("src/capture/mac_sck/ffi.rs"))
         .expect("read SCK FFI error mapping");
     assert!(ffi.contains("AppError::Timeout"));
     assert!(ffi.contains("AppError::InvalidState"));
