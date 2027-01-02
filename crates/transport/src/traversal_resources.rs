@@ -312,5 +312,4 @@ pub struct RoundDescriptorGuard {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/traversal_resources.rs"]
 mod tests;

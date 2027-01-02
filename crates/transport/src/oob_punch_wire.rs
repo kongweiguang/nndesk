@@ -170,8 +170,28 @@ pub fn build_birthday_target_ports(seed: u64, count: usize) -> Vec<u16> {
     // 端口域为 63 × 1024；与其互素的步长生成无重复的全周期排列。
     const RANGE: u64 = 64512;
     let hash = blake3::hash(&seed.to_be_bytes());
-    let mut start = u64::from_le_bytes(hash.as_bytes()[..8].try_into().unwrap()) % RANGE;
-    let mut stride = (u64::from_le_bytes(hash.as_bytes()[8..16].try_into().unwrap()) % RANGE) | 1;
+    let hash_bytes = hash.as_bytes();
+    let mut start = u64::from_le_bytes([
+        hash_bytes[0],
+        hash_bytes[1],
+        hash_bytes[2],
+        hash_bytes[3],
+        hash_bytes[4],
+        hash_bytes[5],
+        hash_bytes[6],
+        hash_bytes[7],
+    ]) % RANGE;
+    let mut stride = (u64::from_le_bytes([
+        hash_bytes[8],
+        hash_bytes[9],
+        hash_bytes[10],
+        hash_bytes[11],
+        hash_bytes[12],
+        hash_bytes[13],
+        hash_bytes[14],
+        hash_bytes[15],
+    ]) % RANGE)
+        | 1;
     while stride.is_multiple_of(3) || stride.is_multiple_of(7) {
         stride += 2;
     }

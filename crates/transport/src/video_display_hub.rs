@@ -23,7 +23,6 @@ use tokio::{
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
-use tracing::debug;
 
 pub use crate::video_backpressure_hub::{
     DisplaySlotBackpressureHandle, VideoDisplayBackpressureHub,
@@ -32,8 +31,7 @@ use crate::{
     abr_config::RelayCapPolicy,
     video_queue::{QueuedVideoFrame, VideoFrameBacklog, VideoQueueConfig, VideoQueueMetrics},
     video_sender::{
-        BudgetPauseState, IdrNeededCallback, SenderFeedbackHandle, SenderSlotHooks,
-        VideoSenderRunConfig, encode_relay_cap_policy, run_video_sender_with_slot_and_feedback,
+        BudgetPauseState, IdrNeededCallback, SenderFeedbackHandle, encode_relay_cap_policy,
     },
 };
 
@@ -45,20 +43,20 @@ pub const MAX_SEND_DISPLAY_SLOTS: usize = 16;
 /// 屏幕槽位持续无新帧入队超过该时长即自动退役（覆盖切屏后旧 `display_id` 遗留的催促风暴）。
 pub const DISPLAY_SLOT_IDLE_RETIRE: Duration = Duration::from_secs(5);
 
-struct DisplaySendSlot {
-    backlog: Arc<StdMutex<VideoFrameBacklog>>,
-    video_notify: Arc<Notify>,
-    preempt_notify: Arc<Notify>,
-    skip_flag: Arc<AtomicBool>,
+pub(crate) struct DisplaySendSlot {
+    pub(crate) backlog: Arc<StdMutex<VideoFrameBacklog>>,
+    pub(crate) video_notify: Arc<Notify>,
+    pub(crate) preempt_notify: Arc<Notify>,
+    pub(crate) skip_flag: Arc<AtomicBool>,
     /// 是否被统一显示预算暂停；枢纽入队与空闲退役都读取该标志，发送协程无新帧可处理。
-    budget_paused: AtomicBool,
+    pub(crate) budget_paused: AtomicBool,
     /// 向发送协程发布单调暂停状态，generation 使 watch 合并后的快速暂停恢复仍可被检测。
-    budget_pause_tx: watch::Sender<BudgetPauseState>,
-    bp_handle: Arc<DisplaySlotBackpressureHandle>,
-    feedback_handle: SenderFeedbackHandle,
-    cancel: CancellationToken,
-    task: JoinHandle<()>,
-    last_enqueue_at: Instant,
+    pub(crate) budget_pause_tx: watch::Sender<BudgetPauseState>,
+    pub(crate) bp_handle: Arc<DisplaySlotBackpressureHandle>,
+    pub(crate) feedback_handle: SenderFeedbackHandle,
+    pub(crate) cancel: CancellationToken,
+    pub(crate) task: JoinHandle<()>,
+    pub(crate) last_enqueue_at: Instant,
 }
 
 /// 共享的 IDR 回调注册槽：显式按屏回调优先，未注册时回退旧版无参回调（保持旧组合根行为兼容）。
@@ -93,24 +91,24 @@ impl IdrCallbackSlots {
 
 /// 按屏幕分槽的 Plane 2 发送枢纽：惰性为新 `display_id` 创建独立队列、背压槽位与发送协程。
 pub(crate) struct VideoSendHub {
-    conn: MediaRoute,
-    config: VideoQueueConfig,
-    runtime: Handle,
-    shutdown: CancellationToken,
-    callbacks: IdrCallbackSlots,
-    backpressure_hub: StdRwLock<Arc<VideoDisplayBackpressureHub>>,
-    active_slot_count: Arc<AtomicUsize>,
-    target_bitrate_kbps: Arc<AtomicU32>,
+    pub(crate) conn: MediaRoute,
+    pub(crate) config: VideoQueueConfig,
+    pub(crate) runtime: Handle,
+    pub(crate) shutdown: CancellationToken,
+    pub(crate) callbacks: IdrCallbackSlots,
+    pub(crate) backpressure_hub: StdRwLock<Arc<VideoDisplayBackpressureHub>>,
+    pub(crate) active_slot_count: Arc<AtomicUsize>,
+    pub(crate) target_bitrate_kbps: Arc<AtomicU32>,
     /// 无锁共享活跃 `RelayCapPolicy`：`0 => PublicDefault`，非零为归一化自定义上限（kbps）。
-    relay_cap_policy_kbps: Arc<AtomicU32>,
-    delivery_feedback_enabled: Arc<AtomicBool>,
+    pub(crate) relay_cap_policy_kbps: Arc<AtomicU32>,
+    pub(crate) delivery_feedback_enabled: Arc<AtomicBool>,
     /// 权威快照中的真实主屏；尚未接入快照时才回退为已注册槽位中的最小 ID。
-    primary_display_id: StdMutex<Option<u16>>,
+    pub(crate) primary_display_id: StdMutex<Option<u16>>,
     /// 编码端本轮重配产生的权威拓扑；存在时禁止发送端另行推算主屏和暂停集合。
-    authoritative_budget: StdMutex<Option<nndesk_domain::stream::DisplayBudgetAssignment>>,
-    slots: StdMutex<HashMap<u16, DisplaySendSlot>>,
-    retired_metrics: StdMutex<VideoQueueMetrics>,
-    retired_tasks: StdMutex<Vec<JoinHandle<()>>>,
+    pub(crate) authoritative_budget: StdMutex<Option<nndesk_domain::stream::DisplayBudgetAssignment>>,
+    pub(crate) slots: StdMutex<HashMap<u16, DisplaySendSlot>>,
+    pub(crate) retired_metrics: StdMutex<VideoQueueMetrics>,
+    pub(crate) retired_tasks: StdMutex<Vec<JoinHandle<()>>>,
 }
 
 impl VideoSendHub {
@@ -142,7 +140,7 @@ impl VideoSendHub {
     }
 
     /// 获取屏幕槽位表互斥锁（容忍中毒恢复以保障退出清理不崩溃）。
-    fn lock_slots(&self) -> std::sync::MutexGuard<'_, HashMap<u16, DisplaySendSlot>> {
+    pub(crate) fn lock_slots(&self) -> std::sync::MutexGuard<'_, HashMap<u16, DisplaySendSlot>> {
         self.slots
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -254,7 +252,7 @@ impl VideoSendHub {
     ///
     /// 设计约束：`paused_display_ids` 只是编码端的原因列表，不能作为发送放行白名单；
     /// 快照外未登记槽位必须保持暂停，直到后续权威快照显式接纳，避免绕过活动屏预算上限。
-    fn authoritative_slot_budget(
+    pub(crate) fn authoritative_slot_budget(
         assignment: &DisplayBudgetAssignment,
         display_id: u16,
     ) -> (bool, u32) {
@@ -310,7 +308,7 @@ impl VideoSendHub {
     /// 设计原因：权威快照存在时严格消费编码端的 `active_display_ids` 白名单，暂停原因列表不参与放行；
     /// 只有独立测试等尚未接入宿主的旧调用才保留 `plan_display_budgets` 兜底。暂停槽位在切换瞬间
     /// 清空旧积压并拒绝后续入队，恢复后先固定历史水印，再由宿主 IDR 重建参考链。
-    fn redistribute(&self, slots: &HashMap<u16, DisplaySendSlot>) {
+    pub(crate) fn redistribute(&self, slots: &HashMap<u16, DisplaySendSlot>) {
         let authoritative = self
             .authoritative_budget
             .lock()
@@ -381,287 +379,5 @@ impl VideoSendHub {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .frame_budget(frame)
         })
-    }
-
-    /// 为指定屏幕创建独立队列、背压句柄与发送协程（调用方已持有槽位锁）。
-    /// 新建槽位先继承已有权威快照，暂停首帧使用 generation=1，后续恢复保持代次，再由调用方统一重分配。
-    fn spawn_slot(&self, display_id: u16, now: Instant) -> DisplaySendSlot {
-        // 槽位锁已阻止权威快照并发替换，因此新建协程从第一帧起就继承同一份暂停状态。
-        let initial_budget = self
-            .authoritative_budget
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-            .as_ref()
-            .map(|assignment| Self::authoritative_slot_budget(assignment, display_id));
-        let mut initial_backlog = VideoFrameBacklog::new(self.config);
-        if let Some((_, bitrate_kbps)) = initial_budget {
-            initial_backlog.update_target_bitrate(bitrate_kbps);
-        }
-        let backlog = Arc::new(StdMutex::new(initial_backlog));
-        let video_notify = Arc::new(Notify::new());
-        let preempt_notify = Arc::new(Notify::new());
-        let skip_flag = Arc::new(AtomicBool::new(false));
-        let bp_handle = Arc::new(self.backpressure_hub().register_subscriber(display_id));
-        let cancel = self.shutdown.child_token();
-        let initially_paused = initial_budget.is_some_and(|(paused, _)| paused);
-        let initial_pause_state = BudgetPauseState {
-            generation: if initially_paused { 1 } else { 0 },
-            paused: initially_paused,
-        };
-        let (budget_pause_tx, budget_pause_rx) = watch::channel(initial_pause_state);
-        let callbacks = self.callbacks.clone();
-        let hook: IdrNeededCallback = Arc::new(move || callbacks.fire(display_id));
-        let hooks = SenderSlotHooks {
-            shared_skip_flag: Arc::clone(&skip_flag),
-            bp_handle: Some(Arc::clone(&bp_handle)),
-            active_slot_count: Arc::clone(&self.active_slot_count),
-            target_bitrate_kbps: Arc::clone(&self.target_bitrate_kbps),
-            budget_pause_rx,
-        };
-        let feedback_handle = SenderFeedbackHandle::new(
-            display_id,
-            self.delivery_feedback_enabled.load(Ordering::Acquire),
-        )
-        .with_relay_cap_policy(Arc::clone(&self.relay_cap_policy_kbps));
-        let task = self.runtime.spawn(run_video_sender_with_slot_and_feedback(
-            VideoSenderRunConfig {
-                route: self.conn.clone(),
-                backlog: Arc::clone(&backlog),
-                video_notify: Arc::clone(&video_notify),
-                preempt_notify: Arc::clone(&preempt_notify),
-                on_idr_needed: hook,
-                hooks,
-                feedback: Some(feedback_handle.clone()),
-                shutdown: cancel.clone(),
-            },
-        ));
-        debug!(display_id, "Plane 2 为新屏幕创建独立发送槽位");
-        DisplaySendSlot {
-            backlog,
-            video_notify,
-            preempt_notify,
-            skip_flag,
-            budget_paused: AtomicBool::new(initially_paused),
-            budget_pause_tx,
-            bp_handle,
-            feedback_handle,
-            cancel,
-            task,
-            last_enqueue_at: now,
-        }
-    }
-
-    /// 退役一个槽位：取消其发送协程、同步递减活跃槽位计数并将指标并入退役累计。
-    /// 槽数已在摘除时更新，异步回收不能重复扣减。
-    fn retire_slot(&self, display_id: u16, slot: DisplaySendSlot) {
-        slot.cancel.cancel();
-        slot.video_notify.notify_waiters();
-        slot.preempt_notify.notify_waiters();
-        let metrics = slot
-            .backlog
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .metrics();
-        self.retired_metrics
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .accumulate(&metrics);
-        let mut retired = self
-            .retired_tasks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        retired.retain(|handle| !handle.is_finished());
-        retired.push(slot.task);
-        debug!(display_id, "Plane 2 屏幕发送槽位已退役");
-    }
-
-    /// 路由代次切换后立即隔离全部活跃显示队列：淘汰旧 epoch 待发帧（含旧 IDR），
-    /// 保留已经属于新 epoch 的帧，并解除旧首帧排空保护；在唤醒发送协程前调用，避免旧帧被送入新链路。
-    pub(crate) fn reset_backlogs_for_epoch(&self, epoch: u64) {
-        let slots = self.lock_slots();
-        for slot in slots.values() {
-            slot.backlog
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .reset_for_route_epoch(epoch);
-        }
-    }
-
-    /// 将一帧推入其 `display_id` 专属队列、即时刷新背压水位并唤醒对应发送协程。
-    /// 预算 paused 槽位直接返回被丢弃帧序号，不入队也不唤醒发送协程；恢复后首帧由宿主强制为 IDR。
-    /// 入队时读取当前路由代次并标记帧所属 epoch；与 switch 的队列重置形成双向兜底，
-    /// 防止发布新路由与帧入队竞态把旧 epoch 帧留在新链路队列中。
-    pub(crate) fn enqueue(&self, frame: QueuedVideoFrame, is_keepalive: bool) -> Vec<u64> {
-        let display_id = frame.header.display_id;
-        let now = Instant::now();
-        let mut retire: Vec<(u16, DisplaySendSlot)> = Vec::new();
-        let evicted = {
-            let mut slots = self.lock_slots();
-            let idle: Vec<u16> = slots
-                .iter()
-                .filter(|(id, s)| {
-                    **id != display_id
-                        && !s.budget_paused.load(Ordering::Acquire)
-                        && now.saturating_duration_since(s.last_enqueue_at)
-                            >= DISPLAY_SLOT_IDLE_RETIRE
-                })
-                .map(|(id, _)| *id)
-                .collect();
-            for id in idle {
-                if let Some(slot) = slots.remove(&id) {
-                    retire.push((id, slot));
-                }
-            }
-            if !slots.contains_key(&display_id) && slots.len() >= MAX_SEND_DISPLAY_SLOTS {
-                let lru = slots
-                    .iter()
-                    .filter(|(_, slot)| !slot.budget_paused.load(Ordering::Acquire))
-                    .min_by_key(|(_, s)| s.last_enqueue_at)
-                    .map(|(id, _)| *id);
-                if let Some(id) = lru
-                    && let Some(slot) = slots.remove(&id)
-                {
-                    retire.push((id, slot));
-                }
-            }
-            if let std::collections::hash_map::Entry::Vacant(entry) = slots.entry(display_id) {
-                entry.insert(self.spawn_slot(display_id, now));
-                self.redistribute(&slots);
-            } else if !retire.is_empty() {
-                self.redistribute(&slots);
-            }
-            let slot = slots.get_mut(&display_id).expect("发送槽已注册");
-            slot.last_enqueue_at = now;
-            if slot.budget_paused.load(Ordering::Acquire) {
-                debug!(
-                    display_id,
-                    frame_seq = frame.header.frame_seq,
-                    "Plane 2 预算 paused 槽位拒绝新帧入队"
-                );
-                vec![frame.header.frame_seq]
-            } else {
-                let (evicted, should_preempt, oldest_lag) = {
-                    let mut backlog = slot
-                        .backlog
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let route_epoch = self.conn.epoch();
-                    let evicted = backlog.push_for_epoch(frame, is_keepalive, route_epoch, now);
-                    (
-                        evicted,
-                        backlog.should_preempt_in_flight(false)
-                            || (backlog.is_still_in_flight()
-                                && backlog.has_pending_motion_or_keyframe()),
-                        backlog.oldest_pending_lag(now),
-                    )
-                };
-                slot.bp_handle.report_lag(oldest_lag);
-                if should_preempt {
-                    slot.preempt_notify.notify_waiters();
-                }
-                slot.video_notify.notify_one();
-                evicted
-            }
-        };
-        for (id, slot) in retire {
-            self.retire_slot(id, slot);
-        }
-        evicted
-    }
-
-    /// 退订屏幕时立即回收其发送槽位（幂等）；返回是否命中已存在槽位。
-    /// 先归还被退订屏幕的份额，再在锁外停止发送任务。
-    pub(crate) fn release_display(&self, display_id: u16) -> bool {
-        let mut slots = self.lock_slots();
-        let removed = slots.remove(&display_id);
-        match removed {
-            Some(slot) => {
-                self.redistribute(&slots);
-                drop(slots);
-                self.retire_slot(display_id, slot);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// 返回当前处于“跳过 P 帧等待 IDR”状态的屏幕列表。
-    pub(crate) fn skipping_displays(&self) -> Vec<u16> {
-        let slots = self.lock_slots();
-        let mut ids: Vec<u16> = slots
-            .iter()
-            .filter(|(_, s)| s.skip_flag.load(Ordering::Acquire))
-            .map(|(id, _)| *id)
-            .collect();
-        ids.sort_unstable();
-        ids
-    }
-
-    /// 唤醒全部发送协程。
-    pub(crate) fn wake_all(&self) {
-        for slot in self.lock_slots().values() {
-            slot.video_notify.notify_one();
-        }
-    }
-
-    /// 返回当前活跃发送槽位的屏幕列表（升序）。
-    pub(crate) fn active_displays(&self) -> Vec<u16> {
-        let mut ids: Vec<u16> = self.lock_slots().keys().copied().collect();
-        ids.sort_unstable();
-        ids
-    }
-
-    /// 返回指定屏幕槽位的指标快照（不存在时为 `None`）。
-    pub(crate) fn display_metrics(&self, display_id: u16) -> Option<VideoQueueMetrics> {
-        self.lock_slots().get(&display_id).map(|slot| {
-            slot.backlog
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .metrics()
-        })
-    }
-
-    /// 聚合全部活跃槽位与已退役槽位的累计指标，得到连接级单调发送指标。
-    pub(crate) fn aggregate_metrics(&self) -> VideoQueueMetrics {
-        let mut total = *self
-            .retired_metrics
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for slot in self.lock_slots().values() {
-            let metrics = slot
-                .backlog
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .metrics();
-            total.accumulate(&metrics);
-        }
-        total
-    }
-
-    /// 关闭时取出全部发送协程句柄并清零活跃计数。
-    pub(crate) fn drain_tasks(&self) -> Vec<JoinHandle<()>> {
-        let mut handles: Vec<JoinHandle<()>> = Vec::new();
-        for (_, slot) in self.lock_slots().drain() {
-            slot.cancel.cancel();
-            slot.video_notify.notify_waiters();
-            slot.preempt_notify.notify_waiters();
-            handles.push(slot.task);
-        }
-        self.active_slot_count.store(0, Ordering::Release);
-        handles.extend(
-            self.retired_tasks
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .drain(..),
-        );
-        handles
-    }
-
-    /// `Drop` 兜底：直接中止全部发送协程，防止上层丢弃连接对象时泄漏任务。
-    pub(crate) fn abort_all(&self) {
-        for handle in self.drain_tasks() {
-            handle.abort();
-        }
     }
 }

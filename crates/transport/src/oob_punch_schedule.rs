@@ -72,7 +72,10 @@ pub(crate) fn per_ip_permutation_seed(base_seed: u64, ip: Ipv4Addr) -> u64 {
     input[..8].copy_from_slice(&base_seed.to_be_bytes());
     input[8..12].copy_from_slice(&ip.octets());
     let digest = blake3::hash(&input);
-    let ip_hash = u64::from_le_bytes(digest.as_bytes()[..8].try_into().unwrap());
+    let bytes = digest.as_bytes();
+    let ip_hash = u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ]);
     base_seed ^ ip_hash
 }
 
@@ -298,5 +301,4 @@ pub(crate) fn build_two_phase_difficult_sequence(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/oob_punch_schedule.rs"]
 mod tests;

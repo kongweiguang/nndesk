@@ -4,7 +4,6 @@
 
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
 use iroh::endpoint::VarInt;
 use nndesk_application::{
     AppError,
@@ -43,9 +42,10 @@ impl Drop for IrohPeerTransport {
 
 #[async_trait::async_trait]
 impl PeerTransport for IrohPeerTransport {
-    /// 主连接的用途不受媒体链路切换影响。
+    /// 主连接的用途不受媒体链路切换影响；异常 ALPN 安全回退 `Desktop` 避免 panic（B06）。
     fn connection_purpose(&self) -> nndesk_application::ports::transport::ConnectionPurpose {
-        crate::quic_adapter::negotiated_purpose(&self.conn).expect("validated NNDesk ALPN")
+        crate::quic_adapter::negotiated_purpose(&self.conn)
+            .unwrap_or(nndesk_application::ports::transport::ConnectionPurpose::Desktop)
     }
 
     /// 手动强制中继（本机域）会撤销在途探测并使已发布的直连进入回退。
@@ -118,31 +118,9 @@ impl PeerTransport for IrohPeerTransport {
         next
     }
 
-    /// 报文整体写入；若直连已关闭可安全地在主路径重试失败的提交。
+    /// 报文整体写入；复用池化 Slab 与直连回退快路径。
     async fn send_datagram(&self, packet: &DatagramPacket) -> Result<(), AppError> {
-        let (_, conn) = self.mux.route.snapshot();
-        let encoded = packet.to_bytes()?;
-        if let Some(max_size) = conn.max_datagram_size()
-            && encoded.len() > max_size
-        {
-            return Err(AppError::Transport(format!(
-                "Datagram 长度 {} 超过当前连接 Path MTU 上限 {}",
-                encoded.len(),
-                max_size
-            )));
-        }
-        let bytes = Bytes::from(encoded);
-        conn.send_datagram(bytes.clone())
-            .or_else(|err| {
-                if matches!(conn, crate::quic_adapter::QuicConn::Noq(_))
-                    && conn.close_reason().is_some()
-                {
-                    self.conn.send_datagram(bytes)
-                } else {
-                    Err(err)
-                }
-            })
-            .map_err(|err| AppError::Transport(format!("发送 Plane 1 Datagram 失败：{err}")))
+        self.try_send_datagram_packet(packet)
     }
 
     /// 单个消费者可同时收到两个端点的数据报。

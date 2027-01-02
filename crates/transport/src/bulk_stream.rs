@@ -120,32 +120,30 @@ pub(crate) async fn read_length_prefixed_frame(
     }
 
     let payload_len = u32::from_be_bytes(prefix) as usize;
-    if payload_len > max_payload_bytes {
+    if payload_len > max_payload_bytes || LENGTH_PREFIX_BYTES.checked_add(payload_len).is_none() {
         return Err(AppError::Protocol(ProtocolError::PayloadTooLarge {
             max: max_payload_bytes,
             actual: payload_len,
         }));
     }
 
-    let mut framed = vec![0u8; LENGTH_PREFIX_BYTES + payload_len];
-    framed[..LENGTH_PREFIX_BYTES].copy_from_slice(&prefix);
-    if payload_len > 0 {
-        match recv.read_exact(&mut framed[LENGTH_PREFIX_BYTES..]).await {
-            Ok(()) => {}
-            Err(ReadExactError::FinishedEarly(read)) => {
-                return Err(AppError::Protocol(ProtocolError::BufferTooShort {
+    // 按需增量读取载荷（初始容量封顶 64 KiB），阻断恶意长度前缀在未收字节前诱发 OOM（#18.2）。
+    let framed = crate::slab_pool::read_exact_incremental_vec(recv, &prefix, payload_len)
+        .await
+        .map_err(|err| match err {
+            crate::slab_pool::IncrementalReadError::FinishedEarly(read) => {
+                AppError::Protocol(ProtocolError::BufferTooShort {
                     expected: payload_len,
                     actual: read,
-                }));
+                })
             }
-            Err(ReadExactError::ReadError(err)) => {
-                return Err(AppError::Transport(format!(
+            crate::slab_pool::IncrementalReadError::ReadError(read_err) => {
+                AppError::Transport(format!(
                     "读取流帧载荷失败：{}",
-                    describe_read_error(&err)
-                )));
+                    describe_read_error(&read_err)
+                ))
             }
-        }
-    }
+        })?;
 
     Ok(Some(framed))
 }

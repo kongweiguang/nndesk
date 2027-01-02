@@ -17,9 +17,10 @@ use iroh::endpoint::Connection;
 use nndesk_application::AppError;
 use nndesk_protocol::{BulkChannelKind, DatagramPacket, FEAT_VIDEO_DELIVERY_FEEDBACK};
 use std::sync::{
-    Arc, Mutex, RwLock,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use crate::sync::FastRwLock;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -111,7 +112,7 @@ pub(crate) enum RouteEpochOutcome<T> {
 
 #[derive(Clone)]
 pub(crate) struct MediaRoute {
-    state: Arc<RwLock<(u64, QuicConn)>>,
+    state: Arc<FastRwLock<(u64, QuicConn)>>,
     epoch_tx: Arc<tokio::sync::watch::Sender<u64>>,
 }
 
@@ -120,22 +121,24 @@ impl MediaRoute {
     pub(crate) fn new(conn: Connection) -> Self {
         let (epoch_tx, _) = tokio::sync::watch::channel(0);
         Self {
-            state: Arc::new(RwLock::new((0, QuicConn::Iroh(conn)))),
+            state: Arc::new(FastRwLock::new((0, QuicConn::Iroh(conn)))),
             epoch_tx: Arc::new(epoch_tx),
         }
     }
-    /// 快照在任何网络等待前释放锁。
+    /// 快照在任何网络等待前释放锁，使用无中毒读写锁避免单任务异常污染路由。
     pub(crate) fn snapshot(&self) -> (u64, QuicConn) {
-        self.state.read().unwrap().clone()
+        self.state.read().clone()
     }
     /// 仅读取当前路由代次，供显示槽位入队时在不克隆连接的前提下标记帧所属 epoch。
     pub(crate) fn epoch(&self) -> u64 {
-        self.state.read().unwrap().0
+        self.state.read().0
     }
-    /// 在同一写锁内发布单调内部代际；16 位线缆身份只在编码前导块时计算。
+    /// 在同一写锁内发布单调非零内部代际；回绕时跳过 `0`（保留作未初始化），
+    /// 16 位线缆身份由 `video_epoch::to_wire_epoch` 严格执行 `u16::MAX -> 1` 非零回绕（B06）。
     pub(crate) fn publish(&self, conn: QuicConn) -> u64 {
-        let mut state = self.state.write().unwrap();
-        let epoch = state.0.checked_add(1).expect("路由内部代际耗尽");
+        let mut state = self.state.write();
+        let next = state.0.wrapping_add(1);
+        let epoch = if next == 0 { 1 } else { next };
         *state = (epoch, conn);
         self.epoch_tx.send_replace(epoch);
         epoch
@@ -322,5 +325,4 @@ pub(crate) async fn pump_datagrams(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/direct_sidecar_liveness.rs"]
 mod tests;

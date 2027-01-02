@@ -13,7 +13,7 @@ use crate::quic_adapter::QuicConn;
 use iroh::endpoint::{ReadError, RecvStream, VarInt};
 use nndesk_application::ports::transport::IncomingVideoFrame;
 use nndesk_protocol::{
-    DatagramPacket, FrameFlags, VIDEO_FRAME_HEADER_SIZE, VideoFrameHeader, WireVideoCodec,
+    DatagramPacket, FrameFlags, VIDEO_FRAME_HEADER_SIZE, VideoFrameHeader,
 };
 use tokio::{sync::Semaphore, task::JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -36,44 +36,8 @@ pub type DeliveryFeedbackCallback = Arc<dyn Fn(DatagramPacket) + Send + Sync>;
 
 const MAX_CONCURRENT_VIDEO_RECEIVERS: usize = 16;
 
-/// 单条入站视频 GoP Uni-Stream 读取结束的显式分类结果。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VideoGopStreamOutcome {
-    /// 对端在完整帧边界正常结束流（EOF）。
-    Completed,
-    /// 对端发送 `RESET_STREAM` 或在帧头/帧载荷读取中途半截断开，主控端需按需发送 `RequestIdr`。
-    StreamReset {
-        display_id: Option<u16>,
-        partial_frame_seq: Option<u64>,
-    },
-    /// 收到非法帧头，本地主动拦截丢弃该子流。
-    InvalidHeader,
-}
-
-/// 从首帧半截被 `RESET_STREAM` 截断的帧头前缀字节中抢救 `display_id` 与 `frame_seq` 归因：
-/// - `VideoFrameHeader` 大端布局中 `[0..8]` 为 `frame_seq`、`[16..18]` 为 `display_id`、`[18]` 为 `codec`、`[19]` 为 `flags`；
-/// - 已读满 `>= 20` 字节且 `codec`/`flags` 合法，或已读满 `>= 18` 字节且 `display_id < MAX_TRACKED_DISPLAYS` 时，
-///   可精确还原所属屏幕，彻底消除多屏会话下新订阅副屏首帧 Reset 丢失 `display_id` 的盲区。
-pub fn salvage_partial_header_attribution(header_prefix: &[u8]) -> (Option<u16>, Option<u64>) {
-    if header_prefix.len() < 18 {
-        return (None, None);
-    }
-    let seq = u64::from_be_bytes(header_prefix[0..8].try_into().expect("8-byte seq"));
-    let display_id = u16::from_be_bytes(header_prefix[16..18].try_into().expect("2-byte display"));
-    if header_prefix.len() >= 20 {
-        let valid_meta = WireVideoCodec::from_byte(header_prefix[18]).is_ok()
-            && FrameFlags::from_bits(header_prefix[19]).is_ok();
-        if valid_meta {
-            return (Some(display_id), Some(seq));
-        }
-        return (None, None);
-    }
-    if usize::from(display_id) < MAX_TRACKED_DISPLAYS {
-        (Some(display_id), Some(seq))
-    } else {
-        (None, None)
-    }
-}
+pub use crate::video_receiver_header::{VideoGopStreamOutcome, salvage_partial_header_attribution};
+use crate::video_receiver_header::{HeaderReadResult, read_header_preserving_prefix};
 
 /// Plane 2 视频接收循环的交付反馈上下文，收拢协商门禁、回传回调与多屏追踪状态。
 pub struct VideoReceiverFeedbackConfig {
@@ -239,70 +203,6 @@ pub async fn run_video_receiver_with_feedback(
     }
 }
 
-enum HeaderReadResult {
-    Complete([u8; VIDEO_FRAME_HEADER_SIZE]),
-    CleanEof,
-    ConnectionLost,
-    /// `LOSSLESS_STILL` 非参考短命子流在帧头阶段被抢占 Reset：静默丢弃不向上游报错。
-    LosslessStillAborted,
-    ResetOrTruncated {
-        salvaged_display_id: Option<u16>,
-        salvaged_seq: Option<u64>,
-    },
-}
-
-/// 判断已读到的帧头前缀是否已明确标识为 `LOSSLESS_STILL` 非参考静帧子流。
-fn is_lossless_still_header_prefix(header_prefix: &[u8]) -> bool {
-    header_prefix.len() >= 20
-        && WireVideoCodec::from_byte(header_prefix[18]).is_ok()
-        && FrameFlags::from_bits(header_prefix[19]).is_ok_and(FrameFlags::is_lossless_still)
-}
-
-/// 分段读取 28 字节视频帧头：保留已到达前缀字节，使流在帧头中途被 `Reset` 时仍能抢救 `display_id` 归因。
-async fn read_header_preserving_prefix(recv: &mut RecvStream) -> HeaderReadResult {
-    let mut buf = [0u8; VIDEO_FRAME_HEADER_SIZE];
-    let mut filled = 0usize;
-    while filled < VIDEO_FRAME_HEADER_SIZE {
-        match recv.read(&mut buf[filled..]).await {
-            Ok(Some(0)) | Ok(None) => {
-                if filled == 0 {
-                    return HeaderReadResult::CleanEof;
-                }
-                if is_lossless_still_header_prefix(&buf[..filled]) {
-                    return HeaderReadResult::LosslessStillAborted;
-                }
-                let (salvaged_display_id, salvaged_seq) =
-                    salvage_partial_header_attribution(&buf[..filled]);
-                return HeaderReadResult::ResetOrTruncated {
-                    salvaged_display_id,
-                    salvaged_seq,
-                };
-            }
-            Ok(Some(n)) => {
-                filled = filled.saturating_add(n);
-            }
-            Err(ReadError::ConnectionLost(_)) => return HeaderReadResult::ConnectionLost,
-            Err(ReadError::Reset(code))
-                if code == VarInt::from_u32(STILL_REFINEMENT_RESET_ERROR_CODE) =>
-            {
-                return HeaderReadResult::LosslessStillAborted;
-            }
-            Err(_) => {
-                if is_lossless_still_header_prefix(&buf[..filled]) {
-                    return HeaderReadResult::LosslessStillAborted;
-                }
-                let (salvaged_display_id, salvaged_seq) =
-                    salvage_partial_header_attribution(&buf[..filled]);
-                return HeaderReadResult::ResetOrTruncated {
-                    salvaged_display_id,
-                    salvaged_seq,
-                };
-            }
-        }
-    }
-    HeaderReadResult::Complete(buf)
-}
-
 /// 读取单条入站视频 GoP Uni-Stream：按 QUIC 单调流序号送入 `IncomingVideoQueue`，
 /// 确保 `draining_gop` 晚于新 IDR 到达的迟到旧帧被严密丢弃，并在 `Reset` 时精确回传屏幕与序号上下文。
 pub async fn read_video_gop_stream(
@@ -406,15 +306,24 @@ async fn read_namespaced_stream(
         if is_lossless_still {
             // 非参考无损静帧独立子流：遇 Reset 静默丢弃半帧，绝不上报 `StreamReset` 误发 `RequestIdr`，
             // 也不污染 GoP `stream_id` 水位或 `VideoDeliveryFeedback`。
-            let mut payload = vec![0u8; header.payload_len as usize];
-            if header.payload_len > 0 && recv.read_exact(&mut payload).await.is_err() {
-                trace!(
-                    frame_seq = header.frame_seq,
-                    display_id = header.display_id,
-                    "LOSSLESS_STILL 子流载荷被抢占或中断，已静默丢弃"
-                );
-                return VideoGopStreamOutcome::Completed;
-            }
+            // 按需增量读取（初始容量封顶 64 KiB），阻断恶意假头诱发瞬时 32 MiB OOM（#18.1）。
+            let payload = match crate::slab_pool::read_exact_incremental_vec(
+                &mut recv,
+                &[],
+                header.payload_len as usize,
+            )
+            .await
+            {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    trace!(
+                        frame_seq = header.frame_seq,
+                        display_id = header.display_id,
+                        "LOSSLESS_STILL 子流载荷被抢占或中断，已静默丢弃"
+                    );
+                    return VideoGopStreamOutcome::Completed;
+                }
+            };
             if permitted.is_some_and(|limit| limit.load(Ordering::Acquire) != frame_generation) {
                 return VideoGopStreamOutcome::Completed;
             }
@@ -448,34 +357,42 @@ async fn read_namespaced_stream(
             None
         };
 
-        let mut payload = vec![0u8; header.payload_len as usize];
-        if header.payload_len > 0
-            && let Err(err) = recv.read_exact(&mut payload).await
+        // 按需增量读取载荷（初始容量封顶 64 KiB），防止 16 路并发假头触发 512 MiB OOM（#18.1）。
+        let payload = match crate::slab_pool::read_exact_incremental_vec(
+            &mut recv,
+            &[],
+            header.payload_len as usize,
+        )
+        .await
         {
-            if matches!(
-                err,
-                iroh::endpoint::ReadExactError::ReadError(ReadError::Reset(code))
-                    if code == VarInt::from_u32(STILL_REFINEMENT_RESET_ERROR_CODE)
-            ) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                let err: iroh::endpoint::ReadExactError = err.into();
+                if matches!(
+                    err,
+                    iroh::endpoint::ReadExactError::ReadError(ReadError::Reset(code))
+                        if code == VarInt::from_u32(STILL_REFINEMENT_RESET_ERROR_CODE)
+                ) {
+                    return VideoGopStreamOutcome::Completed;
+                }
+                if is_read_exact_stream_reset(&err, false) {
+                    backlog
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .record_received_reset();
+                    trace!(
+                        frame_seq = header.frame_seq,
+                        error = ?err,
+                        "入站视频 GoP Uni-Stream 在载荷阶段被 reset 或半截断开"
+                    );
+                    return VideoGopStreamOutcome::StreamReset {
+                        display_id: Some(header.display_id),
+                        partial_frame_seq: Some(header.frame_seq),
+                    };
+                }
                 return VideoGopStreamOutcome::Completed;
             }
-            if is_read_exact_stream_reset(&err, false) {
-                backlog
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .record_received_reset();
-                trace!(
-                    frame_seq = header.frame_seq,
-                    error = ?err,
-                    "入站视频 GoP Uni-Stream 在载荷阶段被 reset 或半截断开"
-                );
-                return VideoGopStreamOutcome::StreamReset {
-                    display_id: Some(header.display_id),
-                    partial_frame_seq: Some(header.frame_seq),
-                };
-            }
-            return VideoGopStreamOutcome::Completed;
-        }
+        };
 
         let wire_bytes = VIDEO_FRAME_HEADER_SIZE.saturating_add(payload.len());
         let frame_seq = header.frame_seq;
@@ -487,11 +404,14 @@ async fn read_namespaced_stream(
                 let mut guard = tracker
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let Some(incarnation_id) = incarnation else {
+                    return VideoGopStreamOutcome::Completed;
+                };
                 if permitted.is_some_and(|limit| limit.load(Ordering::Acquire) != frame_generation)
                     || !guard.accept_stream_frame(
                         display_id,
                         frame_generation,
-                        incarnation.expect("已绑定显示槽生命期"),
+                        incarnation_id,
                         stream_identity & crate::video_epoch::STREAM_MASK,
                         keyframe,
                         now,

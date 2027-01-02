@@ -55,7 +55,7 @@ impl Cursor {
     }
 
     /// 为握手设置唯一可接收的栅栏，预期不得绕过退役与回放状态。
-    pub(crate) fn expect(&mut self, nonce: Option<u64>) {
+    pub(crate) fn set_expected_nonce(&mut self, nonce: Option<u64>) {
         self.expected_nonce = nonce;
     }
 
@@ -132,7 +132,7 @@ impl ControlIngress {
 
     /// 绑定当前握手期望接收的 `DirectSwitchReady` 轮次号（设为 `None` 表示解除绑定）。
     pub(crate) async fn set_expected_direct_nonce(&self, nonce: Option<u64>) {
-        self.cursor.lock().await.expect(nonce);
+        self.cursor.lock().await.set_expected_nonce(nonce);
     }
 
     /// 将已结束或取消的轮次号加入退役集合，阻止迟到栅栏污染后续轮次。
@@ -241,11 +241,11 @@ impl ControlIngress {
             };
             let delivered = {
                 let mut cursor = self.cursor.lock().await;
-                if cursor.nonce != Some(nonce) {
+                let Some(delivered) = cursor.record_delivery(nonce) else {
                     break;
-                }
+                };
                 permit.send(Ok(Some(msg)));
-                cursor.record_delivery(nonce).expect("直连轮次已校验")
+                delivered
             };
             receipts.send_replace(Some((nonce, delivered)));
         }
