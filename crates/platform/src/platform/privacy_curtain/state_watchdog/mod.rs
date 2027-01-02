@@ -263,18 +263,44 @@ pub fn recover_lingering_global_state_with_custom_healer(
 }
 
 /// 看门狗子进程核心阻塞等待与唤醒自愈入口。
+///
+/// 安全约束（Finding 4.2）：若旧进程 P1 被强杀后新进程 P2 快速重启并覆盖写入 `state_watchdog.json`，
+/// P1 的看门狗必须校验 `manifest.parent_pid == parent_pid`：不匹配时绝不执行急救或删除 P2 的守护清单；
+/// 在执行完急救后删除清单前再次复核 `parent_pid`，彻底消除跨代次误删与误恢复竞态。
 pub fn run_watchdog_child_blocking(parent_pid: u32, state_dir: &Path) {
     let clean_disarmed = wait_for_parent_death_or_disarm(parent_pid);
     if clean_disarmed && load_watchdog_manifest(state_dir).ok().flatten().is_none() {
         return;
     }
+    let _ = run_watchdog_heal_if_owner(parent_pid, state_dir, None);
+}
+
+/// 仅在 `state_watchdog.json` 仍归属指定 `parent_pid` 时执行急救与清单清理（返回是否触发了急救）。
+/// 拆出可注入 `custom_healer` 的纯决策入口，便于单元测试零子进程确定性覆盖 P1→P2 快速重启竞态。
+pub fn run_watchdog_heal_if_owner(
+    parent_pid: u32,
+    state_dir: &Path,
+    custom_healer: Option<&mut dyn FnMut()>,
+) -> bool {
     let Some(manifest) = load_watchdog_manifest(state_dir).ok().flatten() else {
-        return;
+        return false;
     };
-    let _ = remove_watchdog_manifest(state_dir);
-    if !manifest.active_reasons.is_empty() {
-        execute_idempotent_emergency_heal_with(state_dir, &manifest.active_reasons, None);
+    if manifest.parent_pid != parent_pid {
+        return false;
     }
+    let healed = !manifest.active_reasons.is_empty() || custom_healer.is_some();
+    if healed {
+        execute_idempotent_emergency_heal_with(state_dir, &manifest.active_reasons, custom_healer);
+    }
+    // 复核磁盘清单仍归属当前已退出的父进程，防止急救期间新进程 P2 重写清单被误删。
+    if load_watchdog_manifest(state_dir)
+        .ok()
+        .flatten()
+        .is_some_and(|latest| latest.parent_pid == parent_pid)
+    {
+        let _ = remove_watchdog_manifest(state_dir);
+    }
+    healed
 }
 
 /// 获取或懒初始化进程全局看门狗控制器并在其上执行闭包。

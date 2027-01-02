@@ -464,7 +464,7 @@ impl AccountSyncManager {
                     debug!("入站预检合并云端白名单失败：{err}");
                 }
             },
-            Ok(Err(err)) if err.contains("unauthorized") => {
+            Ok(Err(err)) if err.is_unauthorized() => {
                 warn!("入站预检发现桌面端账号令牌已失效，清理过期会话：{err}");
                 drop(_sync_guard);
                 if let Err(clear_err) = self.clear_local_session_if_generation(expected_gen).await {

@@ -165,6 +165,52 @@ impl AccountSyncManager {
         });
     }
 
+    /// 远端请求返回 401 时在释放同步锁后清理失效会话，统一转为向上的中文错误字符串。
+    async fn handle_mutation_error(
+        &self,
+        err: nndesk_platform::cloud::ServerApiError,
+        generation: u64,
+        action: &str,
+    ) -> String {
+        if err.is_unauthorized()
+            && let Err(clear_err) = self.clear_local_session_if_generation(generation).await
+        {
+            warn!("{action}发现失效令牌，但清理本地会话失败：{clear_err}");
+        }
+        err.to_string()
+    }
+
+    /// 在 `sync_lock` 与 Scope/代次双重约束下执行单台主机 PATCH 并在成功后提交本地视图。
+    async fn patch_device_and_commit(
+        self: &Arc<Self>,
+        endpoint_id: &EndpointIdentity,
+        req: PatchDeviceRequest,
+        expected_scope: &AccountScope,
+        expected_gen: u64,
+    ) -> Result<Device, String> {
+        let _guard = self.lock_sync().await;
+        let (sess, scope, generation) = self
+            .mutation_context_for_scope(expected_scope, expected_gen)
+            .await?;
+        self.ensure_device_in_scope(&scope, endpoint_id).await?;
+        self.ensure_device_mutation_context(Some(expected_scope), expected_gen)?;
+        let view = match self
+            .api
+            .patch_device(&sess.server_url, &sess.token, endpoint_id.as_str(), &req)
+            .await
+        {
+            Ok(view) => view,
+            Err(err) => {
+                drop(_guard);
+                return Err(self
+                    .handle_mutation_error(err, generation, "变更账号设备")
+                    .await);
+            }
+        };
+        self.commit_server_host_view(&scope, endpoint_id, &view, generation)
+            .await
+    }
+
     /// 服务端优先重命名账号主机；兼容入口在调用时捕获上下文，再进入统一的 Scope 约束路径。
     pub async fn rename_synced_device(
         self: &Arc<Self>,
@@ -189,21 +235,11 @@ impl AccountSyncManager {
             return Err("设备名称不能为空".to_owned());
         }
         let name: String = trimmed.chars().take(64).collect();
-        let _guard = self.lock_sync().await;
-        let (sess, scope, generation) = self
-            .mutation_context_for_scope(expected_scope, expected_gen)
-            .await?;
-        self.ensure_device_in_scope(&scope, endpoint_id).await?;
-        self.ensure_device_mutation_context(Some(expected_scope), expected_gen)?;
         let req = PatchDeviceRequest {
             name: Some(name),
             ..PatchDeviceRequest::default()
         };
-        let view = self
-            .api
-            .patch_device(&sess.server_url, &sess.token, endpoint_id.as_str(), &req)
-            .await?;
-        self.commit_server_host_view(&scope, endpoint_id, &view, generation)
+        self.patch_device_and_commit(endpoint_id, req, expected_scope, expected_gen)
             .await
     }
 
@@ -226,21 +262,11 @@ impl AccountSyncManager {
         expected_scope: &AccountScope,
         expected_gen: u64,
     ) -> Result<Device, String> {
-        let _guard = self.lock_sync().await;
-        let (sess, scope, generation) = self
-            .mutation_context_for_scope(expected_scope, expected_gen)
-            .await?;
-        self.ensure_device_in_scope(&scope, endpoint_id).await?;
-        self.ensure_device_mutation_context(Some(expected_scope), expected_gen)?;
         let req = PatchDeviceRequest {
             favorite: Some(favorite),
             ..PatchDeviceRequest::default()
         };
-        let view = self
-            .api
-            .patch_device(&sess.server_url, &sess.token, endpoint_id.as_str(), &req)
-            .await?;
-        self.commit_server_host_view(&scope, endpoint_id, &view, generation)
+        self.patch_device_and_commit(endpoint_id, req, expected_scope, expected_gen)
             .await
     }
 
@@ -270,10 +296,19 @@ impl AccountSyncManager {
             favorite: Some(next_favorite),
             ..PatchDeviceRequest::default()
         };
-        let view = self
+        let view = match self
             .api
             .patch_device(&sess.server_url, &sess.token, endpoint_id.as_str(), &req)
-            .await?;
+            .await
+        {
+            Ok(view) => view,
+            Err(err) => {
+                drop(_guard);
+                return Err(self
+                    .handle_mutation_error(err, generation, "变更账号设备")
+                    .await);
+            }
+        };
         if !self.session_generation_matches_for_mutation(&scope, expected_gen) {
             return Err(
                 "账号会话已切换，服务器已接受变更但未写入本地；请刷新当前账号设备".to_owned(),
@@ -319,17 +354,7 @@ impl AccountSyncManager {
                 ..PatchDeviceRequest::default()
             },
         };
-        let _guard = self.lock_sync().await;
-        let (sess, scope, generation) = self
-            .mutation_context_for_scope(expected_scope, expected_gen)
-            .await?;
-        self.ensure_device_in_scope(&scope, endpoint_id).await?;
-        self.ensure_device_mutation_context(Some(expected_scope), expected_gen)?;
-        let view = self
-            .api
-            .patch_device(&sess.server_url, &sess.token, endpoint_id.as_str(), &req)
-            .await?;
-        self.commit_server_host_view(&scope, endpoint_id, &view, generation)
+        self.patch_device_and_commit(endpoint_id, req, expected_scope, expected_gen)
             .await
     }
 
@@ -356,9 +381,16 @@ impl AccountSyncManager {
             .await?;
         self.ensure_device_in_scope(&scope, endpoint_id).await?;
         self.ensure_device_mutation_context(Some(expected_scope), expected_gen)?;
-        self.api
+        if let Err(err) = self
+            .api
             .delete_device(&sess.server_url, &sess.token, endpoint_id.as_str())
-            .await?;
+            .await
+        {
+            drop(_guard);
+            return Err(self
+                .handle_mutation_error(err, generation, "删除账号设备")
+                .await);
+        }
         let _op_guard = self.session_op_lock.lock().await;
         if !self.session_generation_matches_for_mutation(&scope, generation) {
             return Err("账号会话已切换，服务器已接受删除但未修改当前设备簿".to_owned());

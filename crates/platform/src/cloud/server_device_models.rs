@@ -14,6 +14,7 @@ pub struct ServerDeviceView {
     #[serde(default)]
     pub role: Option<String>,
     pub favorite: bool,
+    #[serde(default)]
     pub wol_mac: Option<String>,
     #[serde(default)]
     pub wol_broadcast: Option<String>,

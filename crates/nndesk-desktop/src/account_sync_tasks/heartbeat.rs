@@ -4,7 +4,6 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_platform::cloud::is_device_unbound_error;
 use nndesk_session_core::ports::transport::TransportEndpoint;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
@@ -76,7 +75,7 @@ impl AccountSyncManager {
                                 .await
                             {
                                 Ok(_) => {}
-                                Err(err) if err.contains("unauthorized") => {
+                                Err(err) if err.is_unauthorized() => {
                                     warn!("30s 心跳检测到账号会话令牌已失效，自动切回未登录态：{err}");
                                     if let Err(clear_err) = mgr
                                         .clear_local_session_if_generation(expected_gen)
@@ -86,7 +85,7 @@ impl AccountSyncManager {
                                     }
                                     break;
                                 }
-                                Err(err) if is_device_unbound_error(&err) => {
+                                Err(err) if err.is_device_unbound() => {
                                     warn!("30s 心跳发现本机主机已被账号解绑，停止自动重绑：{err}");
                                     if let Err(policy_err) =
                                         mgr.set_local_host_unbound_if_generation(expected_gen, true)
@@ -94,7 +93,7 @@ impl AccountSyncManager {
                                         warn!("解绑后立即撤销动态信任失败：{policy_err}");
                                     }
                                 }
-                                Err(err) if err.contains("not_found") => {
+                                Err(err) if err.is_not_found() => {
                                     let _ = mgr.register_local_and_sync_with_rebind(false).await;
                                     continue;
                                 }
@@ -127,7 +126,7 @@ impl AccountSyncManager {
                                     warn!("心跳同步后发布有效访问策略失败：{err}");
                                 }
                             }
-                            Err(err) if err.contains("unauthorized") => {
+                            Err(err) if err.is_unauthorized() => {
                                 warn!("心跳设备同步检测到账号令牌失效，自动切回未登录态：{err}");
                                 drop(_sync_guard);
                                 if let Err(clear_err) = mgr

@@ -106,6 +106,11 @@ fn write_and_sync_staging(
     let mut file = options
         .open(staging_path)
         .map_err(|err| InfraError::storage_io("创建临时暂存文件", err))?;
+    // 在 Windows 上必须在写入敏感字节及原子替换前即锁定 Owner+SYSTEM+Administrators 受保护 DACL。
+    #[cfg(all(feature = "desktop", windows))]
+    if restrict_owner_only {
+        crate::platform::win_service::apply_owner_system_admins_file_dacl(staging_path)?;
+    }
     file.write_all(content)
         .map_err(|err| InfraError::storage_io("写入临时暂存文件", err))?;
     file.sync_all()

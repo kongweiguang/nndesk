@@ -10,7 +10,6 @@ pub(in crate::account_sync) use relay_sync::urls_contain_relay;
 
 use std::sync::atomic::Ordering;
 
-use nndesk_platform::cloud::is_device_unbound_error;
 use nndesk_proto::{AccountScope, EndpointIdentity};
 use nndesk_session_core::ports::transport::TransportEndpoint;
 use tracing::debug;
@@ -128,11 +127,11 @@ impl AccountSyncManager {
             {
                 Ok(_) => {}
                 Err(err) => {
-                    if err.contains("unauthorized") {
+                    if err.is_unauthorized() {
                         drop(_sync_guard);
                         let _ = self.clear_local_session_if_generation(expected_gen).await;
                     }
-                    return Err(err);
+                    return Err(err.to_string());
                 }
             }
             if !self.ensure_register_context(&scope, expected_gen, force_rebind)? {
@@ -222,21 +221,21 @@ impl AccountSyncManager {
                         deferred_host_name = Some((view_endpoint, view.name.clone()));
                     }
                 }
-                Err(err) if is_device_unbound_error(&err) => {
+                Err(err) if err.is_device_unbound() => {
                     self.set_local_host_unbound_if_generation(expected_gen, true)?;
                     if force_rebind {
                         return Err(nndesk_ui::i18n::tf(
                             "desktop.account.device_still_unbound",
-                            &[("error", &err)],
+                            &[("error", &err.to_string())],
                         ));
                     }
                 }
                 Err(err) => {
-                    if err.contains("unauthorized") {
+                    if err.is_unauthorized() {
                         drop(_sync_guard);
                         let _ = self.clear_local_session_if_generation(expected_gen).await;
                     }
-                    return Err(err);
+                    return Err(err.to_string());
                 }
             }
         }
@@ -252,11 +251,11 @@ impl AccountSyncManager {
         {
             Ok(resp) => resp,
             Err(err) => {
-                if err.contains("unauthorized") {
+                if err.is_unauthorized() {
                     drop(_sync_guard);
                     let _ = self.clear_local_session_if_generation(expected_gen).await;
                 }
-                return Err(err);
+                return Err(err.to_string());
             }
         };
         // 普通委派登录只注册纯主控 V，不能误要求 H；独立重绑定及外部 H 重绑必须验证目标 Host。

@@ -207,7 +207,7 @@ impl AccountSyncManager {
                     name: Some(clean.clone()),
                     ..PatchDeviceRequest::default()
                 };
-                let view = self
+                let view = match self
                     .api
                     .patch_device(
                         &sess.server_url,
@@ -215,7 +215,21 @@ impl AccountSyncManager {
                         initial_endpoint.as_str(),
                         &req,
                     )
-                    .await?;
+                    .await
+                {
+                    Ok(view) => view,
+                    Err(err) => {
+                        if err.is_unauthorized() {
+                            drop(_sync_guard);
+                            if let Err(clear_err) =
+                                self.clear_local_session_if_generation(expected_gen).await
+                            {
+                                warn!("修改本机名称发现失效令牌，但清理本地会话失败：{clear_err}");
+                            }
+                        }
+                        return Err(err.to_string());
+                    }
+                };
                 if self
                     .ensure_session_context_matches(expected_gen, &initial_scope)
                     .is_err()

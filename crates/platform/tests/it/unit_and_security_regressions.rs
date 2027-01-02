@@ -355,3 +355,94 @@ mod win_window_fit_unit_tests {
         }
     }
 }
+
+/// Finding 4.2 回归：模拟 P1 被强杀后 P2 快速重启覆盖 `state_watchdog.json`，
+/// P1 的看门狗不得执行急救，也不得删除归属 P2 的守护清单。
+#[test]
+fn state_watchdog_ignores_and_preserves_newer_pid_manifest() {
+    use nndesk_platform::platform::state_watchdog::{
+        StateWatchdogManifest, WatchdogGuardReason, run_watchdog_heal_if_owner,
+        state_watchdog_manifest_path,
+    };
+    use std::collections::BTreeSet;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let manifest_path = state_watchdog_manifest_path(tmp.path());
+    let mut reasons = BTreeSet::new();
+    reasons.insert(WatchdogGuardReason::SimulatedGlobalMutationProbe);
+    let p2_manifest = StateWatchdogManifest {
+        parent_pid: 2002,
+        active_reasons: reasons,
+    };
+    let raw = serde_json::to_vec(&p2_manifest).expect("serialize p2 manifest");
+    std::fs::write(&manifest_path, raw).expect("write p2 manifest");
+
+    // 旧代次 P1 看门狗唤醒时必须跳过急救（不写探针标记）并保留 P2 的清单。
+    let marker_path = tmp.path().join("state_watchdog_probe_healed.marker");
+    assert!(!run_watchdog_heal_if_owner(1001, tmp.path(), None));
+    assert!(!marker_path.exists());
+    assert!(manifest_path.exists());
+
+    // 当真正归属者 P2 退出时，允许执行急救（写入探针标记）并清理清单。
+    assert!(run_watchdog_heal_if_owner(2002, tmp.path(), None));
+    assert!(marker_path.exists());
+    assert!(!manifest_path.exists());
+}
+
+/// Finding 4.4 回归：Windows `atomic_write_secret_file` 在写入敏感内容前应用受保护 DACL。
+#[cfg(windows)]
+#[test]
+fn atomic_write_secret_file_applies_protected_windows_dacl() {
+    use nndesk_platform::storage::atomic::atomic_write_secret_file;
+    use windows::{
+        Win32::{
+            Foundation::{HLOCAL, LocalFree},
+            Security::{
+                Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT},
+                DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl, PSECURITY_DESCRIPTOR,
+                SE_DACL_PROTECTED, SECURITY_DESCRIPTOR_CONTROL,
+            },
+        },
+        core::PCWSTR,
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let secret_path = tmp.path().join("vault.key");
+    atomic_write_secret_file(&secret_path, b"super-secret-bytes").expect("write secret file");
+    assert_eq!(
+        std::fs::read(&secret_path).expect("read secret file"),
+        b"super-secret-bytes"
+    );
+
+    let wide: Vec<u16> = secret_path
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            PCWSTR(wide.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            None,
+            None,
+            &mut sd,
+        )
+    };
+    assert_eq!(status.0, 0, "GetNamedSecurityInfoW failed: {}", status.0);
+    let mut control = 0u16;
+    let mut revision = 0u32;
+    unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) }
+        .expect("GetSecurityDescriptorControl");
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+    }
+    let control = SECURITY_DESCRIPTOR_CONTROL(control);
+    assert!(
+        (control & SE_DACL_PROTECTED) == SE_DACL_PROTECTED,
+        "secret file DACL must be protected (no inheritance): {control:?}"
+    );
+}

@@ -6398,6 +6398,7 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "uuid",
+ "webpki-roots",
  "windows 0.62.2",
  "zbus 5.19.0",
  "zeroize",
