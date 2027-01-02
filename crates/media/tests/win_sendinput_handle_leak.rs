@@ -7,6 +7,7 @@
 //! - 将本用例独立为单测试集成二进制，在不添加 sleep、重试或放宽阈值的前提下保证测量纯净。
 //!
 //! @author kongweiguang
+#![cfg(all(feature = "desktop", windows))]
 
 use nndesk_media::input::win_sendinput::WinSendInputWorker;
 
