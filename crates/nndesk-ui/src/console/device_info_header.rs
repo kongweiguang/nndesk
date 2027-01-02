@@ -212,7 +212,7 @@ fn status_pill(theme: ThemeTokens, online: Option<bool>) -> AnyElement {
 }
 
 /// 统一修饰只读复制按钮的图标、语义反馈色、文案与提示，保持调用点 ID 明文可见以守护只读契约。
-pub(super) fn style_copy_button(
+pub(in crate::console) fn style_copy_button(
     btn: Button,
     theme: ThemeTokens,
     copied: bool,

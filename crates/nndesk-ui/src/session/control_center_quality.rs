@@ -9,15 +9,18 @@ use gpui_kit::{
 use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 
 #[path = "quality_model.rs"]
-mod model;
+pub(super) mod model;
+pub use crate::session::quality_gates::{
+    chroma_444_pill_disabled_reason, hdr10_switch_disabled, hdr10_switch_disabled_reason,
+    hdr10_switch_toggle_block_reason, hevc_pill_disabled_reason,
+    hevc_pill_disabled_reason_for_endpoints, resolve_quality_negotiation_feedback,
+};
 pub use model::{
     BitrateChoice, PendingQualityCodecChange, QualityCodecSettlement, QualityNegotiationFeedback,
-    chroma_444_pill_disabled_reason, collect_applicable_codec_adjustment_reasons,
-    effective_quality_format, guard_software_codec_profile_change, hdr10_switch_disabled,
-    hdr10_switch_disabled_reason, hdr10_switch_toggle_block_reason, hevc_pill_disabled_reason,
-    hevc_pill_disabled_reason_for_endpoints, resolve_bitrate_slider_event,
-    resolve_chroma_hdr_transition, resolve_quality_negotiation_feedback,
-    settle_pending_quality_codec_change, settle_pending_quality_codec_change_with_context,
+    collect_applicable_codec_adjustment_reasons, effective_quality_format,
+    guard_software_codec_profile_change, resolve_bitrate_slider_event,
+    resolve_chroma_hdr_transition, settle_pending_quality_codec_change,
+    settle_pending_quality_codec_change_with_context,
 };
 
 use crate::{
@@ -59,7 +62,7 @@ pub(crate) fn render_quality_tab(
     };
 
     let bitrate_trough = apple_segmented_trough(theme)
-        .child(bitrate_pill(
+        .child(super::control_center_quality_pills::bitrate_pill(
             "cc-q-br-auto",
             crate::i18n::t("session.control_center.quality_auto"),
             BitrateChoice::Auto,
@@ -67,7 +70,7 @@ pub(crate) fn render_quality_tab(
             theme,
             cx,
         ))
-        .child(bitrate_pill(
+        .child(super::control_center_quality_pills::bitrate_pill(
             "cc-q-br-smooth",
             crate::i18n::t("session.control_center.quality_smooth"),
             BitrateChoice::Preset(BitrateChoice::HD_KBPS),
@@ -75,7 +78,7 @@ pub(crate) fn render_quality_tab(
             theme,
             cx,
         ))
-        .child(bitrate_pill(
+        .child(super::control_center_quality_pills::bitrate_pill(
             "cc-q-br-balanced",
             crate::i18n::t("session.control_center.quality_balanced"),
             BitrateChoice::Preset(BitrateChoice::ULTRA_HD_KBPS),
@@ -83,7 +86,7 @@ pub(crate) fn render_quality_tab(
             theme,
             cx,
         ))
-        .child(bitrate_pill(
+        .child(super::control_center_quality_pills::bitrate_pill(
             "cc-q-br-high",
             crate::i18n::t("session.control_center.quality_high"),
             BitrateChoice::Preset(BitrateChoice::ORIGINAL_KBPS),
@@ -163,7 +166,7 @@ pub(crate) fn render_quality_tab(
         ))
         .child(
             apple_segmented_trough(theme)
-                .child(fps_pill(
+                .child(super::control_center_quality_pills::fps_pill(
                     "cc-q-fps-30",
                     "30",
                     30,
@@ -171,7 +174,7 @@ pub(crate) fn render_quality_tab(
                     theme,
                     cx,
                 ))
-                .child(fps_pill(
+                .child(super::control_center_quality_pills::fps_pill(
                     "cc-q-fps-60",
                     "60",
                     60,
@@ -179,7 +182,7 @@ pub(crate) fn render_quality_tab(
                     theme,
                     cx,
                 ))
-                .child(fps_pill(
+                .child(super::control_center_quality_pills::fps_pill(
                     "cc-q-fps-90",
                     "90",
                     90,
@@ -187,7 +190,7 @@ pub(crate) fn render_quality_tab(
                     theme,
                     cx,
                 ))
-                .child(fps_pill(
+                .child(super::control_center_quality_pills::fps_pill(
                     "cc-q-fps-144",
                     "144",
                     144,
@@ -270,7 +273,7 @@ pub(crate) fn render_quality_tab(
                             );
                             return;
                         }
-                        let base = effective_profile_snapshot(view);
+                        let base = super::control_center_quality_pills::effective_profile_snapshot(view);
                         let (next, _) = resolve_chroma_hdr_transition(
                             &base,
                             Some(ChromaSubsampling::Yuv420),
@@ -298,7 +301,7 @@ pub(crate) fn render_quality_tab(
                             view.show_banner_with_tone(BannerTone::Info, reason, cx);
                             return;
                         }
-                        let base = effective_profile_snapshot(view);
+                        let base = super::control_center_quality_pills::effective_profile_snapshot(view);
                         let (next, _) = resolve_chroma_hdr_transition(
                             &base,
                             Some(ChromaSubsampling::Yuv444),
@@ -311,7 +314,7 @@ pub(crate) fn render_quality_tab(
         )
         .child(
             apple_segmented_trough(theme)
-                .child(codec_pill(
+                .child(super::control_center_quality_pills::codec_pill(
                     "cc-q-codec-hevc",
                     "HEVC",
                     VideoCodecKind::Hevc,
@@ -320,7 +323,7 @@ pub(crate) fn render_quality_tab(
                     theme,
                     cx,
                 ))
-                .child(codec_pill(
+                .child(super::control_center_quality_pills::codec_pill(
                     "cc-q-codec-h264",
                     "H.264",
                     VideoCodecKind::H264,
@@ -352,7 +355,7 @@ pub(crate) fn render_quality_tab(
                     view.show_banner_with_tone(BannerTone::Info, reason, cx);
                     return;
                 }
-                let base = effective_profile_snapshot(view);
+                let base = super::control_center_quality_pills::effective_profile_snapshot(view);
                 let (next, _) = resolve_chroma_hdr_transition(&base, None, Some(*checked), true);
                 view.apply_quality_format_profile_change(next, false, cx);
             }),
@@ -433,116 +436,3 @@ pub(crate) fn render_quality_tab(
         .into_any_element()
 }
 
-/// 渲染码率策略预设分段项；不提前乐观覆写 `custom_bitrate_enabled`，仅在桥接提交成功后更新状态。
-fn bitrate_pill(
-    id: &'static str,
-    label: &'static str,
-    choice: BitrateChoice,
-    selected: bool,
-    theme: ThemeTokens,
-    cx: &mut Context<RemoteSessionView>,
-) -> AnyElement {
-    apple_segment_item(
-        id,
-        label,
-        selected,
-        false,
-        theme,
-        cx.listener(move |view, _, _, cx| {
-            let _ = view.select_bitrate_choice(choice, cx);
-        }),
-    )
-}
-
-/// 渲染目标帧率分段胶囊按钮。
-fn fps_pill(
-    id: &'static str,
-    label: &'static str,
-    fps: u16,
-    current_fps: u16,
-    theme: ThemeTokens,
-    cx: &mut Context<RemoteSessionView>,
-) -> AnyElement {
-    apple_segment_item(
-        id,
-        label,
-        current_fps == fps,
-        false,
-        theme,
-        cx.listener(move |view, _, _, cx| {
-            let mut next = view.snapshot.profile.clone();
-            next.target_fps = fps;
-            view.apply_profile_with_note(
-                next,
-                crate::i18n::tf(
-                    "session.control_center.quality_fps_switched",
-                    &[("fps", &fps.to_string())],
-                ),
-                cx,
-            );
-        }),
-    )
-}
-
-/// 生成以权威协商格式（缺失时回退 `profile`）为基线的配置副本，避免基于未生效请求值计算降级联动。
-fn effective_profile_snapshot(view: &RemoteSessionView) -> nndesk_domain::StreamProfile {
-    let mut base = view.snapshot.profile.clone();
-    let (codec, chroma, depth) =
-        effective_quality_format(&view.snapshot.profile, view.snapshot.negotiated.as_ref());
-    base.preferred_codec = codec;
-    base.chroma = chroma;
-    base.color_depth = depth;
-    base
-}
-
-/// 渲染视频编码器分段胶囊按钮；统一经单飞等待态提交并在切回 H.264 时按真实基线标记降级说明。
-fn codec_pill(
-    id: &'static str,
-    label: &'static str,
-    codec: VideoCodecKind,
-    current: VideoCodecKind,
-    disabled_reason: Option<&'static str>,
-    theme: ThemeTokens,
-    cx: &mut Context<RemoteSessionView>,
-) -> AnyElement {
-    apple_segment_item(
-        id,
-        label,
-        current == codec,
-        disabled_reason.is_some(),
-        theme,
-        cx.listener(move |view, _, _, cx| {
-            // `apple_segment_item` 仅视觉置灰仍触发回调；按点击瞬间最新快照二次核验双端能力。
-            let live_disabled = match codec {
-                VideoCodecKind::Hevc => hevc_pill_disabled_reason_for_endpoints(
-                    view.control_ack_snapshot().hardware_codec_enabled,
-                    view.snapshot.local_supports_hevc,
-                    view.snapshot.remote_video_capabilities,
-                    view.pending_quality_codec_change.is_some(),
-                ),
-                VideoCodecKind::H264 => view
-                    .pending_quality_codec_change
-                    .is_some()
-                    .then(|| crate::i18n::t("session.control_center.quality_codec_pending")),
-                VideoCodecKind::Av1 => view
-                    .pending_quality_codec_change
-                    .is_some()
-                    .then(|| crate::i18n::t("session.control_center.quality_codec_pending")),
-            };
-            if let Some(reason) = live_disabled.or(disabled_reason) {
-                view.show_banner_with_tone(BannerTone::Info, reason, cx);
-                return;
-            }
-            let mut next = effective_profile_snapshot(view);
-            let downgraded = codec == VideoCodecKind::H264
-                && (next.chroma == ChromaSubsampling::Yuv444
-                    || next.color_depth == ColorDepth::Bit10);
-            next.preferred_codec = codec;
-            if codec == VideoCodecKind::H264 {
-                next.chroma = ChromaSubsampling::Yuv420;
-                next.color_depth = ColorDepth::Bit8;
-            }
-            view.apply_quality_format_profile_change(next, downgraded, cx);
-        }),
-    )
-}

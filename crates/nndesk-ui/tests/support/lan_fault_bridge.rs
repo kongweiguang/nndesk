@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+use crate::support::InMemoryUiBridge;
 use std::sync::{Arc, Mutex};
 
 use nndesk_application::{
@@ -10,7 +11,7 @@ use nndesk_application::{
 };
 use nndesk_domain::{Device, DeviceId, QuickLaunchPreset, TransferId};
 use nndesk_ui::{
-    DeviceActionContext, InMemoryUiBridge, LocalNodeStatus, SessionLaunchRequest,
+    DeviceActionContext, LocalNodeStatus, SessionLaunchRequest,
     TransferProgressItem, UiAppBridge,
 };
 

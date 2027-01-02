@@ -30,7 +30,7 @@ pub use bridge::{
     AccountSessionSnapshot, AssistAuthMode, AudioDeviceItem, ConsoleLinkDiagOutcome,
     CursorShapeUpdate, DeviceActionContext, DisplayModeDescriptor, DriverChoiceOption,
     DriverReadiness, FsDirectoryListing, HardwareCodecMode, HardwareCodecStatusSnapshot,
-    HostPlatformCapabilities, HostServiceStatusSnapshot, InMemoryUiBridge,
+    HostPlatformCapabilities, HostServiceStatusSnapshot,
     IncomingControllerSession, InstalledAppDescriptor, LocalNetProbeSnapshot, LocalNodeStatus,
     MacKeyMapping, MacModifierTarget, OfferedRemoteFilesSummary, PeripheralDriverSnapshot,
     PortForwardRuleView, RegistrationError, RegistrationErrorKind, RegistrationMode, RemoteFsEntry,
