@@ -3,8 +3,8 @@
 
 use super::*;
 use nndesk_core::host::auth::fit_dimensions_within_caps;
-use nndesk_core::ports::media::CursorInfo;
-use nndesk_proto::CodecCapabilities;
+use nndesk_core::ports::media::{CursorInfo, EncodedPacketMeta, EncoderConfig, VideoEncoder};
+use nndesk_proto::{CodecCapabilities, VideoCodecKind};
 
 /// 只在测试里记录实际送入编码器的宽高，独立核对原始屏幕与输出码流的尺寸。
 struct SizeProbe;
@@ -12,7 +12,7 @@ struct SizeProbe;
 impl VideoEncoder for SizeProbe {
     /// 复用现有测试编码器的虚拟格式。
     fn kind(&self) -> VideoCodecKind {
-        DummyEncoder.kind()
+        DummyEncoder::h264_sw().kind()
     }
 
     /// 无需真实硬编或屏幕录制权限。
@@ -34,7 +34,7 @@ impl VideoEncoder for SizeProbe {
         frame: &CapturedFrame,
         out: &mut Vec<u8>,
     ) -> Result<EncodedPacketMeta, AppError> {
-        let meta = DummyEncoder.encode(frame, out)?;
+        let meta = DummyEncoder::h264_sw().encode(frame, out)?;
         out.extend_from_slice(&frame.width.to_be_bytes());
         out.extend_from_slice(&frame.height.to_be_bytes());
         Ok(meta)

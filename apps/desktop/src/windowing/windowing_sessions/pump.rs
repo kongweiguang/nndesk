@@ -131,15 +131,14 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                             }
                             Some(frame)
                         }
+                        #[cfg(target_os = "windows")]
                         crate::windowing::surface::SurfaceDispatchOutcome::PresentedNative {
                             frame_seq,
                             resolution,
                             state_changed,
-                            #[cfg(target_os = "windows")]
                             surface,
                         } => {
                             native_presented_seq = Some(frame_seq);
-                            #[cfg(target_os = "windows")]
                             session_for_pump
                                 .record_presented_win_surface(secondary_display_id, surface);
                             if secondary_display_id.is_none()

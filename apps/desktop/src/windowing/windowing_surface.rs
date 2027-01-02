@@ -62,6 +62,7 @@ pub(crate) struct WindowNativeSurfaceState {
     #[cfg(target_os = "windows")]
     win_presenter: Option<crate::win_video_surface::WinVideoSurfacePresenter>,
     native_active: bool,
+    #[cfg(target_os = "windows")]
     last_resolution: (u32, u32),
     consecutive_skipped_native: u32,
 }
@@ -69,11 +70,11 @@ pub(crate) struct WindowNativeSurfaceState {
 /// 单帧 `DecodedSurface` 分发后的高层结果，供窗口泵决定是否回退 BGRA 渲染或切换镂空态。
 pub(crate) enum SurfaceDispatchOutcome {
     /// 已通过原生 GPU 零拷贝表面完成上屏，UI 仅需在镂空态或分辨率变化时刷新外壳。
+    #[cfg(target_os = "windows")]
     PresentedNative {
         frame_seq: u64,
         resolution: (u32, u32),
         state_changed: bool,
-        #[cfg(target_os = "windows")]
         surface: nndesk_media::frame_pool::D3d11SharedVideoSurface,
     },
     /// macOS 零拷贝 `CVPixelBuffer` 交由 `RemoteSessionView::push_mac_pixel_buffer` 直通 Metal。
@@ -153,7 +154,6 @@ impl WindowNativeSurfaceState {
             DecodedSurface::GpuMac(mac) => {
                 self.consecutive_skipped_native = 0;
                 self.native_active = true;
-                self.last_resolution = (mac.width, mac.height);
                 SurfaceDispatchOutcome::PresentedMac(mac)
             }
             #[cfg(windows)]
