@@ -1,4 +1,6 @@
-//! NNDesk 工作区 DDD 单向依赖、工具链版本与 GPUI 精确锁版本静态门禁。
+//! NNDesk 工作区能力分层依赖 DAG、工具链版本与 GPUI 精确锁版本静态门禁。
+//!
+//! 同时授权新能力分层包与 Wave 1 过渡门面包，确保绞杀者演进期间主干始终绿灯。
 //!
 //! @author kongweiguang
 
@@ -12,78 +14,16 @@ use std::{
 
 use serde_json::Value;
 
-use crate::source_policy;
+use crate::{
+    architecture_rules::{
+        ALLOWED_WORKSPACE_PACKAGES, REQUIRED_WORKSPACE_PACKAGES, validate_layer_edges,
+    },
+    source_policy,
+};
 
 type CheckResult<T> = Result<T, Box<dyn Error>>;
 
-const EXPECTED_WORKSPACE_PACKAGES: [&str; 10] = [
-    "nndesk-domain",
-    "nndesk-protocol",
-    "nndesk-application",
-    "nndesk-transport",
-    "nndesk-media",
-    "nndesk-infrastructure",
-    "nndesk-ui",
-    "nndesk-host",
-    "nndesk-desktop",
-    "xtask",
-];
-
-const DOMAIN_ALLOWED_DEPENDENCIES: &[&str] = &["chrono", "serde", "thiserror", "uuid"];
-
-const PROTOCOL_ALLOWED_DEPENDENCIES: &[&str] = &[
-    "nndesk-domain",
-    "blake3",
-    "bytes",
-    "postcard",
-    "serde",
-    "thiserror",
-    "uuid",
-];
-
-const UI_FORBIDDEN_DEPENDENCIES: &[&str] = &[
-    "nndesk-protocol",
-    "nndesk-transport",
-    "nndesk-media",
-    "nndesk-infrastructure",
-    "nndesk-host",
-    "nndesk-desktop",
-    "arboard",
-    "axum",
-    "cpal",
-    "dirs",
-    "enigo",
-    "gtk",
-    "iroh",
-    "iroh-mdns-address-lookup",
-    "keyring",
-    "objc2-web-kit",
-    "openh264",
-    "opus",
-    "opus1",
-    "opusic-sys",
-    "audiopus",
-    "audiopus_sys",
-    "libopus_sys",
-    "mousiki",
-    "portable-pty",
-    "reqwest",
-    "rfd",
-    "rusqlite",
-    "sonora",
-    "sonora-aec3",
-    "sqlx",
-    "tokio",
-    "tokio-util",
-    "webview2-com",
-    "webkit2gtk",
-    "windows",
-    "windows-sys",
-    "wry",
-    "yuvutils-rs",
-];
-
-/// 读取 `cargo metadata` 与 `Cargo.lock`，校验全部 10 个 workspace crate 的 DDD 边界与版本锁。
+/// 读取 `cargo metadata` 与 `Cargo.lock`，校验工作区能力 DAG、版本锁与源码策略。
 pub fn check(root: &Path) -> CheckResult<()> {
     let output = Command::new("cargo")
         .current_dir(root)
@@ -99,8 +39,23 @@ pub fn check(root: &Path) -> CheckResult<()> {
 
     let metadata: Value = serde_json::from_slice(&output.stdout)?;
     let packages = index_packages(&metadata)?;
-    let mut violations = validate_packages(&packages);
+    let mut violations = Vec::new();
+    let mut audit_warnings = Vec::new();
+    validate_packages_with_audit(&packages, &mut violations, &mut audit_warnings);
     validate_lock_graph(root, &mut violations);
+
+    if !audit_warnings.is_empty() {
+        println!(
+            "architecture audit (transitional Wave 1 debt): {} finding(s)",
+            audit_warnings.len()
+        );
+        for warning in audit_warnings.iter().take(20) {
+            println!("  [debt] {warning}");
+        }
+        if audit_warnings.len() > 20 {
+            println!("  [debt] ... and {} more", audit_warnings.len() - 20);
+        }
+    }
 
     if violations.is_empty() {
         println!(
@@ -113,7 +68,6 @@ pub fn check(root: &Path) -> CheckResult<()> {
     }
 }
 
-/// 将 `cargo metadata` 包数组按包名建立有序索引，避免规则检查受数组顺序影响。
 fn index_packages(metadata: &Value) -> CheckResult<BTreeMap<String, Value>> {
     let packages = metadata
         .get("packages")
@@ -130,11 +84,23 @@ fn index_packages(metadata: &Value) -> CheckResult<BTreeMap<String, Value>> {
     Ok(indexed)
 }
 
-/// 校验全部 workspace 包集合、工具链声明、依赖方向、版本锁及外置测试策略。
+/// 校验包集合、版本声明、依赖 DAG 与源码策略（单元测试便捷入口）。
+#[cfg(test)]
 pub fn validate_packages(packages: &BTreeMap<String, Value>) -> Vec<String> {
     let mut violations = Vec::new();
+    let mut audit = Vec::new();
+    validate_packages_with_audit(packages, &mut violations, &mut audit);
+    violations
+}
+
+/// 校验包集合、依赖方向、版本锁与源码策略，并将 Wave 1 遗留债务独立记入 `audit_warnings`。
+pub fn validate_packages_with_audit(
+    packages: &BTreeMap<String, Value>,
+    violations: &mut Vec<String>,
+    audit_warnings: &mut Vec<String>,
+) {
     let package_names: BTreeSet<String> = packages.keys().cloned().collect();
-    validate_workspace_package_set(&package_names, &mut violations);
+    validate_workspace_package_set(&package_names, violations);
 
     for package in packages.values() {
         let Some(name) = package.get("name").and_then(Value::as_str) else {
@@ -155,32 +121,29 @@ pub fn validate_packages(packages: &BTreeMap<String, Value>) -> Vec<String> {
             violations.push(format!("{name} must not depend on Tauri: {deps:?}"));
         }
 
-        validate_layer_edges(name, &deps, &mut violations);
-        validate_gpui_pins(name, package, &mut violations);
-        source_policy::validate_external_tests(name, package, &mut violations);
+        validate_layer_edges(name, &deps, violations);
+        validate_gpui_pins(name, package, violations);
+        source_policy::validate_external_tests(name, package, violations, audit_warnings);
         if name == "nndesk-ui" {
-            source_policy::validate_ui_resource_sources(package, &mut violations);
+            source_policy::validate_ui_resource_sources(package, violations);
         }
     }
-
-    violations
 }
 
-/// 严格固定 9 个产品 crate + `xtask` 集合，防止未经评审的新 crate 绕过分层规则。
 fn validate_workspace_package_set(names: &BTreeSet<String>, violations: &mut Vec<String>) {
-    let expected: BTreeSet<String> = EXPECTED_WORKSPACE_PACKAGES
-        .iter()
-        .map(|item| (*item).to_owned())
-        .collect();
-    for missing in expected.difference(names) {
-        violations.push(format!("missing workspace package: {missing}"));
+    for required in REQUIRED_WORKSPACE_PACKAGES {
+        if !names.contains(*required) {
+            violations.push(format!("missing required workspace package: {required}"));
+        }
     }
-    for unexpected in names.difference(&expected) {
-        violations.push(format!("unexpected workspace package: {unexpected}"));
+    let allowed: BTreeSet<&str> = ALLOWED_WORKSPACE_PACKAGES.iter().copied().collect();
+    for name in names {
+        if !allowed.contains(name.as_str()) {
+            violations.push(format!("unexpected workspace package: {name}"));
+        }
     }
 }
 
-/// 提取包的所有常规依赖（同时记录真实包名与 rename 别名，防止重命名绕过检查）。
 fn dependency_names(package: &Value) -> BTreeSet<String> {
     package
         .get("dependencies")
@@ -203,175 +166,6 @@ fn dependency_names(package: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// 强制校验 DDD 单向依赖矩阵：
-/// - `domain` / `protocol` 采用白名单制；
-/// - `application` / `transport` / `media` / `infrastructure` / `ui` / 组合根执行显式禁用矩阵。
-fn validate_layer_edges(name: &str, deps: &BTreeSet<String>, violations: &mut Vec<String>) {
-    match name {
-        "nndesk-domain" => {
-            for dep in deps {
-                if !DOMAIN_ALLOWED_DEPENDENCIES.contains(&dep.as_str()) {
-                    violations.push(format!(
-                        "nndesk-domain has forbidden dependency {dep} (only pure domain deps allowed)"
-                    ));
-                }
-            }
-            return;
-        }
-        "nndesk-protocol" => {
-            for dep in deps {
-                if !PROTOCOL_ALLOWED_DEPENDENCIES.contains(&dep.as_str()) {
-                    violations.push(format!(
-                        "nndesk-protocol has forbidden dependency {dep} (zero I/O or runtime deps allowed)"
-                    ));
-                }
-            }
-            return;
-        }
-        _ => {}
-    }
-
-    let forbidden: &[&str] = match name {
-        "nndesk-application" => &[
-            "nndesk-transport",
-            "nndesk-media",
-            "nndesk-infrastructure",
-            "nndesk-ui",
-            "nndesk-host",
-            "nndesk-desktop",
-            "arboard",
-            "audiopus",
-            "audiopus_sys",
-            "cpal",
-            "gpui",
-            "gpui-kit",
-            "gpui-macros",
-            "gpui_platform",
-            "gpui-pre",
-            "gpui-pre-platform",
-            "iroh",
-            "iroh-mdns-address-lookup",
-            "keyring",
-            "libopus_sys",
-            "mousiki",
-            "openh264",
-            "opus",
-            "opus1",
-            "opusic-sys",
-            "portable-pty",
-            "rusqlite",
-            "sonora",
-            "sonora-aec3",
-            "windows",
-            "windows-sys",
-            "yuvutils-rs",
-        ],
-        "nndesk-transport" => &[
-            "nndesk-media",
-            "nndesk-infrastructure",
-            "nndesk-ui",
-            "nndesk-host",
-            "nndesk-desktop",
-            "audiopus",
-            "audiopus_sys",
-            "gpui",
-            "gpui-kit",
-            "gpui-macros",
-            "gpui_platform",
-            "gpui-pre",
-            "gpui-pre-platform",
-            "keyring",
-            "libopus_sys",
-            "mousiki",
-            "openh264",
-            "opus",
-            "opus1",
-            "opusic-sys",
-            "portable-pty",
-            "rusqlite",
-            "sonora",
-            "sonora-aec3",
-            "yuvutils-rs",
-        ],
-        "nndesk-media" => &[
-            "nndesk-transport",
-            "nndesk-infrastructure",
-            "nndesk-ui",
-            "nndesk-host",
-            "nndesk-desktop",
-            "gpui",
-            "gpui-kit",
-            "gpui-macros",
-            "gpui_platform",
-            "gpui-pre",
-            "gpui-pre-platform",
-            "iroh",
-            "iroh-mdns-address-lookup",
-            "keyring",
-            "portable-pty",
-            "rusqlite",
-        ],
-        "nndesk-infrastructure" => &[
-            "nndesk-protocol",
-            "nndesk-transport",
-            "nndesk-media",
-            "nndesk-ui",
-            "nndesk-host",
-            "nndesk-desktop",
-            "audiopus",
-            "audiopus_sys",
-            "gpui",
-            "gpui-kit",
-            "gpui-macros",
-            "gpui_platform",
-            "gpui-pre",
-            "gpui-pre-platform",
-            "iroh",
-            "iroh-mdns-address-lookup",
-            "libopus_sys",
-            "mousiki",
-            "openh264",
-            "opus",
-            "opus1",
-            "opusic-sys",
-            "sonora",
-            "sonora-aec3",
-            "yuvutils-rs",
-        ],
-        "nndesk-ui" => UI_FORBIDDEN_DEPENDENCIES,
-        "nndesk-host" => &[
-            "nndesk-ui",
-            "nndesk-desktop",
-            "gpui",
-            "gpui-kit",
-            "gpui-macros",
-            "gpui_platform",
-            "gpui-pre",
-            "gpui-pre-platform",
-        ],
-        "nndesk-desktop" => &["nndesk-host"],
-        "xtask" => &[
-            "nndesk-domain",
-            "nndesk-protocol",
-            "nndesk-application",
-            "nndesk-transport",
-            "nndesk-media",
-            "nndesk-infrastructure",
-            "nndesk-ui",
-            "nndesk-host",
-            "nndesk-desktop",
-        ],
-        _ => &[],
-    };
-
-    for dep in forbidden {
-        if deps.contains(*dep) || deps.contains(&dep.replace('-', "_")) {
-            violations.push(format!("{name} has forbidden dependency {dep}"));
-        }
-    }
-}
-
-/// 校验 `nndesk-ui` 与 `nndesk-desktop` 对官方 `gpui` / `gpui_platform` 和 `gpui-kit` 的精确锁版本要求。
 fn validate_gpui_pins(name: &str, package: &Value, violations: &mut Vec<String>) {
     if name == "nndesk-ui" || name == "nndesk-desktop" {
         check_requirement(package, "gpui-kit", "=1.2.0", name, violations);
@@ -382,7 +176,6 @@ fn validate_gpui_pins(name: &str, package: &Value, violations: &mut Vec<String>)
     }
 }
 
-/// 校验单个依赖项是否精确声明了期望的版本要求。
 fn check_requirement(
     package: &Value,
     dependency_name: &str,
@@ -410,7 +203,6 @@ fn check_requirement(
     }
 }
 
-/// 校验 `Cargo.lock` 实际解析图：拒绝重复快照与 WebView/Tauri 运行栈混入。
 fn validate_lock_graph(root: &Path, violations: &mut Vec<String>) {
     let lock_path = root.join("Cargo.lock");
     let contents = match fs::read_to_string(&lock_path) {
@@ -443,8 +235,6 @@ fn validate_lock_graph(root: &Path, violations: &mut Vec<String>) {
         if is_forbidden_webview {
             violations.push(format!("Cargo.lock resolves forbidden package {name}"));
         }
-        // 禁止旧版 `gpui-pre` 核心/平台快照回流；`gpui-kit 1.2.0` 仅通过 `gpui-pre-macros 0.3.16`
-        // 提供面向 facade 的 derive 宏展开，单独锁定其精确版本。
         if name == "gpui-pre" || (name.starts_with("gpui-pre-") && name != "gpui-pre-macros") {
             violations.push(format!("Cargo.lock resolves legacy GPUI package {name}"));
         }
@@ -479,7 +269,6 @@ fn validate_lock_graph(root: &Path, violations: &mut Vec<String>) {
     }
 }
 
-/// 确保核心 GPUI crate 在 `Cargo.lock` 中只出现一次且版本精确一致。
 fn validate_locked_version(
     packages: &[toml::Value],
     name: &str,

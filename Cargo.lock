@@ -6253,8 +6253,8 @@ name = "nndesk-domain"
 version = "0.1.62"
 dependencies = [
  "chrono",
- "serde",
- "thiserror 2.0.21",
+ "nndesk-proto",
+ "serde_json",
  "uuid",
 ]
 
@@ -6355,14 +6355,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "nndesk-proto"
+version = "0.1.62"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "chrono",
+ "postcard",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "nndesk-protocol"
 version = "0.1.62"
 dependencies = [
- "blake3",
  "nndesk-domain",
+ "nndesk-proto",
  "postcard",
  "serde",
- "thiserror 2.0.21",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "nndesk-testkit"
+version = "0.1.62"
+dependencies = [
+ "nndesk-proto",
  "uuid",
 ]
 

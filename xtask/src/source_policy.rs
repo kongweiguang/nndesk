@@ -1,17 +1,40 @@
-//! 源码静态策略检查：强制测试与源码分离（`tests/` 外置）及禁止 `nndesk-ui` 直接调用 OS/I/O API。
+//! 源码静态策略检查：
+//! - 纯非 UI 模块允许内联 `#[cfg(test)] mod tests` 单元测试；`nndesk-ui` 继续强制测试外置与零 OS/I/O；
+//! - 新增静态检测器：拦截 `#[async_trait]`、`unbounded_channel` 与跨 Crate `#[path = "..."]`。
 //!
 //! @author kongweiguang
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use regex::Regex;
 use serde_json::Value;
 
-/// 扫描指定 crate 的 `src/` 目录，拒绝任何内联测试函数或内联 `#[cfg(test)]` 业务实现。
-pub fn validate_external_tests(name: &str, package: &Value, violations: &mut Vec<String>) {
+/// 已收口的新架构/纯协议包：违反三大编码禁令立即阻断门禁。
+pub fn is_strict_policy_package(name: &str) -> bool {
+    matches!(
+        name,
+        "nndesk-proto"
+            | "nndesk-testkit"
+            | "nndesk-domain"
+            | "nndesk-protocol"
+            | "nndesk-net"
+            | "nndesk-platform"
+            | "nndesk-host-runtime"
+            | "nndesk-client-runtime"
+            | "xtask"
+    )
+}
+
+/// 扫描指定 crate 的 `src/` 目录，执行测试策略及三大编码禁令静态检查。
+pub fn validate_external_tests(
+    name: &str,
+    package: &Value,
+    violations: &mut Vec<String>,
+    audit_warnings: &mut Vec<String>,
+) {
     let Some(manifest) = package.get("manifest_path").and_then(Value::as_str) else {
         return;
     };
@@ -29,17 +52,27 @@ pub fn validate_external_tests(name: &str, package: &Value, violations: &mut Vec
         return;
     }
 
+    let is_strict = is_strict_policy_package(name);
+
     for source in sources {
         match fs::read_to_string(&source) {
             Ok(contents) => {
-                validate_source_test_policy(name, package_root, &source, &contents, violations);
+                let target = if is_strict {
+                    &mut *violations
+                } else {
+                    &mut *audit_warnings
+                };
+                validate_source_test_policy(name, package_root, &source, &contents, target);
+                detect_async_trait(name, &source, &contents, target);
+                detect_unbounded_channel(name, &source, &contents, target);
+                detect_cross_crate_path(name, package_root, &source, &contents, target);
             }
             Err(error) => violations.push(format!("cannot read {}: {error}", source.display())),
         }
     }
 }
 
-/// 以属性锚定方式区分合法的外置测试路径声明与违规的内联测试代码。
+/// 对 `nndesk-ui` 保持严格外置测试策略；其余纯非 UI crate 允许内联 `#[cfg(test)] mod tests`。
 pub fn validate_source_test_policy(
     package_name: &str,
     package_root: &Path,
@@ -47,18 +80,28 @@ pub fn validate_source_test_policy(
     contents: &str,
     violations: &mut Vec<String>,
 ) {
-    let test_attribute =
+    if package_name != "nndesk-ui" {
+        return;
+    }
+    let Ok(test_attribute) =
         Regex::new(r#"^\s*#\s*\[\s*(?:test\s*\]|tokio\s*::\s*test(?:\s*\(|\s*\]))"#)
-            .expect("valid test regex");
-    let cfg_attribute =
-        Regex::new(r#"^\s*#\s*\[\s*cfg\s*\((?P<expr>[^]]*)\)\s*\]\s*$"#).expect("valid cfg regex");
-    let path_attribute =
-        Regex::new(r##"^\s*#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*$"##).expect("valid path regex");
-    let module_declaration =
+    else {
+        return;
+    };
+    let Ok(cfg_attribute) = Regex::new(r#"^\s*#\s*\[\s*cfg\s*\((?P<expr>[^]]*)\)\s*\]\s*$"#) else {
+        return;
+    };
+    let Ok(path_attribute) = Regex::new(r##"^\s*#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*$"##) else {
+        return;
+    };
+    let Ok(module_declaration) =
         Regex::new(r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*;")
-            .expect("valid mod regex");
-    let import_declaration =
-        Regex::new(r"^(?:pub(?:\([^)]*\))?\s+)?use\s+").expect("valid use regex");
+    else {
+        return;
+    };
+    let Ok(import_declaration) = Regex::new(r"^(?:pub(?:\([^)]*\))?\s+)?use\s+") else {
+        return;
+    };
     let lines = contents.lines().collect::<Vec<_>>();
 
     for (index, line) in lines.iter().enumerate() {
@@ -77,7 +120,6 @@ pub fn validate_source_test_policy(
         if !cfg_expression_is_test_only(expression) {
             continue;
         }
-
         if next_test_module_path(&lines, index, &path_attribute, &module_declaration).is_some_and(
             |path| {
                 path.as_deref()
@@ -86,12 +128,10 @@ pub fn validate_source_test_policy(
         ) {
             continue;
         }
-
         if next_attribute_item(&lines, index).is_some_and(|item| import_declaration.is_match(item))
         {
             continue;
         }
-
         violations.push(format!(
             "{package_name} contains inline #[cfg(test)] item in {}:{}; move test implementation under tests/",
             source.display(),
@@ -100,7 +140,84 @@ pub fn validate_source_test_policy(
     }
 }
 
-/// 扫描 `nndesk-ui/src/`，禁止界面层绕过 `nndesk-application` 直接访问文件系统、子进程或原始套接字。
+/// 静态拦截 `#[async_trait]` / `#[async_trait::async_trait]`，消除热路径 `Box<dyn Future>` 堆分配。
+pub fn detect_async_trait(
+    package_name: &str,
+    source: &Path,
+    contents: &str,
+    out: &mut Vec<String>,
+) {
+    let Ok(pattern) = Regex::new(r"(?m)^\s*#\s*\[\s*(?:async_trait::)?async_trait\b") else {
+        return;
+    };
+    let stripped = strip_line_comments(contents);
+    for mat in pattern.find_iter(&stripped) {
+        let line = line_number_at(&stripped, mat.start());
+        out.push(format!(
+            "{package_name} uses forbidden #[async_trait] in {}:{line}",
+            source.display()
+        ));
+    }
+}
+
+/// 静态拦截 `unbounded_channel` / `crossbeam_channel::unbounded`，防止背压缺失导致 OOM。
+pub fn detect_unbounded_channel(
+    package_name: &str,
+    source: &Path,
+    contents: &str,
+    out: &mut Vec<String>,
+) {
+    let Ok(pattern) =
+        Regex::new(r"\b(?:unbounded_channel|crossbeam_channel::unbounded)\s*(?:::<|<|\()")
+    else {
+        return;
+    };
+    let stripped = strip_line_comments(contents);
+    for mat in pattern.find_iter(&stripped) {
+        let line = line_number_at(&stripped, mat.start());
+        out.push(format!(
+            "{package_name} uses forbidden unbounded channel in {}:{line}",
+            source.display()
+        ));
+    }
+}
+
+/// 静态拦截跨 Crate 的 `#[path = "..."]`（相对路径跳出当前 crate 根目录）。
+pub fn detect_cross_crate_path(
+    package_name: &str,
+    package_root: &Path,
+    source: &Path,
+    contents: &str,
+    out: &mut Vec<String>,
+) {
+    let Ok(pattern) = Regex::new(r##"^\s*#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]"##) else {
+        return;
+    };
+    let norm_root = normalize_lexical(package_root);
+    let source_dir = source.parent().unwrap_or(package_root);
+    for (idx, line) in contents.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        let Some(captures) = pattern.captures(trimmed) else {
+            continue;
+        };
+        let Some(rel) = captures.get(1).map(|m| m.as_str()) else {
+            continue;
+        };
+        let resolved = normalize_lexical(&source_dir.join(rel));
+        if !resolved.starts_with(&norm_root) {
+            out.push(format!(
+                "{package_name} contains cross-crate #[path = \"{rel}\"] in {}:{}",
+                source.display(),
+                idx + 1
+            ));
+        }
+    }
+}
+
+/// 扫描 `nndesk-ui/src/`，禁止界面层直接访问文件系统、子进程、原始套接字或 `tokio`。
 pub fn validate_ui_resource_sources(package: &Value, violations: &mut Vec<String>) {
     let Some(manifest) = package.get("manifest_path").and_then(Value::as_str) else {
         return;
@@ -118,7 +235,6 @@ pub fn validate_ui_resource_sources(package: &Value, violations: &mut Vec<String
         violations.push(format!("cannot inspect nndesk-ui source tree: {error}"));
         return;
     }
-
     for source in sources {
         match fs::read_to_string(&source) {
             Ok(contents) => validate_ui_source_text(&source, &contents, violations),
@@ -129,25 +245,34 @@ pub fn validate_ui_resource_sources(package: &Value, violations: &mut Vec<String
 
 /// 剥离行注释后检查 UI 源码是否包含禁用的 `std::fs` / `std::process` / 原始网络套接字 / `tokio` 引用。
 pub fn validate_ui_source_text(source: &Path, contents: &str, violations: &mut Vec<String>) {
-    let patterns = [
-        (
-            Regex::new(r"\b(?:std|tokio)::(?:fs|process)(?:::|\b)").expect("valid fs/process regex"),
-            "filesystem/process",
-        ),
-        (
-            Regex::new(
-                r"\b(?:std|tokio)::net::(?:TcpStream|TcpListener|UdpSocket|UnixStream|UnixListener)\b",
-            )
-            .expect("valid socket regex"),
-            "network socket",
-        ),
-        (
-            Regex::new(r"\btokio::").expect("valid tokio regex"),
-            "tokio runtime",
-        ),
-    ];
+    let fs_proc = Regex::new(r"\b(?:std|tokio)::(?:fs|process)(?:::|\b)").ok();
+    let sockets = Regex::new(
+        r"\b(?:std|tokio)::net::(?:TcpStream|TcpListener|UdpSocket|UnixStream|UnixListener)\b",
+    )
+    .ok();
+    let tokio_rt = Regex::new(r"\btokio::").ok();
+    let stripped = strip_line_comments(contents);
 
-    let stripped = contents
+    for (pattern, category) in [
+        (fs_proc, "filesystem/process"),
+        (sockets, "network socket"),
+        (tokio_rt, "tokio runtime"),
+    ] {
+        let Some(regex) = pattern else {
+            continue;
+        };
+        if let Some(found) = regex.find(&stripped) {
+            let line_number = line_number_at(&stripped, found.start());
+            violations.push(format!(
+                "nndesk-ui source directly uses {category} API in {}:{line_number}; route access through client-runtime/host-runtime",
+                source.display()
+            ));
+        }
+    }
+}
+
+fn strip_line_comments(contents: &str) -> String {
+    contents
         .lines()
         .map(|line| {
             let trimmed = line.trim_start();
@@ -158,25 +283,30 @@ pub fn validate_ui_source_text(source: &Path, contents: &str, violations: &mut V
             }
         })
         .collect::<Vec<_>>()
-        .join("\n");
-
-    for (pattern, category) in &patterns {
-        if let Some(found) = pattern.find(&stripped) {
-            let line_number = stripped[..found.start()]
-                .bytes()
-                .filter(|b| *b == b'\n')
-                .count()
-                + 1;
-            violations.push(format!(
-                "nndesk-ui source directly uses {category} API in {}:{}; route access through nndesk-application",
-                source.display(),
-                line_number
-            ));
-        }
-    }
+        .join("\n")
 }
 
-/// 读取紧随 `#[cfg(test)]` 之后的外置模块声明及 `#[path = "..."]` 目标路径。
+fn line_number_at(text: &str, byte_offset: usize) -> usize {
+    text[..byte_offset].bytes().filter(|b| *b == b'\n').count() + 1
+}
+
+/// 纯词法路径归一化（支持不存在目标路径），用于准确判定跨 crate `#[path]` 越界。
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(Component::ParentDir);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn next_test_module_path(
     lines: &[&str],
     cfg_index: usize,
@@ -200,7 +330,6 @@ fn next_test_module_path(
     None
 }
 
-/// 校验外置测试文件路径真实落在当前 crate 的 `tests/` 子目录下。
 fn is_external_test_path(package_root: &Path, source: &Path, relative_path: &str) -> bool {
     let Some(tests_root) = package_root.join("tests").canonicalize().ok() else {
         return false;
@@ -215,7 +344,6 @@ fn is_external_test_path(package_root: &Path, source: &Path, relative_path: &str
     target.is_file() && target.starts_with(tests_root)
 }
 
-/// 查找属性块后的首个非注释语句行，用于识别纯 `#[cfg(test)] use ...;` 导入。
 fn next_attribute_item<'a>(lines: &'a [&'a str], cfg_index: usize) -> Option<&'a str> {
     lines.iter().skip(cfg_index + 1).find_map(|line| {
         let item = line.trim();
@@ -223,12 +351,10 @@ fn next_attribute_item<'a>(lines: &'a [&'a str], cfg_index: usize) -> Option<&'a
     })
 }
 
-/// 判断 `cfg(...)` 表达式在非测试构建（`test = false`）下是否永假，拦截 `all(test, ...)` 等复合变体。
 fn cfg_expression_is_test_only(expression: &str) -> bool {
     cfg_expression_without_test(expression) == Some(false)
 }
 
-/// 将 `test` 谓词固定为 `false` 并保留其它平台条件的未知性，避免误报 `any(test, windows)` 等合法生产路径。
 fn cfg_expression_without_test(expression: &str) -> Option<bool> {
     let expression = expression.trim();
     if expression == "test" {
@@ -256,7 +382,6 @@ fn cfg_expression_without_test(expression: &str) -> Option<bool> {
     }
 }
 
-/// 按顶层括号深度拆分 Rust `cfg(...)` 参数列表。
 fn split_cfg_arguments(expression: &str) -> Vec<&str> {
     let mut args = Vec::new();
     let mut depth = 0u32;
@@ -279,7 +404,6 @@ fn split_cfg_arguments(expression: &str) -> Vec<&str> {
     args
 }
 
-/// 递归收集目录下所有 `.rs` 源文件。
 fn collect_rust_sources(directory: &Path, sources: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;

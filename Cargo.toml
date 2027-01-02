@@ -2,6 +2,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/proto",
     "crates/domain",
     "crates/protocol",
     "crates/application",
@@ -11,6 +12,7 @@ members = [
     "crates/nndesk-ui",
     "crates/nndesk-host",
     "crates/nndesk-desktop",
+    "crates/testkit",
     "xtask",
 ]
 exclude = ["vendor/iroh-mdns-address-lookup"]
@@ -25,6 +27,7 @@ repository = "https://github.com/kongweiguang/nndesk.git"
 
 [workspace.dependencies]
 # 工作区内部 Crate
+nndesk-proto = { path = "crates/proto", version = "0.1.62" }
 nndesk-domain = { path = "crates/domain", version = "0.1.62" }
 nndesk-protocol = { path = "crates/protocol", version = "0.1.62" }
 nndesk-application = { path = "crates/application", version = "0.1.62" }
@@ -32,6 +35,7 @@ nndesk-transport = { path = "crates/transport", version = "0.1.62" }
 nndesk-media = { path = "crates/media", version = "0.1.62" }
 nndesk-infrastructure = { path = "crates/infrastructure", version = "0.1.62" }
 nndesk-ui = { path = "crates/nndesk-ui", version = "0.1.62" }
+nndesk-testkit = { path = "crates/testkit", version = "0.1.62" }
 
 # 核心基础与序列化
 async-trait = "0.1"
@@ -149,6 +153,9 @@ opt-level = 3
 
 # Windows 调试态在同一运行时收发文件、视频和控制包，批量帧编解码、QUIC 解析及 UDP 调度
 # 会耗尽收包预算。与媒体热路径一样优化协议和传输依赖，保留调试断言和溢出检查。
+[profile.dev.package.nndesk-proto]
+opt-level = 3
+
 [profile.dev.package.nndesk-protocol]
 opt-level = 3
 

@@ -1,102 +1,10 @@
-//! NNDesk 领域层：纯领域模型、显式状态机、不变量与安全规则，零运行态/I/O/平台依赖。
+//! NNDesk 领域层 Wave 1 兼容门面（全量重导出自 `nndesk-proto::domain`）。
+//!
+//! 设计原因：Wave 1 期间兄弟分支仍大量引用 `nndesk_domain::*`，
+//! 保留本薄门面以实现零导入破坏合流，待 Wave 2 全仓迁至 `nndesk-proto` 后整体下线。
 //!
 //! @author kongweiguang
 
-pub mod cursor;
-pub mod device;
-pub mod device_info;
-pub mod diagnostics;
-pub mod diagnostics_eval;
-pub mod diagnostics_local;
-pub mod diagnostics_rules;
-pub mod error;
-pub mod nat_profile;
-pub mod pinyin;
-pub mod registration;
-pub mod security;
-pub mod session;
-pub mod stream;
-pub mod terminal;
-pub mod transfer;
-pub mod traversal_policy;
-pub mod traversal_v3;
-pub mod virtual_display_classify;
+#![deny(clippy::unwrap_used, clippy::expect_used)]
 
-pub use cursor::{
-    CursorBackendCapabilities, CursorCaptureMode, CursorFallbackReason, CursorOverlayPlacement,
-    CursorPresentation, CursorRenderDecision, HostCursorResolution, ViewerCursorDecisionInput,
-    resolve_host_cursor_capture, resolve_viewer_cursor_decision,
-};
-pub use device::{
-    Device, DeviceDiscoverySource, DeviceId, DeviceOs, DeviceStatus, EndpointIdentity,
-    MAX_QUICK_LAUNCH_APPS, MAX_QUICK_LAUNCH_PRESETS, MacAddress, QuickAppLaunchMode,
-    QuickLaunchApp, QuickLaunchPreset, WakeOnLanConfig,
-};
-pub use device_info::{
-    AccountHostSnapshot, AccountScope, CloudControllerEntry, DeviceInfoItem, DeviceInfoKind,
-    LocalDeviceProvenance,
-};
-pub use diagnostics::{
-    LinkDiagReport, LinkPathMode, NatTopologyKind, PeerNetEnvSnapshot, RttStats, compute_rtt_stats,
-    throughput_mbps,
-};
-pub use diagnostics_eval::{
-    DiagHealthLevel, LinkDiagnosis, LinkQualityVerdict, LinkRootCause, diagnose_link,
-    evaluate_link_quality, ipv6_status_note,
-};
-pub use diagnostics_local::{
-    LocalEnvDiagnosis, LocalEnvStatus, build_local_ai_troubleshoot_prompt, diagnose_local_env,
-};
-pub use diagnostics_rules::{
-    AiPromptRole, DOMESTIC_STUN_HOSTS, NNDESK_DIRECT_PROCESS_NAMES, ProxyDirectTargets,
-    ProxyRuleFlavor, build_ai_troubleshoot_prompt, build_fake_ip_filter, build_proxy_direct_rules,
-    collect_direct_targets,
-};
-pub use error::{DomainError, DomainErrorCode};
-pub use nat_profile::{
-    FilteringBehavior, MAX_OBSERVED_PUBLIC_ADDRS, MappingBehavior, NatProfile, PortAllocation,
-};
-pub use pinyin::{char_pinyin, matches_app_query, to_pinyin_full, to_pinyin_initials};
-pub use registration::{RegistrationError, RegistrationErrorKind};
-pub use security::{
-    AccessDecision, AccessPolicy, BruteForceGuard, BruteForceRecord, PinRotationPolicy,
-    SAME_ACCOUNT_HOST_CONTROLLER_TRUST_LABEL, SAME_ACCOUNT_HOST_TRUST_LABEL,
-    SAME_ACCOUNT_MOBILE_TRUST_LABEL, TemporaryPin, TrustRecord,
-    is_dynamic_same_account_trust_label,
-};
-pub use session::{RemoteSession, SessionGeneration, SessionId, SessionPhase, SessionTransition};
-pub use stream::{
-    AccessMode, AudioDeviceBrief, BitrateMode, ChromaSubsampling, ColorDepth, CursorMode,
-    MAX_EXTEND_VIRTUAL_DISPLAYS, MAX_STREAM_BITRATE_KBPS, MAX_TOTAL_DISPLAYS,
-    MIN_STREAM_BITRATE_KBPS, P2pUpgradePhase, PrivacyScreenMode, QualityPreset, StreamProfile,
-    TelemetrySnapshot, TransportPathKind, VideoCodecKind, VirtualDisplayMode,
-};
-pub use terminal::{
-    MAX_PERSISTENT_TERMINAL_SESSIONS, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_TERMINAL_COLS,
-    MIN_TERMINAL_ROWS, TerminalSessionInfo, validate_terminal_dimensions,
-};
-pub use transfer::{
-    DEFAULT_TRANSFER_CHUNK_SIZE, MAX_TRANSFER_CHUNK_SIZE, PortForwardDirection, PortMappingRule,
-    PortProtocol, TransferDirection, TransferId, TransferState, TransferTask, TransferTaskSpec,
-};
-pub use traversal_policy::{
-    PunchRole, TraversalPlan, TraversalStrategy, plan_traversal, predicted_ports_for_peer,
-};
-pub use traversal_v3::{
-    DEFAULT_NOMINATION_GRACE_MS, EffectiveTraversalPlanV3, EgressBehavior, EgressNatProfile,
-    MAX_V3_EGRESS_PROFILES, MAX_V3_GUESSES, MAX_V3_NOMINATION_GRACE_MS, MAX_V3_PPS,
-    MAX_V3_PREDICTED_TARGETS, MAX_V3_PROBE_DURATION_MS, MAX_V3_SOCKETS,
-    MIN_BIRTHDAY_DIFFICULT_SOCKETS, MIN_BIRTHDAY_GUESSES, MOBILE_DEFAULT_MAX_PPS,
-    MOBILE_DEFAULT_MAX_SOCKETS, NatProfileV3, PARITY_EVEN_BIT, PARITY_ODD_BIT, PlanV3Input,
-    PortAllocationV3, Reachability, TraversalPlanV3, TraversalResourceLimit, TraversalRole,
-    TraversalTierBudget, TraversalV3AbortReason, derive_effective_plan_v3, plan_traversal_v3,
-    tier_budget_v3,
-};
-pub use virtual_display_classify::{
-    DISPLAY_MONITOR_ACTIVE_FLAG, DxgiOutputIncludeContext, DxgiRawOutputMeta, GdiMonitorRecord,
-    MS_BASIC_RENDER_DEVICE_ID, MS_BASIC_RENDER_VENDOR_ID, ResolvedWindowsDisplay,
-    VirtualDisplayDriverKind, WindowsDisplayCaptureSource, WindowsDxgiOutputCandidate,
-    WindowsGdiDisplayCandidate, classify_virtual_driver, is_microsoft_basic_render_adapter,
-    resolve_windows_display_topology, select_active_gdi_monitor, select_two_pass_dxgi_device_names,
-    should_include_dxgi_adapter_output, should_include_dxgi_adapter_output_with_gdi,
-};
+pub use nndesk_proto::domain::*;
