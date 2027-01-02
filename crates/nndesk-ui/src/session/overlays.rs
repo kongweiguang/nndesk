@@ -19,13 +19,13 @@ use gpui_kit::{
 use nndesk_domain::SessionPhase;
 
 #[path = "overlays_failed.rs"]
-mod failed;
+pub(super) mod failed;
 #[path = "overlays_offered_files.rs"]
 mod offered_files;
 #[path = "overlays_power.rs"]
 mod power;
 #[path = "overlays_waiting.rs"]
-mod waiting;
+pub(super) mod waiting;
 
 pub use failed::{
     FailedCardPresentation, build_failed_card_copy_text, build_failed_card_presentation,
@@ -46,7 +46,7 @@ pub use waiting::{
 };
 
 use failed::render_failed_card;
-use waiting::render_waiting_first_frame_card;
+use super::overlays_waiting_card::render_waiting_first_frame_card;
 
 use crate::{session::RemoteSessionView, theme::ThemeTokens};
 

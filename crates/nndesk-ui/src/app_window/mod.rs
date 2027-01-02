@@ -9,6 +9,7 @@ mod overlays;
 mod render;
 mod resize;
 pub mod state;
+mod state_ops;
 mod topbar;
 
 use std::{rc::Rc, sync::Arc, time::Duration};

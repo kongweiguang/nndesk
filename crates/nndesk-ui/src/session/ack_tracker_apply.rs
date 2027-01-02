@@ -7,23 +7,18 @@
 
 use nndesk_application::{RemotePowerAction, SystemControlKind};
 use nndesk_domain::PrivacyScreenMode;
-
 use crate::{
     bridge::SystemControlAck,
-    session::ack_tracker::{
-        AckOutcome, BannerTone, SystemControlAckTracker, TrackedSystemControlAck,
-    },
+    session::ack_tracker::{ AckOutcome, BannerTone, SystemControlAckTracker, },
 };
-
 /// 将实际生效防窥模式转换为面向用户的中文标签，用于诚实展示被控端降级后的状态。
-fn privacy_mode_label(mode: PrivacyScreenMode) -> &'static str {
+pub(super) fn privacy_mode_label(mode: PrivacyScreenMode) -> &'static str {
     match mode {
         PrivacyScreenMode::Off => crate::i18n::t("session.ack.privacy_off"),
         PrivacyScreenMode::BlackoutCurtain => crate::i18n::t("session.ack.privacy_curtain"),
         PrivacyScreenMode::MonitorPowerOff => crate::i18n::t("session.ack.privacy_poweroff"),
     }
 }
-
 impl SystemControlAckTracker {
     /// 本地发送失败：在同一状态机锁内按原请求序号撤销 pending 并生成错误反馈，
     /// 绝不改动上次权威已提交状态，也不覆盖更新请求的挂起槽。
@@ -34,12 +29,8 @@ impl SystemControlAckTracker {
         detail: &str,
     ) -> AckOutcome {
         let withdrawn = match action {
-            SystemControlKind::PrivacyScreen => {
-                self.withdraw_pending_privacy_request(Some(request_seq))
-            }
-            SystemControlKind::LockRemoteInput => {
-                self.withdraw_pending_input_lock_request(Some(request_seq))
-            }
+            SystemControlKind::PrivacyScreen => { self.withdraw_pending_privacy_request(Some(request_seq)) }
+            SystemControlKind::LockRemoteInput => { self.withdraw_pending_input_lock_request(Some(request_seq)) }
             _ => false,
         };
         if !withdrawn {
@@ -58,7 +49,6 @@ impl SystemControlAckTracker {
             ),
         )
     }
-
     /// 挂载和独占屏共用回执类型。挂载确认后只等拓扑，重复回执或迟到的拔除结果不再改变本次等待。
     pub fn apply_ack(&mut self, ack: &SystemControlAck) -> AckOutcome {
         let custom_detail = ack
@@ -66,7 +56,6 @@ impl SystemControlAckTracker {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
-
         match ack.action {
             SystemControlKind::PrivacyScreen => {
                 let Some(op) = self.pending_privacy_screen else {
@@ -83,9 +72,7 @@ impl SystemControlAckTracker {
                 self.privacy_outcome_unknown = false;
                 self.privacy_reconcile_seq = None;
                 if op.legacy_uncertain_retry {
-                    return AckOutcome::simple(
-                        BannerTone::Error,
-                        crate::i18n::t("session.ack.legacy_privacy_uncertain"),
+                    return AckOutcome::simple(BannerTone::Error, crate::i18n::t("session.ack.legacy_privacy_uncertain"),
                     );
                 }
                 if ack.accepted {
@@ -93,24 +80,16 @@ impl SystemControlAckTracker {
                     let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
                         match op.target {
                             PrivacyScreenMode::Off => crate::i18n::t("session.ack.privacy_off"),
-                            PrivacyScreenMode::BlackoutCurtain => {
-                                crate::i18n::t("session.ack.privacy_curtain_on")
-                            }
-                            PrivacyScreenMode::MonitorPowerOff => {
-                                crate::i18n::t("session.ack.privacy_poweroff_on")
-                            }
+                            PrivacyScreenMode::BlackoutCurtain => { crate::i18n::t("session.ack.privacy_curtain_on") }
+                            PrivacyScreenMode::MonitorPowerOff => { crate::i18n::t("session.ack.privacy_poweroff_on") }
                         }
                         .to_owned()
                     });
                     AckOutcome::simple(BannerTone::Success, msg)
                 } else {
                     let msg = custom_detail
-                        .map(|d| {
-                            crate::i18n::tf("session.ack.privacy_failed_detail", &[("detail", d)])
-                        })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.privacy_rejected").to_owned()
-                        });
+                        .map(|d| { crate::i18n::tf("session.ack.privacy_failed_detail", &[("detail", d)]) })
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.privacy_rejected").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
@@ -126,19 +105,13 @@ impl SystemControlAckTracker {
                 self.input_lock_outcome_unknown = false;
                 self.input_lock_reconcile_seq = None;
                 if op.legacy_uncertain_retry {
-                    return AckOutcome::simple(
-                        BannerTone::Error,
-                        crate::i18n::t("session.ack.legacy_input_lock_uncertain"),
+                    return AckOutcome::simple(BannerTone::Error, crate::i18n::t("session.ack.legacy_input_lock_uncertain"),
                     );
                 }
                 if ack.accepted {
                     self.remote_input_locked = op.target;
                     let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if op.target {
-                            crate::i18n::t("session.ack.input_locked")
-                        } else {
-                            crate::i18n::t("session.ack.input_unlocked")
-                        }
+                        if op.target { crate::i18n::t("session.ack.input_locked") } else { crate::i18n::t("session.ack.input_unlocked") }
                         .to_owned()
                     });
                     AckOutcome::simple(BannerTone::Success, msg)
@@ -150,9 +123,7 @@ impl SystemControlAckTracker {
                                 &[("detail", d)],
                             )
                         })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.input_lock_rejected").to_owned()
-                        });
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.input_lock_rejected").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
@@ -165,22 +136,14 @@ impl SystemControlAckTracker {
                 if ack.accepted {
                     self.host_muted = committed;
                     let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if committed {
-                            crate::i18n::t("session.ack.host_muted")
-                        } else {
-                            crate::i18n::t("session.ack.host_unmuted")
-                        }
+                        if committed { crate::i18n::t("session.ack.host_muted") } else { crate::i18n::t("session.ack.host_unmuted") }
                         .to_owned()
                     });
                     AckOutcome::simple(BannerTone::Success, msg)
                 } else {
                     let msg = custom_detail
-                        .map(|d| {
-                            crate::i18n::tf("session.ack.host_mute_failed_detail", &[("detail", d)])
-                        })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.host_mute_rejected").to_owned()
-                        });
+                        .map(|d| { crate::i18n::tf("session.ack.host_mute_failed_detail", &[("detail", d)]) })
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.host_mute_rejected").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
@@ -194,11 +157,7 @@ impl SystemControlAckTracker {
                             self.pending_voice_intercom = None;
                         }
                         let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                            if committed {
-                                crate::i18n::t("session.ack.mic_on")
-                            } else {
-                                crate::i18n::t("session.ack.mic_off")
-                            }
+                            if committed { crate::i18n::t("session.ack.mic_on") } else { crate::i18n::t("session.ack.mic_off") }
                             .to_owned()
                         });
                         AckOutcome::simple(BannerTone::Success, msg)
@@ -213,18 +172,14 @@ impl SystemControlAckTracker {
                     self.mic_passthrough_enabled = false;
                     let msg = custom_detail
                         .map(|d| {
-                            if d.contains("虚拟麦克风") {
-                                d.to_owned()
-                            } else {
+                            if d.contains("虚拟麦克风") { d.to_owned() } else {
                                 crate::i18n::tf(
                                     "session.ack.mic_interrupted_detail",
                                     &[("detail", d)],
                                 )
                             }
                         })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.mic_interrupted_default").to_owned()
-                        });
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.mic_interrupted_default").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 } else {
                     let msg = custom_detail
@@ -243,11 +198,7 @@ impl SystemControlAckTracker {
                             self.pending_mic_passthrough = None;
                         }
                         let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                            if committed {
-                                crate::i18n::t("session.ack.intercom_on")
-                            } else {
-                                crate::i18n::t("session.ack.intercom_off")
-                            }
+                            if committed { crate::i18n::t("session.ack.intercom_on") } else { crate::i18n::t("session.ack.intercom_off") }
                             .to_owned()
                         });
                         AckOutcome::simple(BannerTone::Success, msg)
@@ -262,27 +213,19 @@ impl SystemControlAckTracker {
                     self.voice_intercom_enabled = false;
                     let msg = custom_detail
                         .map(|d| {
-                            if d.contains("语音对讲") {
-                                d.to_owned()
-                            } else {
+                            if d.contains("语音对讲") { d.to_owned() } else {
                                 crate::i18n::tf(
                                     "session.ack.intercom_interrupted_detail",
                                     &[("detail", d)],
                                 )
                             }
                         })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.intercom_interrupted_default").to_owned()
-                        });
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.intercom_interrupted_default").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 } else {
                     let msg = custom_detail
-                        .map(|d| {
-                            crate::i18n::tf("session.ack.intercom_failed_detail", &[("detail", d)])
-                        })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.intercom_rejected").to_owned()
-                        });
+                        .map(|d| { crate::i18n::tf("session.ack.intercom_failed_detail", &[("detail", d)]) })
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.intercom_rejected").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
@@ -295,22 +238,14 @@ impl SystemControlAckTracker {
                 if ack.accepted {
                     self.hardware_codec_enabled = committed;
                     let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if committed {
-                            crate::i18n::t("session.ack.hw_codec_on")
-                        } else {
-                            crate::i18n::t("session.ack.hw_codec_off")
-                        }
+                        if committed { crate::i18n::t("session.ack.hw_codec_on") } else { crate::i18n::t("session.ack.hw_codec_off") }
                         .to_owned()
                     });
                     AckOutcome::simple(BannerTone::Success, msg)
                 } else {
                     let msg = custom_detail
-                        .map(|d| {
-                            crate::i18n::tf("session.ack.hw_codec_failed_detail", &[("detail", d)])
-                        })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.hw_codec_rejected").to_owned()
-                        });
+                        .map(|d| { crate::i18n::tf("session.ack.hw_codec_failed_detail", &[("detail", d)]) })
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.hw_codec_rejected").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
@@ -324,23 +259,13 @@ impl SystemControlAckTracker {
                     && let Some(attach) = &mut self.pending_attach
                 {
                     attach.accepted = true;
-                    return AckOutcome {
-                        tone: BannerTone::Info,
-                        message: super::waiting_for_virtual_topology_message().to_owned(),
-                        virtual_display_accepted: true,
-                        displays_restored: false,
-                    };
+                    return AckOutcome { tone: BannerTone::Info, message: super::waiting_for_virtual_topology_message().to_owned(), virtual_display_accepted: true, displays_restored: false };
                 }
                 self.clear_virtual_display();
                 if ack.accepted {
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: custom_detail
+                    AckOutcome { tone: BannerTone::Success, message: custom_detail
                             .unwrap_or_else(|| crate::i18n::t("session.ack.virtual_enabled"))
-                            .to_owned(),
-                        virtual_display_accepted: true,
-                        displays_restored: false,
-                    }
+                            .to_owned(), virtual_display_accepted: true, displays_restored: false }
                 } else {
                     let msg = custom_detail
                         .map(|d| {
@@ -349,9 +274,7 @@ impl SystemControlAckTracker {
                                 &[("detail", d)],
                             )
                         })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.virtual_enable_rejected").to_owned()
-                        });
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.virtual_enable_rejected").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
@@ -361,9 +284,7 @@ impl SystemControlAckTracker {
                 }
                 self.pending_virtual_display = None;
                 if ack.accepted {
-                    AckOutcome::simple(
-                        BannerTone::Success,
-                        custom_detail
+                    AckOutcome::simple(BannerTone::Success, custom_detail
                             .unwrap_or_else(|| crate::i18n::t("session.ack.virtual_detached")),
                     )
                 } else {
@@ -374,9 +295,7 @@ impl SystemControlAckTracker {
                                 &[("detail", d)],
                             )
                         })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.virtual_detach_failed_default").to_owned()
-                        });
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.virtual_detach_failed_default").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
@@ -385,14 +304,9 @@ impl SystemControlAckTracker {
                     return AckOutcome::simple(BannerTone::Info, "");
                 }
                 if ack.accepted {
-                    AckOutcome {
-                        tone: BannerTone::Success,
-                        message: custom_detail
+                    AckOutcome { tone: BannerTone::Success, message: custom_detail
                             .unwrap_or_else(|| crate::i18n::t("session.ack.displays_restored"))
-                            .to_owned(),
-                        virtual_display_accepted: false,
-                        displays_restored: true,
-                    }
+                            .to_owned(), virtual_display_accepted: false, displays_restored: true }
                 } else {
                     let msg = custom_detail
                         .map(|d| {
@@ -401,46 +315,22 @@ impl SystemControlAckTracker {
                                 &[("detail", d)],
                             )
                         })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.displays_restore_failed_default").to_owned()
-                        });
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.displays_restore_failed_default").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
-            SystemControlKind::SubscribeDisplay => AckOutcome::simple(
-                if ack.accepted {
-                    BannerTone::Success
-                } else {
-                    BannerTone::Error
-                },
-                custom_detail.unwrap_or_else(|| {
-                    if ack.accepted {
-                        crate::i18n::t("session.ack.subscribe_display_ok")
-                    } else {
-                        crate::i18n::t("session.ack.subscribe_display_failed")
-                    }
+            SystemControlKind::SubscribeDisplay => AckOutcome::simple(if ack.accepted { BannerTone::Success } else { BannerTone::Error }, custom_detail.unwrap_or_else(|| {
+                    if ack.accepted { crate::i18n::t("session.ack.subscribe_display_ok") } else { crate::i18n::t("session.ack.subscribe_display_failed") }
                 }),
             ),
-            SystemControlKind::UnsubscribeDisplay => AckOutcome::simple(
-                if ack.accepted {
-                    BannerTone::Info
-                } else {
-                    BannerTone::Error
-                },
-                custom_detail.unwrap_or_else(|| {
-                    if ack.accepted {
-                        crate::i18n::t("session.ack.unsubscribe_display_ok")
-                    } else {
-                        crate::i18n::t("session.ack.unsubscribe_display_failed")
-                    }
+            SystemControlKind::UnsubscribeDisplay => AckOutcome::simple(if ack.accepted { BannerTone::Info } else { BannerTone::Error }, custom_detail.unwrap_or_else(|| {
+                    if ack.accepted { crate::i18n::t("session.ack.unsubscribe_display_ok") } else { crate::i18n::t("session.ack.unsubscribe_display_failed") }
                 }),
             ),
             SystemControlKind::DisplayMode => {
                 self.pending_display_mode = None;
                 if ack.accepted {
-                    AckOutcome::simple(
-                        BannerTone::Success,
-                        custom_detail
+                    AckOutcome::simple(BannerTone::Success, custom_detail
                             .unwrap_or_else(|| crate::i18n::t("session.ack.display_mode_ok")),
                     )
                 } else {
@@ -451,18 +341,14 @@ impl SystemControlAckTracker {
                                 &[("detail", d)],
                             )
                         })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.display_mode_rejected").to_owned()
-                        });
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.display_mode_rejected").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
             SystemControlKind::DisplayScale => {
                 self.pending_display_scale = None;
                 if ack.accepted {
-                    AckOutcome::simple(
-                        BannerTone::Success,
-                        custom_detail
+                    AckOutcome::simple(BannerTone::Success, custom_detail
                             .unwrap_or_else(|| crate::i18n::t("session.ack.display_scale_ok")),
                     )
                 } else {
@@ -473,63 +359,27 @@ impl SystemControlAckTracker {
                                 &[("detail", d)],
                             )
                         })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.display_scale_rejected").to_owned()
-                        });
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.display_scale_rejected").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
-            SystemControlKind::ForceRelay => AckOutcome::simple(
-                if ack.accepted {
-                    BannerTone::Success
-                } else {
-                    BannerTone::Error
-                },
-                custom_detail.unwrap_or_else(|| {
-                    if ack.accepted {
-                        crate::i18n::t("session.ack.force_relay_ok")
-                    } else {
-                        crate::i18n::t("session.ack.force_relay_failed")
-                    }
+            SystemControlKind::ForceRelay => AckOutcome::simple(if ack.accepted { BannerTone::Success } else { BannerTone::Error }, custom_detail.unwrap_or_else(|| {
+                    if ack.accepted { crate::i18n::t("session.ack.force_relay_ok") } else { crate::i18n::t("session.ack.force_relay_failed") }
                 }),
             ),
-            SystemControlKind::SelectAudioOutputDevice => AckOutcome::simple(
-                if ack.accepted {
-                    BannerTone::Success
-                } else {
-                    BannerTone::Error
-                },
-                custom_detail.unwrap_or_else(|| {
-                    if ack.accepted {
-                        crate::i18n::t("session.ack.audio_output_ok")
-                    } else {
-                        crate::i18n::t("session.ack.audio_output_failed")
-                    }
+            SystemControlKind::SelectAudioOutputDevice => AckOutcome::simple(if ack.accepted { BannerTone::Success } else { BannerTone::Error }, custom_detail.unwrap_or_else(|| {
+                    if ack.accepted { crate::i18n::t("session.ack.audio_output_ok") } else { crate::i18n::t("session.ack.audio_output_failed") }
                 }),
             ),
-            SystemControlKind::SelectAudioInputDevice => AckOutcome::simple(
-                if ack.accepted {
-                    BannerTone::Success
-                } else {
-                    BannerTone::Error
-                },
-                custom_detail.unwrap_or_else(|| {
-                    if ack.accepted {
-                        crate::i18n::t("session.ack.audio_input_ok")
-                    } else {
-                        crate::i18n::t("session.ack.audio_input_failed")
-                    }
+            SystemControlKind::SelectAudioInputDevice => AckOutcome::simple(if ack.accepted { BannerTone::Success } else { BannerTone::Error }, custom_detail.unwrap_or_else(|| {
+                    if ack.accepted { crate::i18n::t("session.ack.audio_input_ok") } else { crate::i18n::t("session.ack.audio_input_failed") }
                 }),
             ),
-            SystemControlKind::ColorFormatMutualExclusion => AckOutcome::simple(
-                BannerTone::Info,
-                custom_detail.unwrap_or_else(|| crate::i18n::t("session.ack.color_mutex_note")),
+            SystemControlKind::ColorFormatMutualExclusion => AckOutcome::simple(BannerTone::Info, custom_detail.unwrap_or_else(|| crate::i18n::t("session.ack.color_mutex_note")),
             ),
             SystemControlKind::LaunchApp => {
                 if ack.accepted {
-                    AckOutcome::simple(
-                        BannerTone::Success,
-                        custom_detail
+                    AckOutcome::simple(BannerTone::Success, custom_detail
                             .unwrap_or_else(|| crate::i18n::t("session.ack.launch_app_ok")),
                     )
                 } else {
@@ -540,9 +390,7 @@ impl SystemControlAckTracker {
                                 &[("detail", d)],
                             )
                         })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.launch_app_rejected").to_owned()
-                        });
+                        .unwrap_or_else(|| { crate::i18n::t("session.ack.launch_app_rejected").to_owned() });
                     AckOutcome::simple(BannerTone::Error, msg)
                 }
             }
@@ -558,9 +406,7 @@ impl SystemControlAckTracker {
                     RemotePowerAction::SendCtrlAltDel => crate::i18n::t("session.ack.power_cad"),
                 };
                 if ack.accepted {
-                    AckOutcome::simple(
-                        BannerTone::Success,
-                        custom_detail.map(str::to_owned).unwrap_or_else(|| {
+                    AckOutcome::simple(BannerTone::Success, custom_detail.map(str::to_owned).unwrap_or_else(|| {
                             crate::i18n::tf(
                                 "session.ack.power_executed",
                                 &[("action", action_label)],
@@ -585,178 +431,5 @@ impl SystemControlAckTracker {
                 }
             }
         }
-    }
-
-    /// 处理带请求序号的新协议系统控制回执：仅接受与当前挂起请求序号一致的隐私/输入锁结果，
-    /// 并按被控端回传的实际生效模式与恢复责任对账，避免把目标态当成已生效态展示。
-    pub fn apply_tracked_ack(&mut self, ack: &TrackedSystemControlAck) -> AckOutcome {
-        let custom_detail = ack
-            .detail
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        match ack.action {
-            SystemControlKind::PrivacyScreen => {
-                // `request_seq == 0` 约定为被控端主动权威状态推送（紧急退出/资源恢复完成）。
-                if ack.request_seq == 0 {
-                    self.commit_privacy_mode(ack.effective_privacy_mode);
-                    self.privacy_recovery_pending = ack.recovery_pending;
-                    self.legacy_privacy_uncertain = false;
-                    self.privacy_outcome_unknown = false;
-                    self.privacy_reconcile_seq = None;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        crate::i18n::tf(
-                            "session.ack.privacy_synced",
-                            &[("mode", privacy_mode_label(ack.effective_privacy_mode))],
-                        )
-                    });
-                    return AckOutcome::simple(BannerTone::Info, msg);
-                }
-                let Some(op) = self.pending_privacy_screen else {
-                    if self.privacy_reconcile_seq == Some(ack.request_seq) {
-                        self.commit_privacy_mode(ack.effective_privacy_mode);
-                        self.privacy_recovery_pending = ack.recovery_pending;
-                        self.legacy_privacy_uncertain = false;
-                        self.privacy_outcome_unknown = false;
-                        self.privacy_reconcile_seq = None;
-                        let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                            crate::i18n::tf(
-                                "session.ack.privacy_reconciled",
-                                &[("mode", privacy_mode_label(ack.effective_privacy_mode))],
-                            )
-                        });
-                        return AckOutcome::simple(BannerTone::Info, msg);
-                    }
-                    return AckOutcome::simple(BannerTone::Info, "");
-                };
-                if !op.tracked || op.request_seq != ack.request_seq {
-                    return AckOutcome::simple(BannerTone::Info, "");
-                }
-                self.pending_privacy_screen = None;
-                self.legacy_privacy_uncertain = false;
-                self.privacy_outcome_unknown = false;
-                self.privacy_reconcile_seq = None;
-                // 无论受理与否，都以被控端账本回传的实际模式为准，绝不展示请求目标造成假成功。
-                self.commit_privacy_mode(ack.effective_privacy_mode);
-                self.privacy_recovery_pending = ack.recovery_pending;
-                if !ack.accepted {
-                    let msg = custom_detail
-                        .map(|d| {
-                            crate::i18n::tf("session.ack.privacy_failed_detail", &[("detail", d)])
-                        })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.privacy_rejected").to_owned()
-                        });
-                    return AckOutcome::simple(BannerTone::Error, msg);
-                }
-                if ack.recovery_pending {
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        crate::i18n::tf(
-                            "session.ack.privacy_recovery_pending",
-                            &[("mode", privacy_mode_label(ack.effective_privacy_mode))],
-                        )
-                    });
-                    return AckOutcome::simple(BannerTone::Error, msg);
-                }
-                let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                    crate::i18n::tf(
-                        "session.ack.privacy_effective",
-                        &[("mode", privacy_mode_label(ack.effective_privacy_mode))],
-                    )
-                });
-                AckOutcome::simple(BannerTone::Success, msg)
-            }
-            SystemControlKind::LockRemoteInput => {
-                // `request_seq == 0` 主动权威状态推送，不消费任何在途请求。
-                if ack.request_seq == 0 {
-                    self.remote_input_locked = ack.input_locked;
-                    self.input_lock_recovery_pending = ack.recovery_pending;
-                    self.legacy_input_lock_uncertain = false;
-                    self.input_lock_outcome_unknown = false;
-                    self.input_lock_reconcile_seq = None;
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        if ack.input_locked {
-                            crate::i18n::t("session.ack.input_lock_synced_locked")
-                        } else {
-                            crate::i18n::t("session.ack.input_lock_synced_unlocked")
-                        }
-                        .to_owned()
-                    });
-                    return AckOutcome::simple(BannerTone::Info, msg);
-                }
-                let Some(op) = self.pending_remote_input_lock else {
-                    if self.input_lock_reconcile_seq == Some(ack.request_seq) {
-                        self.remote_input_locked = ack.input_locked;
-                        self.input_lock_recovery_pending = ack.recovery_pending;
-                        self.legacy_input_lock_uncertain = false;
-                        self.input_lock_outcome_unknown = false;
-                        self.input_lock_reconcile_seq = None;
-                        let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                            if ack.input_locked {
-                                crate::i18n::t("session.ack.input_lock_reconciled_locked")
-                            } else {
-                                crate::i18n::t("session.ack.input_lock_reconciled_unlocked")
-                            }
-                            .to_owned()
-                        });
-                        return AckOutcome::simple(BannerTone::Info, msg);
-                    }
-                    return AckOutcome::simple(BannerTone::Info, "");
-                };
-                if !op.tracked || op.request_seq != ack.request_seq {
-                    return AckOutcome::simple(BannerTone::Info, "");
-                }
-                self.pending_remote_input_lock = None;
-                self.legacy_input_lock_uncertain = false;
-                self.input_lock_outcome_unknown = false;
-                self.input_lock_reconcile_seq = None;
-                self.remote_input_locked = ack.input_locked;
-                self.input_lock_recovery_pending = ack.recovery_pending;
-                if !ack.accepted {
-                    let msg = custom_detail
-                        .map(|d| {
-                            crate::i18n::tf(
-                                "session.ack.input_lock_failed_detail",
-                                &[("detail", d)],
-                            )
-                        })
-                        .unwrap_or_else(|| {
-                            crate::i18n::t("session.ack.input_lock_rejected").to_owned()
-                        });
-                    return AckOutcome::simple(BannerTone::Error, msg);
-                }
-                if ack.recovery_pending {
-                    let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                        crate::i18n::t("session.ack.input_lock_recovery_pending").to_owned()
-                    });
-                    return AckOutcome::simple(BannerTone::Error, msg);
-                }
-                let msg = custom_detail.map(str::to_owned).unwrap_or_else(|| {
-                    if ack.input_locked {
-                        crate::i18n::t("session.ack.input_locked")
-                    } else {
-                        crate::i18n::t("session.ack.input_unlocked")
-                    }
-                    .to_owned()
-                });
-                AckOutcome::simple(BannerTone::Success, msg)
-            }
-            _ => AckOutcome::simple(BannerTone::Info, ""),
-        }
-    }
-
-    /// 区分被动 UIPI 拦截/恢复探测与用户主动点击「启用高权限控制」触发的 `InputElevationRequired` 回执。
-    ///
-    /// 设计原因与约束：委托 `uipi_elevation_model::evaluate_input_elevation_outcome` 单一真值，
-    /// 确保被动 `SendInput / UIPI` 阻断探测包无论何时到达均保持空消息静默，主动提权回执给出清晰中文反馈。
-    pub fn apply_input_elevation_ack(
-        &mut self,
-        ack: &SystemControlAck,
-        was_explicitly_requested: bool,
-    ) -> AckOutcome {
-        crate::session::uipi_elevation_model::evaluate_input_elevation_outcome(
-            ack,
-            was_explicitly_requested,
-        )
     }
 }

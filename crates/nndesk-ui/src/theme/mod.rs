@@ -13,6 +13,7 @@ use gpui_kit::{
 use nndesk_application::ports::storage::ThemePreference;
 use nndesk_domain::DeviceOs;
 
+pub mod components;
 pub mod kit;
 pub mod metrics;
 pub mod palette;
@@ -20,6 +21,11 @@ pub mod ui_motion;
 pub mod ui_popup;
 pub mod ui_surface;
 pub mod window_controls;
+
+pub use components::{
+    ActionButtonVariant, ModalShellSpec, StatusTone, action_button, modal_shell, setting_row_shell,
+    status_badge,
+};
 
 pub use metrics::UiMetrics;
 pub use palette::{

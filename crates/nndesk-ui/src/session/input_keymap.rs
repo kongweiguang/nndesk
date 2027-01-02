@@ -352,7 +352,7 @@ impl InputBridge {
     }
 
     /// 计算应用 `ModifierMappingPolicy` 后的有效协议修饰键位图。
-    pub(super) fn effective_mapped_flags(
+    pub(in crate::session) fn effective_mapped_flags(
         &self,
         modifiers: Modifiers,
         policy: ModifierMappingPolicy,
@@ -361,7 +361,7 @@ impl InputBridge {
     }
 
     /// 向输出序列追加一个修饰键按下事件，并记录其真实映射后的 `(scancode, hid_usage)` 以保证释放严格成对。
-    pub(super) fn push_modifier_press(
+    pub(in crate::session) fn push_modifier_press(
         &mut self,
         slot: usize,
         raw_hid: u16,
@@ -384,7 +384,7 @@ impl InputBridge {
     }
 
     /// 向输出序列追加一个修饰键释放事件，优先采用按下时记录的映射快照，防止中途改配置导致卡键。
-    pub(super) fn push_modifier_release(
+    pub(in crate::session) fn push_modifier_release(
         &mut self,
         slot: usize,
         fallback_raw_hid: u16,
@@ -408,7 +408,7 @@ impl InputBridge {
     }
 
     /// 清空本地键鼠追踪态而不生成远端事件（用于非推流与观看模式），并丢弃未消费的物理键位。
-    pub(super) fn clear_local_tracking(&mut self) {
+    pub(in crate::session) fn clear_local_tracking(&mut self) {
         self.pressed_keys.clear();
         self.pressed_mouse_buttons.clear();
         self.cmd_held_keys.clear();
@@ -421,7 +421,7 @@ impl InputBridge {
     }
 
     /// 构造释放全部已按下鼠标键与键盘键（先鼠标键与非修饰键、后修饰键）+ `ReleaseAllModifiers` 的防卡键/防卡拖拽序列并清空本地态与未消费物理键位。
-    pub(super) fn release_all_for_guard(&mut self) -> Vec<ReliableInputEvent> {
+    pub(in crate::session) fn release_all_for_guard(&mut self) -> Vec<ReliableInputEvent> {
         let mut mouse_held: Vec<(ProtocolMouseButton, u16)> =
             self.pressed_mouse_buttons.drain().collect();
         mouse_held.sort_by_key(|(btn, _)| *btn as u8);

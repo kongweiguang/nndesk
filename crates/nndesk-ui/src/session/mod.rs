@@ -1,5 +1,5 @@
-//! 独立远程桌面会话窗口根视图：整合 36px 超薄多屏顶栏、DPI 校正 GPU 视频画布、0ms 硬件光标叠加、
-//! USB HID 键鼠桥接、Apple HIG 现代分段面板式控制中心、连续滑块、双列遥测 HUD 与生命周期覆盖层。
+//! 鐙珛杩滅▼妗岄潰浼氳瘽绐楀彛鏍硅鍥撅細鏁村悎 36px 瓒呰杽澶氬睆椤舵爮銆丏PI 鏍℃ GPU 瑙嗛鐢诲竷銆?ms 纭欢鍏夋爣鍙犲姞銆?
+//! USB HID 閿紶妗ユ帴銆丄pple HIG 鐜颁唬鍒嗘闈㈡澘寮忔帶鍒朵腑蹇冦€佽繛缁粦鍧椼€佸弻鍒楅仴娴?HUD 涓庣敓鍛藉懆鏈熻鐩栧眰銆?
 //!
 //! @author kongweiguang
 
@@ -10,16 +10,15 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, Bounds, Context, Entity, FocusHandle, Pixels, Subscription, Task, Window,
-    base::ValueMapping,
+    AnyWindowHandle, Bounds, Entity, FocusHandle, Pixels, Subscription, Task,
     component::{
-        input::{InputEvent, InputState},
-        slider::{SliderEvent, SliderState},
+        input::InputState,
+        slider::SliderState,
     },
     prelude::*,
 };
 use nndesk_application::{
-    IdrReason, RemotePowerAction, ViewerSessionSnapshot, ports::media::VirtualDisplaySpec,
+    RemotePowerAction, ViewerSessionSnapshot, ports::media::VirtualDisplaySpec,
 };
 use nndesk_domain::{AccessMode, CursorMode, StreamProfile};
 
@@ -28,21 +27,24 @@ use crate::{
     session::{
         capabilities::{BannerTone, SystemControlAckTracker},
         control_center::ControlCenterState,
-        control_center_quality::resolve_bitrate_slider_event,
         fullscreen_hud::FullscreenHudState,
         input_bridge::InputBridge,
-        lifecycle::resolve_window_local_display_spec,
         video_canvas::{CursorOverlayStore, ScaleMode, VideoFrameStore},
     },
 };
 
 mod ack_tracker;
 mod actions;
+mod init;
+mod actions_modes;
 mod actions_controls;
+mod actions_audio;
 mod actions_diagnostics;
 mod actions_display;
+mod actions_display_mode;
 mod actions_input;
 mod actions_security;
+mod actions_port_forward;
 pub mod capabilities;
 pub mod capture_policy;
 pub mod control_center;
@@ -50,22 +52,36 @@ mod control_center_audio;
 pub mod control_center_display;
 mod control_center_kit;
 pub mod control_center_quality;
+mod control_center_quality_pills;
+mod quality_gates;
 mod control_center_security;
+mod control_center_security_model;
 mod control_center_tools;
+mod control_center_tools_debug;
 pub mod cursor_presentation;
 pub mod display_resolution_model;
 pub mod fullscreen_hud;
 pub mod input_bridge;
+mod input_bridge_modifiers;
+mod ack_tracker_ops;
 mod lifecycle;
+mod lifecycle_acks;
+mod lifecycle_extra;
 pub mod network_popover;
+pub mod network_popover_model;
 mod overlays;
+mod overlays_failed_copy;
+mod overlays_waiting_card;
 pub mod paste_and_drag_out;
 pub mod path_feedback;
 mod port_forward_modal;
 mod render;
+mod render_view;
 pub mod security_popover;
+mod security_popover_panel;
 pub mod telemetry_hud;
 pub mod topbar;
+mod topbar_layout;
 mod topbar_popovers;
 mod topbar_tabs;
 pub mod uipi_elevation_model;
@@ -142,36 +158,36 @@ pub use uipi_elevation_model::{
     should_show_uac_warning_bar_for_phase,
 };
 
-/// 顶栏弹出层（安全卡片、虚拟屏选择器、页签右键菜单）的 `deferred` 绘制优先级，严格高于基础画布与遥测 HUD。
+/// 椤舵爮寮瑰嚭灞傦紙瀹夊叏鍗＄墖銆佽櫄鎷熷睆閫夋嫨鍣ㄣ€侀〉绛惧彸閿彍鍗曪級鐨?`deferred` 缁樺埗浼樺厛绾э紝涓ユ牸楂樹簬鍩虹鐢诲竷涓庨仴娴?HUD銆?
 pub const DEFERRED_PRIORITY_TOPBAR_POPOVER: usize = 10;
-/// 控制中心一级主菜单的 `deferred` 绘制优先级。
+/// 鎺у埗涓績涓€绾т富鑿滃崟鐨?`deferred` 缁樺埗浼樺厛绾с€?
 pub const DEFERRED_PRIORITY_CC_MAIN: usize = 20;
-/// 控制中心二级级联子菜单的 `deferred` 绘制优先级（叠在一级主菜单之上）。
+/// 鎺у埗涓績浜岀骇绾ц仈瀛愯彍鍗曠殑 `deferred` 缁樺埗浼樺厛绾э紙鍙犲湪涓€绾т富鑿滃崟涔嬩笂锛夈€?
 pub const DEFERRED_PRIORITY_CC_SUBMENU: usize = 21;
-/// 控制中心三级飞出面板的 `deferred` 绘制优先级（叠在二级子菜单之上）。
+/// 鎺у埗涓績涓夌骇椋炲嚭闈㈡澘鐨?`deferred` 缁樺埗浼樺厛绾э紙鍙犲湪浜岀骇瀛愯彍鍗曚箣涓婏級銆?
 pub const DEFERRED_PRIORITY_CC_FLYOUT: usize = 22;
-/// 危险电源操作二次确认模态遮罩的 `deferred` 绘制优先级。
+/// 鍗遍櫓鐢垫簮鎿嶄綔浜屾纭妯℃€侀伄缃╃殑 `deferred` 缁樺埗浼樺厛绾с€?
 pub const DEFERRED_PRIORITY_MODAL: usize = 30;
-/// 窗口底部状态/置灰引导 Toast 的最高 `deferred` 绘制优先级，确保菜单展开时点击置灰项提示始终置顶可见。
+/// 绐楀彛搴曢儴鐘舵€?缃伆寮曞 Toast 鐨勬渶楂?`deferred` 缁樺埗浼樺厛绾э紝纭繚鑿滃崟灞曞紑鏃剁偣鍑荤疆鐏伴」鎻愮ず濮嬬粓缃《鍙銆?
 pub const DEFERRED_PRIORITY_TOAST: usize = 40;
 
 pub use display_resolution_model::ResolutionPreset;
 
-/// 远程会话顶栏单一互斥弹出层状态：在类型层面保证任意时刻至多一个顶栏浮层展开，
-/// 彻底根治多布尔字段分散维护导致的漏清、浮层重叠及切换页签/进入全屏后画布输入锁死缺陷。
+/// 杩滅▼浼氳瘽椤舵爮鍗曚竴浜掓枼寮瑰嚭灞傜姸鎬侊細鍦ㄧ被鍨嬪眰闈繚璇佷换鎰忔椂鍒昏嚦澶氫竴涓《鏍忔诞灞傚睍寮€锛?
+/// 褰诲簳鏍规不澶氬竷灏斿瓧娈靛垎鏁ｇ淮鎶ゅ鑷寸殑婕忔竻銆佹诞灞傞噸鍙犲強鍒囨崲椤电/杩涘叆鍏ㄥ睆鍚庣敾甯冭緭鍏ラ攣姝荤己闄枫€?
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TopbarPopover {
-    /// 显示器切换与独占虚拟屏/扩展虚拟屏选择器。
+    /// 鏄剧ず鍣ㄥ垏鎹笌鐙崰铏氭嫙灞?鎵╁睍铏氭嫙灞忛€夋嫨鍣ㄣ€?
     DisplayPicker,
-    /// 顶栏安全盾牌「安全状态」快捷防护卡片。
+    /// 椤舵爮瀹夊叏鐩剧墝銆屽畨鍏ㄧ姸鎬併€嶅揩鎹烽槻鎶ゅ崱鐗囥€?
     Security,
-    /// 顶栏信号格「网络与画面详情」诊断浮层。
+    /// 椤舵爮淇″彿鏍笺€岀綉缁滀笌鐢婚潰璇︽儏銆嶈瘖鏂诞灞傘€?
     NetworkStats,
-    /// 指定 `display_id` 的多屏页签右键上下文菜单。
+    /// 鎸囧畾 `display_id` 鐨勫灞忛〉绛惧彸閿笂涓嬫枃鑿滃崟銆?
     TabContext(u16),
 }
 
-/// 独立远程桌面会话根视图，面向 `SessionCommandBridge` 解耦且不持有传输或编解码句柄。
+/// 鐙珛杩滅▼妗岄潰浼氳瘽鏍硅鍥撅紝闈㈠悜 `SessionCommandBridge` 瑙ｈ€︿笖涓嶆寔鏈変紶杈撴垨缂栬В鐮佸彞鏌勩€?
 pub struct RemoteSessionView {
     pub(crate) bridge: Arc<dyn SessionCommandBridge>,
     pub(crate) device_name: String,
@@ -179,23 +195,23 @@ pub struct RemoteSessionView {
     pub(crate) frame_store: VideoFrameStore,
     pub(crate) cursor_overlay: CursorOverlayStore,
     pub(crate) local_pointer_canvas: Option<(f32, f32)>,
-    /// 本视图当前是否持有桥接层的原生光标隐藏声明（P2-01）。
-    /// 与 `local_cursor_restore_pending` 分离，确保挂起的恢复重试不会阻止
-    /// 重新切回隐藏需求时建立新的真实声明。
+    /// 鏈鍥惧綋鍓嶆槸鍚︽寔鏈夋ˉ鎺ュ眰鐨勫師鐢熷厜鏍囬殣钘忓０鏄庯紙P2-01锛夈€?
+    /// 涓?`local_cursor_restore_pending` 鍒嗙锛岀‘淇濇寕璧风殑鎭㈠閲嶈瘯涓嶄細闃绘
+    /// 閲嶆柊鍒囧洖闅愯棌闇€姹傛椂寤虹珛鏂扮殑鐪熷疄澹版槑銆?
     pub(crate) local_cursor_hidden_claimed: bool,
-    /// OS 恢复显示失败、桥接仍有挂起重试等待确认（P2-01）。
+    /// OS 鎭㈠鏄剧ず澶辫触銆佹ˉ鎺ヤ粛鏈夋寕璧烽噸璇曠瓑寰呯‘璁わ紙P2-01锛夈€?
     pub(crate) local_cursor_restore_pending: bool,
-    /// 桥接轮询到的最新每显示器光标状态快照，替换旧有的会话级 `latest_cursor_shape`。
+    /// 妗ユ帴杞鍒扮殑鏈€鏂版瘡鏄剧ず鍣ㄥ厜鏍囩姸鎬佸揩鐓э紝鏇挎崲鏃ф湁鐨勪細璇濈骇 `latest_cursor_shape`銆?
     pub(crate) cursor_snapshot: ViewerCursorSnapshot,
-    /// 上次应用到 `cursor_overlay` 的位图标识，用于内容去重避免每帧重复上传 GPU 纹理。
+    /// 涓婃搴旂敤鍒?`cursor_overlay` 鐨勪綅鍥炬爣璇嗭紝鐢ㄤ簬鍐呭鍘婚噸閬垮厤姣忓抚閲嶅涓婁紶 GPU 绾圭悊銆?
     pub(crate) cursor_overlay_shape_key: u64,
-    /// 本地原生光标隐藏是否已确认失败（由桥接上报），已知失败时绝不绘制自定义叠加。
+    /// 鏈湴鍘熺敓鍏夋爣闅愯棌鏄惁宸茬‘璁ゅけ璐ワ紙鐢辨ˉ鎺ヤ笂鎶ワ級锛屽凡鐭ュけ璐ユ椂缁濅笉缁樺埗鑷畾涔夊彔鍔犮€?
     pub(crate) native_hide_failed: bool,
-    /// 最近一次计算出的权威渲染决策，供绘制与原生光标同步共用同一真值。
+    /// 鏈€杩戜竴娆¤绠楀嚭鐨勬潈濞佹覆鏌撳喅绛栵紝渚涚粯鍒朵笌鍘熺敓鍏夋爣鍚屾鍏辩敤鍚屼竴鐪熷€笺€?
     pub(crate) last_cursor_decision: nndesk_application::CursorRenderDecision,
-    /// OS 窗口真实激活态（由 `observe_window_activation` 回调同步），
-    /// 与需要 FullControl 的 `last_hook_state.canvas_active` 解耦，
-    /// 确保 view-only 会话也能正确渲染宿主权威 RemoteOverlay。
+    /// OS 绐楀彛鐪熷疄婵€娲绘€侊紙鐢?`observe_window_activation` 鍥炶皟鍚屾锛夛紝
+    /// 涓庨渶瑕?FullControl 鐨?`last_hook_state.canvas_active` 瑙ｈ€︼紝
+    /// 纭繚 view-only 浼氳瘽涔熻兘姝ｇ‘娓叉煋瀹夸富鏉冨▉ RemoteOverlay銆?
     pub(crate) window_active: bool,
     pub(crate) window_scale_factor: f32,
     pub(crate) local_display_spec: VirtualDisplaySpec,
@@ -220,14 +236,14 @@ pub struct RemoteSessionView {
     pub(crate) last_nonzero_volume: f32,
     pub(crate) selected_output_device: Option<String>,
     pub(crate) selected_input_device: Option<String>,
-    /// 缓存的本地音频输出设备列表（仅在打开控制中心或切入声音子菜单时刷新，杜绝渲染热路径每帧枚举 WASAPI）。
+    /// 缂撳瓨鐨勬湰鍦伴煶棰戣緭鍑鸿澶囧垪琛紙浠呭湪鎵撳紑鎺у埗涓績鎴栧垏鍏ュ０闊冲瓙鑿滃崟鏃跺埛鏂帮紝鏉滅粷娓叉煋鐑矾寰勬瘡甯ф灇涓?WASAPI锛夈€?
     pub(crate) cached_audio_output_devices: Vec<AudioDeviceItem>,
-    /// 缓存的本地麦克风输入设备列表（仅在打开控制中心或切入外设子菜单时刷新，杜绝渲染热路径每帧枚举 WASAPI）。
+    /// 缂撳瓨鐨勬湰鍦伴害鍏嬮杈撳叆璁惧鍒楄〃锛堜粎鍦ㄦ墦寮€鎺у埗涓績鎴栧垏鍏ュ璁惧瓙鑿滃崟鏃跺埛鏂帮紝鏉滅粷娓叉煋鐑矾寰勬瘡甯ф灇涓?WASAPI锛夈€?
     pub(crate) cached_audio_input_devices: Vec<AudioDeviceItem>,
     pub(crate) force_relay_enabled: bool,
     pub(crate) force_relay_pending: Option<bool>,
-    /// 会话本地路径反馈状态：记录上一个稳定路径与手动 P2P 探测上下文，
-    /// 使中间态 `Connecting` 不丢失切换/回落横幅且换代时显式清理。
+    /// 浼氳瘽鏈湴璺緞鍙嶉鐘舵€侊細璁板綍涓婁竴涓ǔ瀹氳矾寰勪笌鎵嬪姩 P2P 鎺㈡祴涓婁笅鏂囷紝
+    /// 浣夸腑闂存€?`Connecting` 涓嶄涪澶卞垏鎹?鍥炶惤妯箙涓旀崲浠ｆ椂鏄惧紡娓呯悊銆?
     pub(crate) path_feedback: path_feedback::PathFeedbackState,
     pub(crate) preferred_desktop_cursor_mode: CursorMode,
     pub(crate) always_on_top: bool,
@@ -237,13 +253,13 @@ pub struct RemoteSessionView {
     pub(crate) game_mode_active: bool,
     pub(crate) pre_game_profile: Option<(StreamProfile, BitrateChoice)>,
     pub(crate) capture_system_combos: bool,
-    /// 桌面「锁定键鼠到远控窗口」开关状态（与游戏相对锁鼠解耦）。
+    /// 妗岄潰銆岄攣瀹氶敭榧犲埌杩滄帶绐楀彛銆嶅紑鍏崇姸鎬侊紙涓庢父鎴忕浉瀵归攣榧犺В鑰︼級銆?
     pub(crate) window_input_lock: bool,
-    /// 进入全屏前记录的桌面窗口锁定态，用于退出全屏时按原态还原。
+    /// 杩涘叆鍏ㄥ睆鍓嶈褰曠殑妗岄潰绐楀彛閿佸畾鎬侊紝鐢ㄤ簬閫€鍑哄叏灞忔椂鎸夊師鎬佽繕鍘熴€?
     pub(crate) pre_fullscreen_window_input_lock: Option<bool>,
-    /// 「进入全屏时自动锁定键鼠到远控窗口」偏好缓存。
+    /// 銆岃繘鍏ュ叏灞忔椂鑷姩閿佸畾閿紶鍒拌繙鎺х獥鍙ｃ€嶅亸濂界紦瀛樸€?
     pub(crate) auto_lock_input_in_fullscreen: bool,
-    /// 通过 `Ctrl+Alt+K` 临时释放键鼠回本地主机时置位，点击画布或再按快捷键后清除。
+    /// 閫氳繃 `Ctrl+Alt+K` 涓存椂閲婃斁閿紶鍥炴湰鍦颁富鏈烘椂缃綅锛岀偣鍑荤敾甯冩垨鍐嶆寜蹇嵎閿悗娓呴櫎銆?
     pub(crate) input_temporarily_released: bool,
     pub(crate) granted_access_mode: AccessMode,
     pub(crate) local_view_only_override: bool,
@@ -254,7 +270,7 @@ pub struct RemoteSessionView {
     pub(crate) active_topbar_popover: Option<TopbarPopover>,
     pub(crate) fullscreen_hud: FullscreenHudState,
     pub(crate) hud_visible: bool,
-    /// 会话级共享安全确认状态机：同一 LiveViewerSession 的主窗与全部副屏窗共享同一份权威状态。
+    /// 浼氳瘽绾у叡浜畨鍏ㄧ‘璁ょ姸鎬佹満锛氬悓涓€ LiveViewerSession 鐨勪富绐椾笌鍏ㄩ儴鍓睆绐楀叡浜悓涓€浠芥潈濞佺姸鎬併€?
     pub(crate) control_ack: Arc<Mutex<SystemControlAckTracker>>,
     pub(crate) lock_on_disconnect: bool,
     pub(crate) pending_power_confirm: Option<RemotePowerAction>,
@@ -294,340 +310,12 @@ pub struct RemoteSessionView {
     pub(crate) last_pointer_lock_mode: Option<crate::bridge::SessionPointerLockMode>,
     pub(crate) focus_handle: FocusHandle,
     owner_window: AnyWindowHandle,
-    _focus_sub: Subscription,
-    _blur_sub: Subscription,
-    _activation_sub: Subscription,
-    _appearance_sub: Subscription,
-    _release_sub: Subscription,
-    _slider_subs: Vec<Subscription>,
+    pub(super) _focus_sub: Subscription,
+    pub(super) _blur_sub: Subscription,
+    pub(super) _activation_sub: Subscription,
+    pub(super) _appearance_sub: Subscription,
+    pub(super) _release_sub: Subscription,
+    pub(super) _slider_subs: Vec<Subscription>,
 }
 
-impl RemoteSessionView {
-    /// 拷贝当前会话级安全状态快照，供绘制与弹层逻辑读取，避免持有互斥锁跨 UI 回调。
-    pub(crate) fn control_ack_snapshot(&self) -> SystemControlAckTracker {
-        self.control_ack
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
-    }
 
-    /// 在互斥保护下修改共享确认状态机，确保多显示器窗口对同一安全操作只能提交一次。
-    pub(crate) fn with_control_ack<R>(
-        &self,
-        f: impl FnOnce(&mut SystemControlAckTracker) -> R,
-    ) -> R {
-        let mut guard = self.control_ack.lock().unwrap_or_else(|p| p.into_inner());
-        f(&mut guard)
-    }
-
-    /// 创建会话时只在视图保留已确认槽位，在途挂载随控制回执统一初始化和回收。
-    pub fn new(
-        device_name: impl Into<String>,
-        snapshot: ViewerSessionSnapshot,
-        bridge: Arc<dyn SessionCommandBridge>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let focus_handle = cx.focus_handle().tab_stop(true);
-        window.focus(&focus_handle, cx);
-        let owner_window = window.window_handle();
-        let window_scale_factor = window.scale_factor();
-        let local_display_spec = resolve_window_local_display_spec(bridge.as_ref(), window, cx);
-        let control_ack = bridge
-            .shared_control_ack_tracker()
-            .unwrap_or_else(|| Arc::new(Mutex::new(SystemControlAckTracker::default())));
-        let initial_volume = bridge.audio_volume().clamp(0.0, 1.0);
-        let last_nonzero_volume = if initial_volume > 0.0 {
-            initial_volume
-        } else {
-            0.8
-        };
-        let force_relay_enabled = bridge.is_force_relay_enabled() || snapshot.force_relay;
-        let selected_output_device = bridge.selected_audio_output_device();
-        let selected_input_device = bridge.selected_audio_input_device();
-        let initial_hud_visible = bridge.initial_show_telemetry_hud();
-        let initial_scale_mode = bridge.initial_scale_mode();
-        let initial_auto_lock_fullscreen = bridge.initial_auto_lock_input_in_fullscreen();
-        let preferred_desktop_cursor_mode = match snapshot.profile.cursor_mode {
-            CursorMode::GameRelativeLocked => CursorMode::Smart,
-            other => other,
-        };
-
-        let initial_bitrate_choice = BitrateChoice::from_stream_profile(&snapshot.profile);
-        let initial_custom_bitrate_enabled =
-            matches!(initial_bitrate_choice, BitrateChoice::Custom(_));
-        let initial_custom_bitrate_mbps = initial_bitrate_choice.display_mbps();
-        let custom_bitrate_slider = cx.new(|_| {
-            SliderState::new()
-                .min(1.0)
-                .max(500.0)
-                .step(1.0)
-                .mapping(ValueMapping::Linear)
-                .default_value(initial_custom_bitrate_mbps as f32)
-        });
-        let volume_slider = cx.new(|_| {
-            SliderState::new()
-                .min(0.0)
-                .max(100.0)
-                .step(1.0)
-                .mapping(ValueMapping::Linear)
-                .default_value((initial_volume * 100.0).round())
-        });
-
-        let br_sub = cx.subscribe(
-            &custom_bitrate_slider,
-            |view, _, event: &SliderEvent, cx| {
-                let (raw_mbps, is_release) = match event {
-                    SliderEvent::Change(val) => (val.start(), false),
-                    SliderEvent::Release(val) => (val.start(), true),
-                };
-                let (clamped_mbps, commit) =
-                    resolve_bitrate_slider_event(view.custom_bitrate_enabled, is_release, raw_mbps);
-                view.custom_bitrate_preview_mbps = clamped_mbps;
-                if let Some(choice) = commit {
-                    let _ = view.select_bitrate_choice(choice, cx);
-                } else {
-                    cx.notify();
-                }
-            },
-        );
-        let vol_sub = cx.subscribe(
-            &volume_slider,
-            |view, _, event: &SliderEvent, cx| match event {
-                SliderEvent::Change(val) => {
-                    let volume = (val.start() / 100.0).clamp(0.0, 1.0);
-                    view.set_audio_volume(volume, cx);
-                }
-                SliderEvent::Release(val) => {
-                    let volume = (val.start() / 100.0).clamp(0.0, 1.0);
-                    view.commit_audio_volume(volume, cx);
-                }
-            },
-        );
-
-        let last_locale = crate::i18n::current_locale();
-        let pf_name_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(crate::i18n::t("session.port_forward.name_placeholder"))
-        });
-        let pf_local_port_input = cx.new(|cx| InputState::new(window, cx).placeholder("15432"));
-        let pf_remote_host_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("127.0.0.1")
-                .default_value("127.0.0.1")
-        });
-        let pf_remote_port_input = cx.new(|cx| InputState::new(window, cx).placeholder("5432"));
-        let mut subs = vec![br_sub, vol_sub];
-        for pf_input in [
-            &pf_name_input,
-            &pf_local_port_input,
-            &pf_remote_host_input,
-            &pf_remote_port_input,
-        ] {
-            subs.push(cx.subscribe_in(
-                pf_input,
-                window,
-                |view, input, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. })
-                        && view.port_forward_modal_open
-                        && !crate::is_ime_composing(input, window, cx)
-                    {
-                        view.submit_session_port_forward(window, cx);
-                    }
-                },
-            ));
-        }
-
-        let focus_sub = cx.on_focus(&focus_handle, window, |view, window, cx| {
-            view.restore_canvas_capture_state(window, cx);
-        });
-        let blur_sub = cx.on_blur(&focus_handle, window, |view, _window, cx| {
-            view.local_pointer_canvas = None;
-            view.sync_local_cursor_visibility();
-            view.reset_os_input_hooks();
-            view.release_input_guard(cx);
-        });
-        // 监听 OS 级窗口失活/激活（如本机截图冻结覆盖层弹出、切窗、系统弹窗、最小化切回前台）：
-        // - 失活瞬间立刻恢复本机系统光标、解除低级键盘钩子与指针锁，并释放远端已按下键与修饰键；
-        // - 切回前台时即使 GPUI 在后台失活期间清空了焦点，也立刻恢复画布焦点与键鼠钩子，
-        //   并在真实 `false -> true` 前台恢复边沿非阻塞补发一次 `ManualRefresh` IDR，确保画面瞬间鲜活。
-        let mut was_window_active = window.is_window_active();
-        let activation_sub = cx.observe_window_activation(window, move |view, window, cx| {
-            let is_active = window.is_window_active();
-            // 同步真实 OS 窗口激活态，供光标裁决使用（与 FullControl 门控的钩子状态解耦）。
-            view.window_active = is_active;
-            if !is_active {
-                // 窗口真正失活后临时释放逃生已完成，下次 Alt+Tab 切回 nnDesk 应恢复正常捕获。
-                view.input_temporarily_released = false;
-                if view.fullscreen_hud.is_active() {
-                    view.close_control_center(cx);
-                    view.fullscreen_hud.reset_interaction();
-                }
-                view.local_pointer_canvas = None;
-                view.sync_local_cursor_visibility();
-                view.reset_os_input_hooks();
-                view.release_input_guard(cx);
-            } else {
-                if !view.has_blocking_overlay()
-                    && (view.focus_handle.is_focused(window) || window.focused(cx).is_none())
-                {
-                    view.restore_canvas_capture_state(window, cx);
-                }
-                if !was_window_active && view.is_streaming() {
-                    let _ = view.bridge.request_idr(IdrReason::ManualRefresh);
-                }
-            }
-            was_window_active = is_active;
-        });
-        let appearance_sub = cx.observe_window_appearance(window, |_, _, cx| cx.notify());
-        let release_sub = cx.on_release(move |view: &mut Self, app| {
-            view.reset_os_input_hooks();
-            if view.local_cursor_hidden_claimed || view.local_cursor_restore_pending {
-                view.local_cursor_hidden_claimed = false;
-                view.local_cursor_restore_pending = false;
-                view.bridge.set_local_cursor_hidden(false);
-            }
-            let owner = view.owner_window;
-            let mut images = view.frame_store.drain_all();
-            images.extend(view.cursor_overlay.drain_all());
-            if !images.is_empty() {
-                app.defer(move |app| {
-                    let _ = owner.update(app, |_, window, _| {
-                        for image in images {
-                            let _ = window.drop_image(image);
-                        }
-                    });
-                });
-            }
-        });
-
-        let granted_access_mode = snapshot.access_mode;
-        let path_feedback = path_feedback::PathFeedbackState::from_telemetry(&snapshot.telemetry);
-        let mut input_bridge = InputBridge::new();
-        input_bridge.set_capturing(granted_access_mode == AccessMode::FullControl);
-        input_bridge.set_remote_os(snapshot.remote_os);
-        input_bridge.set_mac_key_mapping(bridge.mac_key_mapping());
-        let mut baseline_display_resolutions = HashMap::new();
-        let _ = sync_baseline_display_resolutions(
-            &mut baseline_display_resolutions,
-            &snapshot.displays,
-            false,
-        );
-
-        let mut view = Self {
-            bridge,
-            device_name: device_name.into(),
-            snapshot,
-            frame_store: VideoFrameStore::default(),
-            cursor_overlay: CursorOverlayStore::default(),
-            local_pointer_canvas: None,
-            local_cursor_hidden_claimed: false,
-            local_cursor_restore_pending: false,
-            cursor_snapshot: ViewerCursorSnapshot::default(),
-            cursor_overlay_shape_key: 0,
-            native_hide_failed: false,
-            last_cursor_decision: nndesk_application::CursorRenderDecision {
-                presentation: nndesk_domain::CursorPresentation::NativeLocal,
-                hide_native: false,
-                overlay: None,
-            },
-            window_active: window.is_window_active(),
-            window_scale_factor,
-            local_display_spec,
-            input_bridge,
-            scale_mode: initial_scale_mode,
-            resolution_preset: ResolutionPreset::Auto,
-            pending_virtual_display_preset: None,
-            adaptive_window_resolution: false,
-            adaptive_resize_generation: 0,
-            last_adaptive_target: None,
-            baseline_display_resolutions,
-            refresh_baseline_on_next_snapshot: false,
-            display_resolution_modes: HashMap::new(),
-            pending_resolution_transition: None,
-            display_modes_requested_for: None,
-            bitrate_choice: initial_bitrate_choice,
-            custom_bitrate_enabled: initial_custom_bitrate_enabled,
-            custom_bitrate_preview_mbps: initial_custom_bitrate_mbps,
-            custom_bitrate_slider,
-            volume_slider,
-            audio_volume: initial_volume,
-            last_nonzero_volume,
-            selected_output_device,
-            selected_input_device,
-            cached_audio_output_devices: Vec::new(),
-            cached_audio_input_devices: Vec::new(),
-            force_relay_enabled,
-            force_relay_pending: None,
-            path_feedback,
-            preferred_desktop_cursor_mode,
-            always_on_top: false,
-            pre_mini_always_on_top: None,
-            mini_window_mode: false,
-            window_opacity: 1.0,
-            game_mode_active: false,
-            pre_game_profile: None,
-            capture_system_combos: true,
-            window_input_lock: false,
-            pre_fullscreen_window_input_lock: None,
-            auto_lock_input_in_fullscreen: initial_auto_lock_fullscreen,
-            input_temporarily_released: false,
-            granted_access_mode,
-            local_view_only_override: false,
-            native_scroll: (0.0, 0.0),
-            canvas_bounds: None,
-            control_center: ControlCenterState::default(),
-            virtual_display_slots: HashMap::new(),
-            active_topbar_popover: None,
-            fullscreen_hud: FullscreenHudState::default(),
-            hud_visible: initial_hud_visible,
-            control_ack,
-            lock_on_disconnect: false,
-            pending_power_confirm: None,
-            port_forward_modal_open: false,
-            port_forward_busy: false,
-            port_forward_error: None,
-            port_forward_rules: Vec::new(),
-            pf_name_input,
-            pf_local_port_input,
-            pf_remote_host_input,
-            pf_remote_port_input,
-            last_locale,
-            uac_secure_desktop_warning: false,
-            uac_warning_dismissed: false,
-            uipi_elevation: InputElevationRequestTracker::default(),
-            link_diag: crate::link_diagnostics_panel::LinkDiagViewState::default(),
-            dismissed_file_offer_id: None,
-            saving_offered_files: false,
-            reconnect_in_flight: false,
-            reconnect_attempt_id: 0,
-            reconnect_guard_timer: None,
-            waiting_frame_started_at: None,
-            waiting_frame_delayed: false,
-            waiting_frame_timer: None,
-            waiting_refresh_timer: None,
-            waiting_refresh_in_flight: false,
-            banner_note: None,
-            pending_quality_codec_change: None,
-            last_negotiation_reasons: Vec::new(),
-            banner_generation: 0,
-            started_at: Instant::now(),
-            frozen_elapsed_secs: None,
-            last_notified_elapsed_secs: None,
-            last_hook_state: None,
-            last_pointer_lock_state: None,
-            last_pointer_lock_mode: None,
-            focus_handle,
-            owner_window,
-            _focus_sub: focus_sub,
-            _blur_sub: blur_sub,
-            _activation_sub: activation_sub,
-            _appearance_sub: appearance_sub,
-            _release_sub: release_sub,
-            _slider_subs: subs,
-        };
-        // 若视图以已建链但尚未首帧的 Streaming 快照创建，立即启动 8s 延迟引导计时任务。
-        view.sync_waiting_first_frame_timer(cx);
-        view
-    }
-}

@@ -124,10 +124,11 @@ impl Locale {
 
     /// 返回该语言在 [`SUPPORTED_LOCALES`] 中的完整元数据描述符。
     pub fn descriptor(self) -> &'static LocaleDescriptor {
-        SUPPORTED_LOCALES
-            .iter()
-            .find(|desc| desc.locale == self)
-            .expect("every Locale variant must be registered in SUPPORTED_LOCALES")
+        // 用显式 match 静态绑定注册表索引，彻底消除运行期 `.expect()` 且在编译期确保所有变体均已覆盖。
+        match self {
+            Self::ZhCn => &SUPPORTED_LOCALES[0],
+            Self::EnUs => &SUPPORTED_LOCALES[1],
+        }
     }
 }
 

@@ -11,7 +11,7 @@ use std::{sync::Arc, time::Instant};
 
 use gpui_kit::Context;
 use nndesk_application::{
-    CursorShapeUpdate, MacKeyMapping, SystemControlKind, ViewerSessionSnapshot,
+    CursorShapeUpdate, MacKeyMapping, ViewerSessionSnapshot,
     ports::media::DecodedFrame,
 };
 use nndesk_domain::{AccessMode, SessionPhase};
@@ -19,26 +19,20 @@ use nndesk_domain::{AccessMode, SessionPhase};
 pub(crate) use snapshot_eq::resolve_window_local_display_spec;
 pub use snapshot_eq::viewer_snapshot_visibly_equal;
 
-use crate::{
-    bridge::SystemControlAck,
-    session::{
+use crate::session::{
         RemoteSessionView, ResolutionPreset,
         capabilities::{
-            BannerTone, ControlCapabilityDecision, SYSTEM_CONTROL_ACK_TIMEOUT, SessionFeature,
-            evaluate_feature_capability, resolve_effective_access_mode,
+            BannerTone, ControlCapabilityDecision, SessionFeature,
+            evaluate_feature_capability,
             sync_input_bridge_from_snapshot_with_overlay,
         },
         capture_policy::{CanvasCaptureInput, clear_all_session_overlays, resolve_canvas_capture},
         control_center_quality::BitrateChoice,
         display_resolution_model::{
-            DisplayResolutionMode, commit_resolution_transition, rollback_resolution_transition,
-            rollback_resolution_transition_if_expired, sync_baseline_display_resolutions,
+            DisplayResolutionMode, sync_baseline_display_resolutions,
         },
-        topbar_tabs::{reconcile_session_slots, reconcile_snapshot_slots},
-        uipi_elevation_model::UipiBannerState,
-        video_canvas::ScaleMode,
-    },
-};
+        topbar_tabs::reconcile_snapshot_slots,
+    };
 
 /// 从当前协商原因列表中筛出此前未展示且本次重复出现的有效原因，保持首次出现顺序。
 /// 编排器会把历史原因合并进新协商，只有这里按条去重才能避免重复弹出同一降级提示。
@@ -130,125 +124,6 @@ impl RemoteSessionView {
     ///   杜绝远端等待确认 UAC 期间鼠标移动 1px 误消费在途标志或误弹红色失败 Toast；
     /// - `DisplayMode` 与 `VirtualDisplay` 回执成功时提交目标模式至最新活跃屏，拒绝时立即精确回滚至切换前模式；
     /// - 收到 `displays_restored` 时重置分辨率模式至 `FollowRemote` 并标记待下一帧物理拓扑到达时刷新基线分辨率。
-    pub fn apply_system_control_ack(&mut self, ack: SystemControlAck, cx: &mut Context<Self>) {
-        let before = self.control_ack_snapshot();
-        let exclusive_ack = matches!(ack.action, SystemControlKind::VirtualDisplay)
-            && before.pending_virtual_display.is_some()
-            && before.pending_attach.is_none();
-        let outcome = if matches!(
-            ack.action,
-            SystemControlKind::InputElevationRequired
-                | SystemControlKind::EnableHostService
-                | SystemControlKind::HostServiceTakeover
-        ) {
-            let mut banner = UipiBannerState {
-                warning_active: self.uac_secure_desktop_warning,
-                dismissed: self.uac_warning_dismissed,
-            };
-            if banner.apply_ack(&ack) {
-                self.uac_secure_desktop_warning = banner.warning_active;
-                self.uac_warning_dismissed = banner.dismissed;
-                cx.notify();
-            }
-            self.uipi_elevation.consume_ack(&ack)
-        } else {
-            self.with_control_ack(|state| state.apply_ack(&ack))
-        };
-        if exclusive_ack || matches!(ack.action, SystemControlKind::DisplayMode) {
-            if ack.accepted {
-                let active_id = self.snapshot.active_display_id.unwrap_or(0);
-                commit_resolution_transition(
-                    &mut self.display_resolution_modes,
-                    &mut self.pending_resolution_transition,
-                    active_id,
-                );
-            } else {
-                let _ = rollback_resolution_transition(
-                    &mut self.display_resolution_modes,
-                    &mut self.adaptive_window_resolution,
-                    &mut self.last_adaptive_target,
-                    &mut self.pending_resolution_transition,
-                );
-            }
-        }
-        if outcome.virtual_display_accepted {
-            // 与后台 ACK 生产者共用同一 tracker 互斥锁，仅原子更新虚拟屏槽位相关字段，
-            // 绝不再用旧快照整份写回而覆盖并发的安全模式/输入锁权威状态。
-            let attached = {
-                let mut state = self.control_ack.lock().unwrap_or_else(|p| p.into_inner());
-                reconcile_session_slots(
-                    &self.snapshot.displays,
-                    &mut self.virtual_display_slots,
-                    &mut state,
-                )
-            };
-            if attached {
-                self.show_banner_note(
-                    crate::i18n::t("session.lifecycle.virtual_display_created"),
-                    cx,
-                );
-                return;
-            }
-            if let Some(preset) = self.pending_virtual_display_preset.take() {
-                self.resolution_preset = preset;
-            }
-        } else if matches!(
-            ack.action,
-            SystemControlKind::VirtualDisplay
-                | SystemControlKind::AttachVirtualDisplay
-                | SystemControlKind::DetachVirtualDisplay
-        ) {
-            self.pending_virtual_display_preset = None;
-        }
-        if outcome.displays_restored {
-            self.resolution_preset = ResolutionPreset::Auto;
-            self.pending_virtual_display_preset = None;
-            self.virtual_display_slots.clear();
-            self.adaptive_window_resolution = false;
-            self.last_adaptive_target = None;
-            self.pending_resolution_transition = None;
-            self.display_resolution_modes.clear();
-            self.refresh_baseline_on_next_snapshot = true;
-        }
-        if !outcome.message.trim().is_empty() {
-            self.show_banner_with_tone(outcome.tone, outcome.message, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    /// 批量拉取并应用桥接队列中待处理的 `SystemControlAck` 回执，巡检 8 秒分辨率回滚与 30 秒提权超时。
-    pub fn drain_and_apply_system_control_acks(&mut self, cx: &mut Context<Self>) {
-        let tracked_protocol = self.bridge.supports_tracked_system_control();
-        self.with_control_ack(|state| state.set_tracked_protocol(tracked_protocol));
-        let polled_acks = self.bridge.poll_system_control_acks();
-        for ack in polled_acks {
-            self.apply_system_control_ack(ack, cx);
-        }
-        // 安全回执已由会话级状态机唯一提交；窗口仅读取不可变反馈结果，不再二次 apply。
-        for outcome in self.bridge.poll_security_control_feedback() {
-            if !outcome.message.trim().is_empty() {
-                self.show_banner_with_tone(outcome.tone, outcome.message, cx);
-            }
-        }
-        self.expire_stale_pending_acks(cx);
-        let now = Instant::now();
-        if rollback_resolution_transition_if_expired(
-            &mut self.display_resolution_modes,
-            &mut self.adaptive_window_resolution,
-            &mut self.last_adaptive_target,
-            &mut self.pending_resolution_transition,
-            now,
-            SYSTEM_CONTROL_ACK_TIMEOUT,
-        ) {
-            cx.notify();
-        }
-        if let Some(outcome) = self.uipi_elevation.expire_if_timed_out(now) {
-            self.show_banner_with_tone(outcome.tone, outcome.message, cx);
-        }
-    }
-
-    /// 热更新会话的跨平台 macOS 修饰键映射配置。
     pub fn set_mac_key_mapping(&mut self, mapping: MacKeyMapping) {
         self.input_bridge.set_mac_key_mapping(mapping);
     }
@@ -570,128 +445,5 @@ impl RemoteSessionView {
             self.show_banner_with_tone(BannerTone::Info, note, cx);
         }
     }
-
-    /// 返回当前会话是否处于活跃推流阶段。
-    pub fn is_streaming(&self) -> bool {
-        self.snapshot.phase == SessionPhase::Streaming
-    }
-
-    /// 返回考虑本地观看覆盖后的实际访问模式，供所有控制类门禁共用。
-    pub fn effective_access_mode(&self) -> AccessMode {
-        resolve_effective_access_mode(self.snapshot.access_mode, self.local_view_only_override)
-    }
-
-    /// 返回当前是否允许向远端注入键鼠输入（仅推流中且为完全控制模式）。
-    pub fn can_control_remote(&self) -> bool {
-        self.snapshot.phase == SessionPhase::Streaming
-            && self.effective_access_mode() == AccessMode::FullControl
-    }
-
-    /// 返回当前画布是否存在遮挡型本地菜单、确认弹窗或等待首帧覆盖层。
-    pub(crate) fn has_blocking_overlay(&self) -> bool {
-        self.control_center.open
-            || self.active_topbar_popover.is_some()
-            || self.has_modal_dialog()
-            || self.is_waiting_first_frame_overlay_visible()
-    }
-
-    /// 返回当前是否打开了模态对话框（危险电源确认框或端口映射弹窗），用于严格隔离非 `Esc` 本地快捷键。
-    pub(crate) fn has_modal_dialog(&self) -> bool {
-        self.pending_power_confirm.is_some() || self.port_forward_modal_open
-    }
-
-    /// 本地浮栏遮住画布时交还系统光标，即使底层画布尚未收到离开事件。
-    ///
-    /// 已废弃：请改用 `resolve_cursor_render_decision()` 获取完整的单光标渲染决策，
-    /// 该方法仅保留为旧调用方兼容，内部转发到新裁决路径。
-    pub fn should_render_custom_cursor(&self) -> bool {
-        self.resolve_cursor_render_decision().overlay.is_some()
-    }
-
-    /// 计算当前帧唯一的权威光标渲染决策：合并本地窗口状态与桥接轮询到的远端光标快照，
-    /// 通过领域层 `resolve_viewer_cursor_decision` 输出 `CursorRenderDecision`。
-    ///
-    /// 设计约束：绘制叠加层与同步原生光标显隐必须共用同一份决策结果，
-    /// 绝不允许两处各自推导导致「隐藏了原生光标却没画叠加」或「画了叠加却没隐藏原生」的双光标。
-    pub fn resolve_cursor_render_decision(&self) -> nndesk_application::CursorRenderDecision {
-        let active_display_id = self.snapshot.active_display_id.unwrap_or(0);
-        let remote = self
-            .bridge
-            .poll_viewer_cursor_snapshot(active_display_id)
-            .unwrap_or_default();
-        let pointer_in_video = self
-            .local_pointer_canvas
-            .and_then(|(x, y)| {
-                let bounds = self.canvas_bounds?;
-                let resolution = self.effective_resolution();
-                let geometry =
-                    crate::session::video_canvas::ViewportGeometry::new_with_scale_factor(
-                        f32::from(bounds.size.width),
-                        f32::from(bounds.size.height),
-                        resolution.0,
-                        resolution.1,
-                        self.scale_mode,
-                        self.window_scale_factor,
-                    );
-                let geometry = if self.scale_mode == ScaleMode::NativeOneToOne {
-                    geometry.with_native_scroll(self.native_scroll)
-                } else {
-                    geometry
-                };
-                geometry.map_to_normalized(x, y)
-            })
-            .is_some();
-        let pointer_over_local_ui =
-            self.has_blocking_overlay() || self.fullscreen_hud.is_pointer_over_bar();
-        let local = crate::session::cursor_presentation::LocalCursorContext {
-            is_streaming: self.is_streaming(),
-            window_active: self.window_active,
-            pointer_in_video,
-            pointer_over_local_ui,
-            view_only: self.snapshot.access_mode == AccessMode::ViewOnly,
-            requested_mode: self.snapshot.profile.cursor_mode,
-            native_hide_supported: self.bridge.supports_local_cursor_hiding(),
-            native_hide_failed: self.native_hide_failed,
-            pointer_lock_active: self.last_pointer_lock_state.unwrap_or(false),
-        };
-        crate::session::cursor_presentation::resolve_cursor_decision(&local, &remote)
-    }
-
-    /// 将桥接轮询到的最新光标快照同步进视图状态，并按内容变化更新叠加纹理。
-    ///
-    /// 在每帧渲染前与快照应用时调用，确保 `resolve_cursor_render_decision` 读到的是最新远端状态。
-    /// 连接代次变化必须清空旧代次位图，防止重连后上一代光标纹理残留。
-    pub fn sync_cursor_snapshot_from_bridge(&mut self, cx: &mut Context<Self>) {
-        let active_display_id = self.snapshot.active_display_id.unwrap_or(0);
-        let Some(snapshot) = self.bridge.poll_viewer_cursor_snapshot(active_display_id) else {
-            return;
-        };
-        if snapshot.generation != self.cursor_snapshot.generation {
-            self.cursor_overlay.clear();
-            self.cursor_overlay_shape_key = 0;
-        }
-        // 直接比较 Arc 身份与内容，相同位图零拷贝复用既有 RenderImage。
-        let shape_changed = match (&snapshot.active_shape, self.cursor_overlay.current_bitmap()) {
-            (Some(new), Some(old)) => !Arc::ptr_eq(new, &old) && new.as_ref() != old.as_ref(),
-            (Some(_), None) => true,
-            (None, Some(_)) => true,
-            (None, None) => false,
-        };
-        if shape_changed {
-            self.cursor_overlay_shape_key = self.cursor_overlay_shape_key.wrapping_add(1);
-            if let Some(shape) = &snapshot.active_shape {
-                if let Err(err) = self.cursor_overlay.apply_bitmap(
-                    snapshot.generation,
-                    self.cursor_overlay_shape_key,
-                    Arc::clone(shape),
-                ) {
-                    self.show_error_banner(err, cx);
-                }
-            } else {
-                self.cursor_overlay.clear();
-            }
-        }
-        self.cursor_snapshot = snapshot;
-        self.native_hide_failed = self.bridge.native_hide_failed();
-    }
 }
+
