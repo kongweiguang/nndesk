@@ -38,7 +38,7 @@ struct TerminalBridgeState {
 pub struct DesktopTerminalBridge {
     runtime: Arc<DesktopRuntime>,
     state: Arc<Mutex<TerminalBridgeState>>,
-    cmd_tx: mpsc::UnboundedSender<RemoteTerminalFrame>,
+    cmd_tx: mpsc::Sender<RemoteTerminalFrame>,
     cancel: CancellationToken,
 }
 
@@ -113,7 +113,8 @@ impl DesktopTerminalBridge {
             events: initial_events,
             clipboard_text: initial_clip,
         }));
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) =
+            mpsc::channel(nndesk_client_runtime::TERMINAL_CMD_CHANNEL_CAPACITY);
         let cancel = CancellationToken::new();
 
         spawn_terminal_io_pump(
@@ -148,7 +149,7 @@ fn spawn_terminal_io_pump(
     runtime: Arc<DesktopRuntime>,
     device_id: DeviceId,
     mut active_stream: Box<dyn BulkStream>,
-    mut cmd_rx: mpsc::UnboundedReceiver<RemoteTerminalFrame>,
+    mut cmd_rx: mpsc::Receiver<RemoteTerminalFrame>,
     state: Arc<Mutex<TerminalBridgeState>>,
     cancel: CancellationToken,
 ) {
@@ -297,7 +298,7 @@ fn spawn_clipboard_cache_sync(
 
 impl TerminalSessionBridge for DesktopTerminalBridge {
     fn list_sessions(&self) -> Result<Vec<TerminalSessionInfo>, String> {
-        let _ = self.cmd_tx.send(RemoteTerminalFrame::ListSessions);
+        let _ = self.cmd_tx.try_send(RemoteTerminalFrame::ListSessions);
         Ok(self
             .state
             .lock()
@@ -340,14 +341,14 @@ impl TerminalSessionBridge for DesktopTerminalBridge {
         drop(guard);
 
         self.cmd_tx
-            .send(RemoteTerminalFrame::Open {
+            .try_send(RemoteTerminalFrame::Open {
                 session_id,
                 name,
                 shell,
                 rows,
                 cols,
             })
-            .map_err(|_| "远程终端传输通道已关闭".to_owned())?;
+            .map_err(|_| "远程终端传输通道繁忙或已关闭".to_owned())?;
         Ok(info)
     }
 
@@ -370,12 +371,12 @@ impl TerminalSessionBridge for DesktopTerminalBridge {
             entry.clone()
         };
         self.cmd_tx
-            .send(RemoteTerminalFrame::Attach {
+            .try_send(RemoteTerminalFrame::Attach {
                 session_id: session_id.to_owned(),
                 rows,
                 cols,
             })
-            .map_err(|_| "远程终端传输通道已关闭".to_owned())?;
+            .map_err(|_| "远程终端传输通道繁忙或已关闭".to_owned())?;
         Ok((info, Vec::new()))
     }
 
@@ -395,20 +396,20 @@ impl TerminalSessionBridge for DesktopTerminalBridge {
             }
         }
         self.cmd_tx
-            .send(RemoteTerminalFrame::Rename {
+            .try_send(RemoteTerminalFrame::Rename {
                 session_id: session_id.to_owned(),
                 new_name: trimmed,
             })
-            .map_err(|_| "远程终端传输通道已关闭".to_owned())
+            .map_err(|_| "远程终端传输通道繁忙或已关闭".to_owned())
     }
 
     fn send_stdin(&self, session_id: &str, data: Vec<u8>) -> Result<(), String> {
         self.cmd_tx
-            .send(RemoteTerminalFrame::Stdin {
+            .try_send(RemoteTerminalFrame::Stdin {
                 session_id: session_id.to_owned(),
                 data,
             })
-            .map_err(|_| "远程终端传输通道已关闭".to_owned())
+            .map_err(|_| "远程终端传输通道繁忙或已关闭".to_owned())
     }
 
     fn resize_session(&self, session_id: &str, rows: u16, cols: u16) -> Result<(), String> {
@@ -425,12 +426,12 @@ impl TerminalSessionBridge for DesktopTerminalBridge {
             }
         }
         self.cmd_tx
-            .send(RemoteTerminalFrame::Resize {
+            .try_send(RemoteTerminalFrame::Resize {
                 session_id: session_id.to_owned(),
                 rows,
                 cols,
             })
-            .map_err(|_| "远程终端传输通道已关闭".to_owned())
+            .map_err(|_| "远程终端传输通道繁忙或已关闭".to_owned())
     }
 
     fn kill_session(&self, session_id: &str) -> Result<(), String> {
@@ -439,10 +440,10 @@ impl TerminalSessionBridge for DesktopTerminalBridge {
             guard.sessions.retain(|s| s.session_id != session_id);
         }
         self.cmd_tx
-            .send(RemoteTerminalFrame::Kill {
+            .try_send(RemoteTerminalFrame::Kill {
                 session_id: session_id.to_owned(),
             })
-            .map_err(|_| "远程终端传输通道已关闭".to_owned())
+            .map_err(|_| "远程终端传输通道繁忙或已关闭".to_owned())
     }
 
     fn poll_events(&self) -> Vec<TerminalOutputChunk> {

@@ -222,7 +222,19 @@ where
                     .await
                     .map_err(|err| AppError::Storage(format!("写入下载临时文件失败：{err}")))?;
                 hasher.update(&data);
-                received = end_offset.expect("checked end offset");
+                let Some(next_received) = end_offset else {
+                    let reason = "下载分块偏移量溢出".to_owned();
+                    let _ = stream
+                        .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Reject {
+                            transfer_id,
+                            reason: reason.clone(),
+                        }))
+                        .await;
+                    drop(writer);
+                    let _ = tokio::fs::remove_file(part_path).await;
+                    return Err(AppError::Transport(reason));
+                };
+                received = next_received;
                 task.record_progress(received, Utc::now())?;
                 on_task_update(task.clone());
             }

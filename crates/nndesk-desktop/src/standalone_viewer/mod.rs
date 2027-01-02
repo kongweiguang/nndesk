@@ -43,7 +43,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{self, Receiver, Sender};
 use tokio_util::sync::CancellationToken;
 
 type FrameSlot = Arc<AtomicLatestFrameSlot<DecodedFrame>>;
@@ -61,7 +61,7 @@ async fn send_control(
 }
 
 pub(crate) struct Session {
-    sender: UnboundedSender<Intent>,
+    sender: Sender<Intent>,
     accepting: Arc<AtomicBool>,
     cancel: CancellationToken,
     done: tokio::sync::watch::Receiver<bool>,
@@ -185,9 +185,9 @@ struct Actor {
     device: DeviceId,
     logical_id: SessionId,
     generation: u64,
-    sender: UnboundedSender<Intent>,
+    sender: Sender<Intent>,
     accepting: Arc<AtomicBool>,
-    receiver: UnboundedReceiver<Intent>,
+    receiver: Receiver<Intent>,
     router: Router,
     windows: BTreeMap<SessionId, WindowState>,
     requests: HashMap<u64, SessionId>,
@@ -212,7 +212,8 @@ impl Session {
         device: DeviceId,
         app: QuickLaunchApp,
     ) -> Arc<Self> {
-        let (sender, receiver) = mpsc::unbounded_channel();
+        let (sender, receiver) =
+            mpsc::channel(nndesk_client_runtime::STANDALONE_INTENT_CHANNEL_CAPACITY);
         let cancel = CancellationToken::new();
         let accepting = Arc::new(AtomicBool::new(true));
         let (done, done_rx) = tokio::sync::watch::channel(false);
@@ -275,8 +276,8 @@ impl Session {
             return Err("应用会话正在关闭，请稍后从设备列表重新打开".into());
         }
         self.sender
-            .send(Intent::Launch(app))
-            .map_err(|_| "应用会话已关闭，请重试".into())
+            .try_send(Intent::Launch(app))
+            .map_err(|_| "应用会话繁忙或已关闭，请重试".into())
     }
 }
 

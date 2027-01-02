@@ -93,15 +93,24 @@ pub(in crate::viewer_pumps) fn spawn_service_takeover_auto_reconnect(
                     session.notify_all_session_windows();
                     return;
                 }
-                Err(AppError::AuthFailed(err)) => {
-                    warn!("被控端切入系统服务后自动重连需重新鉴权：{err}");
-                    session
-                        .service_takeover_reconnecting
-                        .store(false, Ordering::Release);
-                    last_err = Some(format!(
-                        "被控端已切入高权限系统服务，请重新验证后重连：{err}"
-                    ));
-                    break;
+                Err(ref err @ AppError::AuthFailed(_)) => {
+                    let used_saved = session.used_saved_password.load(Ordering::Acquire);
+                    if let nndesk_client_runtime::AuthFailureAction::BreakLoop(decision) =
+                        nndesk_client_runtime::decide_auth_failure(err, used_saved, true)
+                    {
+                        warn!(
+                            purge_vault = decision.purge_vault_secret,
+                            "被控端切入系统服务后自动重连需重新鉴权：{err}"
+                        );
+                        if decision.purge_vault_secret {
+                            session.purge_saved_password_if_used().await;
+                        }
+                        session
+                            .service_takeover_reconnecting
+                            .store(false, Ordering::Release);
+                        last_err = Some(decision.user_message);
+                        break;
+                    }
                 }
                 Err(err) => {
                     if session.closed_by_user.load(Ordering::Acquire) {

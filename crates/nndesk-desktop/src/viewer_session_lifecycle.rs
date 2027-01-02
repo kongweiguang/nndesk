@@ -227,12 +227,8 @@ impl LiveViewerSession {
         if let Some(iroh) = self.current_iroh_transport() {
             iroh.register_expected_video_display(display_id);
         }
-        let profile = self
-            .request
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .profile
-            .clone();
+        // B14：订阅/重订副屏始终使用不可变的用户期望 `desired_profile`，绝不读取可能被临时降级污染的字段。
+        let profile = self.desired_profile();
         if let Err(err) = self
             .orchestrator
             .subscribe_display(display_id, profile)
@@ -370,12 +366,8 @@ impl LiveViewerSession {
         if detached.is_empty() {
             return;
         }
-        let profile = self
-            .request
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .profile
-            .clone();
+        // B14：订阅/重订副屏始终使用不可变的用户期望 `desired_profile`，绝不读取可能被临时降级污染的字段。
+        let profile = self.desired_profile();
         for display_id in detached {
             if let Some(iroh) = self.current_iroh_transport() {
                 iroh.register_expected_video_display(display_id);
@@ -633,6 +625,30 @@ impl LiveViewerSession {
                 snapshot
             }
         }
+    }
+
+    /// 若本轮连接实际使用了 Vault 保存的无人值守密码，立即原子清除失效密文并刷新控制台（B09）。
+    pub(crate) async fn purge_saved_password_if_used(&self) -> bool {
+        if !self.used_saved_password.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        let target_endpoint = self
+            .request
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .target
+            .endpoint_id
+            .clone();
+        let cred_store = self
+            .peer_credentials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(ref store) = cred_store {
+            let _ = store.delete_unattended_password(&target_endpoint).await;
+        }
+        self.notify_console_refresh();
+        true
     }
 
     /// 清除历史远端异常断开错误与 UAC 安全桌面告警标记。

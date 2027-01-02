@@ -147,7 +147,7 @@ impl TokioTaskExecutor {
         let abort_for_fn = abort_handle.clone();
         let finished_for_fn = abort_handle;
 
-        let mut guard = self.tasks.lock().expect("task registry mutex poisoned");
+        let mut guard = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
         Self::prune_finished(&mut guard);
         guard.push(TrackedTask { id, name, handle });
 
@@ -177,14 +177,14 @@ impl ApplicationTaskExecutor for TokioTaskExecutor {
     }
 
     fn active_task_count(&self) -> usize {
-        let mut guard = self.tasks.lock().expect("task registry mutex poisoned");
+        let mut guard = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
         Self::prune_finished(&mut guard);
         guard.len()
     }
 
     async fn shutdown(&self, deadline: ShutdownDeadline) -> Result<(), AppError> {
         let pending = {
-            let mut guard = self.tasks.lock().expect("task registry mutex poisoned");
+            let mut guard = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
             Self::prune_finished(&mut guard);
             std::mem::take(&mut *guard)
         };

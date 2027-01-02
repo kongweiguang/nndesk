@@ -195,122 +195,78 @@ impl PreferencesFence {
     }
 }
 
-/// 默认布尔真值，供 `PersistedUiPrefs` 旧版缺字段兼容反序列化复用。
-fn default_true() -> bool {
-    true
-}
-
-/// 默认 macOS Win 键映射序列化值（与 `MacKeyMapping::default().win_key` 一致）。
-fn default_mac_win() -> String {
-    "command".to_owned()
-}
-
-/// 默认 macOS Alt 键映射序列化值（与 `MacKeyMapping::default().alt_key` 一致）。
-fn default_mac_alt() -> String {
-    "option".to_owned()
-}
-
-/// 默认 macOS Ctrl 键映射序列化值（与 `MacKeyMapping::default().ctrl_key` 一致）。
-fn default_mac_ctrl() -> String {
-    "control".to_owned()
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct PersistedUiPrefs {
-    #[serde(default)]
-    prevent_sleep: bool,
-    #[serde(default = "default_true")]
-    clipboard_assist_auto_detect: bool,
-    #[serde(default = "default_true")]
-    allow_same_account_control: bool,
-    #[serde(default)]
-    assist_auth_mode: Option<String>,
-    #[serde(default = "default_true")]
-    allow_assist_file_transfer: bool,
-    #[serde(default = "default_mac_win")]
-    mac_win: String,
-    #[serde(default = "default_mac_alt")]
-    mac_alt: String,
-    #[serde(default = "default_mac_ctrl")]
-    mac_ctrl: String,
-    #[serde(default)]
-    server_url: String,
-    #[serde(default)]
-    preferred_virtual_display_driver: Option<String>,
-    #[serde(default)]
-    preferred_virtual_audio_driver: Option<String>,
-    #[serde(default = "default_true")]
-    hardware_codec_enabled: bool,
-    #[serde(default)]
-    keep_virtual_displays_on_disconnect: bool,
-    #[serde(default)]
-    show_telemetry_hud: bool,
-    #[serde(default)]
-    auto_lock_input_in_fullscreen: bool,
-}
-
-impl From<&UiExtraPreferences> for PersistedUiPrefs {
-    fn from(prefs: &UiExtraPreferences) -> Self {
-        Self {
-            prevent_sleep: prefs.prevent_sleep,
-            clipboard_assist_auto_detect: prefs.clipboard_assist_auto_detect,
-            allow_same_account_control: prefs.allow_same_account_control,
-            assist_auth_mode: Some(
-                match prefs.assist_auth_mode {
-                    AssistAuthMode::PinOnly => "pin_only",
-                    AssistAuthMode::UnattendedOnly => "unattended_only",
-                    AssistAuthMode::Both => "both",
-                }
-                .to_owned(),
-            ),
-            allow_assist_file_transfer: prefs.allow_assist_file_transfer,
-            mac_win: mac_target_to_str(prefs.mac_key_mapping.win_key).to_owned(),
-            mac_alt: mac_target_to_str(prefs.mac_key_mapping.alt_key).to_owned(),
-            mac_ctrl: mac_target_to_str(prefs.mac_key_mapping.ctrl_key).to_owned(),
-            server_url: prefs.server_url.clone(),
-            preferred_virtual_display_driver: normalize_driver_pref(
-                prefs.preferred_virtual_display_driver.as_deref(),
-            ),
-            preferred_virtual_audio_driver: normalize_driver_pref(
-                prefs.preferred_virtual_audio_driver.as_deref(),
-            ),
-            hardware_codec_enabled: prefs.hardware_codec_enabled,
-            keep_virtual_displays_on_disconnect: prefs.keep_virtual_displays_on_disconnect,
-            show_telemetry_hud: prefs.show_telemetry_hud,
-            auto_lock_input_in_fullscreen: prefs.auto_lock_input_in_fullscreen,
-        }
+/// 将 `ClientUiPrefs`（`nndesk-client-runtime` 权威持久化模型）投影至 `nndesk-ui::UiExtraPreferences`。
+fn ui_prefs_from_client(raw: nndesk_client_runtime::prefs::ClientUiPrefs) -> UiExtraPreferences {
+    use nndesk_client_runtime::prefs::{AssistAuthMode as Canonical, MacModifierPref};
+    let to_mac = |pref: MacModifierPref| match pref {
+        MacModifierPref::Command => MacModifierTarget::Command,
+        MacModifierPref::Option => MacModifierTarget::Option,
+        MacModifierPref::Control => MacModifierTarget::Control,
+    };
+    UiExtraPreferences {
+        prevent_sleep: raw.prevent_sleep,
+        clipboard_assist_auto_detect: raw.clipboard_assist_auto_detect,
+        allow_same_account_control: raw.allow_same_account_control,
+        assist_auth_mode: match raw.effective_assist_auth_mode() {
+            Canonical::PinOnly => AssistAuthMode::PinOnly,
+            Canonical::UnattendedOnly => AssistAuthMode::UnattendedOnly,
+            Canonical::Both => AssistAuthMode::Both,
+        },
+        allow_assist_file_transfer: raw.allow_assist_file_transfer,
+        mac_key_mapping: MacKeyMapping {
+            win_key: to_mac(raw.mac_win),
+            alt_key: to_mac(raw.mac_alt),
+            ctrl_key: to_mac(raw.mac_ctrl),
+        },
+        server_url: raw.server_url,
+        preferred_virtual_display_driver: normalize_driver_pref(
+            raw.preferred_virtual_display_driver.as_deref(),
+        ),
+        preferred_virtual_audio_driver: normalize_driver_pref(
+            raw.preferred_virtual_audio_driver.as_deref(),
+        ),
+        hardware_codec_enabled: raw.hardware_codec_enabled,
+        keep_virtual_displays_on_disconnect: raw.keep_virtual_displays_on_disconnect,
+        show_telemetry_hud: raw.show_telemetry_hud,
+        auto_lock_input_in_fullscreen: raw.auto_lock_input_in_fullscreen,
     }
 }
 
-impl From<PersistedUiPrefs> for UiExtraPreferences {
-    fn from(raw: PersistedUiPrefs) -> Self {
-        Self {
-            prevent_sleep: raw.prevent_sleep,
-            clipboard_assist_auto_detect: raw.clipboard_assist_auto_detect,
-            allow_same_account_control: raw.allow_same_account_control,
-            assist_auth_mode: match raw.assist_auth_mode.as_deref().map(str::trim) {
-                Some("unattended_only") => AssistAuthMode::UnattendedOnly,
-                Some("both") => AssistAuthMode::Both,
-                _ => AssistAuthMode::PinOnly,
-            },
-            allow_assist_file_transfer: raw.allow_assist_file_transfer,
-            mac_key_mapping: MacKeyMapping {
-                win_key: str_to_mac_target(&raw.mac_win, MacModifierTarget::Command),
-                alt_key: str_to_mac_target(&raw.mac_alt, MacModifierTarget::Option),
-                ctrl_key: str_to_mac_target(&raw.mac_ctrl, MacModifierTarget::Control),
-            },
-            server_url: raw.server_url,
-            preferred_virtual_display_driver: normalize_driver_pref(
-                raw.preferred_virtual_display_driver.as_deref(),
-            ),
-            preferred_virtual_audio_driver: normalize_driver_pref(
-                raw.preferred_virtual_audio_driver.as_deref(),
-            ),
-            hardware_codec_enabled: raw.hardware_codec_enabled,
-            keep_virtual_displays_on_disconnect: raw.keep_virtual_displays_on_disconnect,
-            show_telemetry_hud: raw.show_telemetry_hud,
-            auto_lock_input_in_fullscreen: raw.auto_lock_input_in_fullscreen,
-        }
+/// 将 `nndesk-ui::UiExtraPreferences` 写入权威持久化模型 `ClientUiPrefs`。
+fn client_prefs_from_ui(
+    prefs: &UiExtraPreferences,
+    include_auth_mode: bool,
+) -> nndesk_client_runtime::prefs::ClientUiPrefs {
+    use nndesk_client_runtime::prefs::{AssistAuthMode as Canonical, MacModifierPref};
+    let from_mac = |target: MacModifierTarget| match target {
+        MacModifierTarget::Command => MacModifierPref::Command,
+        MacModifierTarget::Option => MacModifierPref::Option,
+        MacModifierTarget::Control => MacModifierPref::Control,
+    };
+    nndesk_client_runtime::prefs::ClientUiPrefs {
+        prevent_sleep: prefs.prevent_sleep,
+        clipboard_assist_auto_detect: prefs.clipboard_assist_auto_detect,
+        allow_same_account_control: prefs.allow_same_account_control,
+        assist_auth_mode: include_auth_mode.then_some(match prefs.assist_auth_mode {
+            AssistAuthMode::PinOnly => Canonical::PinOnly,
+            AssistAuthMode::UnattendedOnly => Canonical::UnattendedOnly,
+            AssistAuthMode::Both => Canonical::Both,
+        }),
+        allow_assist_file_transfer: prefs.allow_assist_file_transfer,
+        mac_win: from_mac(prefs.mac_key_mapping.win_key),
+        mac_alt: from_mac(prefs.mac_key_mapping.alt_key),
+        mac_ctrl: from_mac(prefs.mac_key_mapping.ctrl_key),
+        server_url: prefs.server_url.clone(),
+        preferred_virtual_display_driver: normalize_driver_pref(
+            prefs.preferred_virtual_display_driver.as_deref(),
+        ),
+        preferred_virtual_audio_driver: normalize_driver_pref(
+            prefs.preferred_virtual_audio_driver.as_deref(),
+        ),
+        hardware_codec_enabled: prefs.hardware_codec_enabled,
+        keep_virtual_displays_on_disconnect: prefs.keep_virtual_displays_on_disconnect,
+        show_telemetry_hud: prefs.show_telemetry_hud,
+        auto_lock_input_in_fullscreen: prefs.auto_lock_input_in_fullscreen,
     }
 }
 
@@ -365,14 +321,15 @@ impl DesktopPrefsManager {
         auto_start: Arc<dyn AutoStartPort>,
         sleep_inhibitor: Arc<dyn SleepInhibitPort>,
     ) -> Self {
-        let loaded_ui_prefs = read_json::<PersistedUiPrefs>(&root_dir.join(UI_PREFS_FILE));
+        let loaded_ui_prefs =
+            read_json::<nndesk_client_runtime::prefs::ClientUiPrefs>(&root_dir.join(UI_PREFS_FILE));
         let has_explicit_ui_prefs = loaded_ui_prefs.is_some();
         let has_explicit_assist_auth_mode = loaded_ui_prefs
             .as_ref()
-            .and_then(|raw| raw.assist_auth_mode.as_deref())
-            .is_some_and(|raw| !raw.trim().is_empty());
+            .and_then(|raw| raw.assist_auth_mode)
+            .is_some();
         let prefs = loaded_ui_prefs
-            .map(UiExtraPreferences::from)
+            .map(ui_prefs_from_client)
             .unwrap_or_default();
         let recent = deduplicate_recent_assist_targets(
             read_json::<Vec<String>>(&root_dir.join(RECENT_ASSIST_FILE)).unwrap_or_default(),
@@ -449,10 +406,9 @@ impl DesktopPrefsManager {
     ) -> Result<(), String> {
         let path = self.root_dir.join(UI_PREFS_FILE);
         let previous_file_bytes = fs::read(&path).ok();
-        let mut persisted = PersistedUiPrefs::from(next);
-        if !mark_explicit_auth_mode && !self.has_explicit_assist_auth_mode.load(Ordering::Acquire) {
-            persisted.assist_auth_mode = None;
-        }
+        let include_auth =
+            mark_explicit_auth_mode || self.has_explicit_assist_auth_mode.load(Ordering::Acquire);
+        let persisted = client_prefs_from_ui(next, include_auth);
         write_json_atomic(&path, &persisted)?;
         if let Err(err) = self.apply_prevent_sleep(next.prevent_sleep) {
             let restore = restore_raw_preference_file(&path, previous_file_bytes.as_deref());
@@ -526,10 +482,8 @@ impl DesktopPrefsManager {
         let mark_explicit_auth_mode = previous_prefs.assist_auth_mode != next.assist_auth_mode;
         let path = self.root_dir.join(UI_PREFS_FILE);
         let previous_file_bytes = fs::read(&path).ok();
-        let mut persisted = PersistedUiPrefs::from(&next);
-        if !mark_explicit_auth_mode && !previous_has_explicit_assist_auth_mode {
-            persisted.assist_auth_mode = None;
-        }
+        let include_auth = mark_explicit_auth_mode || previous_has_explicit_assist_auth_mode;
+        let persisted = client_prefs_from_ui(&next, include_auth);
         write_json_atomic(&path, &persisted)?;
         if let Err(err) = self.apply_prevent_sleep(next.prevent_sleep) {
             let restore = restore_raw_preference_file(&path, previous_file_bytes.as_deref());
@@ -1111,23 +1065,6 @@ fn is_isolated_config_root() -> bool {
     std::env::var_os(CONFIG_ROOT_ENV_VAR)
         .map(|val| !val.is_empty())
         .unwrap_or(false)
-}
-
-fn mac_target_to_str(target: MacModifierTarget) -> &'static str {
-    match target {
-        MacModifierTarget::Command => "command",
-        MacModifierTarget::Option => "option",
-        MacModifierTarget::Control => "control",
-    }
-}
-
-fn str_to_mac_target(raw: &str, fallback: MacModifierTarget) -> MacModifierTarget {
-    match raw {
-        "command" => MacModifierTarget::Command,
-        "option" => MacModifierTarget::Option,
-        "control" => MacModifierTarget::Control,
-        _ => fallback,
-    }
 }
 
 /// 按解析后的对端 `EndpointIdentity` 保序去重最近协助目标（保留首条最新记录，最多 `MAX_RECENT_ASSIST` 条），

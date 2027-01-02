@@ -106,19 +106,10 @@ pub(crate) struct CursorModeReconciliationState {
 /// 用户乐观更新 `StreamProfile` 后等待远端权威 `NegotiateStream` 回包的保护窗口（防止 240ms 快照轮询闪回旧值）。
 const OPTIMISTIC_PROFILE_GUARD_WINDOW: Duration = Duration::from_millis(1500);
 
-/// 会话窗口空闲轮询快照间隔（毫秒）。
-pub const SNAPSHOT_POLL_INTERVAL_MS: u64 = 240;
-
-/// 判定本轮是否必须先同步会话快照：
-/// 强制刷新、240ms 轮询到期或任何最新解码帧到达都必须同步，
-/// 确保新代次 `Streaming` 快照先于首帧应用，避免刚推入的新鲜帧被快照 `clear()` 擦除。
-pub const fn should_sync_snapshot_before_frame(
-    force_refresh: bool,
-    has_latest_frame: bool,
-    elapsed_since_last_snapshot_ms: u64,
-) -> bool {
-    force_refresh || has_latest_frame || elapsed_since_last_snapshot_ms >= SNAPSHOT_POLL_INTERVAL_MS
-}
+pub use nndesk_client_runtime::profile_state::{
+    SNAPSHOT_POLL_INTERVAL_MS, SnapshotSyncInput, should_sync_snapshot_before_frame,
+    should_sync_snapshot_for_event,
+};
 
 /// 主控端远端静音状态追踪器：在远端拒绝或发送失败时精确回滚至上次权威确认态。
 #[derive(Debug, Default)]
@@ -247,6 +238,9 @@ pub struct LiveViewerSession {
     pub(crate) latest_slot: Mutex<Arc<AtomicLatestFrameSlot<DecodedFrame>>>,
     pub(crate) ui_wakeup: Arc<Notify>,
     pub(crate) force_ui_refresh: AtomicBool,
+    /// 单调递增的 UI 外壳修订号（P1）：仅当会话阶段/代次/协商/失败/拓扑/端口映射等 chrome 状态变更时递增，
+    /// 稳态视频帧到达绝不递增此版本号，避免每帧克隆 `ViewerSessionSnapshot` 并触发整棵 GPUI 树重排。
+    pub(crate) chrome_revision: AtomicU64,
     pub(crate) per_display_slots: Mutex<HashMap<u16, Arc<AtomicLatestFrameSlot<DecodedFrame>>>>,
     pub(crate) per_display_wakeups: Mutex<HashMap<u16, Arc<Notify>>>,
     pub(crate) per_display_rendered_images: Mutex<HashMap<u16, Arc<gpui::RenderImage>>>,
@@ -410,6 +404,7 @@ impl LiveViewerSession {
             latest_slot: Mutex::new(Arc::new(AtomicLatestFrameSlot::new())),
             ui_wakeup: Arc::new(Notify::new()),
             force_ui_refresh: AtomicBool::new(false),
+            chrome_revision: AtomicU64::new(1),
             per_display_slots: Mutex::new(HashMap::new()),
             per_display_wakeups: Mutex::new(HashMap::new()),
             per_display_rendered_images: Mutex::new(HashMap::new()),

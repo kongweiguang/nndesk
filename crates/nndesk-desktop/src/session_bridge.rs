@@ -659,7 +659,8 @@ impl DesktopSessionBridge {
                 return;
             }
             sess_for_raw.record_user_interaction();
-            raw_mouse_coalescer.push_relative(dx, dy);
+            let direct_peer = sess_for_raw.current_iroh_transport();
+            raw_mouse_coalescer.send_or_coalesce_relative(direct_peer.as_deref(), dx, dy);
         }));
 
         let initial_ack_seq = session.latest_system_control_ack_seq();

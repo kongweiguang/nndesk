@@ -21,7 +21,7 @@ impl ViewerSessionOrchestrator {
     ///
     /// 仅在模式实际变化且领域状态机接受更新时返回 `true`，防止 rollback 后快照重新出现被拒模式。
     pub fn reconcile_confirmed_cursor_mode(&self, cursor_mode: CursorMode) -> bool {
-        let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if guard.session.profile().cursor_mode == cursor_mode {
             return false;
         }
@@ -33,7 +33,7 @@ impl ViewerSessionOrchestrator {
     /// 推流期间热切换画质/帧率/编码器/色度档位，不断开连接直接下发 `UpdateProfile`。
     pub async fn update_profile_hot(&self, profile: StreamProfile) -> Result<(), AppError> {
         let transport = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             guard.session.update_profile(profile.clone(), Utc::now())?;
             guard
                 .transport
@@ -84,7 +84,7 @@ impl ViewerSessionOrchestrator {
     /// 窗口失焦、切换本地保留快捷键或断开前立即发送 `ReleaseAllModifiers`，彻底消除远端卡键。
     pub async fn release_all_modifiers(&self) -> Result<(), AppError> {
         let transport = {
-            let guard = self.state.lock().expect("viewer state mutex poisoned");
+            let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if !guard.session.can_send_input() {
                 return Ok(());
             }
@@ -103,7 +103,7 @@ impl ViewerSessionOrchestrator {
     /// 检测到丢帧或用户手动刷新时通过 Plane 0 立即向被控端请求 IDR 关键帧。
     pub async fn request_idr(&self, reason: IdrReason) -> Result<(), AppError> {
         let (transport, display_id) = {
-            let guard = self.state.lock().expect("viewer state mutex poisoned");
+            let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let transport = guard
                 .transport
                 .clone()
@@ -132,7 +132,7 @@ impl ViewerSessionOrchestrator {
     /// 切换目标远端主观察显示器，并同步更新本地活跃显示器标识。
     pub async fn switch_display(&self, display_id: u16) -> Result<(), AppError> {
         let transport = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if !guard.displays.is_empty()
                 && !guard.displays.iter().any(|item| item.id == display_id)
             {
@@ -176,7 +176,7 @@ impl ViewerSessionOrchestrator {
     pub async fn detach_virtual_display(&self, display_id: u16) -> Result<(), AppError> {
         let transport = self.require_control_transport()?;
         {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             guard.subscribed_displays.remove(&display_id);
         }
         transport
@@ -192,7 +192,7 @@ impl ViewerSessionOrchestrator {
     ) -> Result<(), AppError> {
         profile.validate()?;
         let transport = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let transport = guard
                 .transport
                 .clone()
@@ -211,7 +211,7 @@ impl ViewerSessionOrchestrator {
     /// 单连接多屏独立分窗：关闭拆出的副屏窗口时仅退订该副屏视频流，绝不断开主连接。
     pub async fn unsubscribe_display(&self, display_id: u16) -> Result<(), AppError> {
         let transport = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let transport = guard
                 .transport
                 .clone()
@@ -243,7 +243,7 @@ impl ViewerSessionOrchestrator {
     /// 调用 `set_p2p_force_relay` 仅影响本机策略域，与入站远端信令严格隔离。
     pub async fn set_force_relay(&self, enabled: bool) -> Result<(), AppError> {
         let transport = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let transport = guard
                 .transport
                 .clone()
@@ -287,7 +287,7 @@ impl ViewerSessionOrchestrator {
         host_name: Option<String>,
         capabilities: HostPlatformCapabilities,
     ) -> Result<(), AppError> {
-        let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         self.ensure_generation(&guard.session, generation)?;
         guard.remote_os = Some(host_os);
         if let Some(raw_name) = host_name {
@@ -306,7 +306,7 @@ impl ViewerSessionOrchestrator {
         generation: SessionGeneration,
         ext: PeerCapabilitiesExtInfo,
     ) -> Result<(), AppError> {
-        let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         self.ensure_generation(&guard.session, generation)?;
         guard.remote_capabilities_ext = Some(ext);
         Ok(())
@@ -316,7 +316,7 @@ impl ViewerSessionOrchestrator {
     pub fn remote_capabilities_ext(&self) -> Option<PeerCapabilitiesExtInfo> {
         self.state
             .lock()
-            .expect("viewer state mutex poisoned")
+            .unwrap_or_else(|p| p.into_inner())
             .remote_capabilities_ext
             .clone()
     }

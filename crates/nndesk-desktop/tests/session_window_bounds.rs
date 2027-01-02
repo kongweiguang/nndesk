@@ -6,7 +6,8 @@ use gpui_kit::{Bounds, WindowBounds, point, px, size};
 use nndesk_desktop::{
     desktop_prefs::DesktopPrefsManager,
     session_window_bounds::{
-        MAX_REMEMBERED_WINDOW_ENTRIES, PersistedScaleMode, PersistedSessionWindowEntry,
+        MAX_REMEMBERED_WINDOW_ENTRIES, PersistedScaleMode, PersistedScaleModeUiExt,
+        PersistedSessionWindowEntry,
         RememberedWindowSize, SessionWindowBoundsStore, SessionWindowSlot,
         TrackedSessionWindowSize, resolve_session_window_bounds,
     },

@@ -24,7 +24,7 @@ use uuid::Uuid;
 use super::{DesktopSessionBridge, ReliableInputQueueItem};
 use crate::{
     runtime::WindowCommand,
-    session_window_bounds::{PersistedScaleMode, SessionWindowSlot},
+    session_window_bounds::{PersistedScaleMode, PersistedScaleModeUiExt, SessionWindowSlot},
     win_cursor_lock::{PointerLockMode, supports_window_confinement},
     win_key_hook::KeyboardCaptureMode,
 };
@@ -70,22 +70,29 @@ impl SessionCommandBridge for DesktopSessionBridge {
         self.enqueue_reliable_input(event, pre_paste)
     }
 
-    /// 覆写当前会话（或独立副屏窗口目标屏）的最新归一化鼠标绝对坐标，实现零排队滞后与 100% 停点保留。
+    /// 优先走零跳非阻塞直发 Datagram 快路径（P4）；拥塞或存在待发积压时回退至单槽最新值合并器。
     fn send_mouse_move(&self, display_id: u16, x_norm: u16, y_norm: u16) -> Result<(), String> {
         self.session.record_user_interaction();
         let target_display = self.secondary_display_id.unwrap_or(display_id);
-        self.mouse_coalescer
-            .push_absolute(target_display, x_norm, y_norm);
+        let direct_peer = self.session.current_iroh_transport();
+        self.mouse_coalescer.send_or_coalesce_absolute(
+            direct_peer.as_deref(),
+            target_display,
+            x_norm,
+            y_norm,
+        );
         Ok(())
     }
 
-    /// 在非原生硬件原始位移接管路径下将相对位移饱和累加进合并器。
+    /// 在非原生硬件原始位移接管路径下优先零跳直发相对位移，拥塞时饱和累加进合并器。
     fn send_mouse_relative(&self, dx: i16, dy: i16) -> Result<(), String> {
         self.session.record_user_interaction();
         if self.pointer_lock.delivers_hardware_deltas() {
             return Ok(());
         }
-        self.mouse_coalescer.push_relative(dx, dy);
+        let direct_peer = self.session.current_iroh_transport();
+        self.mouse_coalescer
+            .send_or_coalesce_relative(direct_peer.as_deref(), dx, dy);
         Ok(())
     }
 

@@ -257,7 +257,9 @@ impl WindowedVirtualStreamReader {
                 }
             }
 
-            let win = self.window.as_mut().expect("active window");
+            let Some(win) = self.window.as_mut() else {
+                return Err(AppError::InvalidState("虚拟文件窗口状态丢失".to_owned()));
+            };
             if win.pending_pos >= win.pending.len()
                 && !win.window_done
                 && let Err(err) = Self::pull_window_frame(win, &self.cancel_handle).await
@@ -266,7 +268,9 @@ impl WindowedVirtualStreamReader {
                 return Err(err);
             }
 
-            let win = self.window.as_mut().expect("active window");
+            let Some(win) = self.window.as_mut() else {
+                return Err(AppError::InvalidState("虚拟文件窗口状态丢失".to_owned()));
+            };
             let avail = win.pending.len().saturating_sub(win.pending_pos);
             if avail > 0 {
                 let take = avail.min(max_len);
@@ -388,8 +392,14 @@ impl WindowedVirtualStreamReader {
                         "收到越界或乱序的窗口数据分块".to_owned(),
                     ));
                 }
+                let Some(next_offset) = end else {
+                    if let Some((id, target)) = cancel_handle.take_target() {
+                        send_best_effort_cancel(&target, id).await;
+                    }
+                    return Err(AppError::Transport("窗口数据分块偏移量溢出".to_owned()));
+                };
                 win.hasher.update(&data);
-                win.received_offset = end.expect("checked");
+                win.received_offset = next_offset;
                 win.pending = data;
                 Ok(())
             }

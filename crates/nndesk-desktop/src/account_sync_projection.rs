@@ -95,12 +95,10 @@ impl AccountSyncManager {
                             peer.discovered_at,
                         ) {
                             let identity = blake3::hash(peer.endpoint_id.as_str().as_bytes());
-                            discovered.id = DeviceId(Uuid::from_bytes(
-                                *identity
-                                    .as_bytes()
-                                    .first_chunk::<16>()
-                                    .expect("BLAKE3 固定 32 字节"),
-                            ));
+                            let hash_bytes = identity.as_bytes();
+                            let mut id_bytes = [0u8; 16];
+                            id_bytes.copy_from_slice(&hash_bytes[..16]);
+                            discovered.id = DeviceId(Uuid::from_bytes(id_bytes));
                             discovered.discovery_source = DeviceDiscoverySource::LanMdns;
                             discovered.status = DeviceStatus::Online;
                             discovered.lan_addresses = peer.addresses;
