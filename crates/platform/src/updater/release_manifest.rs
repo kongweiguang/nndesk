@@ -1,10 +1,15 @@
-//! 已验签更新清单（`UpdateManifestV1`）解析、SemVer 版本策略、平台匹配与官方下载源校验。
+//! NNDesk 更新清单（`platforms` / `release_tag` / `archive_format`）适配层。
+//!
+//! 设计原因：线上发布的 NNDesk 清单 JSON 保留既有 `platforms` 结构以兼容已部署客户端；
+//! 此处复用 `kong_updater` 的 SemVer、SHA-256、体积上限与 URL 校验原语，避免重复规则实现。
 //!
 //! @author kongweiguang
 
 use std::collections::BTreeMap;
 
-use semver::Version;
+use kong_updater::{
+    MAX_ARTIFACT_BYTES, PlatformTarget, compare_versions, parse_semver, validate_sha256,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::InfraError;
@@ -12,15 +17,15 @@ use crate::error::InfraError;
 /// 官方最新签名清单地址（GitHub Releases `latest` 通道）。
 pub const DEFAULT_MANIFEST_URL: &str =
     "https://github.com/kongweiguang/nndesk/releases/latest/download/nndesk-update-manifest.json";
-/// 官方发布归档允许的下载 URL 前缀（严格防重定向到非官方域或任意路径）。
+/// 官方发布归档允许的下载 URL 前缀。
 pub const ALLOWED_DOWNLOAD_URL_PREFIX: &str =
     "https://github.com/kongweiguang/nndesk/releases/download/";
 /// 官方 GitHub Releases 手动下载兜底页。
 pub const OFFICIAL_RELEASES_PAGE_URL: &str = "https://github.com/kongweiguang/nndesk/releases";
-/// 单个发布归档最大允许字节数（512 MiB）。
-pub const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+/// 单个发布归档最大允许字节数（沿用 `kong_updater::MAX_ARTIFACT_BYTES`）。
+pub const MAX_ARCHIVE_BYTES: u64 = MAX_ARTIFACT_BYTES;
 
-/// 受支持的发布包产物格式（Windows 仅允许管理员安装程序 `windows-setup-exe`，保留 macOS/Linux 原有格式）。
+/// 受支持的发布包产物格式（Windows 仅允许管理员安装程序 `windows-setup-exe`）。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateArchiveFormat {
     WindowsSetupExe,
@@ -30,7 +35,7 @@ pub enum UpdateArchiveFormat {
 }
 
 impl UpdateArchiveFormat {
-    /// 解析清单中的产物格式字符串并强制校验其与目标平台键一致，拒绝跨平台混配及已废弃的 Windows 便携 `.zip`。
+    /// 解析清单中的产物格式并校验与目标平台键一致，拒绝已废弃的 Windows 便携包。
     fn parse_for_platform(raw: &str, platform_key: &str) -> Result<Self, InfraError> {
         let parsed = match raw {
             "windows-setup-exe" => Self::WindowsSetupExe,
@@ -39,7 +44,7 @@ impl UpdateArchiveFormat {
             "tar.gz" => Self::TarGz,
             other => {
                 return Err(InfraError::Update {
-                    reason: format!("不支持的更新包格式：{other}"),
+                    reason: format!("unsupported update archive format: {other}"),
                 });
             }
         };
@@ -54,13 +59,13 @@ impl UpdateArchiveFormat {
         };
         if !allowed {
             return Err(InfraError::Update {
-                reason: format!("平台 {platform_key} 的更新包格式不匹配：{raw}"),
+                reason: format!("archive format '{raw}' does not match platform '{platform_key}'"),
             });
         }
         Ok(parsed)
     }
 
-    /// 返回对应的文件后缀（不含前导点），供暂存文件名构造与日志展示使用。
+    /// 返回对应的文件后缀（不含前导点）。
     pub fn file_extension(self) -> &'static str {
         match self {
             Self::WindowsSetupExe => "exe",
@@ -70,7 +75,7 @@ impl UpdateArchiveFormat {
         }
     }
 
-    /// 构造受控的本地暂存文件名，避免直接使用远端 URL 尾部路径引入目录穿越风险。
+    /// 构造受控的本地暂存文件名，避免远端 URL 尾部路径引入目录穿越。
     pub fn staged_filename(self, release_tag: &str, platform_key: &str) -> String {
         match self {
             Self::WindowsSetupExe => format!("nnDesk-{release_tag}-{platform_key}-setup.exe"),
@@ -118,40 +123,21 @@ pub struct VerifiedUpdateRelease {
     pub sha256: String,
     pub size_bytes: u64,
     pub archive_format: UpdateArchiveFormat,
+    /// 保留原始已验签信封字节，供 `nndesk-update-helper` 交接二次校验。
+    pub signed_envelope: Vec<u8>,
 }
 
-/// 返回当前编译目标对应的发布平台键；未列入四平台矩阵时返回 `None`。
-pub const fn current_platform_key() -> Option<&'static str> {
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    {
-        Some("windows-x86_64")
-    }
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        Some("macos-aarch64")
-    }
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    {
-        Some("macos-x86_64")
-    }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        Some("linux-x86_64")
-    }
-    #[cfg(not(any(
-        all(target_os = "windows", target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "macos", target_arch = "x86_64"),
-        all(target_os = "linux", target_arch = "x86_64"),
-    )))]
-    {
-        None
+/// 返回当前编译目标对应的发布平台键（委托 `kong_updater::PlatformTarget`）。
+pub fn current_platform_key() -> Option<&'static str> {
+    match PlatformTarget::current().artifact_key() {
+        Some(key @ ("windows-x86_64" | "macos-aarch64" | "macos-x86_64" | "linux-x86_64")) => {
+            Some(key)
+        }
+        _ => None,
     }
 }
 
-/// 解析已通过 Ed25519 验签的原始载荷字节，按 SemVer、暂停开关、平台匹配与下载源白名单决定是否可更新。
-///
-/// 返回 `Ok(None)` 表示当前已是最新版本或服务端已暂停该版本推送；格式异常或安全校验不通过返回 `Err`。
+/// 解析已通过 Ed25519 验签的原始载荷字节，按 SemVer、暂停开关、平台匹配与下载源白名单裁决。
 pub fn parse_and_validate_manifest(
     payload_bytes: &[u8],
     current_version: &str,
@@ -160,36 +146,44 @@ pub fn parse_and_validate_manifest(
 ) -> Result<Option<VerifiedUpdateRelease>, InfraError> {
     let manifest: UpdateManifestV1 =
         serde_json::from_slice(payload_bytes).map_err(|error| InfraError::Update {
-            reason: format!("更新清单 JSON 结构无效：{error}"),
+            reason: format!("invalid update manifest JSON: {error}"),
         })?;
     if manifest.schema_version != 1 {
         return Err(InfraError::Update {
-            reason: format!("不支持的更新清单版本：v{}", manifest.schema_version),
+            reason: format!(
+                "unsupported update manifest schema v{}",
+                manifest.schema_version
+            ),
         });
     }
     if manifest.app != "nndesk" {
         return Err(InfraError::Update {
-            reason: format!("更新清单应用标识不匹配：{}", manifest.app),
+            reason: format!("manifest app id mismatch: {}", manifest.app),
         });
     }
 
-    let current = Version::parse(current_version.trim()).map_err(|error| InfraError::Update {
-        reason: format!("当前版本号格式无效（{current_version}）：{error}"),
+    parse_semver(current_version, "current_version").map_err(|error| InfraError::Update {
+        reason: error.to_string(),
     })?;
-    let remote = Version::parse(manifest.version.trim()).map_err(|error| InfraError::Update {
-        reason: format!("远端版本号格式无效（{}）：{error}", manifest.version),
+    parse_semver(&manifest.version, "manifest.version").map_err(|error| InfraError::Update {
+        reason: error.to_string(),
     })?;
     let expected_tag = format!("v{}", manifest.version.trim());
     if manifest.release_tag != expected_tag {
         return Err(InfraError::Update {
             reason: format!(
-                "更新清单 release_tag（{}）与版本号（{}）不一致",
+                "manifest release_tag '{}' does not match version '{}'",
                 manifest.release_tag, manifest.version
             ),
         });
     }
 
-    if manifest.paused || remote <= current {
+    let ordering = compare_versions(current_version, &manifest.version).map_err(|error| {
+        InfraError::Update {
+            reason: error.to_string(),
+        }
+    })?;
+    if manifest.paused || ordering != std::cmp::Ordering::Greater {
         return Ok(None);
     }
 
@@ -197,17 +191,19 @@ pub fn parse_and_validate_manifest(
         .platforms
         .get(platform_key)
         .ok_or_else(|| InfraError::Update {
-            reason: format!("发布清单缺少当前平台（{platform_key}）的构建产物"),
+            reason: format!("manifest missing artifact for platform '{platform_key}'"),
         })?;
 
     let archive_format =
         UpdateArchiveFormat::parse_for_platform(&asset.archive_format, platform_key)?;
     validate_asset_url(&asset.url, &manifest.release_tag, allowed_url_prefix)?;
-    validate_sha256_hex(&asset.sha256)?;
+    validate_sha256(&asset.sha256, platform_key).map_err(|error| InfraError::Update {
+        reason: error.to_string(),
+    })?;
     if asset.size == 0 || asset.size > MAX_ARCHIVE_BYTES {
         return Err(InfraError::Update {
             reason: format!(
-                "更新包大小超出允许范围（{} 字节，上限 {MAX_ARCHIVE_BYTES} 字节）",
+                "artifact size {} outside 1..={MAX_ARCHIVE_BYTES}",
                 asset.size
             ),
         });
@@ -223,6 +219,7 @@ pub fn parse_and_validate_manifest(
         sha256: asset.sha256.to_ascii_lowercase(),
         size_bytes: asset.size,
         archive_format,
+        signed_envelope: Vec::new(),
     }))
 }
 
@@ -239,7 +236,7 @@ fn validate_asset_url(
     );
     if !url.starts_with(&normalized_prefix) {
         return Err(InfraError::Update {
-            reason: format!("更新包下载地址不在受信任发布路径下：{url}"),
+            reason: format!("artifact URL is not under trusted release prefix: {url}"),
         });
     }
     let tail = &url[normalized_prefix.len()..];
@@ -251,17 +248,7 @@ fn validate_asset_url(
         || tail.contains('#')
     {
         return Err(InfraError::Update {
-            reason: format!("更新包文件名包含非法路径字符：{url}"),
-        });
-    }
-    Ok(())
-}
-
-/// 校验 SHA-256 摘要必须为 64 位十六进制字符串。
-fn validate_sha256_hex(hex: &str) -> Result<(), InfraError> {
-    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(InfraError::Update {
-            reason: format!("更新包 SHA-256 摘要格式无效：{hex}"),
+            reason: format!("artifact filename contains illegal path characters: {url}"),
         });
     }
     Ok(())

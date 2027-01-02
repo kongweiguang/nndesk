@@ -222,6 +222,7 @@
   "desktop.unattended.service_response_timeout": "后台系统服务未在限时内响应",
   "desktop.unattended.service_rollback_failed": "服务配置回滚失败：{error}",
   "desktop.unattended.service_rollback_timeout": "服务配置回滚超时",
+  "desktop.update.admin_privilege_required": "安装程序未获得管理员权限，请彻底退出 nnDesk 后从开始菜单或桌面重新打开再重试更新",
   "desktop.update.checking_wait": "正在检查更新，请稍后再下载",
   "desktop.update.current_exe_failed": "无法获取当前程序可执行文件路径，请前往发布页手动更新：{error}",
   "desktop.update.downloading_wait": "正在下载更新包，请等待下载完成或先取消下载",

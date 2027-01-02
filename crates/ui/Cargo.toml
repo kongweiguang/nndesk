@@ -11,6 +11,10 @@ repository.workspace = true
 [dependencies]
 nndesk-proto.workspace = true
 nndesk-core.workspace = true
+kong-i18n = { workspace = true, default-features = false }
+kong-gpui-theme.workspace = true
+kong-gpui-primitives.workspace = true
+kong-gpui-workbench = { workspace = true, default-features = false, features = ["updater-ui", "settings-shell"] }
 chrono.workspace = true
 gpui.workspace = true
 gpui_kit.workspace = true

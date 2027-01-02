@@ -25,6 +25,9 @@ nndesk-platform.workspace = true
 nndesk-agent.workspace = true
 nndesk-client.workspace = true
 nndesk-ui.workspace = true
+kong-desktop-platform = { workspace = true, features = ["single-instance", "tray", "win-shell"] }
+kong-updater = { workspace = true, default-features = false }
+kong-updater-apply.workspace = true
 gpui.workspace = true
 gpui_kit.workspace = true
 gpui_platform.workspace = true

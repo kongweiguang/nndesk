@@ -57,62 +57,24 @@ fn platform_gates_enable_explicit_drag_for_macos_and_linux_only() {
 /// Linux X11/Wayland 忽略 `on_hit_test_window_control`，客户端自绘三键必须把 `WindowControlArea`
 /// 稳定映射为最小化/缩放/关闭动作；同时锁定 `Drag` 区域不产生任何窗口操作。
 #[cfg(not(target_os = "macos"))]
-#[gpui_kit::test]
-fn linux_native_window_control_actions_map_min_max_close(cx: &mut gpui_kit::TestAppContext) {
-    use crate::theme::window_controls::{
-        WindowControlAction, WindowControlTarget, dispatch_window_control_action,
-        window_control_action,
-    };
+#[test]
+fn linux_native_window_control_actions_map_min_max_close() {
+    use crate::theme::window_controls::{WindowCaptionAction, caption_action_for_area};
     use gpui_kit::WindowControlArea;
-    use std::cell::RefCell;
 
-    #[derive(Default)]
-    struct RecordingTarget {
-        calls: RefCell<Vec<&'static str>>,
-    }
-    impl WindowControlTarget for RecordingTarget {
-        /// 记录最小化派发，不触发测试平台未实现的系统请求。
-        fn minimize_window(&self) {
-            self.calls.borrow_mut().push("minimize");
-        }
-
-        /// 记录缩放派发，不触发测试平台未实现的系统请求。
-        fn zoom_window(&self) {
-            self.calls.borrow_mut().push("zoom");
-        }
-
-        /// 记录关闭派发，不真正移除测试窗口。
-        fn close_window(&mut self, _cx: &mut gpui_kit::App) {
-            self.calls.borrow_mut().push("close");
-        }
-    }
-
-    cx.update(|app| {
-        assert_eq!(
-            window_control_action(WindowControlArea::Min),
-            Some(WindowControlAction::Minimize)
-        );
-        assert_eq!(
-            window_control_action(WindowControlArea::Max),
-            Some(WindowControlAction::Zoom)
-        );
-        assert_eq!(
-            window_control_action(WindowControlArea::Close),
-            Some(WindowControlAction::Close)
-        );
-        assert_eq!(window_control_action(WindowControlArea::Drag), None);
-
-        let mut target = RecordingTarget::default();
-        for area in [
-            WindowControlArea::Min,
-            WindowControlArea::Max,
-            WindowControlArea::Close,
-            WindowControlArea::Drag,
-        ] {
-            dispatch_window_control_action(area, &mut target, app);
-        }
-        assert_eq!(*target.calls.borrow(), ["minimize", "zoom", "close"]);
-    });
+    assert_eq!(
+        caption_action_for_area(WindowControlArea::Min),
+        Some(WindowCaptionAction::Minimize)
+    );
+    assert_eq!(
+        caption_action_for_area(WindowControlArea::Max),
+        Some(WindowCaptionAction::Zoom)
+    );
+    assert_eq!(
+        caption_action_for_area(WindowControlArea::Close),
+        Some(WindowCaptionAction::Close)
+    );
+    assert_eq!(caption_action_for_area(WindowControlArea::Drag), None);
 }
 
 /// 构造带有指定初始激活态的纯状态机，直接复现 `WindowDragState::new` 从窗口读取的初值。

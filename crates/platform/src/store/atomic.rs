@@ -1,31 +1,33 @@
-//! 原子文件落盘工具：同目录独占临时文件写入 + `sync_all` + 原子替换，确保异常中断绝不破坏原文件。
+//! 原子文件落盘工具：委托 `kong_core::atomic_write_with_policy(ConfigStrict)` 与
+//! 无条件 `kong_desktop_platform::owner_only_dacl_hook()`。
+//!
+//! 根治说明（Bug #3 / Bug #4）：
+//! - 临时文件写入 + `sync_all` + Windows 5/32 有界重试全部收口至 `kong-core`，绝不在 rename 后重开目标；
+//! - `atomic_write_secret_file` 无条件挂载平台 Owner+SYSTEM+Admins DACL 钩子（Unix `0o600`），
+//!   让无 `desktop` feature 的 `nndesk-host` 后台服务写 `vault.*` 时同样享有完整权限隔离。
 //!
 //! @author kongweiguang
 
-use std::{
-    fs::{self, OpenOptions},
-    io::{self, ErrorKind, Write},
-    path::{Path, PathBuf},
-    thread,
-    time::Duration,
-};
+use std::{fs, io::ErrorKind, path::Path};
 
-use uuid::Uuid;
+use kong_core::{AtomicWriteOptions, CoreIoError, atomic_write_with_policy};
 
 use crate::error::InfraError;
 
-/// Windows 上瞬时杀毒扫描或短句柄占用导致 `rename` 返回拒绝访问时的最大有界重试次数。
-#[cfg(windows)]
-const WINDOWS_RENAME_MAX_RETRIES: u32 = 8;
-
-/// 将常规配置字节原子写入目标路径：写入同目录唯一临时文件并刷盘后替换目标，失败时清理临时文件且保留原文件。
+/// 将常规配置字节原子写入目标路径（拒绝符号链接与目录，绝不破坏原文件）。
 pub fn atomic_write_file(target: &Path, content: &[u8]) -> Result<(), InfraError> {
-    atomic_write_inner(target, content, false)
+    let options = AtomicWriteOptions::config_strict();
+    atomic_write_with_policy(target, content, &options)
+        .map_err(|err| map_core_io_error("原子写入目标文件", err))
 }
 
-/// 将敏感凭据或加密保险库字节原子写入目标路径，在 Unix 上强制设置 `0o600` 所有者私有权限。
+/// 将敏感凭据或加密保险库字节原子写入目标路径，并无条件应用所有者私有权限/Windows 受保护 DACL。
 pub fn atomic_write_secret_file(target: &Path, content: &[u8]) -> Result<(), InfraError> {
-    atomic_write_inner(target, content, true)
+    let options = AtomicWriteOptions::config_strict()
+        .with_owner_only(true)
+        .with_security_hook(kong_desktop_platform::owner_only_dacl_hook());
+    atomic_write_with_policy(target, content, &options)
+        .map_err(|err| map_core_io_error("原子写入敏感文件", err))
 }
 
 /// 校验目标路径不是符号链接或目录，避免跟随外部符号链接覆写非预期系统文件。
@@ -45,127 +47,23 @@ pub fn ensure_regular_or_missing(path: &Path) -> Result<(), InfraError> {
     }
 }
 
-/// 原子写入核心实现：通过同卷临时文件 + `sync_all` + `rename` 避免部分写入损坏原文件。
-fn atomic_write_inner(
-    target: &Path,
-    content: &[u8],
-    restrict_owner_only: bool,
-) -> Result<(), InfraError> {
-    let parent = target
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .ok_or_else(|| InfraError::invalid_input("target", "目标文件路径缺少父目录"))?;
-
-    fs::create_dir_all(parent).map_err(|err| InfraError::storage_io("创建目标父目录", err))?;
-    ensure_regular_or_missing(target)?;
-
-    let staging_path = build_staging_path(parent, target);
-    let write_result = write_and_sync_staging(&staging_path, content, restrict_owner_only);
-    if let Err(err) = write_result {
-        cleanup_staging(&staging_path);
-        return Err(err);
-    }
-
-    if let Err(err) = rename_with_platform_retry(&staging_path, target) {
-        cleanup_staging(&staging_path);
-        return Err(InfraError::storage_io("原子替换目标文件", err));
-    }
-
-    sync_parent_dir(parent);
-    Ok(())
-}
-
-/// 在目标同目录下生成唯一临时文件名，保证 `rename` 位于同一文件系统卷内。
-fn build_staging_path(parent: &Path, target: &Path) -> PathBuf {
-    let stem = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("nndesk");
-    parent.join(format!(".{stem}.{}.tmp", Uuid::new_v4()))
-}
-
-/// 独占新建临时文件、写入完整内容并调用 `sync_all` 确保数据落盘后再关闭句柄。
-fn write_and_sync_staging(
-    staging_path: &Path,
-    content: &[u8],
-    restrict_owner_only: bool,
-) -> Result<(), InfraError> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        if restrict_owner_only {
-            options.mode(0o600);
+/// 将 `kong_core::CoreIoError` 映射为 NNDesk 强类型 `InfraError`，保持原有错误语义边界。
+fn map_core_io_error(context: &'static str, error: CoreIoError) -> InfraError {
+    match error {
+        CoreIoError::InvalidInput { field, message } => InfraError::invalid_input(field, message),
+        CoreIoError::SymlinkRejected { .. } | CoreIoError::NotAFile { .. } => {
+            InfraError::invalid_input("path", "目标路径不是普通文件（拒绝写入目录或符号链接）")
         }
-    }
-    #[cfg(not(unix))]
-    let _ = restrict_owner_only;
-
-    let mut file = options
-        .open(staging_path)
-        .map_err(|err| InfraError::storage_io("创建临时暂存文件", err))?;
-    // 在 Windows 上必须在写入敏感字节及原子替换前即锁定 Owner+SYSTEM+Administrators 受保护 DACL。
-    #[cfg(all(feature = "desktop", windows))]
-    if restrict_owner_only {
-        crate::win_service::apply_owner_system_admins_file_dacl(staging_path)?;
-    }
-    file.write_all(content)
-        .map_err(|err| InfraError::storage_io("写入临时暂存文件", err))?;
-    file.sync_all()
-        .map_err(|err| InfraError::storage_io("同步临时暂存文件到磁盘", err))?;
-    Ok(())
-}
-
-/// 执行原子重命名替换；在 Windows 上对短暂共享冲突执行有界退避重试，避免瞬时句柄占用误失败。
-fn rename_with_platform_retry(source: &Path, destination: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        let mut attempt = 0u32;
-        loop {
-            match fs::rename(source, destination) {
-                Ok(()) => return Ok(()),
-                Err(error)
-                    if attempt < WINDOWS_RENAME_MAX_RETRIES
-                        && (error.kind() == ErrorKind::PermissionDenied
-                            || matches!(error.raw_os_error(), Some(5 | 32))) =>
-                {
-                    attempt += 1;
-                    thread::sleep(Duration::from_millis(10 * u64::from(attempt)));
-                }
-                Err(error) => return Err(error),
-            }
+        CoreIoError::SecurityHookFailed { path, message } => InfraError::PermissionDenied {
+            action: "secret_file_acl",
+            reason: format!(
+                "应用敏感文件受保护 DACL 失败（{}）：{message}",
+                path.display()
+            ),
+        },
+        CoreIoError::Io { kind, message, .. } => {
+            InfraError::storage_io(context, std::io::Error::new(kind, message))
         }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (thread::sleep, Duration::from_millis);
-        fs::rename(source, destination)
-    }
-}
-
-/// 尽力同步父目录元数据（Unix 保证目录项持久可见；Windows 目录不支持 `sync_all` 则安全忽略）。
-fn sync_parent_dir(parent: &Path) {
-    #[cfg(unix)]
-    {
-        if let Ok(dir) = fs::File::open(parent)
-            && let Err(err) = dir.sync_all()
-        {
-            tracing::warn!(error = %err, "同步配置父目录元数据失败");
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = parent;
-    }
-}
-
-/// 失败回退时尽力清理残留临时文件，避免目录堆积半成品；清理失败仅记告警。
-fn cleanup_staging(staging_path: &Path) {
-    if let Err(err) = fs::remove_file(staging_path)
-        && err.kind() != ErrorKind::NotFound
-    {
-        tracing::warn!(error = %err, "清理临时暂存文件失败");
+        other => InfraError::storage_io(context, std::io::Error::other(other.to_string())),
     }
 }

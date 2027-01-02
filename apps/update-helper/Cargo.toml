@@ -1,0 +1,17 @@
+# @author kongweiguang
+[package]
+name = "nndesk-update-helper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "nndesk-update-helper"
+path = "src/main.rs"
+
+[dependencies]
+kong-updater = { workspace = true, default-features = false }
+kong-updater-apply.workspace = true

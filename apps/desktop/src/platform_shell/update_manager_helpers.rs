@@ -10,7 +10,7 @@ use std::sync::{
 use nndesk_core::{UpdatePhase, UpdateStatusSnapshot};
 use nndesk_platform::updater::{
     ALLOWED_DOWNLOAD_URL_PREFIX, CurrentInstallKind, DEFAULT_MANIFEST_URL, VerifiedUpdateRelease,
-    build_updater_http_client, fetch_signed_manifest, verifying_key_from_base64,
+    build_updater_transport, fetch_signed_manifest, verifying_key_from_base64,
 };
 use nndesk_ui::i18n::{t, tf};
 use tokio_util::sync::CancellationToken;
@@ -192,7 +192,7 @@ pub(super) async fn fetch_latest_release(
 ) -> Result<Option<VerifiedUpdateRelease>, String> {
     let verifying_key =
         verifying_key_from_base64(&trust.public_key_base64).map_err(|err| err.to_string())?;
-    let client = build_updater_http_client(false).map_err(|err| err.to_string())?;
+    let client = build_updater_transport(false).map_err(|err| err.to_string())?;
     fetch_signed_manifest(
         &client,
         DEFAULT_MANIFEST_URL,

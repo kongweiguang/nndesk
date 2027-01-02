@@ -33,7 +33,7 @@ use helpers::{
 };
 use nndesk_core::{UpdatePhase, UpdateStatusSnapshot};
 use nndesk_platform::{
-    take_last_update_failure_notice,
+    InnoLogFailureKind, LastUpdateFailure, take_last_update_failure,
     updater::{
         CurrentInstallKind, OFFICIAL_RELEASES_PAGE_URL, PreparedUpdatePayload,
         VerifiedUpdateRelease, cleanup_stale_update_files, current_platform_key,
@@ -142,7 +142,15 @@ impl UpdateManager {
     /// 2. 清理历史 `.old` 备份与过期 `staging/`、`apply/` 暂存目录；
     /// 3. 不阻塞后续后台探测，在正式模式且已配置公钥时启动“延迟 5 秒首次静默检查 + 每 6 小时周期静默检查”循环。
     pub fn run_startup_maintenance(self: &Arc<Self>, enable_silent_check: bool) {
-        if let Some(notice) = take_last_update_failure_notice(&self.updates_root) {
+        if let Some(failure) = take_last_update_failure(&self.updates_root) {
+            let notice = match failure {
+                LastUpdateFailure::InnoLog(InnoLogFailureKind::AdminPrivilegeRequired) => {
+                    nndesk_ui::i18n::t("desktop.update.admin_privilege_required").to_owned()
+                }
+                LastUpdateFailure::InnoLog(InnoLogFailureKind::MessageBox(detail))
+                | LastUpdateFailure::InnoLog(InnoLogFailureKind::Exception(detail))
+                | LastUpdateFailure::Message(detail) => detail,
+            };
             warn!("检测到上次自更新未完成，已回显错误提示：{notice}");
             {
                 let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());

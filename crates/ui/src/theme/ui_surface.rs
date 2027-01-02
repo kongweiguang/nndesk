@@ -315,14 +315,11 @@ pub fn empty_state(
         })
 }
 
-/// macOS 系统原生红绿灯窗口控制区左侧预留宽度（逻辑像素）。
-pub const MACOS_TRAFFIC_LIGHT_INSET_PX: f32 = 76.0;
-/// 非 macOS 主控台标题栏默认左侧内边距（逻辑像素）。
-pub const CONSOLE_TITLEBAR_LEFT_INSET_PX: f32 = 14.0;
-/// 非 macOS 远程会话顶栏默认左侧内边距（逻辑像素）。
-pub const SESSION_TOPBAR_LEFT_INSET_PX: f32 = 10.0;
-/// 控制中心菜单右缘相对于右侧窗口控制区/窗口边缘的视觉留白（逻辑像素）。
-pub const CONTROL_CENTER_RIGHT_MARGIN_PX: f32 = 10.0;
+/// macOS 系统原生红绿灯窗口控制区左侧预留宽度（委托 `kong_gpui_primitives`）。
+pub use kong_gpui_primitives::{
+    CONSOLE_TITLEBAR_LEFT_INSET_PX, DEFAULT_RIGHT_MARGIN_PX as CONTROL_CENTER_RIGHT_MARGIN_PX,
+    MACOS_TRAFFIC_LIGHT_INSET_PX, SESSION_TOPBAR_LEFT_INSET_PX,
+};
 
 /// 跨平台标题栏/会话顶栏布局预算：统一描述左侧红绿灯避让、右侧原生三键显隐与右侧宽度占用。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -333,38 +330,24 @@ pub struct TitlebarLayoutBudget {
     pub right_controls_width_px: f32,
 }
 
-/// 按目标平台与窗口按钮数计算通用标题栏布局预算（纯函数，便于跨平台单测验证）。
+/// 按目标平台与窗口按钮数计算通用标题栏布局预算（委托 `kong_gpui_primitives`）。
 pub fn titlebar_layout_budget(
     os: DeviceOs,
     default_left_inset_px: f32,
     window_control_width_px: f32,
     control_button_count: usize,
 ) -> TitlebarLayoutBudget {
-    if os == DeviceOs::MacOs {
-        TitlebarLayoutBudget {
-            left_inset_px: MACOS_TRAFFIC_LIGHT_INSET_PX,
-            right_edge_padding_px: CONTROL_CENTER_RIGHT_MARGIN_PX,
-            show_right_window_controls: false,
-            right_controls_width_px: 0.0,
-        }
-    } else {
-        // 无自绘三键时不保留右侧控制区宽度与分隔线，同时补回与 macOS 一致的右缘留白；
-        // 典型场景是 Linux server-side decorations 已托管标题栏控制按钮。
-        let show_controls = control_button_count > 0;
-        TitlebarLayoutBudget {
-            left_inset_px: default_left_inset_px,
-            right_edge_padding_px: if show_controls {
-                0.0
-            } else {
-                CONTROL_CENTER_RIGHT_MARGIN_PX
-            },
-            show_right_window_controls: show_controls,
-            right_controls_width_px: if show_controls {
-                window_control_width_px.max(0.0) * (control_button_count as f32)
-            } else {
-                0.0
-            },
-        }
+    let budget = kong_gpui_primitives::titlebar_layout_budget(
+        crate::theme::window_controls::host_platform_from_device_os(os),
+        default_left_inset_px,
+        window_control_width_px,
+        control_button_count,
+    );
+    TitlebarLayoutBudget {
+        left_inset_px: budget.left_inset_px(),
+        right_edge_padding_px: budget.right_edge_padding_px(),
+        show_right_window_controls: budget.show_right_controls(),
+        right_controls_width_px: budget.right_controls_width_px(),
     }
 }
 

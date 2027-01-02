@@ -17,6 +17,8 @@ desktop = [
     "dep:ed25519-dalek",
     "dep:image",
     "dep:keyring",
+    "dep:kong-updater",
+    "dep:kong-updater-apply",
     "dep:portable-pty",
     "dep:roxmltree",
     "dep:semver",
@@ -28,6 +30,11 @@ desktop = [
 [dependencies]
 nndesk-proto.workspace = true
 nndesk-core.workspace = true
+kong-core = { workspace = true, features = ["dirs"] }
+# 无条件启用 fs-primitives，确保 nndesk-host 与桌面端写敏感文件时均强制应用 Windows 受保护 DACL（Bug #4）。
+kong-desktop-platform = { workspace = true, features = ["fs-primitives", "win-shell", "win-elevation"] }
+kong-updater = { workspace = true, optional = true, features = ["transport-async", "archive"] }
+kong-updater-apply = { workspace = true, optional = true }
 arboard = { workspace = true, optional = true }
 argon2.workspace = true
 async-trait.workspace = true

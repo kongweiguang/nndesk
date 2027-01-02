@@ -36,6 +36,7 @@
 #define MyAppPublisher "kongweiguang"
 #define MyAppExeName "nnDesk.exe"
 #define MyHostExeName "nndesk-host.exe"
+#define MyUpdateHelperExeName "nndesk-update-helper.exe"
 #define MyHostServiceName "NNDeskHostService"
 #define MyFirewallRuleGroup "nnDesk Installer Managed"
 #define MyDesktopTcpRuleId "NNDesk.Installer.Desktop.TCP.In"
@@ -104,6 +105,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Components: main; Flags: ignoreversion
 Source: "{#SourceDir}\{#MyHostExeName}"; DestDir: "{app}"; Components: main; Flags: ignoreversion; Check: ShouldInstallHostBinary
+Source: "{#SourceDir}\{#MyUpdateHelperExeName}"; DestDir: "{app}"; Components: main; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE.txt"; DestDir: "{app}"; Components: main; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Components: main; Flags: ignoreversion
 #ifdef HasBundledVdd

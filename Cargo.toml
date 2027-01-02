@@ -12,6 +12,7 @@ members = [
     "crates/ui",
     "apps/host",
     "apps/desktop",
+    "apps/update-helper",
     "crates/testkit",
     "xtask",
 ]
@@ -35,6 +36,17 @@ nndesk-platform = { path = "crates/platform", version = "0.1.62" }
 nndesk-agent = { path = "crates/agent", version = "0.1.62" }
 nndesk-client = { path = "crates/client", version = "0.1.62" }
 nndesk-ui = { path = "crates/ui", version = "0.1.62" }
+
+# gpui-kong 共享基础设施与 UI 原语底座（默认关闭可选特性，按消费包最小集合开启）
+# Post-push CI target: git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.0" (local v0.1.0 = 1cd2d4c).
+kong-core = { path = "../../../gpui-kong/gpui-kong/crates/kong-core", version = "0.1.0", default-features = false }
+kong-i18n = { path = "../../../gpui-kong/gpui-kong/crates/kong-i18n", version = "0.1.0", default-features = false }
+kong-updater = { path = "../../../gpui-kong/gpui-kong/crates/kong-updater", version = "0.1.0", default-features = false }
+kong-updater-apply = { path = "../../../gpui-kong/gpui-kong/crates/kong-updater-apply", version = "0.1.0", default-features = false }
+kong-desktop-platform = { path = "../../../gpui-kong/gpui-kong/crates/kong-desktop-platform", version = "0.1.0", default-features = false }
+kong-gpui-theme = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-theme", version = "0.1.0", default-features = false }
+kong-gpui-primitives = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-primitives", version = "0.1.0", default-features = false }
+kong-gpui-workbench = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-workbench", version = "0.1.0", default-features = false, features = ["updater-ui", "settings-shell"] }
 
 # 核心基础与序列化
 async-trait = "0.1"

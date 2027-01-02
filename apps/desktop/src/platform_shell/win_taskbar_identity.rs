@@ -10,12 +10,15 @@
 //!
 //! @author kongweiguang
 
+use kong_desktop_platform::{
+    is_valid_app_user_model_id, set_windows_app_user_model_id, set_windows_hwnd_app_user_model_id,
+};
 use nndesk_proto::SessionId;
 
 use crate::win_window_ops::SessionWindowTarget;
 
-/// Windows Shell 规定的 `AppUserModelID` 最大字符数上限（含段分隔点，不含末尾 NUL）。
-pub const MAX_APP_USER_MODEL_ID_CHARS: usize = 128;
+/// Windows Shell 规定的 `AppUserModelID` 最大字符数上限（委托 `kong_desktop_platform`）。
+pub use kong_desktop_platform::MAX_APP_USER_MODEL_ID_CHARS;
 
 /// 主控制台与进程级默认 `AppUserModelID`（`Company.Product.SubProduct` 三段式）。
 pub const CONSOLE_TASKBAR_APP_ID: &str = "NNDesk.Desktop.Console";
@@ -41,7 +44,8 @@ pub fn assign_standalone_app_taskbar_identity(
     #[cfg(windows)]
     {
         let hwnd = crate::win_window_ops::resolve_verified_own_hwnd(target)?;
-        win32_store::set_hwnd_app_user_model_id(hwnd, Some(&app_id), true)?;
+        set_windows_hwnd_app_user_model_id(hwnd as isize, Some(&app_id), true)
+            .map_err(|err| err.to_string())?;
     }
     Ok(app_id)
 }
@@ -58,39 +62,15 @@ pub fn build_session_taskbar_app_id(
     CONSOLE_TASKBAR_APP_ID.to_owned()
 }
 
-/// 校验候选 `AppUserModelID` 是否符合 Windows Shell 约束（非空、`<= 128` ASCII 字符、2~4 段且仅含字母数字/连字符/下划线）。
+/// 校验候选 `AppUserModelID` 是否符合 Windows Shell 约束（委托 `kong_desktop_platform`）。
 pub fn is_valid_taskbar_app_id(app_id: &str) -> bool {
-    if app_id.is_empty() || app_id.len() > MAX_APP_USER_MODEL_ID_CHARS {
-        return false;
-    }
-    let mut segment_count = 0usize;
-    for seg in app_id.split('.') {
-        if seg.is_empty()
-            || !seg
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return false;
-        }
-        segment_count += 1;
-    }
-    (2..=4).contains(&segment_count)
+    is_valid_app_user_model_id(app_id)
 }
 
-/// 在进程创建任何窗口前设置显式默认 `AppUserModelID`，为主控台与全部远控会话窗提供统一任务栏分组身份。
+/// 在进程创建任何窗口前设置显式默认 `AppUserModelID`（委托 `kong_desktop_platform`）。
 pub fn apply_process_taskbar_identity() {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-        let wide: Vec<u16> = CONSOLE_TASKBAR_APP_ID
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        // SAFETY: `wide` 为以 NUL 结尾的只读 UTF-16 切片，生命周期覆盖本次同步系统调用。
-        let hr = unsafe { SetCurrentProcessExplicitAppUserModelID(wide.as_ptr()) };
-        if hr < 0 {
-            tracing::debug!(hr, "设置进程显式 AppUserModelID 返回非成功状态");
-        }
+    if let Err(err) = set_windows_app_user_model_id(CONSOLE_TASKBAR_APP_ID) {
+        tracing::debug!(%err, "设置进程显式 AppUserModelID 返回非成功状态");
     }
 }
 
@@ -104,7 +84,8 @@ pub fn assign_session_window_taskbar_identity(
     #[cfg(windows)]
     {
         let hwnd = crate::win_window_ops::resolve_verified_own_hwnd(target)?;
-        win32_store::set_hwnd_app_user_model_id(hwnd, Some(&app_id), false)?;
+        set_windows_hwnd_app_user_model_id(hwnd as isize, Some(&app_id), false)
+            .map_err(|err| err.to_string())?;
     }
     #[cfg(not(windows))]
     {
@@ -138,7 +119,7 @@ pub fn read_session_window_taskbar_identity(
 pub fn clear_session_window_taskbar_identity(target: &SessionWindowTarget) {
     #[cfg(windows)]
     if let Ok(hwnd) = crate::win_window_ops::resolve_verified_own_hwnd(target)
-        && let Err(error) = win32_store::set_hwnd_app_user_model_id(hwnd, None, false)
+        && let Err(error) = set_windows_hwnd_app_user_model_id(hwnd as isize, None, false)
     {
         tracing::warn!(%error, "清除窗口任务栏身份失败");
     }
@@ -154,18 +135,13 @@ mod win32_store {
         Win32::{
             Foundation::{HWND, PROPERTYKEY},
             System::{
-                Com::{
-                    CoTaskMemAlloc,
-                    StructuredStorage::{PROPVARIANT, PropVariantClear},
-                },
-                Variant::{VT_BOOL, VT_LPWSTR},
+                Com::StructuredStorage::{PROPVARIANT, PropVariantClear},
+                Variant::VT_LPWSTR,
             },
             UI::Shell::PropertiesSystem::SHGetPropertyStoreForWindow,
         },
         core::{GUID, HRESULT, IUnknown_Vtbl},
     };
-
-    use super::is_valid_taskbar_app_id;
 
     /// `IPropertyStore` COM 接口 GUID：`{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}`。
     const IID_IPROPERTY_STORE: GUID = GUID::from_u128(0x886d8eeb_8cf2_4446_8d02_cdba1dbdcf99);
@@ -174,11 +150,6 @@ mod win32_store {
     const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
         fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
         pid: 5,
-    };
-
-    const PREVENT_PINNING: PROPERTYKEY = PROPERTYKEY {
-        pid: 9,
-        ..PKEY_APP_USER_MODEL_ID
     };
 
     /// Win32 `propsys.h` 定义的 `IPropertyStore` 虚函数表布局（严格对齐 `IUnknown` + 5 个顺序方法）。
@@ -245,76 +216,6 @@ mod win32_store {
                 }
             }
         }
-    }
-
-    /// Shell 要求先写禁止固定标志再写 ID；清理时两项都使用空变体。
-    pub(super) fn set_hwnd_app_user_model_id(
-        hwnd: HWND,
-        app_id: Option<&str>,
-        transient: bool,
-    ) -> Result<(), String> {
-        if let Some(id) = app_id
-            && !is_valid_taskbar_app_id(id)
-        {
-            return Err(format!("非法 AppUserModelID 格式：{id}"));
-        }
-        let store = PropertyStoreGuard::open(hwnd)?;
-        let mut pv = PROPVARIANT::default();
-
-        if let Some(id) = app_id {
-            let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
-            let byte_len = wide.len() * core::mem::size_of::<u16>();
-            // SAFETY: 使用 COM 标准分配器申请 `VT_LPWSTR` 缓冲区，交由 `PropVariantClear` 统一 `CoTaskMemFree`。
-            let buf = unsafe { CoTaskMemAlloc(byte_len) }.cast::<u16>();
-            if buf.is_null() {
-                return Err("为 AppUserModelID 分配 COM 内存失败".to_owned());
-            }
-            // SAFETY: `buf` 非空且容量恰好为 `wide.len()` 个 `u16`；完成后所有权移交 `pv`。
-            unsafe {
-                core::ptr::copy_nonoverlapping(wide.as_ptr(), buf, wide.len());
-                pv.Anonymous.Anonymous.vt = VT_LPWSTR;
-                pv.Anonymous.Anonymous.Anonymous.pwszVal = buf;
-            }
-        }
-
-        // SAFETY: `store` 与 `pv` 均有效；无论 `SetValue`/`Commit` 成败，统一执行 `PropVariantClear` 释放 COM 字符串。
-        let mut pin = PROPVARIANT::default();
-        let (pin_hr, set_hr, commit_hr) = unsafe {
-            if transient {
-                pin.Anonymous.Anonymous.vt = VT_BOOL;
-                pin.Anonymous.Anonymous.Anonymous.boolVal = -1;
-            }
-            let set = store.vtbl().set_value;
-            let pin_hr = set(store.as_void(), &PREVENT_PINNING, &pin);
-            let set_hr = if pin_hr >= 0 || app_id.is_none() {
-                set(store.as_void(), &PKEY_APP_USER_MODEL_ID, &pv)
-            } else {
-                pin_hr
-            };
-            let commit_hr = if set_hr >= 0 {
-                (store.vtbl().commit)(store.as_void())
-            } else {
-                0
-            };
-            let _ = PropVariantClear(&mut pv);
-            (pin_hr, set_hr, commit_hr)
-        };
-        if pin_hr < 0 {
-            return Err(format!(
-                "写入 PreventPinning 失败（HRESULT=0x{pin_hr:08X}）"
-            ));
-        }
-        if set_hr < 0 {
-            return Err(format!(
-                "写入窗口 PKEY_AppUserModel_ID 失败（HRESULT=0x{set_hr:08X}）"
-            ));
-        }
-        if commit_hr < 0 {
-            return Err(format!(
-                "提交窗口 IPropertyStore::Commit 失败（HRESULT=0x{commit_hr:08X}）"
-            ));
-        }
-        Ok(())
     }
 
     /// 从窗口属性存储回读当前 `PKEY_AppUserModel_ID`（若为 `VT_EMPTY` 返回 `Ok(None)`）。

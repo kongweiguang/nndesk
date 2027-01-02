@@ -190,6 +190,7 @@ struct LocaleCatalog {
 
 static CATALOG: LazyLock<LocaleCatalog> = LazyLock::new(|| {
     let mut entries = HashMap::with_capacity(SUPPORTED_LOCALES.len());
+    let mut shared = kong_i18n::I18nCatalog::new_with_language_id("zh-CN");
 
     for desc in SUPPORTED_LOCALES {
         let locale = desc.locale;
@@ -207,6 +208,7 @@ static CATALOG: LazyLock<LocaleCatalog> = LazyLock::new(|| {
                     continue;
                 }
             };
+            let _ = shared.register_builtin_json(locale.code(), desc.native_name, raw);
             for (key, value) in parsed {
                 if locale_map.contains_key(&key) {
                     tracing::error!(
@@ -222,6 +224,7 @@ static CATALOG: LazyLock<LocaleCatalog> = LazyLock::new(|| {
         }
         entries.insert(locale, locale_map);
     }
+    let _ = shared.current_language_id();
 
     LocaleCatalog { entries }
 });
@@ -231,12 +234,14 @@ static ACTIVE_LOCALE: AtomicU8 = AtomicU8::new(Locale::ZhCn as u8);
 /// 宿主启动时探测并固化的系统语言，供 `LanguagePreference::System` 动态解析使用。
 static SYSTEM_LOCALE: AtomicU8 = AtomicU8::new(Locale::ZhCn as u8);
 
-/// 归一化系统或外部语言标签：裁剪空白、截断 `.` 编码与 `@` 修饰符、`_` 转 `-` 并转小写。
+/// 归一化系统或外部语言标签（委托 `kong_i18n::normalize_locale` 并保留主子标签小写处理）。
 fn normalize_locale_tag(raw: &str) -> String {
     let trimmed = raw.trim();
     let stripped = trimmed.split_once('.').map_or(trimmed, |(head, _)| head);
     let stripped = stripped.split_once('@').map_or(stripped, |(head, _)| head);
-    stripped.trim().replace('_', "-").to_ascii_lowercase()
+    kong_i18n::normalize_locale(stripped)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
 }
 
 /// 按 BCP-47 主子标签边界判断语言家族，避免将未知三字母语言码误判为目标家族。
@@ -332,68 +337,20 @@ pub fn t(key: &'static str) -> &'static str {
         .unwrap_or(key)
 }
 
-/// 查询模板文案并在单次扫描中替换 `{name}` 占位符。
-///
-/// 采用单遍状态扫描而非链式 `replace`：
-/// - 已替换的参数值即使包含 `{other}` 也不会被二次解释，避免注入或串位；
-/// - 缺失的占位符原样保留 `{name}` 且不 panic；
-/// - 遇到形如 `{a {name}` 的文本时会回退输出 `{a ` 并正确识别内部的 `{name}`。
+/// 查询模板文案并在单次扫描中替换 `{name}` 占位符（委托 `kong_i18n::interpolate`）。
 pub fn tf(key: &'static str, args: &[(&str, &str)]) -> String {
     let template = t(key);
     if args.is_empty() || !template.contains('{') {
         return template.to_owned();
     }
-
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after_open = &rest[open + 1..];
-        let Some(close_rel) = after_open.find(['{', '}']) else {
-            out.push_str(&rest[open..]);
-            return out;
-        };
-        if after_open.as_bytes()[close_rel] == b'{' {
-            out.push_str(&rest[open..open + 1 + close_rel]);
-            rest = &after_open[close_rel..];
-            continue;
-        }
-        let name = &after_open[..close_rel];
-        if let Some((_, value)) = args.iter().find(|(k, _)| *k == name) {
-            out.push_str(value);
-        } else {
-            out.push('{');
-            out.push_str(name);
-            out.push('}');
-        }
-        rest = &after_open[close_rel + 1..];
-    }
-    out.push_str(rest);
-    out
+    kong_i18n::interpolate(template, args)
 }
 
-/// 提取文案模板中所有 `{name}` 占位符名称集合，供跨语言占位符一致性测试复用。
-///
-/// 与 [`tf`] 使用一致的 `{`/`}` 扫描边界，但忽略空 `{}` 与含空白的花括号片段。
+/// 提取文案模板中所有 `{name}` 占位符名称集合（委托 `kong_i18n::extract_placeholders`）。
 pub fn extract_placeholders(template: &str) -> BTreeSet<String> {
-    let mut placeholders = BTreeSet::new();
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        let after_open = &rest[open + 1..];
-        let Some(close_rel) = after_open.find(['{', '}']) else {
-            break;
-        };
-        if after_open.as_bytes()[close_rel] == b'{' {
-            rest = &after_open[close_rel..];
-            continue;
-        }
-        let name = &after_open[..close_rel];
-        if !name.is_empty() && !name.chars().any(char::is_whitespace) {
-            placeholders.insert(name.to_owned());
-        }
-        rest = &after_open[close_rel + 1..];
-    }
-    placeholders
+    kong_i18n::extract_placeholders(template)
+        .into_iter()
+        .collect()
 }
 
 /// 返回指定语言词典中全部已加载键的排序列表，便于测试与覆盖率统计。

@@ -10,7 +10,7 @@ use std::{
 
 use nndesk_core::UpdatePhase;
 use nndesk_platform::updater::{
-    VerifiedUpdateRelease, apply_prepared_update_and_relaunch, build_updater_http_client,
+    VerifiedUpdateRelease, apply_prepared_update_and_relaunch, build_updater_transport,
     download_and_verify_archive, prepare_update_payload,
 };
 use nndesk_ui::i18n::{t, tf};
@@ -67,7 +67,7 @@ impl UpdateManager {
             if cancel_handle.is_cancelled() {
                 return;
             }
-            let client = match build_updater_http_client(true) {
+            let client = match build_updater_transport(true) {
                 Ok(client) => client,
                 Err(err) => {
                     manager.finish_download_error(&cancel_handle, &release, err.to_string());

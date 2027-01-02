@@ -17,7 +17,6 @@ pub mod components;
 pub mod kit;
 pub mod metrics;
 pub mod palette;
-pub mod ui_motion;
 pub mod ui_popup;
 pub mod ui_surface;
 pub mod window_controls;
@@ -26,12 +25,12 @@ pub use components::{
     ActionButtonVariant, StatusTone, action_button, setting_row_shell, status_badge,
 };
 
+pub use kong_gpui_theme::{OpacityTransition, UI_TRANSITION_DURATION, motion_allowed};
 pub use metrics::UiMetrics;
 pub use palette::{
     ThemePalette, contrast_ratio, contrasting_foreground, resolve_palette,
     resolve_terminal_indexed_color, resolve_terminal_rgb,
 };
-pub use ui_motion::{OpacityTransition, UI_TRANSITION_DURATION, motion_allowed};
 
 /// 记录用户当前选择的主题偏好与减动效开关，作为窗口渲染时的只读全局投影源。
 #[derive(Clone, Copy, Debug, Default)]
@@ -212,6 +211,49 @@ impl ThemeTokens {
         Self::from_dark(dark, window.rem_size())
     }
 
+    /// 投影为共享 `kong_gpui_theme::ThemeTokens`，供 `kong-gpui-primitives` 通用浮层与窗控组件消费。
+    pub fn to_kong_tokens(self) -> kong_gpui_theme::ThemeTokens {
+        let palette = kong_gpui_theme::SemanticPalette::builder(self.dark)
+            .background(self.background)
+            .surface(self.surface)
+            .surface_subtle(self.surface_subtle)
+            .hover(self.hover)
+            .selected(self.selected)
+            .foreground(self.foreground)
+            .muted(self.muted)
+            .subtle(self.subtle)
+            .border(self.border)
+            .border_strong(self.border_strong)
+            .accent(self.accent)
+            .accent_hover(self.accent_hover)
+            .accent_soft(self.accent_soft)
+            .primary_foreground(self.primary_foreground)
+            .dark_foreground(self.dark_foreground)
+            .success(self.success)
+            .success_text(self.success_text)
+            .warning(self.warning)
+            .warning_text(self.warning_text)
+            .danger(self.danger)
+            .danger_hover(self.danger_hover)
+            .popup_surface(self.popup_surface)
+            .popup_border(self.popup_border)
+            .scrim(self.scrim)
+            .window_close_hover(self.window_close_hover)
+            .build();
+        let metrics = kong_gpui_theme::DensityMetrics::builder()
+            .menu_item_height(self.metrics.cc_item_height)
+            .submenu_item_height(self.metrics.cc_sub_item_height)
+            .window_control_width(self.metrics.window_control_width)
+            .build();
+        kong_gpui_theme::ThemeTokens::builder(palette)
+            .metrics(metrics)
+            .radius_sm(self.radius_sm)
+            .radius_ctrl(self.radius_ctrl)
+            .radius_panel(self.radius_panel)
+            .radius_window(self.radius_window)
+            .build()
+    }
+
     /// 返回当前是否为深色主题。
     pub const fn is_dark(self) -> bool {
         self.dark
@@ -305,13 +347,8 @@ pub fn resolve_is_dark(preference: ThemePreference, appearance: WindowAppearance
     }
 }
 
-/// 判断 GPUI `WindowAppearance`（含 macOS Vibrant 变体）是否属于深色外观。
-pub const fn is_dark_appearance(appearance: WindowAppearance) -> bool {
-    matches!(
-        appearance,
-        WindowAppearance::Dark | WindowAppearance::VibrantDark
-    )
-}
+/// 判断 GPUI `WindowAppearance`（含 macOS Vibrant 变体）是否属于深色外观（委托 `kong_gpui_theme`）。
+pub use kong_gpui_theme::is_dark_appearance;
 
 /// 应用用户主题偏好与减动效设置，同时更新 `gpui-kit` 全局主题并保留当前字号缩放。
 pub fn apply_theme_preference<T: 'static>(

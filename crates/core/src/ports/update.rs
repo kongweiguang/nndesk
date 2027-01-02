@@ -1,6 +1,12 @@
 //! 应用内签名自更新状态模型：隔离下载、验签与平台替换细节，仅向 UI 暴露可渲染的只读快照。
 //!
+//! 对接 `kong_updater::{UpdatePhase, UpdateStatusSnapshot}` 以保持跨应用统一语义契约。
+//!
 //! @author kongweiguang
+
+pub use kong_updater::{
+    UpdatePhase as KongUpdatePhase, UpdateStatusSnapshot as KongUpdateStatusSnapshot,
+};
 
 /// 应用内更新状态机当前阶段；绝不泄露下载 URL、公钥或签名原文。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -154,6 +160,49 @@ impl UpdateStatusSnapshot {
             UpdatePhase::Error { .. } => Some("应用更新异常，点击查看或重试".to_owned()),
             UpdatePhase::Idle | UpdatePhase::Checking | UpdatePhase::UpToDate { .. } => None,
         }
+    }
+
+    /// 投影为共享的 `kong_updater::UpdateStatusSnapshot`，供跨应用更新界面控制器复用。
+    pub fn to_kong_snapshot(&self) -> KongUpdateStatusSnapshot {
+        let phase = match &self.phase {
+            UpdatePhase::Idle => KongUpdatePhase::Idle,
+            UpdatePhase::Checking => KongUpdatePhase::Checking,
+            UpdatePhase::UpToDate { .. } => KongUpdatePhase::UpToDate,
+            UpdatePhase::Available { .. } => KongUpdatePhase::Available,
+            UpdatePhase::Downloading { .. } => KongUpdatePhase::Downloading,
+            UpdatePhase::ReadyToInstall { .. } => KongUpdatePhase::ReadyToInstall,
+            UpdatePhase::Installing { .. } => KongUpdatePhase::Applying,
+            UpdatePhase::Error { .. } => KongUpdatePhase::Failed,
+        };
+        let mut builder = KongUpdateStatusSnapshot::builder(phase, &self.current_version);
+        match &self.phase {
+            UpdatePhase::Available {
+                version,
+                size_bytes,
+                ..
+            } => {
+                builder = builder
+                    .candidate_version(version)
+                    .progress(0, (*size_bytes > 0).then_some(*size_bytes));
+            }
+            UpdatePhase::Downloading {
+                version,
+                received_bytes,
+                total_bytes,
+            } => {
+                builder = builder
+                    .candidate_version(version)
+                    .progress(*received_bytes, (*total_bytes > 0).then_some(*total_bytes));
+            }
+            UpdatePhase::ReadyToInstall { version, .. } | UpdatePhase::Installing { version } => {
+                builder = builder.candidate_version(version);
+            }
+            UpdatePhase::Error { message } => {
+                builder = builder.message(message);
+            }
+            UpdatePhase::Idle | UpdatePhase::Checking | UpdatePhase::UpToDate { .. } => {}
+        }
+        builder.build()
     }
 }
 

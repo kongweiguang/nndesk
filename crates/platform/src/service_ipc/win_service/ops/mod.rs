@@ -8,15 +8,11 @@
 
 mod dir_acl;
 mod install;
-#[cfg(windows)]
-mod secret_acl;
 
 #[cfg(windows)]
 pub(crate) use dir_acl::apply_sddl_dacl_to_directory_win;
 pub use dir_acl::ensure_service_data_dir_acl;
 pub use install::install_or_update_windows_service;
-#[cfg(windows)]
-pub(crate) use secret_acl::apply_owner_system_admins_file_dacl;
 
 use crate::error::InfraError;
 

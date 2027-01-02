@@ -73,16 +73,30 @@ impl DataDirLayout {
         Ok(Self { root })
     }
 
-    /// 纯函数式根目录解析入口：显式注入环境变量值、主目录与开发态标记，便于无全局副作用地验证解析优先级。
+    /// 纯函数式根目录解析入口：委托 `kong_core::AppDirs::resolve_with_override` 处理环境变量覆盖与用户主目录解析，
+    /// 并保留 NNDesk 既有扁平文件布局（`~/.nndesk/settings.toml` 而非子目录 `config/`）。
     pub fn resolve_with_inputs(
         env_override: Option<&str>,
         home_dir: Option<PathBuf>,
         is_debug_build: bool,
     ) -> Result<Self, InfraError> {
+        let folder = if is_debug_build {
+            DEV_DATA_DIR_NAME
+        } else {
+            RELEASE_DATA_DIR_NAME
+        };
         if let Some(raw) = env_override {
             let trimmed = raw.trim();
             if !trimmed.is_empty() {
-                return Self::from_root(PathBuf::from(trimmed));
+                let dirs =
+                    kong_core::AppDirs::resolve_with_override(folder, Some(Path::new(trimmed)))
+                        .map_err(|err| InfraError::invalid_input("root", err.to_string()))?;
+                let root = dirs
+                    .config_root()
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from(trimmed));
+                return Self::from_root(root);
             }
         }
         let home = home_dir.ok_or_else(|| {
@@ -91,12 +105,14 @@ impl DataDirLayout {
                 "无法解析当前用户主目录，请通过 NNDESK_CONFIG_ROOT 显式指定数据根目录",
             )
         })?;
-        let folder = if is_debug_build {
-            DEV_DATA_DIR_NAME
-        } else {
-            RELEASE_DATA_DIR_NAME
-        };
-        Self::from_root(home.join(folder))
+        let dirs = kong_core::AppDirs::from_root(home.join(folder))
+            .map_err(|err| InfraError::invalid_input("home_dir", err.to_string()))?;
+        let root = dirs
+            .config_root()
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| home.join(folder));
+        Self::from_root(root)
     }
 
     /// 返回数据根目录路径。

@@ -342,41 +342,4 @@ pub(super) fn render_error_body(
         .into_any_element()
 }
 
-/// 将更新包字节数格式化为紧凑的 MB / KB / B 展示文案。
-pub(crate) fn format_bytes(bytes: u64) -> String {
-    const MIB: f64 = 1024.0 * 1024.0;
-    const KIB: f64 = 1024.0;
-    let val = bytes as f64;
-    if val >= MIB {
-        format!("{:.1} MB", val / MIB)
-    } else if val >= KIB {
-        format!("{:.0} KB", val / KIB)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
-/// 提炼最多 3 行更新说明摘要，按字符边界安全截断以防超长 Release Notes 撑破设置卡片或更新浮层。
-pub(crate) fn summarize_release_notes(notes: &str) -> Vec<String> {
-    const MAX_LINES: usize = 3;
-    const MAX_CHARS_PER_LINE: usize = 120;
-
-    let mut non_empty = notes.lines().map(str::trim).filter(|line| !line.is_empty());
-    let mut result = Vec::new();
-    for line in non_empty.by_ref().take(MAX_LINES) {
-        let mut chars = line.chars();
-        let taken: String = chars.by_ref().take(MAX_CHARS_PER_LINE).collect();
-        if chars.next().is_some() {
-            result.push(format!("{taken}…"));
-        } else {
-            result.push(taken);
-        }
-    }
-    if non_empty.next().is_some()
-        && let Some(last) = result.last_mut()
-        && !last.ends_with('…')
-    {
-        last.push('…');
-    }
-    result
-}
+pub(crate) use kong_gpui_workbench::{format_bytes, summarize_release_notes};

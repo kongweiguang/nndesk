@@ -1,8 +1,9 @@
-//! NNDesk 最终能力分层依赖白名单、禁令表与层间边校验规则（11 业务包 + `xtask`）。
+//! NNDesk 最终能力分层依赖白名单、禁令表与层间边校验规则（12 业务包 + `xtask`）。
 //!
 //! 设计原因：Phase 5A 落地单名词 `crates/*` 与 `apps/*` 拓扑，将核心/宿主/客户端运行时
-//! 统一为 `core` / `agent` / `client`，并将可执行组合根迁至 `apps/host` 与 `apps/desktop`。
-//! 此处锁定干净的 12 包单向能力 DAG，严防逆向依赖与旧机械分层回流。
+//! 统一为 `core` / `agent` / `client`，并将可执行组合根迁至 `apps/host`、`apps/desktop`
+//! 与独立无界面更新执行器 `apps/update-helper`。
+//! 此处锁定干净的 13 包单向能力 DAG，严防逆向依赖与旧机械分层回流。
 //!
 //! @author kongweiguang
 
@@ -20,6 +21,7 @@ pub(crate) const REQUIRED_WORKSPACE_PACKAGES: &[&str] = &[
     "nndesk-ui",
     "nndesk-host",
     "nndesk-desktop",
+    "nndesk-update-helper",
     "xtask",
 ];
 
@@ -112,7 +114,7 @@ fn check_whitelist(
     }
 }
 
-/// 强制校验最终 12 包能力分层单向依赖矩阵。
+/// 强制校验最终 13 包能力分层单向依赖矩阵。
 pub(crate) fn validate_layer_edges(
     name: &str,
     deps: &BTreeSet<String>,
@@ -221,8 +223,17 @@ pub(crate) fn validate_layer_edges(
         ],
         "nndesk-client" => &["nndesk-agent", "nndesk-ui", "nndesk-host", "nndesk-desktop"],
         "nndesk-ui" => UI_FORBIDDEN_DEPENDENCIES,
-        "nndesk-host" => &["nndesk-ui", "nndesk-desktop"],
-        "nndesk-desktop" => &["nndesk-host"],
+        "nndesk-host" => &["nndesk-ui", "nndesk-desktop", "nndesk-update-helper"],
+        "nndesk-desktop" => &["nndesk-host", "nndesk-update-helper"],
+        "nndesk-update-helper" => &[
+            "nndesk-net",
+            "nndesk-media",
+            "nndesk-agent",
+            "nndesk-client",
+            "nndesk-ui",
+            "nndesk-host",
+            "nndesk-desktop",
+        ],
         "xtask" => &[
             "nndesk-proto",
             "nndesk-core",
@@ -234,6 +245,7 @@ pub(crate) fn validate_layer_edges(
             "nndesk-ui",
             "nndesk-host",
             "nndesk-desktop",
+            "nndesk-update-helper",
         ],
         _ => &[],
     };
@@ -247,6 +259,7 @@ pub(crate) fn validate_layer_edges(
             | "nndesk-agent"
             | "nndesk-client"
             | "nndesk-host"
+            | "nndesk-update-helper"
     );
     for dep in forbidden
         .iter()

@@ -1,294 +1,184 @@
-//! Windows 管理员 Inno Setup 自更新 UAC 提权协调脚本生成、后台执行与单次失败回显消费。
+//! Windows 更新交接薄封装：彻底淘汰 PowerShell PID 脚本，改由独立无界面
+//! `nndesk-update-helper.exe`（`kong-updater-apply`）执行提权安装与结果回写。
 //!
-//! 根因治本说明：
-//! - **PS 5.1 UAC 取消（1223）精准捕获**：Windows PowerShell 5.1 的 `Start-Process` 会在内部吞掉
-//!   `Win32Exception` 的 `InnerException`，导致真实环境永远无法识别 `NativeErrorCode == 1223`；
-//!   因此改用 `[System.Diagnostics.ProcessStartInfo]` + `[System.Diagnostics.Process]::Start($psi)`（`$psi.UseShellExecute = $true; $psi.Verb = 'runas'`），
-//!   并沿完整 `InnerException` 链提取 `Win32Exception`；
-//! - **彻底杜绝路径解析崩溃与脚本注入**：所有路径均在 Rust 侧进行 UTF-8 Base64 编码，脚本内通过
-//!   `Decode-Utf8Base64` 还原，天然免疫单引号 `'`、PS 5.1 识别为定界符的 Unicode 弯引号（`‘`/`’`/`‚`/`‛`）、`$`、空格与中文；
-//! - **杜绝旧每用户安装目录被锁**：协调 `powershell.exe` 显式设置 `.current_dir(updates_root)` 且重启客户端时传 `-WorkingDirectory`。
+//! 根治说明（Bug #16）：失败回显返回结构化 [`LastUpdateFailure`]（含 [`InnoLogFailureKind`]），
+//! 平台层不嵌入产品中文指导文案，文案统一交由上层 `nndesk-ui` / `kong-i18n` 渲染。
 //!
 //! @author kongweiguang
 
-mod install_log;
-mod script;
+use std::{fs, path::Path};
 
-#[cfg(windows)]
-use std::{fs, path::Path, path::PathBuf};
+use kong_updater_apply::{InnoLogFailureKind, read_inno_log_failure};
 
-pub use self::install_log::{
-    extract_inno_install_log_failure_detail, take_last_update_failure_notice,
-};
-pub use self::script::{render_windows_installer_script, render_windows_installer_script_with_ack};
-#[cfg(windows)]
-use crate::{
-    error::InfraError,
-    win_elevation::{
-        WindowsProcessElevationState, current_process_elevation_state, launch_via_explorer_shell,
-        resolve_windows_powershell_exe,
-    },
-};
-
-/// Windows 升级协调脚本在 UAC 取消或安装器异常退出时写出的单次失败提示文件名。
+/// Windows 升级执行器写出的单次失败提示文件名。
 pub const LAST_UPDATE_ERROR_FILE_NAME: &str = "last-update-error.txt";
 
-/// Windows 平台写出并拉起后台非提权 PowerShell 协调脚本，待当前进程退出后以 `runas` 提权执行 Inno 安装程序，
-/// 并在升级完成后由协调脚本自身以原普通用户令牌重启新版 `nnDesk.exe`。
-///
-/// 令牌逃逸策略：
-/// - `StandardUnelevated`：直接拉起隐藏协调脚本，零额外开销；
-/// - `RestrictedElevatedToken`：必须经 Explorer 桌面外壳 COM 切回干净非提权令牌启动并等待启动确认文件，
-///   严禁回退直接拉起（否则 `runas` 会再次被系统跳过导致死循环失败）；
-/// - `RealAdmin`：优先经 Explorer 桌面外壳启动以使升级后重启的 GUI 恢复普通用户权级（防 UIPI 破坏拖放），
-///   无桌面外壳（如 CI 无头环境）时安全回退直启。
-#[cfg(windows)]
-pub(crate) fn spawn_windows_installer_helper(
-    installer_path: &Path,
-    staging_dir: &Path,
-    current_exe: &Path,
-    target_install_dir: Option<&Path>,
-    updates_root: &Path,
-) -> Result<(), InfraError> {
-    let target_pid = std::process::id();
-    let elevation_state = match current_process_elevation_state() {
-        Ok(state) => state,
-        Err(err) => {
-            tracing::warn!("查询当前进程真实管理员权级失败，回退常规协调启动路径：{err}");
-            WindowsProcessElevationState::StandardUnelevated
-        }
-    };
+/// 结构化的上次更新失败记录，便于上层 UI 按活跃语言本地化呈现。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LastUpdateFailure {
+    /// 安装日志命中明确的结构化失败分类（管理员权限不足 / 弹窗 / 异常）。
+    InnoLog(InnoLogFailureKind),
+    /// 通用文本提示（如 `last-update-error.txt` 或结构化 `receipt` 摘要）。
+    Message(String),
+}
 
-    match elevation_state {
-        WindowsProcessElevationState::StandardUnelevated => spawn_windows_installer_helper_for_pid(
-            target_pid,
-            installer_path,
-            staging_dir,
-            current_exe,
-            target_install_dir,
-            updates_root,
-        )
-        .map(|_| ()),
-        WindowsProcessElevationState::RestrictedElevatedToken => {
-            try_spawn_windows_installer_via_explorer(
-                target_pid,
-                installer_path,
-                staging_dir,
-                current_exe,
-                target_install_dir,
-                updates_root,
-            )
-            .map_err(|err| {
-                tracing::warn!(
-                    "受限降权令牌下通过 Explorer 桌面外壳启动更新协调脚本失败：{err}"
-                );
-                InfraError::Update {
-                    reason: "当前应用运行在受限权限环境中，无法直接唤起管理员安装程序；请彻底退出 nnDesk 后从开始菜单或桌面重新打开再试，或前往发布页手动安装".to_owned(),
-                }
-            })
-        }
-        WindowsProcessElevationState::RealAdmin => {
-            if let Err(err) = try_spawn_windows_installer_via_explorer(
-                target_pid,
-                installer_path,
-                staging_dir,
-                current_exe,
-                target_install_dir,
-                updates_root,
-            ) {
-                tracing::warn!(
-                    "管理员态通过 Explorer 桌面外壳启动更新协调脚本失败，回退直启：{err}"
-                );
-                return spawn_windows_installer_helper_for_pid(
-                    target_pid,
-                    installer_path,
-                    staging_dir,
-                    current_exe,
-                    target_install_dir,
-                    updates_root,
-                )
-                .map(|_| ());
-            }
-            Ok(())
-        }
+/// 读取并一次性消费上次更新留下的失败记录，优先返回结构化 [`InnoLogFailureKind`]。
+pub fn take_last_update_failure(updates_root: &Path) -> Option<LastUpdateFailure> {
+    let notice_path = updates_root.join(LAST_UPDATE_ERROR_FILE_NAME);
+    let meta = fs::symlink_metadata(&notice_path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
     }
+    if meta.len() > 64 * 1024 {
+        let _ = fs::remove_file(&notice_path);
+        return None;
+    }
+    let raw = fs::read_to_string(&notice_path).ok();
+    let _ = fs::remove_file(&notice_path);
+    let cleaned = raw.as_deref()?.trim_start_matches('\u{feff}').trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    if let Some(kind) = read_inno_log_failure(&updates_root.join("last-install.log")) {
+        return Some(LastUpdateFailure::InnoLog(kind));
+    }
+    Some(LastUpdateFailure::Message(cleaned.to_owned()))
 }
 
-/// 生成带启动确认与超时取消守卫的升级协调脚本并经 Explorer 桌面外壳启动。
+/// 向后兼容纯文本单次失败读取入口（无硬编码中文产品引导）。
+pub fn take_last_update_failure_notice(updates_root: &Path) -> Option<String> {
+    take_last_update_failure(updates_root).map(|failure| match failure {
+        LastUpdateFailure::InnoLog(InnoLogFailureKind::AdminPrivilegeRequired) => {
+            "admin privilege required".to_owned()
+        }
+        LastUpdateFailure::InnoLog(InnoLogFailureKind::MessageBox(detail))
+        | LastUpdateFailure::InnoLog(InnoLogFailureKind::Exception(detail))
+        | LastUpdateFailure::Message(detail) => detail,
+    })
+}
+
+/// 写出 `ApplyPlanV2` 与签名信封并拉起同目录 `nndesk-update-helper.exe --apply-plan <path>`。
 #[cfg(windows)]
-fn try_spawn_windows_installer_via_explorer(
-    target_pid: u32,
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_windows_update_helper(
+    target_version: &str,
     installer_path: &Path,
     staging_dir: &Path,
+    signed_envelope: &[u8],
+    artifact_url: &str,
+    artifact_size: u64,
+    artifact_sha256: &str,
     current_exe: &Path,
     target_install_dir: Option<&Path>,
     updates_root: &Path,
-) -> Result<(), InfraError> {
-    let install_log_path = updates_root.join("last-install.log");
-    let ack_path = updates_root
-        .join("apply")
-        .join(format!("ack-{target_pid}-{}.txt", uuid::Uuid::new_v4()));
-    let script = render_windows_installer_script_with_ack(
-        target_pid,
-        installer_path,
-        staging_dir,
-        current_exe,
-        target_install_dir,
-        Some(&install_log_path),
-        Some(&ack_path),
-    );
-    spawn_windows_powershell_via_explorer_with_ack(updates_root, target_pid, &script, &ack_path)
-}
+) -> Result<(), crate::error::InfraError> {
+    use std::process::Command;
 
-/// 按指定待退出 `target_pid` 生成升级协调脚本并以隐藏控制台拉起 `powershell.exe`。
-#[cfg(windows)]
-pub fn spawn_windows_installer_helper_for_pid(
-    target_pid: u32,
-    installer_path: &Path,
-    staging_dir: &Path,
-    current_exe: &Path,
-    target_install_dir: Option<&Path>,
-    updates_root: &Path,
-) -> Result<std::process::Child, InfraError> {
-    let install_log_path = updates_root.join("last-install.log");
-    let script = render_windows_installer_script(
-        target_pid,
-        installer_path,
-        staging_dir,
-        current_exe,
-        target_install_dir,
-        Some(&install_log_path),
-    );
-    spawn_windows_powershell_apply_script(updates_root, target_pid, &script)
-}
-
-/// 在 `updates_root/apply/` 下写出带 UTF-8 BOM 的 `.ps1` 协调脚本并返回其路径。
-#[cfg(windows)]
-fn write_windows_powershell_apply_script(
-    updates_root: &Path,
-    target_pid: u32,
-    script: &str,
-) -> Result<PathBuf, InfraError> {
+    use kong_desktop_platform::{WindowsElevationState, current_process_elevation_state};
+    use kong_updater::{ApplyPlanV2, InstallScope, write_apply_plan_v2};
+    use kong_updater_apply::{EXPLORER_STARTUP_ACK_TIMEOUT, spawn_via_explorer_with_ack};
     use uuid::Uuid;
 
-    const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+    use crate::error::InfraError;
 
-    let apply_dir = updates_root.join("apply");
-    fs::create_dir_all(&apply_dir)
-        .map_err(|error| InfraError::storage_io("create_update_apply_dir", error))?;
-    let script_path = apply_dir.join(format!(
-        "apply-installer-{target_pid}-{}.ps1",
-        Uuid::new_v4()
-    ));
-
-    let mut script_bytes = Vec::with_capacity(UTF8_BOM.len() + script.len());
-    script_bytes.extend_from_slice(UTF8_BOM);
-    script_bytes.extend_from_slice(script.as_bytes());
-    fs::write(&script_path, &script_bytes)
-        .map_err(|error| InfraError::storage_io("write_windows_installer_script", error))?;
-    Ok(script_path)
-}
-
-/// 在 `updates_root/apply/` 下写出带 UTF-8 BOM 的 `.ps1` 脚本并以 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`
-/// 启动隐藏 `powershell.exe`；显式将子进程工作目录切至 `updates_root` 避免锁死待清理的旧安装目录。
-#[cfg(windows)]
-pub fn spawn_windows_powershell_apply_script(
-    updates_root: &Path,
-    target_pid: u32,
-    script: &str,
-) -> Result<std::process::Child, InfraError> {
-    use std::{
-        os::windows::process::CommandExt,
-        process::{Command, Stdio},
-    };
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-
-    let script_path = write_windows_powershell_apply_script(updates_root, target_pid, script)?;
-
-    Command::new(resolve_windows_powershell_exe())
-        .current_dir(updates_root)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-        ])
-        .arg(&script_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
-        .spawn()
-        .map_err(|error| InfraError::Update {
-            reason: format!("启动 Windows 安装升级协调进程失败：{error}"),
-        })
-}
-
-/// 经由 Explorer 桌面外壳代理启动隐藏协调脚本，并等待脚本首行写出启动确认标记后才允许主进程退出。
-///
-/// 设计约束：`IShellDispatch2::ShellExecute` 为异步投递且不返回子进程句柄，通过 12 秒启动确认握手
-/// 兼容 PowerShell 5.1 冷启动与安全软件扫描；超时时会先落盘同级 `.cancel` 取消哨兵再清理脚本，
-/// 杜绝晚到的协调实例在 `nnDesk` 未退出时误触发安装或删除暂存目录。
-#[cfg(windows)]
-fn spawn_windows_powershell_via_explorer_with_ack(
-    updates_root: &Path,
-    target_pid: u32,
-    script: &str,
-    startup_ack_path: &Path,
-) -> Result<(), InfraError> {
-    use std::time::{Duration, Instant};
-    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-
-    const ACK_WAIT_TIMEOUT: Duration = Duration::from_secs(12);
-    const ACK_POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-    let cancel_path = startup_ack_path.with_extension("cancel");
-    let script_path = write_windows_powershell_apply_script(updates_root, target_pid, script)?;
-    let _ = fs::remove_file(startup_ack_path);
-    let _ = fs::remove_file(&cancel_path);
-
-    let script_arg =
-        crate::win_session::quote_windows_command_arg(&script_path.to_string_lossy(), true)
-            .map_err(|err| {
-                let _ = fs::remove_file(&script_path);
-                InfraError::Update {
-                    reason: format!("构造协调脚本参数失败：{err}"),
-                }
-            })?;
-    let ps_exe = resolve_windows_powershell_exe();
-    let ps_args = format!(
-        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File {script_arg}"
-    );
-
-    if let Err(err) =
-        launch_via_explorer_shell(&ps_exe, &ps_args, Some(updates_root), "open", SW_HIDE.0)
-    {
-        let _ = fs::remove_file(&script_path);
-        let _ = fs::remove_file(startup_ack_path);
-        let _ = fs::remove_file(&cancel_path);
+    let helper_exe = current_exe
+        .parent()
+        .ok_or_else(|| InfraError::Update {
+            reason: "current executable has no parent directory".to_owned(),
+        })?
+        .join("nndesk-update-helper.exe");
+    if !helper_exe.is_file() {
         return Err(InfraError::Update {
-            reason: format!("通过 Explorer 桌面外壳启动更新协调脚本失败：{err}"),
+            reason: format!("update helper binary not found: {}", helper_exe.display()),
         });
     }
 
-    let deadline = Instant::now() + ACK_WAIT_TIMEOUT;
-    while Instant::now() < deadline {
-        if startup_ack_path.is_file() {
-            return Ok(());
-        }
-        std::thread::sleep(ACK_POLL_INTERVAL);
-    }
+    let tx_id = format!("nndesk-{}", Uuid::new_v4().simple());
+    let version_dir = updates_root
+        .join("apply")
+        .join(format!("v{target_version}"));
+    let tx_dir = version_dir
+        .join(ApplyPlanV2::TRANSACTIONS_DIR_NAME)
+        .join(&tx_id);
+    fs::create_dir_all(&tx_dir)
+        .map_err(|error| InfraError::storage_io("create_update_tx_dir", error))?;
 
-    // 先写入取消哨兵再删除脚本，确保已加载到内存但尚未写出确认标记的晚到 PS 进程安全中止。
-    let _ = fs::write(&cancel_path, b"canceled");
-    let _ = fs::remove_file(&script_path);
-    let _ = fs::remove_file(startup_ack_path);
-    Err(InfraError::Update {
-        reason: "等待 Explorer 代理启动的更新协调脚本就绪超时（12 秒）".to_owned(),
-    })
+    let envelope_path = tx_dir.join(ApplyPlanV2::SIGNED_ENVELOPE_FILE_NAME);
+    fs::write(&envelope_path, signed_envelope)
+        .map_err(|error| InfraError::storage_io("write_update_envelope", error))?;
+    let ready_artifact = tx_dir.join(ApplyPlanV2::ARTIFACT_FILE_NAME);
+    fs::copy(installer_path, &ready_artifact)
+        .map_err(|error| InfraError::storage_io("stage_update_artifact_ready", error))?;
+
+    let expected_install_root = target_install_dir
+        .map(Path::to_path_buf)
+        .or_else(|| current_exe.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| staging_dir.to_path_buf());
+    let plan_path = tx_dir.join(ApplyPlanV2::PLAN_FILE_NAME);
+    let plan = ApplyPlanV2::builder(&tx_id, &version_dir, current_exe)
+        .versions(env!("CARGO_PKG_VERSION"), target_version)
+        .install_scope(InstallScope::PerMachine)
+        .artifact_metadata(
+            artifact_url,
+            artifact_size,
+            artifact_sha256,
+            "windows-setup-exe",
+        )
+        .expected_install_root(expected_install_root)
+        .relaunch_path(current_exe)
+        .build();
+    write_apply_plan_v2(&plan_path, &plan).map_err(|error| InfraError::Update {
+        reason: error.to_string(),
+    })?;
+
+    let args = format!("--apply-plan \"{}\"", plan_path.display());
+    let elevation =
+        current_process_elevation_state().unwrap_or(WindowsElevationState::StandardUser);
+    match elevation {
+        WindowsElevationState::RestrictedElevatedToken => {
+            let ack_path = tx_dir.join("startup.ack");
+            spawn_via_explorer_with_ack(
+                &helper_exe,
+                &args,
+                Some(updates_root),
+                &ack_path,
+                EXPLORER_STARTUP_ACK_TIMEOUT,
+            )
+            .map_err(|error| InfraError::Update {
+                reason: error.to_string(),
+            })
+        }
+        WindowsElevationState::RealAdmin => {
+            let ack_path = tx_dir.join("startup.ack");
+            if spawn_via_explorer_with_ack(
+                &helper_exe,
+                &args,
+                Some(updates_root),
+                &ack_path,
+                EXPLORER_STARTUP_ACK_TIMEOUT,
+            )
+            .is_ok()
+            {
+                return Ok(());
+            }
+            Command::new(&helper_exe)
+                .current_dir(updates_root)
+                .args(["--apply-plan"])
+                .arg(&plan_path)
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| InfraError::Update {
+                    reason: format!("failed to launch update helper: {error}"),
+                })
+        }
+        WindowsElevationState::StandardUser => Command::new(&helper_exe)
+            .current_dir(updates_root)
+            .args(["--apply-plan"])
+            .arg(&plan_path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| InfraError::Update {
+                reason: format!("failed to launch update helper: {error}"),
+            }),
+    }
 }

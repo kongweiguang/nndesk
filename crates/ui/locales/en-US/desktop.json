@@ -222,6 +222,7 @@
   "desktop.unattended.service_response_timeout": "Background system service did not respond in time",
   "desktop.unattended.service_rollback_failed": "Failed to roll back service config: {error}",
   "desktop.unattended.service_rollback_timeout": "Timed out rolling back service config",
+  "desktop.update.admin_privilege_required": "Administrator privileges are required to install the update. Please fully quit nnDesk and reopen it from the Start menu or desktop before retrying.",
   "desktop.update.checking_wait": "Checking for updates; please wait before downloading",
   "desktop.update.current_exe_failed": "Unable to determine current executable path; please update manually from the Releases page: {error}",
   "desktop.update.downloading_wait": "Downloading update package; please wait or cancel first",

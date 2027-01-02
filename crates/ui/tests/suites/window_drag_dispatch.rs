@@ -154,12 +154,20 @@ impl gpui_kit::Render for DragDispatchHarness {
                                 .test_support(),
                         ),
                 )
-                .child(native_window_controls(
-                    "test-win-ctrl",
-                    px(44.0),
-                    window,
-                    theme,
-                )),
+                .child(
+                    div()
+                        .id("test-win-ctrl-host")
+                        .flex()
+                        .flex_shrink_0()
+                        .h(px(44.0))
+                        .child(native_window_controls(
+                            "test-win-ctrl",
+                            px(44.0),
+                            window,
+                            theme,
+                        ))
+                        .test_support(),
+                ),
         )
     }
 }
@@ -271,14 +279,15 @@ fn real_gpui_dispatch_occludes_controls_and_keeps_margins_and_gaps_draggable(
     #[cfg(not(target_os = "macos"))]
     {
         cx.update(|window, cx| {
-            for id in [
-                ("test-win-ctrl", 1u32),
-                ("test-win-ctrl", 2u32),
-                ("test-win-ctrl", 3u32),
-            ] {
+            window.render_frame(cx);
+            let host = window.find("test-win-ctrl-host").bounds();
+            assert!(host.size.width > px(0.0), "原生控制键宿主应可观测");
+            for frac in [1.0f32 / 6.0, 3.0 / 6.0, 5.0 / 6.0] {
                 window.render_frame(cx);
-                assert!(window.try_find(id).is_some(), "原生控制键 {id:?} 应可观测");
-                let start = window.find(id).bounds().center();
+                let start = point(
+                    host.origin.x + host.size.width * frac,
+                    host.origin.y + host.size.height * 0.5,
+                );
                 let away = point(start.x, start.y + px(160.0));
                 window.pointer_down(start, MouseButton::Left, cx);
                 window.pointer_up(away, MouseButton::Left, cx);

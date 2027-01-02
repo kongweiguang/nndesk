@@ -10,13 +10,13 @@ mod dispatch;
 mod ops;
 
 pub use dispatch::{ServiceDispatchHooks, run_windows_service_dispatcher};
+#[cfg(windows)]
+pub(crate) use ops::apply_sddl_dacl_to_directory_win;
 pub use ops::{
     HostServiceRuntimeState, ServiceStartPollOutcome, classify_service_start_poll,
     ensure_service_data_dir_acl, format_service_win32_error, install_or_update_windows_service,
     query_windows_service_status,
 };
-#[cfg(windows)]
-pub(crate) use ops::{apply_owner_system_admins_file_dacl, apply_sddl_dacl_to_directory_win};
 
 use std::path::PathBuf;
 

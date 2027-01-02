@@ -175,6 +175,15 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
         ),
     );
     map.insert(
+        "nndesk-update-helper".to_owned(),
+        make_pkg(
+            "nndesk-update-helper",
+            "/repo/apps/update-helper/Cargo.toml",
+            &["bin"],
+            &[("kong-updater-apply", "^0.1")],
+        ),
+    );
+    map.insert(
         "xtask".to_owned(),
         make_pkg(
             "xtask",

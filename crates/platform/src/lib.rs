@@ -138,7 +138,10 @@ pub use store::{
 };
 pub use unsupported::UnsupportedHostPlatformAdapter;
 #[cfg(feature = "desktop")]
-pub use updater::take_last_update_failure_notice;
+pub use updater::{
+    InnoLogFailureKind, LastUpdateFailure, take_last_update_failure,
+    take_last_update_failure_notice,
+};
 #[cfg(feature = "desktop")]
 pub use vault::SystemKeyringMasterKeyProvider;
 pub use vault::file_access_guard::{

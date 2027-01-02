@@ -8,7 +8,7 @@
 use super::*;
 #[cfg(target_os = "windows")]
 use crate::session::input_bridge::current_local_os;
-use gpui_kit::WindowControls;
+use gpui_kit::{TestSupportExt, WindowControls};
 use nndesk_proto::DeviceOs;
 
 /// 构造全能力的窗口控制能力描述，避免依赖测试平台默认值。
@@ -98,12 +98,21 @@ impl gpui_kit::Render for WindowControlsHarness {
         _cx: &mut gpui_kit::Context<Self>,
     ) -> impl gpui_kit::IntoElement {
         let theme = ThemeTokens::from_dark(false, gpui_kit::px(16.0));
-        div().size_full().child(native_window_controls(
-            "wc-test",
-            gpui_kit::px(44.0),
-            window,
-            theme,
-        ))
+        div().size_full().child(
+            div()
+                .id("wc-test-host")
+                .flex()
+                .flex_shrink_0()
+                .w(theme.metrics.window_control_width * 3.0)
+                .h(gpui_kit::px(44.0))
+                .child(native_window_controls(
+                    "wc-test",
+                    gpui_kit::px(44.0),
+                    window,
+                    theme,
+                ))
+                .test_support(),
+        )
     }
 }
 
@@ -134,8 +143,15 @@ fn fullscreen_max_control_exits_fullscreen_via_explicit_click(cx: &mut gpui_kit:
     assert!(vcx.update(|window, _| window.is_fullscreen()));
 
     vcx.update(|window, cx| {
+        use gpui_kit::test::TestEventExt;
         window.render_frame(cx);
-        window.click(("wc-test", 2u32), cx);
+        let bounds = window.find("wc-test-host").bounds();
+        let max_center = gpui_kit::point(
+            bounds.origin.x + bounds.size.width * 0.5,
+            bounds.origin.y + bounds.size.height * 0.5,
+        );
+        window.pointer_down(max_center, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(max_center, gpui_kit::MouseButton::Left, cx);
     });
     assert!(
         !vcx.update(|window, _| window.is_fullscreen()),
@@ -170,16 +186,30 @@ fn fullscreen_close_control_respects_interception_chain(cx: &mut gpui_kit::TestA
     assert!(vcx.update(|window, _| window.is_fullscreen()));
 
     vcx.update(|window, cx| {
+        use gpui_kit::test::TestEventExt;
         window.render_frame(cx);
-        window.click(("wc-test", 3u32), cx);
+        let bounds = window.find("wc-test-host").bounds();
+        let close_center = gpui_kit::point(
+            bounds.origin.x + bounds.size.width * (5.0 / 6.0),
+            bounds.origin.y + bounds.size.height * 0.5,
+        );
+        window.pointer_down(close_center, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(close_center, gpui_kit::MouseButton::Left, cx);
     });
     assert_eq!(attempts.get(), 1);
     assert_eq!(vcx.windows().len(), 1, "拦截拒绝时窗口必须保留");
 
     allow.set(true);
     vcx.update(|window, cx| {
+        use gpui_kit::test::TestEventExt;
         window.render_frame(cx);
-        window.click(("wc-test", 3u32), cx);
+        let bounds = window.find("wc-test-host").bounds();
+        let close_center = gpui_kit::point(
+            bounds.origin.x + bounds.size.width * (5.0 / 6.0),
+            bounds.origin.y + bounds.size.height * 0.5,
+        );
+        window.pointer_down(close_center, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(close_center, gpui_kit::MouseButton::Left, cx);
     });
     vcx.run_until_parked();
     assert_eq!(attempts.get(), 2);
@@ -199,8 +229,15 @@ fn windows_non_fullscreen_controls_do_not_attach_explicit_click(cx: &mut gpui_ki
     assert!(!vcx.update(|window, _| window.is_fullscreen()));
 
     vcx.update(|window, cx| {
+        use gpui_kit::test::TestEventExt;
         window.render_frame(cx);
-        window.click(("wc-test", 2u32), cx);
+        let bounds = window.find("wc-test-host").bounds();
+        let max_center = gpui_kit::point(
+            bounds.origin.x + bounds.size.width * 0.5,
+            bounds.origin.y + bounds.size.height * 0.5,
+        );
+        window.pointer_down(max_center, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(max_center, gpui_kit::MouseButton::Left, cx);
     });
     assert!(!vcx.update(|window, _| window.is_fullscreen()));
 }

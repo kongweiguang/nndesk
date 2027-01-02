@@ -481,7 +481,7 @@ pub(crate) fn run_update_action(
     cx.notify();
 }
 
-/// 将版本号规范化为单 `v` 前缀标签，统一委托应用层规范化逻辑避免重复实现。
+/// 将版本号规范化为单 `v` 前缀标签（委托 `kong_gpui_workbench::format_version_tag`）。
 pub(crate) fn format_version_tag(version: &str) -> String {
-    nndesk_core::normalize_version_tag(version)
+    kong_gpui_workbench::format_version_tag(version)
 }

@@ -230,8 +230,8 @@ fn dropped_window_receiver_auto_transitions_to_shutting_down_and_hands_off_clean
         other => panic!("首次启动必须成为 Primary，实际得到：{other:?}"),
     };
 
-    let (tx, rx) = unbounded();
-    primary.attach_window_command_sender(tx);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    primary.attach_activation_sender(tx);
     // 模拟 GPUI 事件循环已退出销毁接收端，但主线程尚未执行到 `begin_shutdown()` 的临界窗口。
     drop(rx);
 
@@ -253,6 +253,8 @@ fn dropped_window_receiver_auto_transitions_to_shutting_down_and_hands_off_clean
 
 #[test]
 fn shutting_down_primary_reads_authenticated_request_and_replies_without_reset() {
+    use std::io::Read as _;
+
     let dir = TempDir::new().expect("创建临时数据目录");
     let primary = match SingleInstanceGuard::acquire_or_activate_with_timeout(
         dir.path(),
@@ -265,43 +267,48 @@ fn shutting_down_primary_reads_authenticated_request_and_replies_without_reset()
     };
 
     let ipc_raw =
-        fs::read_to_string(dir.path().join("nndesk-desktop.instance.ipc")).expect("读取 .ipc");
-    let token = ipc_raw
-        .split_whitespace()
-        .nth(2)
-        .expect("解析唤醒令牌")
-        .to_owned();
+        fs::read_to_string(dir.path().join("kong-desktop.instance.ipc")).expect("读取 .ipc");
+    let record: serde_json::Value = serde_json::from_str(&ipc_raw).expect("解析 JSON .ipc 记录");
+    let token = record["token"].as_str().expect("解析唤醒令牌").to_owned();
 
     primary.begin_shutdown();
 
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), primary.listen_port());
 
-    // 1. 合法令牌应完整收到 `SHUTTING_DOWN`（不会因未读完输入而触发 Winsock TCP RST）。
-    let mut authed =
-        TcpStream::connect_timeout(&addr, Duration::from_secs(1)).expect("连接监听端口");
-    authed
-        .set_read_timeout(Some(Duration::from_secs(1)))
-        .expect("设置读超时");
-    writeln!(authed, "FOCUS {token}").expect("发送合法令牌");
-    authed.flush().expect("刷新写缓冲");
-    let mut reply = String::new();
-    BufReader::new(&authed)
-        .read_line(&mut reply)
-        .expect("合法令牌必须收到 SHUTTING_DOWN 而非连接重置");
-    assert_eq!(reply.trim(), "SHUTTING_DOWN");
+    let send_framed = |tok: &str| -> Vec<u8> {
+        let mut stream =
+            TcpStream::connect_timeout(&addr, Duration::from_secs(1)).expect("连接监听端口");
+        stream
+            .set_read_timeout(Some(Duration::from_millis(600)))
+            .expect("设置读超时");
+        let payload = serde_json::to_vec(
+            &kong_desktop_platform::ActivationPayload::builder(tok)
+                .mode(kong_desktop_platform::ActivationMode::Interactive)
+                .build(),
+        )
+        .expect("序列化帧载荷");
+        let len = (payload.len() as u32).to_be_bytes();
+        stream.write_all(&len).expect("发送帧头");
+        stream.write_all(&payload).expect("发送帧体");
+        stream.flush().expect("刷新写缓冲");
+        let mut header = [0u8; 4];
+        if stream.read_exact(&mut header).is_err() {
+            return Vec::new();
+        }
+        let reply_len = u32::from_be_bytes(header) as usize;
+        let mut body = vec![0u8; reply_len];
+        stream.read_exact(&mut body).expect("读取响应帧体");
+        body
+    };
+
+    // 1. 合法令牌应完整收到 `"shutting_down"` JSON 帧（无 TCP RST）。
+    let authed_reply = send_framed(&token);
+    assert_eq!(String::from_utf8_lossy(&authed_reply), "\"shutting_down\"");
 
     // 2. 伪造令牌即使在退出阶段也不得泄露状态。
-    let mut forged =
-        TcpStream::connect_timeout(&addr, Duration::from_secs(1)).expect("连接监听端口");
-    forged
-        .set_read_timeout(Some(Duration::from_millis(400)))
-        .expect("设置读超时");
-    writeln!(forged, "FOCUS 11111111111111111111111111111111").expect("发送伪造令牌");
-    forged.flush().expect("刷新写缓冲");
-    let mut forged_reply = String::new();
-    let _ = BufReader::new(&forged).read_line(&mut forged_reply);
+    let forged_reply = send_framed("11111111111111111111111111111111");
     assert!(
-        forged_reply.trim().is_empty(),
+        forged_reply.is_empty(),
         "伪造令牌在退出期也不得获得任何状态响应，实际：{forged_reply:?}"
     );
 }

@@ -1,13 +1,10 @@
-//! 主控制台右下角轻量更新浮层的纯状态机（与渲染解耦，便于单元测试与跨视图共享）。
-//!
-//! 设计原因与闭环约束：
-//! - 支持“发现新版 / 下载就绪 / 异常”自动浮出，“稍后 / Esc”记录单阶段幂等抑制令牌且保留顶栏「更新」图标；
-//! - 若用户已在「设置 → 关于」页看到当前阶段（`suppress_auto_open == true`），自动登记 `dismissed_token`，
-//!   避免切回「我的设备」后右下角再次重复弹出打扰；
-//! - 用户在浮层内主动点击「重试检查」时通过 `keep_open_during_check` 在 `Checking` 阶段维持浮层展开，
-//!   避免浮层瞬间蒸发；若检查落入 `UpToDate`，自动收起浮层并抛出一次性 `UpToDate` 成功反馈标记供视图展示 Toast。
+//! 主控制台右下角轻量更新浮层的状态机适配器：
+//! 核心状态、抑制令牌与重试检查逻辑已统一委托 `kong_gpui_workbench::UpdatePanelController`，
+//! 本模块保留 NNDesk `UpdatePhase` / `UpdateStatusSnapshot` 快照契约与既有方法签名。
 //!
 //! @author kongweiguang
+
+use kong_gpui_workbench::UpdatePanelController;
 
 use crate::{
     bridge::{UpdatePhase, UpdateStatusSnapshot},
@@ -15,8 +12,9 @@ use crate::{
 };
 
 /// 主控制台轻量更新浮层的可见性与单阶段“稍后”收起记忆状态机。
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct UpdatePanelUiState {
+    inner: UpdatePanelController,
     open: bool,
     dismissed_token: Option<String>,
     keep_open_during_check: bool,
@@ -24,7 +22,7 @@ pub struct UpdatePanelUiState {
 }
 
 impl UpdatePanelUiState {
-    /// 按初始更新快照构造浮层状态（启动即命中待提示更新且未停留在「设置 → 关于」时自动展开）。
+    /// 按初始更新快照构造浮层状态。
     pub fn from_initial_snapshot(
         snapshot: &UpdateStatusSnapshot,
         suppress_auto_open: bool,
@@ -44,25 +42,27 @@ impl UpdatePanelUiState {
         self.keep_open_during_check
     }
 
-    /// 返回当前已记录的“稍后”阶段抑制令牌（仅用于状态诊断与测试断言）。
+    /// 返回当前已记录的“稍后”阶段抑制令牌。
     pub fn dismissed_token(&self) -> Option<&str> {
         self.dismissed_token.as_deref()
     }
 
-    /// 一次性消费“浮层内主动重试检查后确认已是最新”提示标记，供主控台展示成功 Toast 闭环。
+    /// 一次性消费“浮层内主动重试检查后确认已是最新”提示标记。
     pub fn take_up_to_date_notice(&mut self) -> bool {
+        let _ = self.inner.take_up_to_date_notice();
         std::mem::take(&mut self.pending_up_to_date_notice)
     }
 
-    /// 标记用户在更新浮层内主动点击了「重试检查」，确保 `Checking` 阶段浮层保持展开不蒸发。
+    /// 标记用户在更新浮层内主动点击了「重试检查」。
     pub fn begin_manual_check_from_panel(&mut self) {
+        let _ = self.inner.begin_manual_check();
         self.keep_open_during_check = true;
         self.pending_up_to_date_notice = false;
         self.dismissed_token = None;
         self.open = true;
     }
 
-    /// 计算给定快照对应的阶段幂等令牌（下载阶段故意不包含实时字节数，保证点“后台下载”收起后不被进度刷新重新弹开）。
+    /// 计算给定快照对应的阶段幂等令牌。
     pub fn stage_token(snapshot: &UpdateStatusSnapshot) -> Option<String> {
         if !snapshot.has_titlebar_indicator() {
             return None;
@@ -85,15 +85,14 @@ impl UpdatePanelUiState {
         }
     }
 
-    /// 与最新 `UpdateStatusSnapshot` 对齐浮层可见性：
-    /// - 浮层内主动重试检查处于 `Checking` 期间保持展开；检查落地为 `UpToDate` 时自动收起并标记成功提示；
-    /// - 在「设置 → 关于」完整页面已看过可自动弹窗阶段时，登记 `dismissed_token` 避免切回设备页后再次弹窗；
-    /// - 阶段推进（例如后台下载完成进入 `ReadyToInstall` 或发现更高版本）时自动解除旧令牌并重新浮出提醒。
+    /// 与最新 `UpdateStatusSnapshot` 对齐浮层可见性（同步投影至 `UpdatePanelController`）。
     pub fn sync_with_snapshot(
         &mut self,
         snapshot: &UpdateStatusSnapshot,
         suppress_auto_open: bool,
     ) {
+        self.inner
+            .sync_snapshot(&snapshot.to_kong_snapshot(), suppress_auto_open);
         if matches!(snapshot.phase, UpdatePhase::Checking) && self.keep_open_during_check {
             self.open = !suppress_auto_open;
             return;
@@ -132,16 +131,18 @@ impl UpdatePanelUiState {
         }
     }
 
-    /// 用户点击「稍后」、右上角 `×` 或按 `Esc` 收起浮层：记录当前阶段令牌，保留顶栏更新图标常亮可再次点开。
+    /// 用户点击「稍后」、右上角 `×` 或按 `Esc` 收起浮层。
     pub fn dismiss(&mut self, snapshot: &UpdateStatusSnapshot) {
+        self.inner.dismiss();
         self.keep_open_during_check = false;
         self.dismissed_token = Self::stage_token(snapshot);
         self.open = false;
     }
 
-    /// 响应顶栏「更新」快捷图标点击：未展开时清除抑制令牌并唤出浮层，已展开时收起浮层。
+    /// 响应顶栏「更新」快捷图标点击。
     pub fn toggle_from_titlebar(&mut self, snapshot: &UpdateStatusSnapshot) {
         if !snapshot.has_titlebar_indicator() {
+            self.inner.dismiss();
             self.open = false;
             self.keep_open_during_check = false;
             return;

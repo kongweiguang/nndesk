@@ -246,12 +246,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $releaseDir 'nndesk-desktop.exe') -P
 
 $desktopBin = Join-Path $releaseDir 'nndesk-desktop.exe'
 $hostBin = Join-Path $releaseDir 'nndesk-host.exe'
+$updateHelperBin = Join-Path $releaseDir 'nndesk-update-helper.exe'
 $iconFile = Join-Path $repository 'resources\icons\nndesk.ico'
 $licenseFile = Join-Path $repository 'LICENSE'
 $readmeFile = Join-Path $repository 'README.md'
 $issScript = Join-Path $repository 'resources\windows\nndesk.iss'
 
-foreach ($required in @($desktopBin, $hostBin, $iconFile, $licenseFile, $readmeFile, $issScript)) {
+foreach ($required in @($desktopBin, $hostBin, $updateHelperBin, $iconFile, $licenseFile, $readmeFile, $issScript)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Required packaging input is missing: $required"
     }
@@ -264,6 +265,7 @@ New-Item -ItemType Directory -Path $stage, $output -Force | Out-Null
 
 Copy-Item -LiteralPath $desktopBin -Destination (Join-Path $stage 'nnDesk.exe') -Force
 Copy-Item -LiteralPath $hostBin -Destination (Join-Path $stage 'nndesk-host.exe') -Force
+Copy-Item -LiteralPath $updateHelperBin -Destination (Join-Path $stage 'nndesk-update-helper.exe') -Force
 Copy-Item -LiteralPath $licenseFile -Destination (Join-Path $stage 'LICENSE.txt') -Force
 Copy-Item -LiteralPath $readmeFile -Destination (Join-Path $stage 'README.md') -Force
 Copy-Item -LiteralPath $iconFile -Destination (Join-Path $stage 'nndesk.ico') -Force

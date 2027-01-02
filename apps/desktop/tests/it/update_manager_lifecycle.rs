@@ -39,6 +39,7 @@ fn sample_release(version: &str) -> VerifiedUpdateRelease {
         sha256: "a".repeat(64),
         size_bytes: 24 * 1024 * 1024,
         archive_format: UpdateArchiveFormat::WindowsSetupExe,
+        signed_envelope: Vec::new(),
     }
 }
 

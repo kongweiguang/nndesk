@@ -18,10 +18,10 @@ use ed25519_dalek::{Signer, SigningKey};
 use nndesk_platform::updater::{
     ALLOWED_DOWNLOAD_URL_PREFIX, CurrentInstallKind, PreparedUpdatePayload, SignedEnvelopeV1,
     UpdateArchiveFormat, UpdateManifestV1, UpdatePlatformAsset, WINDOWS_INNO_APP_MUTEX,
-    cleanup_stale_update_files, decode_windows_registry_dir, detect_linux_install_kind,
-    detect_macos_install_kind, detect_windows_install_kind, download_and_verify_archive,
-    fetch_signed_manifest, open_url_in_browser, parse_and_validate_manifest,
-    parse_and_verify_envelope, prepare_update_payload, render_windows_installer_script,
+    WindowsInnoOptions, build_inno_args, build_updater_transport, cleanup_stale_update_files,
+    detect_linux_install_kind, detect_macos_install_kind, detect_windows_install_kind,
+    download_and_verify_archive, fetch_signed_manifest, open_url_in_browser,
+    parse_and_validate_manifest, parse_and_verify_envelope, prepare_update_payload,
     resolve_macos_app_bundle_path, unix_relaunch_wait_script, verifying_key_from_base64,
 };
 use sha2::{Digest, Sha256};
@@ -38,12 +38,10 @@ fn test_signing_key(seed: u8) -> SigningKey {
 /// 将指定载荷字节按 `SignedEnvelopeV1` 协议签名封装为 JSON 字节流。
 fn sign_payload_envelope(key: &SigningKey, payload_bytes: &[u8]) -> Vec<u8> {
     let signature = key.sign(payload_bytes);
-    let envelope = SignedEnvelopeV1 {
-        schema_version: 1,
-        algorithm: "Ed25519".to_owned(),
-        payload: STANDARD.encode(payload_bytes),
-        signature: STANDARD.encode(signature.to_bytes()),
-    };
+    let envelope = SignedEnvelopeV1::new(
+        STANDARD.encode(payload_bytes),
+        STANDARD.encode(signature.to_bytes()),
+    );
     serde_json::to_vec(&envelope).expect("serialize envelope")
 }
 
@@ -123,11 +121,14 @@ fn signed_envelope_verifies_valid_signature_and_rejects_tampering() {
     let payload = br#"{"schema_version":1,"app":"nndesk"}"#;
     let raw_envelope = sign_payload_envelope(&signing_key, payload);
     let verified = parse_and_verify_envelope(&raw_envelope, &verifying_key).expect("verify ok");
-    assert_eq!(verified.raw_payload.as_ref(), payload);
+    assert_eq!(verified.raw_payload(), payload);
 
     // 篡改载荷必须被 Ed25519 验签拒绝。
-    let mut tampered: SignedEnvelopeV1 = serde_json::from_slice(&raw_envelope).unwrap();
-    tampered.payload = STANDARD.encode(br#"{"schema_version":1,"app":"evil"}"#);
+    let parsed: SignedEnvelopeV1 = serde_json::from_slice(&raw_envelope).unwrap();
+    let tampered = SignedEnvelopeV1::new(
+        STANDARD.encode(br#"{"schema_version":1,"app":"evil"}"#),
+        parsed.signature_base64(),
+    );
     let tampered_bytes = serde_json::to_vec(&tampered).unwrap();
     assert!(parse_and_verify_envelope(&tampered_bytes, &verifying_key).is_err());
 
@@ -275,14 +276,17 @@ fn install_kind_detection_handles_windows_inno_macos_bundle_and_linux_deb_vs_app
             .is_some_and(|reason| reason.contains("官方安装程序"))
     );
 
-    // UTF-16LE 注册表字符串解码（带引号与 NUL 终止符）。
+    // UTF-16LE 注册表字符串解码（委托 kong_desktop_platform::decode_windows_registry_sz）。
     let quoted: Vec<u16> = "\"C:\\Program Files\\nnDesk\\\"\0".encode_utf16().collect();
     assert_eq!(
-        decode_windows_registry_dir(&quoted),
-        Some(Path::new(r"C:\Program Files\nnDesk\").to_path_buf())
+        kong_desktop_platform::decode_windows_registry_sz(&quoted).as_deref(),
+        Some(r"C:\Program Files\nnDesk\")
     );
     let broken_quote: Vec<u16> = "\"C:\\broken\0".encode_utf16().collect();
-    assert_eq!(decode_windows_registry_dir(&broken_quote), None);
+    assert_eq!(
+        kong_desktop_platform::decode_windows_registry_sz(&broken_quote),
+        None
+    );
 
     // 2) macOS .app Bundle 路径解析与可写目录判定。
     let mac_bundle = temp.path().join("Apps").join("nnDesk.app");
@@ -360,61 +364,21 @@ fn prepare_payload_validates_pe_and_elf_magic_headers_and_renders_installer_scri
         PreparedUpdatePayload::LinuxAppImage { .. }
     ));
 
-    // Windows 管理员安装态：显式经 ProcessStartInfo(UseShellExecute=true, Verb='runas') 由 appinfo 唤起真实 UAC
-    // 并移除 /RELAUNCH，全部路径经 UTF-8 Base64 安全解码防引号/弯引号注入，成功后按 4 级优先级带工作目录以普通用户令牌重启 nnDesk.exe。
-    let machine_script = render_windows_installer_script(
-        4242,
-        Path::new(r"C:\tmp\setup.exe"),
-        Path::new(r"C:\tmp\staging"),
-        Path::new(r"C:\Program Files\nnDesk\nnDesk.exe"),
-        Some(Path::new(r"C:\Program Files\nnDesk\")),
-        Some(Path::new(r"C:\tmp\updates\last-install.log")),
-    );
-    assert!(machine_script.contains("$psi.UseShellExecute = $true"));
-    assert!(machine_script.contains("$psi.Verb = 'runas'"));
-    assert!(machine_script.contains("[System.Diagnostics.Process]::Start($psi)"));
-    assert!(machine_script.contains("'/SILENT'"));
-    assert!(!machine_script.contains("'/VERYSILENT'"));
-    assert!(machine_script.contains("'/SUPPRESSMSGBOXES'"));
-    assert!(machine_script.contains("'/NORESTART'"));
-    assert!(machine_script.contains("'/SP-'"));
-    assert!(machine_script.contains("'/CLOSEAPPLICATIONS'"));
-    assert!(!machine_script.contains("'/RELAUNCH'"));
-    assert!(machine_script.contains("Decode-Utf8Base64"));
-    assert!(machine_script.contains("Remove-Item -LiteralPath $installLog"));
-    assert!(machine_script.contains("$proc.WaitForExit()"));
-    assert!(machine_script.contains("return $proc.ExitCode"));
-    assert!(
-        machine_script.contains("Start-Process -FilePath $relaunchExe -WorkingDirectory $workDir")
-    );
-    assert!(
-        machine_script
-            .contains("Start-Process -FilePath $fallbackExe -WorkingDirectory $fallbackDir")
-    );
-
-    // 历史每用户安装迁移态：同样使用 ProcessStartInfo(runas) 且不带 /RELAUNCH、不传 /DIR 以便迁入默认 Program Files\nnDesk。
-    let legacy_migrate_script = render_windows_installer_script(
-        4242,
-        Path::new(r"C:\tmp\setup.exe"),
-        Path::new(r"C:\tmp\staging"),
-        Path::new(r"C:\Users\demo\AppData\Local\Programs\nnDesk\nnDesk.exe"),
-        None,
-        None,
-    );
-    assert!(legacy_migrate_script.contains("$psi.Verb = 'runas'"));
-    assert!(legacy_migrate_script.contains("'/SILENT'"));
-    assert!(!legacy_migrate_script.contains("'/RELAUNCH'"));
-    assert!(legacy_migrate_script.contains("$proc.WaitForExit()"));
-    assert!(legacy_migrate_script.contains("$installDir = ''"));
-    assert!(!legacy_migrate_script.contains("$installLog ="));
-    assert!(
-        legacy_migrate_script
-            .contains("Start-Process -FilePath $relaunchExe -WorkingDirectory $workDir")
-    );
-    assert!(
-        legacy_migrate_script
-            .contains("Start-Process -FilePath $fallbackExe -WorkingDirectory $fallbackDir")
-    );
+    // Windows 管理员安装态已切换至 kong-updater-apply::WindowsInnoOptions（淘汰 PowerShell PID 脚本）。
+    let inno = WindowsInnoOptions::new(kong_updater::InstallScope::PerMachine)
+        .close_applications(true)
+        .suppress_msgboxes(true)
+        .target_dir(r"C:\Program Files\nnDesk\");
+    let args = build_inno_args(&inno, Path::new(r"C:\tmp\updates\last-install.log"));
+    assert!(args.iter().any(|a| a == "/SILENT"));
+    assert!(args.iter().any(|a| a == "/SUPPRESSMSGBOXES"));
+    assert!(args.iter().any(|a| a == "/NORESTART"));
+    assert!(args.iter().any(|a| a == "/SP-"));
+    assert!(args.iter().any(|a| a == "/CLOSEAPPLICATIONS"));
+    assert!(!args.iter().any(|a| a == "/RELAUNCH"));
+    assert!(!args.iter().any(|a| a == "/RUNDRIVERSETUP"));
+    assert!(args.iter().any(|a| a.starts_with("/DIR=")));
+    assert!(args.iter().any(|a| a.starts_with("/LOG=")));
 
     // Unix 脱离等待重启脚本必须先等待旧 PID 退出再以位置参数 $2 启动新版，杜绝新旧并发竞态与路径注入。
     let mac_relaunch = unix_relaunch_wait_script(true);
@@ -499,12 +463,13 @@ fn prepare_macos_app_tar_gz_validates_bundle_structure_and_rejects_incomplete_bu
 #[cfg(windows)]
 #[test]
 fn windows_app_mutex_guard_creates_and_releases_named_kernel_mutex() {
-    use nndesk_platform::updater::acquire_windows_named_mutex;
-
     let unique_name = format!("Global\\nnDesk_Test_Mutex_{}", uuid::Uuid::new_v4());
-    let guard = acquire_windows_named_mutex(&unique_name).expect("create global named mutex");
-    // 同一进程持有期间再次打开同名全局互斥体应成功返回有效句柄，Drop 后无泄漏。
-    let second = acquire_windows_named_mutex(&unique_name).expect("reopen existing global mutex");
+    let guard =
+        kong_desktop_platform::WindowsNamedMutex::acquire(&unique_name).expect("create mutex");
+    assert!(!guard.already_exists());
+    let second =
+        kong_desktop_platform::WindowsNamedMutex::acquire(&unique_name).expect("reopen mutex");
+    assert!(second.already_exists());
     drop(second);
     drop(guard);
 }
@@ -526,262 +491,7 @@ fn windows_rejects_portable_binary_self_replacement() {
     };
     let err = apply_extracted_update_and_relaunch(&payload, &exe, temp.path())
         .expect_err("Windows must reject portable binary self replacement");
-    assert!(err.to_string().contains("管理员安装版"));
-}
-
-/// 返回一个确定已退出的短生命周期子进程 PID，避免 Windows 更新协调脚本阻塞等待测试进程。
-#[cfg(windows)]
-fn exited_windows_child_pid() -> u32 {
-    use std::os::windows::process::CommandExt;
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut child = std::process::Command::new("cmd.exe")
-        .args(["/C", "exit", "0"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .expect("spawn short-lived cmd");
-    let pid = child.id();
-    let _ = child.wait();
-    pid
-}
-
-/// 在限定超时内轮询等待文件系统副作用落盘，用于校验真实 Windows PowerShell 协调脚本行为。
-#[cfg(windows)]
-fn wait_until_condition(timeout: std::time::Duration, predicate: impl Fn() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + timeout;
-    while std::time::Instant::now() < deadline {
-        if predicate() {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    predicate()
-}
-
-/// 为生成的生产 PowerShell 协调脚本前置无弹窗提权执行与重启拦截桩，在真实 PowerShell 5.1 中验证
-/// 提权调用参数与普通用户重启路径，同时杜绝自动化 CI 弹出系统安全桌面 UAC 阻塞测试。
-#[cfg(windows)]
-fn instrument_script_without_uac_modal(
-    production_script: &str,
-    runas_record_path: &Path,
-    relaunch_record_path: &Path,
-) -> String {
-    let runas_rec = runas_record_path.to_string_lossy().replace('\'', "''");
-    let relaunch_rec = relaunch_record_path.to_string_lossy().replace('\'', "''");
-    format!(
-        r#"function Invoke-NnDeskElevatedSetup {{
-    param([string]$FilePath, [string]$Arguments)
-    Set-Content -LiteralPath '{runas_rec}' -Value "RunAs|$FilePath" -Encoding UTF8
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $FilePath
-    $psi.Arguments = $Arguments
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $p.WaitForExit()
-    $code = $p.ExitCode
-    $p.Dispose()
-    return $code
-}}
-function Start-Process {{
-    param([string]$FilePath, [string]$Verb, [string]$WorkingDirectory, [string[]]$ArgumentList, [switch]$Wait, [switch]$PassThru)
-    Set-Content -LiteralPath '{relaunch_rec}' -Value "$Verb|$FilePath" -Encoding UTF8
-    if ($FilePath.EndsWith('.cmd')) {{
-        Microsoft.PowerShell.Management\Start-Process -FilePath $FilePath -WindowStyle Hidden -Wait | Out-Null
-    }}
-}}
-{production_script}"#
-    )
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_installer_helper_executes_script_with_unicode_paths_and_cleans_up() {
-    use std::time::Duration;
-
-    use nndesk_platform::updater::spawn_windows_powershell_apply_script;
-
-    let temp = tempfile::tempdir().expect("tempdir");
-    let unicode_root = temp.path().join("更新 测试");
-    let updates_root = unicode_root.join("updates");
-    let staging_dir = updates_root.join("staging").join("0.1.4-run");
-    let install_dir = unicode_root.join("Program Files").join("nnDesk");
-    fs::create_dir_all(&staging_dir).unwrap();
-    fs::create_dir_all(&install_dir).unwrap();
-
-    let args_marker = temp.path().join("installer-args.txt");
-    let runas_marker = temp.path().join("runas-call.txt");
-    let relaunch_marker = temp.path().join("relaunch-call.txt");
-    let fallback_marker = temp.path().join("fallback-ran.txt");
-    let fake_setup = staging_dir.join("fake-setup.cmd");
-    let fake_fallback = install_dir.join("fallback.cmd");
-    let installed_exe = install_dir.join("nnDesk.exe");
-    fs::write(&installed_exe, b"MZ-new").unwrap();
-
-    fs::write(
-        &fake_setup,
-        format!(
-            "@echo off\r\nchcp 65001 >nul\r\necho %* > \"{}\"\r\nexit /b 0\r\n",
-            args_marker.display()
-        ),
-    )
-    .unwrap();
-    fs::write(
-        &fake_fallback,
-        format!(
-            "@echo off\r\nchcp 65001 >nul\r\necho fallback > \"{}\"\r\nexit /b 0\r\n",
-            fallback_marker.display()
-        ),
-    )
-    .unwrap();
-
-    let install_log = updates_root.join("last-install.log");
-    fs::write(&install_log, "stale log from previous failed run").unwrap();
-    let target_pid = exited_windows_child_pid();
-    let prod_script = render_windows_installer_script(
-        target_pid,
-        &fake_setup,
-        &staging_dir,
-        &fake_fallback,
-        Some(&install_dir),
-        Some(&install_log),
-    );
-    let instrumented =
-        instrument_script_without_uac_modal(&prod_script, &runas_marker, &relaunch_marker);
-
-    let mut child = spawn_windows_powershell_apply_script(&updates_root, target_pid, &instrumented)
-        .expect("spawn installer helper");
-    let status = child.wait().expect("wait helper powershell");
-    assert!(status.success(), "helper powershell should exit 0");
-
-    assert!(
-        wait_until_condition(Duration::from_secs(5), || args_marker.is_file()),
-        "协调脚本必须真实执行并拉起安装程序（不能因 DETACHED_PROCESS 静默跳过）"
-    );
-    let runas_call = fs::read_to_string(&runas_marker).expect("read runas call");
-    assert!(
-        runas_call
-            .trim_start_matches('\u{feff}')
-            .starts_with("RunAs|"),
-        "必须通过 -Verb RunAs 启动安装器，实际={runas_call}"
-    );
-    let captured_args = fs::read_to_string(&args_marker).expect("read installer args");
-    assert!(captured_args.contains("/SILENT"), "args={captured_args}");
-    assert!(!captured_args.contains("/RELAUNCH"), "args={captured_args}");
-    assert!(
-        captured_args.contains(&format!("/DIR=\"{}\"", install_dir.display())),
-        "含空格与中文的安装目录必须完整传入 /DIR，实际={captured_args}"
-    );
-    assert!(
-        captured_args.contains(&format!("/LOG=\"{}\"", install_log.display())),
-        "必须向安装器传入 /LOG 诊断日志路径，实际={captured_args}"
-    );
-    let relaunch_call = fs::read_to_string(&relaunch_marker).expect("read relaunch call");
-    assert_eq!(
-        relaunch_call.trim_start_matches('\u{feff}').trim(),
-        format!("|{}", installed_exe.display()),
-        "成功后必须以非提权普通用户态重启 $installDir\\nnDesk.exe"
-    );
-    assert!(
-        !fallback_marker.exists(),
-        "安装程序返回 0 且已定位到新版 nnDesk.exe 时绝不能误触发 fallback"
-    );
-    assert!(
-        wait_until_condition(Duration::from_secs(3), || !install_log.exists()),
-        "安装成功（退出码 0）后必须清理 last-install.log"
-    );
-    assert!(
-        wait_until_condition(Duration::from_secs(3), || !staging_dir.exists()),
-        "安装协调结束后必须清理 staging 目录"
-    );
-    let leftover_scripts: Vec<_> = fs::read_dir(updates_root.join("apply"))
-        .expect("read apply dir")
-        .flatten()
-        .collect();
-    assert!(
-        leftover_scripts.is_empty(),
-        "安装协调结束后必须删除临时 .ps1 脚本，残留={leftover_scripts:?}"
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_installer_helper_relaunches_fallback_when_installer_fails() {
-    use std::time::Duration;
-
-    use nndesk_platform::updater::{
-        spawn_windows_powershell_apply_script, take_last_update_failure_notice,
-    };
-
-    let temp = tempfile::tempdir().expect("tempdir");
-    let unicode_root = temp.path().join("回退 测试");
-    let updates_root = unicode_root.join("updates");
-    let staging_dir = updates_root.join("staging").join("0.1.4-fail");
-    let install_dir = unicode_root.join("Program Files").join("nnDesk");
-    fs::create_dir_all(&staging_dir).unwrap();
-    fs::create_dir_all(&install_dir).unwrap();
-
-    let runas_marker = temp.path().join("runas-fail.txt");
-    let relaunch_marker = temp.path().join("relaunch-fail.txt");
-    let fallback_marker = temp.path().join("fallback-after-fail.txt");
-    let fake_setup = staging_dir.join("fake-fail-setup.cmd");
-    let fake_fallback = install_dir.join("fallback.cmd");
-
-    let install_log = updates_root.join("last-install.log");
-    fs::write(&install_log, "stale previous log").unwrap();
-    fs::write(&fake_setup, "@echo off\r\nexit /b 5\r\n").unwrap();
-    fs::write(
-        &fake_fallback,
-        format!(
-            "@echo off\r\nchcp 65001 >nul\r\necho recovered > \"{}\"\r\nexit /b 0\r\n",
-            fallback_marker.display()
-        ),
-    )
-    .unwrap();
-
-    let target_pid = exited_windows_child_pid();
-    let prod_script = render_windows_installer_script(
-        target_pid,
-        &fake_setup,
-        &staging_dir,
-        &fake_fallback,
-        Some(&install_dir),
-        Some(&install_log),
-    );
-    let instrumented =
-        instrument_script_without_uac_modal(&prod_script, &runas_marker, &relaunch_marker);
-
-    let mut child = spawn_windows_powershell_apply_script(&updates_root, target_pid, &instrumented)
-        .expect("spawn installer helper");
-    let status = child.wait().expect("wait helper powershell");
-    assert!(status.success());
-
-    assert!(
-        wait_until_condition(Duration::from_secs(5), || fallback_marker.is_file()),
-        "安装程序失败/取消（非零退出码）时必须自动拉起 fallback 恢复应用"
-    );
-    let log_content =
-        fs::read_to_string(&install_log).expect("安装失败且未产出 Inno 日志时必须写入退出码摘要");
-    assert!(
-        !log_content.contains("stale previous log") && log_content.contains("code 5"),
-        "启动前必须清理旧日志并在失败时记录本次退出码，实际={log_content}"
-    );
-    let failure_notice = take_last_update_failure_notice(&updates_root)
-        .expect("失败后必须写出可一次性读取的 last-update-error.txt");
-    assert!(failure_notice.contains('5'), "notice={failure_notice}");
-    assert!(take_last_update_failure_notice(&updates_root).is_none());
-    assert!(
-        wait_until_condition(Duration::from_secs(3), || !staging_dir.exists()),
-        "失败回退后同样必须清理 staging 目录"
-    );
-    let leftover_scripts: Vec<_> = fs::read_dir(updates_root.join("apply"))
-        .expect("read apply dir")
-        .flatten()
-        .collect();
-    assert!(
-        leftover_scripts.is_empty(),
-        "失败回退后同样必须删除临时 .ps1 脚本，残留={leftover_scripts:?}"
-    );
+    assert!(err.to_string().contains("unsupported"));
 }
 
 #[tokio::test]
@@ -831,11 +541,7 @@ async fn fetch_download_and_cleanup_verifies_sha256_progress_cancellation_and_st
         }
     });
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .expect("build test client");
+    let client = build_updater_transport(true).expect("build test transport");
     let release = fetch_signed_manifest(
         &client,
         &format!("{base_url}/manifest.json"),
@@ -1317,23 +1023,13 @@ fn windows_installer_smoke_locks_silent_driver_switch_contract() {
 /// 锁死应用内静默升级的默认策略：必须传入 /SILENT，但不得自动附加 /RUNDRIVERSETUP 唤醒驱动安全确认。
 #[test]
 fn windows_silent_upgrade_never_opts_into_driver_setup() {
-    let script = render_windows_installer_script(
-        4242,
-        Path::new(r"C:\tmp\setup.exe"),
-        Path::new(r"C:\tmp\staging"),
-        Path::new(r"C:\Program Files\nnDesk\nnDesk.exe"),
-        Some(Path::new(r"C:\Program Files\nnDesk\")),
-        None,
-    );
-    let arguments = script
-        .split_once("$setupArgs = (@(")
-        .expect("generated installer argument array")
-        .1
-        .split_once(")) -join ' '")
-        .expect("end of generated installer argument array")
-        .0;
-    assert!(arguments.contains("'/SILENT'"));
-    assert!(!arguments.contains("'/RUNDRIVERSETUP'"));
+    let opts = WindowsInnoOptions::new(kong_updater::InstallScope::PerMachine)
+        .close_applications(true)
+        .suppress_msgboxes(true)
+        .target_dir(r"C:\Program Files\nnDesk\");
+    let args = build_inno_args(&opts, Path::new(r"C:\tmp\updates\last-install.log"));
+    assert!(args.iter().any(|a| a == "/SILENT"));
+    assert!(!args.iter().any(|a| a == "/RUNDRIVERSETUP"));
 }
 
 /// 验证四平台清单独立摘要与严格字段校验：防止 macOS Intel 与 Apple Silicon 串包，

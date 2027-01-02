@@ -62,6 +62,7 @@ pub fn is_strict_policy_package(name: &str) -> bool {
             | "nndesk-client"
             | "nndesk-ui"
             | "nndesk-host"
+            | "nndesk-update-helper"
             | "xtask"
     )
 }
