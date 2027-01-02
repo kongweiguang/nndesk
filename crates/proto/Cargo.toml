@@ -22,3 +22,6 @@ uuid.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1", features = ["v4", "serde", "js"] }
+
+[dev-dependencies]
+nndesk-testkit = { path = "../testkit", version = "0.1.62" }

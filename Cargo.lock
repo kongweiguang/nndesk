@@ -6276,10 +6276,7 @@ dependencies = [
 name = "nndesk-domain"
 version = "0.1.62"
 dependencies = [
- "chrono",
  "nndesk-proto",
- "serde_json",
- "uuid",
 ]
 
 [[package]]
@@ -6413,6 +6410,7 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "chrono",
+ "nndesk-testkit",
  "postcard",
  "serde",
  "serde_json",
@@ -6424,12 +6422,7 @@ dependencies = [
 name = "nndesk-protocol"
 version = "0.1.62"
 dependencies = [
- "nndesk-domain",
  "nndesk-proto",
- "postcard",
- "serde",
- "serde_json",
- "uuid",
 ]
 
 [[package]]

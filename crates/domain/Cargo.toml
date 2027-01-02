@@ -10,8 +10,3 @@ repository.workspace = true
 
 [dependencies]
 nndesk-proto.workspace = true
-
-[dev-dependencies]
-chrono.workspace = true
-serde_json.workspace = true
-uuid.workspace = true

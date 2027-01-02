@@ -11,3 +11,9 @@ repository.workspace = true
 [dependencies]
 nndesk-proto.workspace = true
 uuid.workspace = true
+
+# 使用单线程自定义 harness 彻底消除并行 libtest 线程启停对全局 CountingAllocator 的干扰。
+[[test]]
+name = "it"
+path = "tests/it.rs"
+harness = false
