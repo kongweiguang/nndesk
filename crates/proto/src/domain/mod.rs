@@ -61,8 +61,8 @@ pub use nat_profile::{
 pub use pinyin::{char_pinyin, matches_app_query, to_pinyin_full, to_pinyin_initials};
 pub use registration::{RegistrationError, RegistrationErrorKind};
 pub use security::{
-    AccessDecision, AccessPolicy, BruteForceGuard, BruteForceRecord, PinRotationPolicy,
-    SAME_ACCOUNT_HOST_CONTROLLER_TRUST_LABEL, SAME_ACCOUNT_HOST_TRUST_LABEL,
+    AccessDecision, AccessPolicy, AssistAuthMode, BruteForceGuard, BruteForceRecord,
+    PinRotationPolicy, SAME_ACCOUNT_HOST_CONTROLLER_TRUST_LABEL, SAME_ACCOUNT_HOST_TRUST_LABEL,
     SAME_ACCOUNT_MOBILE_TRUST_LABEL, TemporaryPin, TrustRecord,
     is_dynamic_same_account_trust_label,
 };

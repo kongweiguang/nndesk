@@ -9,6 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{device::EndpointIdentity, error::DomainError, session::AccessMode};
 
+/// 远程协助鉴权方式门控策略：唯一规范定义源，严格约束入站连接允许使用的交互式认证方式。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum AssistAuthMode {
+    TempPinOnly,
+    UnattendedOnly,
+    #[default]
+    Both,
+}
+
 /// 临时协助 PIN 的轮换策略。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum PinRotationPolicy {
