@@ -2,8 +2,6 @@
 //!
 //! @author kongweiguang
 
-#![cfg(windows)]
-
 use std::{
     sync::{Arc, Mutex},
     time::Duration,

@@ -7,15 +7,15 @@ pub(crate) mod dispatch;
 #[path = "../session_control_guard/mod.rs"]
 mod guard_ops;
 #[path = "../session_proactive_push.rs"]
-mod proactive_push;
+pub mod proactive_push;
 
 mod ack;
 mod context;
 mod rx_loop;
 
-pub(crate) use ack::{
+pub use ack::{
     TrackedSystemAckRequest, enqueue_system_control_ack, send_system_control_ack,
-    send_system_control_ack_tracked,
+    send_system_control_ack_tracked, system_control_kind_for,
 };
 pub(crate) use context::{ControlContext, ControlRxArgs};
 #[cfg(test)]

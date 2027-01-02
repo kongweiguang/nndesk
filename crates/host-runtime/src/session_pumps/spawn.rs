@@ -53,32 +53,7 @@ pub(crate) async fn spawn_session_pumps_with_loopback(
     loopback_only: bool,
 ) -> Result<RunningHostSession, AppError> {
     // 以拓扑刷新后的权威记录启动；若目标编号或几何改变，先让对端更新协商再启动首帧。
-    let previous_target = (
-        record.negotiated.display_id,
-        record.negotiated.width,
-        record.negotiated.height,
-    );
-    let current_record = deps
-        .orchestrator
-        .reconcile_startup_capture_target(record.session_id, None)
-        .ok_or_else(|| AppError::NotFound("入站会话已在媒体启动前结束".to_owned()))?;
-    if previous_target
-        != (
-            current_record.negotiated.display_id,
-            current_record.negotiated.width,
-            current_record.negotiated.height,
-        )
-    {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            peer.send_control(&ControlMessage::NegotiateStream(
-                current_record.negotiated.clone(),
-            )),
-        )
-        .await
-        .map_err(|_| AppError::Timeout("同步刷新后的采集目标协商超时".to_owned()))??;
-    }
-    record = current_record;
+    record = super::media_init::reconcile_startup_target_and_notify(deps, &peer, record).await?;
     let session_cancel = parent_cancel.child_token();
     if !loopback_only {
         warm_local_net_env_async(&tokio::runtime::Handle::current());

@@ -40,9 +40,6 @@ use nndesk_protocol::{
 use tempfile::TempDir;
 
 /// 记录全部系统控制恢复调用次数的测试替身，用于精确验证 `HostPowerSessionGuard` 脏标记逻辑。
-/// 同一测试二进制内隐私屏为进程级全局单例，串行化相关守卫回归。
-static PRIVACY_GUARD_TEST_LOCK: Mutex<()> = Mutex::new(());
-
 #[derive(Default)]
 struct RecordingPowerPort {
     unlock_input_calls: AtomicUsize,
@@ -181,6 +178,9 @@ fn classify_system_hook_key_intercepts_os_combos_and_preserves_local_shortcuts()
 /// 验证钩子句柄与指针锁句柄的注册、状态更新与 Drop 生命周期安全无 panic。
 #[test]
 fn hook_and_pointer_lock_handles_lifecycle_is_safe() {
+    let _serial = crate::HOOK_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     let hook = register_session_keyboard_hook(SessionId::new(), Arc::new(|_| {}));
     hook.update_state(true, true);
     hook.update_state(false, true);
@@ -254,9 +254,7 @@ fn host_fs_browser_rejects_traversal_and_lists_sorted_entries() {
 /// 验证 `HostPowerSessionGuard` 严格按脏标记选择性恢复、尊重会前静音恢复及 `SetRestoreHostAudio` 开关。
 #[test]
 fn host_power_session_guard_restores_only_dirty_flags_and_respects_audio_policy() {
-    let _serial = PRIVACY_GUARD_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let _serial = crate::PRIVACY_GLOBAL_TEST_LOCK.blocking_lock();
     // 1. 干净会话断开时严禁调用任何 OS 恢复接口。
     let port_clean = Arc::new(RecordingPowerPort::default());
     let guard_clean =
@@ -399,9 +397,7 @@ fn resolve_upload_target_path_respects_explicit_dir_and_blocks_traversal() {
 /// A→B 隐私屏接管回归：旧会话断线守卫不得用 Off 覆盖已由新会话持有的全局单例隐私屏。
 #[test]
 fn stale_owner_disconnect_guard_does_not_release_new_owner_privacy_screen() {
-    let _serial = PRIVACY_GUARD_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let _serial = crate::PRIVACY_GLOBAL_TEST_LOCK.blocking_lock();
     let owner_a = "wave3a-guard-takeover-a";
     let owner_b = "wave3a-guard-takeover-b";
     let credential_b = register_security_command(
@@ -440,9 +436,7 @@ fn stale_owner_disconnect_guard_does_not_release_new_owner_privacy_screen() {
 /// A 已开启 → B 仅注册未提交 → A 断线释放 → B 撤销：幕布必须已释放且无残留归属/恢复责任。
 #[test]
 fn uncommitted_new_owner_does_not_block_stale_owner_disconnect_privacy_release() {
-    let _serial = PRIVACY_GUARD_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let _serial = crate::PRIVACY_GLOBAL_TEST_LOCK.blocking_lock();
     let owner_a = "wave3a-guard-uncommitted-a";
     let owner_b = "wave3a-guard-uncommitted-b";
     let credential_a = register_security_command(
@@ -487,5 +481,5 @@ fn uncommitted_new_owner_does_not_block_stale_owner_disconnect_privacy_release()
     ));
 }
 
-#[path = "suites/wave3a_key_hook_cases.rs"]
+#[path = "../suites/wave3a_key_hook_cases.rs"]
 mod wave3a_key_hook_cases;

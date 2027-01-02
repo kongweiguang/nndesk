@@ -9,7 +9,7 @@ pub(super) fn runner_cursor_snapshot(runner: &HostMediaRunner) -> CursorRunnerSn
 }
 
 /// 免视频流轻量 Plane 0+3 会话专用零副作用输入注入器。
-pub(crate) struct NoopInputInjector;
+pub struct NoopInputInjector;
 
 impl InputInjector for NoopInputInjector {
     fn inject_reliable(&mut self, _event: &ReliableInputEvent) -> Result<(), AppError> {
@@ -138,7 +138,7 @@ pub(super) struct SubordinateRecoverySnapshot {
 /// 副屏独立恢复所需组合根依赖集合，避免恢复任务参数列表膨胀。
 #[derive(Clone)]
 pub(super) struct SubordinateRecoveryRuntime {
-    pub(super) deps: SessionPumpDeps,
+    pub(super) ops: Arc<dyn SubordinateHostOps>,
     pub(super) peer: Arc<IrohPeerTransport>,
     pub(super) session_cancel: CancellationToken,
 }
@@ -146,7 +146,7 @@ pub(super) struct SubordinateRecoveryRuntime {
 /// 后台重建所需的弱传输绑定；任务启动时才升级 peer，避免 map 与传输形成强引用环。
 #[derive(Clone)]
 pub(super) struct SubordinateRebuildRuntime {
-    pub(super) deps: SessionPumpDeps,
+    pub(super) ops: Arc<dyn SubordinateHostOps>,
     pub(super) peer: Weak<IrohPeerTransport>,
     pub(super) session_cancel: CancellationToken,
 }
@@ -191,7 +191,8 @@ pub(super) struct SubordinateHandoffRequest<'a> {
     pub(super) expected_runner_generation: u64,
     pub(super) expected_config_generation: u64,
     pub(super) task_id: u64,
-    pub(super) deps: &'a SessionPumpDeps,
+    pub(super) ops: &'a dyn SubordinateHostOps,
+    pub(super) effective_prefer_hw: bool,
     pub(super) request: EncoderSelectionRequest,
     pub(super) media_config: HostMediaConfig,
     pub(super) pool: FrameBufferPool,
@@ -237,17 +238,19 @@ pub(super) fn recovery_has_candidates(request: &EncoderSelectionRequest) -> bool
 }
 
 /// 末位候选或退避重启时从完整候选链恢复，避免 for_recovery 在 OpenH264 末位产生空链。
-/// 重启仍从当前生效编码标准开始，避免跳回已经失败的旧请求编码。
+/// 重启仍从当前生效编码标准开始，避免跳回已经失败的旧请求编码；
+/// 硬编偏好由调用方先经宿主统一准入解析，确保 `recovery_has_candidates` 与实际启动使用同一候选链。
 pub(super) fn recovery_selection_request(
     snapshot: &SubordinateRecoverySnapshot,
     target: &PendingSubordinateSync,
+    effective_prefer_hw: bool,
     restart_full_chain: bool,
 ) -> EncoderSelectionRequest {
     let new_request = || {
         EncoderSelectionRequest::new(
             snapshot.effective.codec,
             target.enc_cfg.clone(),
-            target.prefer_hw,
+            effective_prefer_hw,
             target.peer_caps.supported_codecs.clone(),
             resolve_h264_profile_hint(&target.peer_caps),
         )
@@ -258,7 +261,7 @@ pub(super) fn recovery_selection_request(
     let request = EncoderSelectionRequest::for_recovery(
         snapshot.effective,
         target.enc_cfg.clone(),
-        target.prefer_hw,
+        effective_prefer_hw,
         target.peer_caps.supported_codecs.clone(),
         resolve_h264_profile_hint(&target.peer_caps),
     );

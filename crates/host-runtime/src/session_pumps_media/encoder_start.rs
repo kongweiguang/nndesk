@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// 构造绑定到指定显示槽位的 Wave B 静止无损补帧链路健康探测钩子。
-pub(crate) fn build_still_refinement_link_probe(
+pub fn build_still_refinement_link_probe(
     peer: Arc<IrohPeerTransport>,
     display_id: u16,
     active_enc_cfg: Arc<Mutex<EncoderConfig>>,

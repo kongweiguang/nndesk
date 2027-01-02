@@ -44,14 +44,19 @@ mod bridge;
 mod cursor;
 mod handoff;
 mod lifecycle;
+mod ops;
 mod rebalance;
 mod recovery;
 mod types;
 
-pub(crate) use self::cursor::SubordinateDisplayMap;
-use self::lifecycle::stop_entry;
-pub(crate) use self::recovery::{SubscribeDisplayRequest, SyncSubordinatesRequest};
-pub(crate) use self::types::NoopInputInjector;
+use self::bridge::stop_entry;
+pub use self::cursor::SubordinateDisplayMap;
+use self::ops::ops_from_session_deps;
+pub use self::ops::{
+    BoxedSubordinateFuture, PreparedSubordinateEncoder, StartedSubordinateMedia, SubordinateHostOps,
+};
+pub use self::recovery::{SubscribeDisplayRequest, SyncSubordinatesRequest};
+pub use self::types::NoopInputInjector;
 use self::types::{
     CandidateCommitOutcome, CandidateSubmission, PendingSubordinateSync, RecoveryClaim,
     RecoveryExhaustionAction, SubordinateEntry, SubordinateHandoffRequest, SubordinateRebuildJob,

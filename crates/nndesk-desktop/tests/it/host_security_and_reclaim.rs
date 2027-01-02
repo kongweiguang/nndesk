@@ -4,8 +4,6 @@
 //!
 //! @author kongweiguang
 
-mod common;
-
 use std::{
     sync::Arc,
     time::{Duration, Instant},

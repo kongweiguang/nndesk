@@ -6,7 +6,7 @@ use super::*;
 
 /// 单会话内按 `display_id` 去重托管的从属副屏 `HostMediaRunner` 映射表与按屏隔离的视频序号分配器。
 #[derive(Clone)]
-pub(crate) struct SubordinateDisplayMap {
+pub struct SubordinateDisplayMap {
     pub(super) inner: Arc<Mutex<HashMap<u16, SubordinateEntry>>>,
     pub(super) primary: Arc<Mutex<Option<HostMediaRunner>>>,
     pub(super) cursor: HostCursorRegistry,
@@ -35,7 +35,7 @@ pub(crate) struct SubordinateDisplayMap {
 impl SubordinateDisplayMap {
     /// 跨控制泵和 ABR 共享连接总量，避免按已分摊的主屏码率再次折半。
     /// 真实主屏初始为 0 仅覆盖拓扑尚未就绪的过渡；peer 使用弱绑定，避免与 IDR 回调形成引用环。
-    pub(crate) fn new(
+    pub fn new(
         primary: Arc<Mutex<Option<HostMediaRunner>>>,
         total: Arc<Mutex<EncoderConfig>>,
     ) -> Self {
@@ -65,31 +65,28 @@ impl SubordinateDisplayMap {
     }
 
     /// 设置当前会话是否已双端协商启用 `FEAT_STILL_REFINEMENT`。
-    pub(crate) fn set_still_refinement_enabled(&self, enabled: bool) {
+    pub fn set_still_refinement_enabled(&self, enabled: bool) {
         self.still_refinement_enabled
             .store(enabled, Ordering::Release);
     }
 
     /// 克隆可跨媒体重建与迟到 `PeerCapabilitiesExt` 实时同步的协商原子标志。
-    pub(crate) fn still_refinement_enabled_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+    pub fn still_refinement_enabled_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.still_refinement_enabled)
     }
 
     /// 返回共享的活跃编码器配置引用，供静止补帧探针实时读取目标码率。
-    pub(crate) fn active_enc_cfg_arc(&self) -> Arc<Mutex<EncoderConfig>> {
+    pub fn active_enc_cfg_arc(&self) -> Arc<Mutex<EncoderConfig>> {
         Arc::clone(&self.total)
     }
 
     /// 配置主屏光标首帧策略，返回应写入 HostMediaConfig 的计划采集形态。
-    pub(crate) fn configure_primary_cursor(
-        &self,
-        config: PrimaryCursorConfig<'_>,
-    ) -> CursorCaptureMode {
+    pub fn configure_primary_cursor(&self, config: PrimaryCursorConfig<'_>) -> CursorCaptureMode {
         self.cursor.configure_primary(config)
     }
 
     /// 登记副屏请求 Profile，返回首帧采集形态以及请求是否相对旧流发生变化。
-    pub(crate) fn prepare_subordinate_cursor(
+    pub fn prepare_subordinate_cursor(
         &self,
         display_id: u16,
         requested_mode: CursorMode,
@@ -100,7 +97,7 @@ impl SubordinateDisplayMap {
     }
 
     /// 查询副屏是否已活跃，重复订阅时需要原地应用新的光标 Profile。
-    pub(crate) fn contains_subordinate(&self, display_id: u16) -> bool {
+    pub fn contains_subordinate(&self, display_id: u16) -> bool {
         self.inner
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -108,7 +105,7 @@ impl SubordinateDisplayMap {
     }
 
     /// 返回主屏最近确认的真实采集形态，供编码器重建保持光标配置。
-    pub(crate) fn primary_cursor_capture_mode(&self) -> CursorCaptureMode {
+    pub fn primary_cursor_capture_mode(&self) -> CursorCaptureMode {
         self.cursor
             .primary_display_id()
             .map_or(CursorCaptureMode::Excluded, |display_id| {
@@ -117,27 +114,27 @@ impl SubordinateDisplayMap {
     }
 
     /// 只读判断光标 Profile 是否变化，热重配失败时不修改注册表。
-    pub(crate) fn cursor_requested_mode_changed(&self, mode: CursorMode) -> bool {
+    pub fn cursor_requested_mode_changed(&self, mode: CursorMode) -> bool {
         self.cursor.requested_mode_changed(mode)
     }
 
     /// 检查目标主屏当前是否允许安装替换运行器；供 Profile 提交前失败快返。
-    pub(crate) fn can_attach_primary_runner(&self, target_display_id: u16) -> bool {
+    pub fn can_attach_primary_runner(&self, target_display_id: u16) -> bool {
         self.cursor.can_attach_primary_runner(target_display_id)
     }
 
     /// 暴露同源注册表句柄给共享隐私/捕获策略重试工作线程。
-    pub(crate) fn cursor_registry(&self) -> HostCursorRegistry {
+    pub fn cursor_registry(&self) -> HostCursorRegistry {
         self.cursor.clone()
     }
 
     /// 为副屏订阅事务创建临时登记守卫，失败或取消时只回收未挂载项。
-    pub(crate) fn provisional_cursor_guard(&self, display_id: u16) -> ProvisionalCursorGuard {
+    pub fn provisional_cursor_guard(&self, display_id: u16) -> ProvisionalCursorGuard {
         ProvisionalCursorGuard::new(self.cursor.clone(), display_id)
     }
 
     /// 为成功的组合重建计算首帧光标形态，不提前提交请求状态。
-    pub(crate) fn plan_primary_cursor_mode_for(&self, mode: CursorMode) -> CursorCaptureMode {
+    pub fn plan_primary_cursor_mode_for(&self, mode: CursorMode) -> CursorCaptureMode {
         self.cursor
             .primary_display_id()
             .map_or(CursorCaptureMode::Excluded, |display_id| {
@@ -146,22 +143,22 @@ impl SubordinateDisplayMap {
     }
 
     /// 将主会话 Profile 的光标模式传播到主屏和全部副屏。
-    pub(crate) fn set_cursor_requested_mode(&self, mode: CursorMode) -> bool {
+    pub fn set_cursor_requested_mode(&self, mode: CursorMode) -> bool {
         self.cursor.set_requested_mode(mode)
     }
 
     /// 更新物理隐私状态，返回是否需要重新规划主副屏采集形态。
-    pub(crate) fn set_cursor_privacy_active(&self, active: bool) -> bool {
+    pub fn set_cursor_privacy_active(&self, active: bool) -> bool {
         self.cursor.set_privacy_active(active)
     }
 
     /// 绑定会话唯一有界发布器，主屏、副屏和迟到能力补发共享同一条 FIFO。
-    pub(crate) fn attach_cursor_publisher(&self, publisher: CursorPublisher) {
+    pub fn attach_cursor_publisher(&self, publisher: CursorPublisher) {
         self.cursor.attach_publisher(publisher);
     }
 
     /// 处理首次或迟到的对端能力声明，并立即补发所有流的当前呈现与快照。
-    pub(crate) fn handle_peer_capabilities(&self, feature_bits: u64) {
+    pub fn handle_peer_capabilities(&self, feature_bits: u64) {
         self.set_still_refinement_enabled(
             (feature_bits & nndesk_protocol::FEAT_STILL_REFINEMENT) != 0,
         );
@@ -172,7 +169,7 @@ impl SubordinateDisplayMap {
 
     /// 按替换运行器的显式目标显示器接入真实边界订阅，并返回视频桥必须携带的代次；
     /// 待确认切屏必须转移给新代次而不能回落读取旧主屏绑定。
-    pub(crate) fn attach_primary_runner(
+    pub fn attach_primary_runner(
         &self,
         runner: &HostMediaRunner,
         target_display_id: u16,
@@ -200,15 +197,12 @@ impl SubordinateDisplayMap {
     }
 
     /// 与控制上下文共享当前主屏 generation，恢复、视频和光标回调使用同一 fenced ID。
-    pub(crate) fn primary_runner_generation_handle(&self) -> Arc<AtomicU64> {
+    pub fn primary_runner_generation_handle(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.primary_runner_generation)
     }
 
     /// 重启主屏边界泵并取消旧泵，编码器重建和确认切屏不会留下旧消费者。
-    pub(crate) fn spawn_primary_cursor_pump(
-        &self,
-        cancel: &CancellationToken,
-    ) -> Option<JoinHandle<()>> {
+    pub fn spawn_primary_cursor_pump(&self, cancel: &CancellationToken) -> Option<JoinHandle<()>> {
         *self
             .primary_cursor_session_cancel
             .lock()
@@ -257,7 +251,7 @@ impl SubordinateDisplayMap {
     }
 
     /// 在阻塞线程内串行执行有界运行器指令，成功等待边界 watch，失败诚实重发布旧形态。
-    pub(crate) async fn apply_cursor_capture_modes(&self) {
+    pub async fn apply_cursor_capture_modes(&self) {
         let map = self.clone();
         let _ = tokio::task::spawn_blocking(move || map.apply_cursor_capture_modes_blocking())
             .await
@@ -265,13 +259,13 @@ impl SubordinateDisplayMap {
     }
 
     /// 周期恢复同时核对真实采集屏与光标路由；待切目标或已安装路由偏离时触发重新确认。
-    pub(crate) fn primary_cursor_route_needs_recovery(&self, target_display_id: u16) -> bool {
+    pub fn primary_cursor_route_needs_recovery(&self, target_display_id: u16) -> bool {
         self.cursor
             .primary_cursor_route_needs_recovery(target_display_id)
     }
 
     /// 微秒级主屏锁内复制独立命令句柄，释放轴槽锁后再执行最长 2000ms 的阻塞确认。
-    pub(crate) fn reconcile_primary_cursor_capture(&self) {
+    pub fn reconcile_primary_cursor_capture(&self) {
         if !self.cursor.has_pending_capture_reconcile() {
             return;
         }
@@ -297,7 +291,7 @@ impl SubordinateDisplayMap {
     }
 
     /// 短锁快照主屏与全部副屏命令句柄，立即释放运行器/映射锁后再逐流校验并阻塞应用。
-    pub(crate) fn reconcile_all_cursor_captures(&self) {
+    pub fn reconcile_all_cursor_captures(&self) {
         if !self.cursor.has_pending_capture_reconcile() {
             return;
         }
@@ -329,7 +323,7 @@ impl SubordinateDisplayMap {
     }
 
     /// 将全量栅栏重放整体移出 Tokio 工作线程，供初始化和媒体重建路径等待。
-    pub(crate) async fn reconcile_cursor_capture_modes(&self) {
+    pub async fn reconcile_cursor_capture_modes(&self) {
         let map = self.clone();
         let _ = tokio::task::spawn_blocking(move || map.reconcile_all_cursor_captures()).await;
     }
@@ -341,12 +335,12 @@ impl SubordinateDisplayMap {
     }
 
     /// 组合重建失败后只恢复请求 Profile；线缆重发布由已恢复协商之后的统一入口执行。
-    pub(crate) fn rollback_cursor_requested_mode(&self, mode: CursorMode) {
+    pub fn rollback_cursor_requested_mode(&self, mode: CursorMode) {
         self.cursor.set_requested_mode(mode);
     }
 
     /// 返回未被会话发布器直接入队的重发布消息，生产路径通常已通过有界 FIFO 完成发送。
-    pub(crate) fn reannounce_cursor_presentations(&self) -> Vec<ControlMessage> {
+    pub fn reannounce_cursor_presentations(&self) -> Vec<ControlMessage> {
         self.cursor.reannounce_all()
     }
 
@@ -398,7 +392,7 @@ impl SubordinateDisplayMap {
     }
 
     /// 显式与拓扑驱动切屏共用同一确认、取消旧泵和绑定暂存事务（不带恢复代次围栏）。
-    pub(crate) async fn confirm_primary_display_switch(
+    pub async fn confirm_primary_display_switch(
         &self,
         display_id: u16,
         backend_label: &str,
@@ -409,7 +403,7 @@ impl SubordinateDisplayMap {
 
     /// 带可选运行期显示恢复代次围栏的确认切屏入口；自动 ABR 纠偏传入 `Some(observed_gen)`，
     /// 防止并发恢复重编号后误将旧数字 ID 下发到底层采集器。
-    pub(crate) async fn confirm_primary_display_switch_with_recovery_fence(
+    pub async fn confirm_primary_display_switch_with_recovery_fence(
         &self,
         display_id: u16,
         backend_label: &str,
@@ -431,7 +425,7 @@ impl SubordinateDisplayMap {
     /// 在运行期透明恢复产生合法重编号后，仅当主屏运行器实例与真实采集 ID 匹配时
     /// 原子暂存新的光标绑定并请求 IDR，使 `primary_cursor_route_needs_recovery(recovered_display_id)`
     /// 立即转为 `false`，并在下一真实编码帧安装新 Scope。
-    pub(crate) fn reconcile_primary_display_after_runtime_recovery(
+    pub fn reconcile_primary_display_after_runtime_recovery(
         &self,
         recovered_display_id: u16,
         expected_runner_instance_id: u64,

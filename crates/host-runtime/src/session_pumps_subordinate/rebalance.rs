@@ -5,7 +5,7 @@
 use super::*;
 
 impl SubordinateDisplayMap {
-    pub(crate) fn primary_config(&self, mut cfg: EncoderConfig) -> EncoderConfig {
+    pub fn primary_config(&self, mut cfg: EncoderConfig) -> EncoderConfig {
         let count = self.inner.lock().unwrap_or_else(|p| p.into_inner()).len() + 1;
         let plan =
             nndesk_domain::stream::plan_display_budgets(cfg.bitrate_kbps, count, cfg.target_fps);
@@ -15,12 +15,12 @@ impl SubordinateDisplayMap {
     }
 
     /// 主屏运行器替换或配置回写后清除旧实例的已应用缓存，强制下一轮向新实例下发权威份额。
-    pub(crate) fn invalidate_primary_applied(&self) {
+    pub fn invalidate_primary_applied(&self) {
         self.budget.invalidate_applied();
     }
 
     /// 以同一轮拓扑快照判断是否可以冻结 ABR。
-    pub(crate) fn all_idle(&self) -> bool {
+    pub fn all_idle(&self) -> bool {
         let entries = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         self.budget
             .all_idle(entries.values().map(|entry| &entry.runner))
@@ -30,7 +30,7 @@ impl SubordinateDisplayMap {
     ///
     /// 设计取舍：使用 `Weak` 打破 `peer → IDR 回调 → SubordinateDisplayMap → peer`
     /// 的强引用环；传输已销毁时升级失败，编码重配仍继续，不阻塞会话回收。
-    pub(crate) fn bind_peer(&self, peer: &Arc<IrohPeerTransport>) {
+    pub fn bind_peer(&self, peer: &Arc<IrohPeerTransport>) {
         let weak = Arc::downgrade(peer);
         *self.peer.lock().unwrap_or_else(|p| p.into_inner()) = Some(weak.clone());
         if let Some(runtime) = self
@@ -46,7 +46,7 @@ impl SubordinateDisplayMap {
     /// 更新后台重建组合根；无订阅或纯测试 map 没有 runtime 时只跳过自动任务，不影响手动 rebalance。
     pub(super) fn bind_rebuild_runtime(
         &self,
-        deps: &SessionPumpDeps,
+        ops: &Arc<dyn SubordinateHostOps>,
         peer: &Arc<IrohPeerTransport>,
         session_cancel: &CancellationToken,
     ) {
@@ -55,7 +55,7 @@ impl SubordinateDisplayMap {
             .rebuild_runtime
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(SubordinateRebuildRuntime {
-            deps: deps.clone(),
+            ops: Arc::clone(ops),
             peer: Arc::downgrade(peer),
             session_cancel: session_cancel.clone(),
         });
@@ -65,7 +65,7 @@ impl SubordinateDisplayMap {
     ///
     /// 设计约束：主屏 ID 只由会话拓扑权威更新，`rebalance_with_primary` 的返回快照原样下发，
     /// 不在宿主或传输层按槽位到达顺序二次计算。
-    pub(crate) fn rebalance_with_peer(&self, primary_display_id: u16, peer: &IrohPeerTransport) {
+    pub fn rebalance_with_peer(&self, primary_display_id: u16, peer: &IrohPeerTransport) {
         self.rebalance_inner(Some(peer), Some(primary_display_id));
     }
 
@@ -209,7 +209,7 @@ impl SubordinateDisplayMap {
     }
 
     /// 兼容恢复、退订等无显式 peer 参数的入口，复用已绑定传输和最新真实主屏。
-    pub(crate) fn rebalance(&self) {
+    pub fn rebalance(&self) {
         let peer = self
             .peer
             .lock()
@@ -220,7 +220,7 @@ impl SubordinateDisplayMap {
     }
 
     /// 绑定同一会话的直连桥，保证多屏共享传输路径。
-    pub(crate) fn attach_webrtc_bridge_slot(
+    pub fn attach_webrtc_bridge_slot(
         &mut self,
         slot: Arc<Mutex<Option<nndesk_transport::WebRtcHostBridge>>>,
     ) {
@@ -228,7 +228,7 @@ impl SubordinateDisplayMap {
     }
 
     /// 为主屏与各拆出副屏分别按 `display_id` 分配严格连续递增的 `frame_seq` 并零拷贝同步入队（优先走已升级的 WebRTC P2P）。
-    pub(crate) fn send_sequenced_video_frame_owned(
+    pub fn send_sequenced_video_frame_owned(
         &self,
         peer: &IrohPeerTransport,
         mut header: nndesk_protocol::VideoFrameHeader,
@@ -328,7 +328,7 @@ impl SubordinateDisplayMap {
         Ok(())
     }
 
-    pub(crate) fn request_idr_for(&self, display_id: u16) -> bool {
+    pub fn request_idr_for(&self, display_id: u16) -> bool {
         if let Some(entry) = self
             .inner
             .lock()
@@ -342,7 +342,7 @@ impl SubordinateDisplayMap {
         }
     }
 
-    pub(crate) fn request_idr_all(&self) {
+    pub fn request_idr_all(&self) {
         let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         for entry in guard.values() {
             entry.runner.request_idr();

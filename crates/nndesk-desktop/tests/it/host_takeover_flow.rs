@@ -5,7 +5,7 @@
 //!
 //! @author kongweiguang
 
-#[path = "common/exclusive_capture.rs"]
+#[path = "../common/exclusive_capture.rs"]
 mod exclusive_capture;
 
 use std::{

@@ -296,8 +296,7 @@ fn standalone_keyboard_hook_preserves_held_ctrl_across_same_epoch_rebind_and_rel
         },
     };
 
-    static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
-    let _serial = HOOK_TEST_LOCK
+    let _serial = crate::HOOK_REGISTRY_TEST_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
 

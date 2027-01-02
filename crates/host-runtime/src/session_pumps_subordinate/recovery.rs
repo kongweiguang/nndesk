@@ -85,9 +85,11 @@ impl SubordinateDisplayMap {
                     kind = failure.kind.as_str(),
                     "副屏编码器持续失败，按候选链尝试下一编码器恢复该屏"
                 );
+                let effective_prefer_hw = runtime.ops.resolve_effective_prefer_hw(target.prefer_hw);
                 let request = recovery_selection_request(
                     snapshot.as_ref(),
                     &target,
+                    effective_prefer_hw,
                     recovery_retry_attempts > 0,
                 );
                 let media_config = map.subordinate_media_config(
@@ -97,14 +99,10 @@ impl SubordinateDisplayMap {
                 );
                 #[cfg(target_os = "macos")]
                 let media_config = media_config.with_mac_capture_capabilities(
-                    &runtime.deps.orchestrator.host_capabilities(),
+                    &runtime.ops.host_capabilities(),
                     &target.peer_caps,
                 );
                 let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
-                let mut effective_deps = runtime.deps.clone();
-                effective_deps.prefer_hardware_encoder = target.prefer_hw;
-                effective_deps.prefer_vram_zero_copy =
-                    effective_deps.prefer_vram_zero_copy && target.prefer_hw;
                 let new_generation = map.next_generation.fetch_add(1, Ordering::AcqRel);
                 let mut started = None;
                 let mut last_err = None;
@@ -118,7 +116,8 @@ impl SubordinateDisplayMap {
                             expected_runner_generation: generation,
                             expected_config_generation,
                             task_id,
-                            deps: &effective_deps,
+                            ops: runtime.ops.as_ref(),
+                            effective_prefer_hw,
                             request: request.clone(),
                             media_config: media_config.clone(),
                             pool: pool.clone(),
@@ -213,7 +212,7 @@ impl SubordinateDisplayMap {
                     requested_color_depth,
                     codec: new_effective.codec,
                     effective: new_effective,
-                    prefer_hw: target.prefer_hw,
+                    prefer_hw: effective_prefer_hw,
                     enc_cfg: started.encoder_config,
                     pending_sync: None,
                     generation: new_generation,
@@ -263,7 +262,7 @@ impl SubordinateDisplayMap {
 }
 
 /// 单连接从属副屏订阅请求参数包。
-pub(crate) struct SubscribeDisplayRequest<'a> {
+pub struct SubscribeDisplayRequest<'a> {
     pub display_id: u16,
     pub codec: VideoCodecKind,
     pub base_cfg: &'a EncoderConfig,
@@ -273,7 +272,7 @@ pub(crate) struct SubscribeDisplayRequest<'a> {
 }
 
 /// 主会话画质或软硬编解码偏好变更时同步全量从属副屏运行器的参数包。
-pub(crate) struct SyncSubordinatesRequest<'a> {
+pub struct SyncSubordinatesRequest<'a> {
     pub codec: VideoCodecKind,
     pub base_cfg: &'a EncoderConfig,
     pub peer_caps: &'a CodecCapabilities,

@@ -36,9 +36,6 @@ use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
-/// 隐私屏资源为进程级全局单例，两个端到端会话测试共享真实进程，串行化避免测试夹具互相接管代次。
-static PRIVACY_GLOBAL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 const TEST_WIDTH: u32 = 640;
 const TEST_HEIGHT: u32 = 360;
 
@@ -345,7 +342,7 @@ fn poll_like_window_pump_and_render(bridge: &DesktopSessionBridge) -> Vec<System
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn privacy_screen_ack_roundtrip_keeps_enabled_then_sends_off_before_disconnect() -> TestResult
 {
-    let _serial = PRIVACY_GLOBAL_TEST_LOCK.lock().await;
+    let _serial = crate::PRIVACY_GLOBAL_TEST_LOCK.lock().await;
     let temp = TempDir::new()?;
     let harness = ModeHostHarness::start(temp.path().join("downloads")).await?;
     let viewer = connect_viewer(&harness).await?;
@@ -472,7 +469,7 @@ async fn privacy_screen_ack_roundtrip_keeps_enabled_then_sends_off_before_discon
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tracked_requests_report_actual_state_and_share_session_tracker_across_windows()
 -> TestResult {
-    let _serial = PRIVACY_GLOBAL_TEST_LOCK.lock().await;
+    let _serial = crate::PRIVACY_GLOBAL_TEST_LOCK.lock().await;
     let temp = TempDir::new()?;
     let harness = ModeHostHarness::start(temp.path().join("downloads")).await?;
     let viewer = connect_viewer(&harness).await?;

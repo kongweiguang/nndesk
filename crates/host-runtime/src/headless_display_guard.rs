@@ -39,17 +39,24 @@ pub fn map_headless_mount_failure(err: &AppError) -> AppError {
 
 /// 管理无头被控端在认证会话生命周期内的无头主虚拟屏按需申请与 15 秒延迟回收。
 pub struct HeadlessDisplayGuard {
-    port: Option<Arc<SystemVirtualDisplayPort>>,
+    port: StdMutex<Option<Arc<SystemVirtualDisplayPort>>>,
     held_sessions: Arc<StdMutex<HashSet<SessionId>>>,
     deferred_reclaim_epoch: Arc<StdMutex<Option<u64>>>,
     reclaim_grace: Duration,
+}
+
+impl Default for HeadlessDisplayGuard {
+    /// 构造默认使用 `HEADLESS_RECLAIM_GRACE`（15 秒）宽限期的无头虚拟屏生命周期守卫。
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 impl HeadlessDisplayGuard {
     /// 使用默认 15 秒宽限期（`HEADLESS_RECLAIM_GRACE`）构造无头虚拟屏生命周期守卫。
     pub fn new(port: Option<Arc<SystemVirtualDisplayPort>>) -> Self {
         Self {
-            port,
+            port: StdMutex::new(port),
             held_sessions: Arc::new(StdMutex::new(HashSet::new())),
             deferred_reclaim_epoch: Arc::new(StdMutex::new(None)),
             reclaim_grace: HEADLESS_RECLAIM_GRACE,
@@ -62,11 +69,21 @@ impl HeadlessDisplayGuard {
         reclaim_grace: Duration,
     ) -> Self {
         Self {
-            port,
+            port: StdMutex::new(port),
             held_sessions: Arc::new(StdMutex::new(HashSet::new())),
             deferred_reclaim_epoch: Arc::new(StdMutex::new(None)),
             reclaim_grace,
         }
+    }
+
+    /// 动态绑定具象 `SystemVirtualDisplayPort` 实例（桌面端异步装配场景使用）。
+    pub fn set_port(&self, port: Arc<SystemVirtualDisplayPort>) {
+        *self.port.lock().unwrap_or_else(|p| p.into_inner()) = Some(port);
+    }
+
+    /// 获取当前绑定的 `SystemVirtualDisplayPort` 副本。
+    pub fn port(&self) -> Option<Arc<SystemVirtualDisplayPort>> {
+        self.port.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// 返回当前仍持有无头主虚拟屏引用的会话数量（供诊断与回归测试断言引用归零）。
@@ -89,7 +106,7 @@ impl HeadlessDisplayGuard {
         if has_active_displays {
             return Ok(false);
         }
-        let Some(port) = self.port.clone() else {
+        let Some(port) = self.port() else {
             return Ok(false);
         };
         let w = width.clamp(640, 3840);
@@ -163,7 +180,7 @@ impl HeadlessDisplayGuard {
         if !removed {
             return;
         }
-        let Some(port) = self.port.clone() else {
+        let Some(port) = self.port() else {
             return;
         };
         let epoch = match port.release_headless_session() {
@@ -217,7 +234,7 @@ impl HeadlessDisplayGuard {
         let Some(epoch) = epoch else {
             return false;
         };
-        let Some(port) = self.port.clone() else {
+        let Some(port) = self.port() else {
             return false;
         };
         self.spawn_reclaim_task(port, epoch, cancel, active_sessions_count, should_keep);
@@ -347,7 +364,7 @@ where
 
 /// 在无头虚拟主屏刚挂载完成后于有界等待窗口内轮询系统枚举出真实可见显示器，
 /// 刷新编排器并向主控端推送最新拓扑；超时仍无可用显示器时返回可读错误供上层回收引用并关闭会话。
-pub(crate) async fn wait_and_publish_headless_displays(
+pub async fn wait_and_publish_headless_displays(
     orchestrator: &HostSessionOrchestrator,
     peer: &dyn PeerTransport,
 ) -> Result<Vec<DisplayInfo>, AppError> {

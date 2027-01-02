@@ -47,7 +47,14 @@ pub use host_ext_handlers::{
     MAX_ACTIVE_BULK_SUBSTREAMS,
 };
 pub use session_control::dispatch::evaluate_headless_input_elevation_request;
-pub use session_control_os::{VIRTUAL_DISPLAY_OP_TIMEOUT, run_virtual_display_blocking_bounded};
+pub use session_control::{
+    TrackedSystemAckRequest, enqueue_system_control_ack, send_system_control_ack,
+    send_system_control_ack_tracked, system_control_kind_for,
+};
+pub use session_control_os::{
+    OS_CONTROL_OP_TIMEOUT, VIRTUAL_DISPLAY_OP_TIMEOUT, run_blocking_bounded,
+    run_virtual_display_blocking_bounded,
+};
 pub use session_media_reconfig::{
     cleanup_voice_state_on_disconnect, format_voice_intercom_opened_detail,
     open_paired_virtual_mic_with,

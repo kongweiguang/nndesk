@@ -15,7 +15,7 @@ mod running;
 #[path = "../host_cursor/mod.rs"]
 pub mod session_cursor;
 #[path = "../session_pumps_subordinate/mod.rs"]
-pub(crate) mod subordinate;
+pub mod subordinate;
 
 mod media_init;
 mod spawn;
@@ -28,16 +28,19 @@ pub(crate) use media::{
     run_locked_abr_display_switch_confirm, run_locked_abr_display_switch_confirmed,
     run_locked_abr_display_switch_exhausted, run_locked_runtime_display_recovery_reconcile,
 };
-pub use media::{build_negotiated_abr_controller, build_negotiated_stream_profile};
+pub use media::{
+    build_negotiated_abr_controller, build_negotiated_stream_profile,
+    build_still_refinement_link_probe,
+};
 pub(crate) use media::{
-    build_still_refinement_link_probe, prepare_host_media_encoder,
-    spawn_prepared_host_media_runner, spawn_runner_bridges, start_host_media_runner_with_meta,
+    prepare_host_media_encoder, spawn_prepared_host_media_runner, spawn_runner_bridges,
+    start_host_media_runner_with_meta,
 };
 pub use running::{
     PublishedPeerCapabilitiesState, RunningHostSession, run_video_capabilities_publisher,
 };
 pub(crate) use spawn::spawn_session_pumps_with_loopback;
-pub(crate) use subordinate::{SubscribeDisplayRequest, SyncSubordinatesRequest};
+pub use subordinate::{SubscribeDisplayRequest, SyncSubordinatesRequest};
 
 use std::{path::PathBuf, sync::Arc};
 

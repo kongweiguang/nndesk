@@ -20,16 +20,17 @@ use tokio_util::sync::CancellationToken;
 
 pub use download::{send_file_for_download_request, send_file_for_download_request_with_guard};
 pub(crate) use upload::receive_file_from_offer;
+pub use upload::{DropTargetDirResolver, receive_file_from_offer_with_resolver};
 
 use crate::bulk_handler::sanitize_safe_file_name;
 
 /// 上传 `Offer` 帧提取出的关键元数据。
-pub(crate) struct IncomingFileOffer {
-    pub(crate) transfer_id: TransferId,
-    pub(crate) file_name: String,
-    pub(crate) remote_path: String,
-    pub(crate) total_bytes: u64,
-    pub(crate) blake3_hash: [u8; 32],
+pub struct IncomingFileOffer {
+    pub transfer_id: TransferId,
+    pub file_name: String,
+    pub remote_path: String,
+    pub total_bytes: u64,
+    pub blake3_hash: [u8; 32],
 }
 
 /// 剥离 Windows `canonicalize()` 产生的 `\\?\` / `\\?\UNC\` 扩展路径前缀，便于展示与复制。
