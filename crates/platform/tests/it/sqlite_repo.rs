@@ -22,7 +22,7 @@ fn endpoint(raw: &str) -> Result<EndpointIdentity, Box<dyn Error>> {
     Ok(EndpointIdentity::parse(raw)?)
 }
 
-/// 验证数据库自动开启 WAL 模式、外键约束并写入 schema v1 迁移记录。
+/// 验证数据库自动开启 WAL 模式、外键约束并写入当前 schema 迁移记录。
 #[tokio::test]
 async fn sqlite_initializes_wal_foreign_keys_and_migrations() -> TestResult {
     let dir = tempdir()?;
@@ -39,8 +39,8 @@ async fn sqlite_initializes_wal_foreign_keys_and_migrations() -> TestResult {
     assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
 
     let migration_count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM schema_migrations WHERE version = 1",
-        [],
+        "SELECT COUNT(*) FROM schema_migrations WHERE version = ?1",
+        [CURRENT_DEVICE_DB_SCHEMA_VERSION],
         |row| row.get(0),
     )?;
     assert_eq!(migration_count, 1);

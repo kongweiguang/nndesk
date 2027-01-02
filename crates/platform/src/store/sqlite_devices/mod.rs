@@ -28,8 +28,8 @@ use crate::{
     },
 };
 
-/// 当前设备簿 SQLite schema 版本号；打开高于此版本的库文件必须拒绝写入以防降级破坏。
-pub const CURRENT_DEVICE_DB_SCHEMA_VERSION: u32 = 1;
+/// 当前设备簿 SQLite schema 版本号（v5 统一收敛并无损兼容旧版 v1~v4，打开高于此版本的未来库文件必须拒绝写入以防降级破坏）。
+pub const CURRENT_DEVICE_DB_SCHEMA_VERSION: u32 = 5;
 mod account_devices;
 mod apps;
 mod repository;

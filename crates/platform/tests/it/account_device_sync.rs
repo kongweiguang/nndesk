@@ -44,14 +44,14 @@ fn host(
     }
 }
 
-/// 验证规范 Schema v1 表结构、去重索引、缺失外键索引与二态来源默认值。
+/// 验证规范 Schema v5 表结构、去重索引、缺失外键索引与二态来源默认值。
 #[tokio::test]
 async fn canonical_schema_v1_invariants_and_indexes() -> TestResult {
     let dir = tempdir()?;
     let path = dir.path().join("canonical.sqlite");
     let repo = SqliteDeviceRepository::open(&path)?;
-    assert_eq!(CURRENT_DEVICE_DB_SCHEMA_VERSION, 1);
-    assert_eq!(repo.schema_version().await?, 1);
+    assert_eq!(CURRENT_DEVICE_DB_SCHEMA_VERSION, 5);
+    assert_eq!(repo.schema_version().await?, 5);
 
     let conn = Connection::open(&path)?;
     let has_index = |name: &str| -> rusqlite::Result<bool> {
@@ -74,8 +74,8 @@ async fn canonical_schema_v1_invariants_and_indexes() -> TestResult {
         "account_devices(device_id) 必须建外键索引"
     );
     let migration_count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM schema_migrations WHERE version = 1",
-        [],
+        "SELECT COUNT(*) FROM schema_migrations WHERE version = ?1",
+        [CURRENT_DEVICE_DB_SCHEMA_VERSION],
         |row| row.get(0),
     )?;
     assert_eq!(migration_count, 1);
