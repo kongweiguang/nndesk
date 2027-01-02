@@ -246,7 +246,7 @@ fn converge_schema_to_current(tx: &rusqlite::Transaction<'_>) -> Result<(), Infr
 fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, InfraError> {
     let exists: bool = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE LOWER(name) = LOWER(?2))",
             rusqlite::params![table, column],
             |row| row.get(0),
         )

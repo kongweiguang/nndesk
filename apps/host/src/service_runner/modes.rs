@@ -136,7 +136,25 @@ pub(super) fn run_headless_until_signal(
         cfg.audio_endpoint = (!options.loopback_only).then(|| Arc::clone(&audio_endpoint));
         cfg.terminal_backend = terminal_backend;
         cfg.follow_input_desktop = is_service_worker;
-        let host = HeadlessHostRuntime::start(&tokio::runtime::Handle::current(), cfg).await?;
+        let host = match HeadlessHostRuntime::start(&tokio::runtime::Handle::current(), cfg).await {
+            Ok(host) => {
+                let startup_log = layout.root().join("startup-error.log");
+                if startup_log.exists() {
+                    let _ = std::fs::remove_file(startup_log);
+                }
+                host
+            }
+            Err(err) => {
+                let _ = std::fs::create_dir_all(layout.root());
+                let content = format!(
+                    "time: {}\nversion: {}\nerror: {err}\n",
+                    chrono::Utc::now().to_rfc3339(),
+                    env!("CARGO_PKG_VERSION"),
+                );
+                let _ = std::fs::write(layout.root().join("startup-error.log"), content);
+                return Err(err);
+            }
+        };
 
         let restart_trigger = CancellationToken::new();
         let control_cancel = CancellationToken::new();
