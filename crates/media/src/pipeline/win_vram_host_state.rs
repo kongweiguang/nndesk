@@ -443,9 +443,9 @@ impl VramLoopState {
         capture_timestamp_us: u64,
         is_keepalive: bool,
         cursor_capture_epoch: u64,
-    ) -> (bool, bool) {
+    ) -> (bool, bool, usize) {
         if cursor_capture_epoch != self.cursor_capture_epoch || self.budget_gate.is_paused() {
-            return (false, false);
+            return (false, false, 0);
         }
         let encode_budget_gen = self.budget_gate.generation();
         let prev_dev_raw = device_raw_addr(self.encoder.d3d11_device());
@@ -459,7 +459,7 @@ impl VramLoopState {
         {
             self.encoded_scratch.clear();
             self.arm_idr_reencode();
-            return (false, false);
+            return (false, false, 0);
         }
         let device_changed = self.sync_device_change(prev_dev_raw);
 
@@ -472,13 +472,18 @@ impl VramLoopState {
                 let mut non_kf_attempts = self.idr_reencode_non_keyframe_attempts;
                 let encoded_tx = self.encoded_tx.clone();
                 let counters = Arc::clone(&self.counters);
+                let encoded_bytes = self.encoded_scratch.len();
+                let payload = std::mem::replace(
+                    &mut self.encoded_scratch,
+                    Vec::with_capacity(encoded_bytes.max(64 * 1024)),
+                );
                 let input = PacketDispatchInput {
                     codec: self.encoder.kind(),
                     display_id,
                     capture_timestamp_us,
                     meta,
                     is_keepalive,
-                    payload: self.encoded_scratch.clone(),
+                    payload,
                     cursor_capture_epoch,
                     cursor_mode: Some(self.cursor_mode.as_ref()),
                     encoded_tx: &encoded_tx,
@@ -499,20 +504,20 @@ impl VramLoopState {
                 let Some(outcome) = outcome else {
                     self.encoded_scratch.clear();
                     self.arm_idr_reencode();
-                    return (false, device_changed);
+                    return (false, device_changed, 0);
                 };
                 self.output_starved_since = None;
                 self.accepted_without_output = 0;
                 match outcome {
-                    PacketDispatchOutcome::Sent => (false, device_changed),
+                    PacketDispatchOutcome::Sent => (false, device_changed, encoded_bytes),
                     PacketDispatchOutcome::StaleEpochNeedsIdr
                     | PacketDispatchOutcome::ChannelFullNeedsIdr => {
                         self.encoder.request_keyframe();
-                        (false, device_changed)
+                        (false, device_changed, encoded_bytes)
                     }
                     PacketDispatchOutcome::Disconnected => {
                         debug!("VRAM 编码输出通道已关闭，结束媒体线程");
-                        (true, device_changed)
+                        (true, device_changed, encoded_bytes)
                     }
                 }
             }
@@ -532,7 +537,7 @@ impl VramLoopState {
                     self.accepted_without_output = 0;
                     self.output_starved_since = Some(Instant::now());
                 }
-                (false, device_changed)
+                (false, device_changed, 0)
             }
             Err(err) => {
                 self.consecutive_encode_errors = self.consecutive_encode_errors.saturating_add(1);
@@ -574,7 +579,7 @@ impl VramLoopState {
                     }
                 }
                 self.arm_idr_reencode();
-                (false, rebuilt_dev_changed)
+                (false, rebuilt_dev_changed, 0)
             }
         }
     }
@@ -631,7 +636,7 @@ impl VramLoopState {
                         );
                         self.emit_cursor(snap.cursor, cursor_tx, snap.width, snap.height);
                         self.encoder.request_keyframe();
-                        let (disc, dev_changed) = self.encode_and_dispatch(
+                        let (disc, dev_changed, _bytes) = self.encode_and_dispatch(
                             &snap.texture,
                             snap.display_id,
                             ts,
@@ -773,9 +778,8 @@ impl VramLoopState {
         if force_idr {
             self.encoder.request_keyframe();
         }
-        let (disc, dev_changed) =
+        let (disc, dev_changed, bytes) =
             self.encode_and_dispatch(&texture, display_id, ts, is_keepalive, cached_epoch);
-        let bytes = self.encoded_scratch.len();
         if dev_changed {
             self.clear_still_cache();
         } else {

@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+pub mod coalesce_ring;
 #[cfg(target_os = "linux")]
 pub mod linux_portal;
 #[cfg(target_os = "linux")]

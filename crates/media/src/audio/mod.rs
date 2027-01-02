@@ -28,6 +28,7 @@ pub mod opus_codec;
 pub mod player;
 pub mod resampler;
 pub mod ring_buffer;
+pub mod rt_priority;
 #[cfg(all(feature = "desktop", windows))]
 pub(crate) mod win_wasapi_activate;
 #[cfg(all(feature = "desktop", windows))]

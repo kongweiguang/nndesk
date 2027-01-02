@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 pub mod cursor;
+pub mod dirty_region;
 pub mod display_identity;
 pub mod hdr_policy;
 #[cfg(target_os = "linux")]

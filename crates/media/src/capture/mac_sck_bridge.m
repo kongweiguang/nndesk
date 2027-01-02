@@ -150,16 +150,33 @@ API_AVAILABLE(macos(12.3))
   if (![stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:_sampleQueue error:&addErr] || addErr) {
     return nil;
   }
+  // 使用独立锁保护完成回调与 5s 超时之间的 `startErr` 写入，根治超时后晚到回调的数据竞态。
+  NSObject *stateLock = [[NSObject alloc] init];
   __block NSError *startErr = nil;
+  __block BOOL timedOut = NO;
   dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-  [stream startCaptureWithCompletionHandler:^(NSError *err) { startErr = err; dispatch_semaphore_signal(sem); }];
+  [stream startCaptureWithCompletionHandler:^(NSError *err) {
+    @synchronized(stateLock) {
+      if (!timedOut) {
+        startErr = err;
+      }
+    }
+    dispatch_semaphore_signal(sem);
+  }];
   if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC))) != 0) {
+    @synchronized(stateLock) {
+      timedOut = YES;
+    }
     [stream stopCaptureWithCompletionHandler:^(NSError *e) { (void)e; }];
     if (outStatus) *outStatus = -3;
     return nil;
   }
-  if (startErr) {
-    if (outStatus) *outStatus = (startErr.code == -3801) ? -2 : -4;
+  NSError *capturedErr = nil;
+  @synchronized(stateLock) {
+    capturedErr = startErr;
+  }
+  if (capturedErr) {
+    if (outStatus) *outStatus = (capturedErr.code == -3801) ? -2 : -4;
     return nil;
   }
   if (outStatus) *outStatus = 0;

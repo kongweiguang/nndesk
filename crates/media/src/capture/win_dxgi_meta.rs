@@ -9,7 +9,7 @@ use nndesk_protocol::CursorShapeUpdate;
 use windows::Win32::{
     Foundation::RECT,
     Graphics::Dxgi::{
-        DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
+        DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
         DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR, DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MASKED_COLOR,
         DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME, IDXGIOutputDuplication,
     },
@@ -22,6 +22,7 @@ use crate::capture::{
         merge_cursor_info_updates, pointer_origin_to_hotspot,
         resolve_cursor_visibility_with_os_check,
     },
+    dirty_region::DirtyRegion,
     rotation::{DisplayRotation, rotate_dirty_rect},
     win_dxgi_enum::query_os_cursor_snapshot,
 };
@@ -32,6 +33,7 @@ type PointerConverterFn = fn(&[u8], u32, u32, u32, u16, u16, bool) -> Option<Cur
 /// DXGI 脏区与硬件光标增量提取器（复用内部暂存缓冲消除每帧堆分配）。
 pub(crate) struct DxgiMetadataExtractor {
     dirty_rect_buf: Vec<RECT>,
+    move_rect_buf: Vec<DXGI_OUTDUPL_MOVE_RECT>,
     pointer_shape_buf: Vec<u8>,
     last_cursor_visible: bool,
     last_cursor_pos: (i32, i32),
@@ -48,6 +50,7 @@ impl DxgiMetadataExtractor {
     pub(crate) fn new() -> Self {
         Self {
             dirty_rect_buf: Vec::with_capacity(64),
+            move_rect_buf: Vec::with_capacity(16),
             pointer_shape_buf: Vec::with_capacity(32 * 32 * 4),
             last_cursor_visible: false,
             last_cursor_pos: (0, 0),
@@ -250,20 +253,20 @@ impl DxgiMetadataExtractor {
         changed.then_some(converted)
     }
 
-    /// 提取原始桌面坐标中的脏区，并统一变换到 upright 帧坐标。
-    ///
-    /// 裁剪始终使用旋转前宽高，避免竖屏下把横向源矩形误裁到交换后的目标边界。
-    pub(crate) fn extract_dirty_rects(
+    /// 提取原始桌面坐标中的脏区与移动目标矩形到栈上内联 `DirtyRegion`（零堆分配），
+    /// 并统一变换到 upright 帧坐标。
+    pub(crate) fn extract_dirty_region_inline(
         &mut self,
         duplication: &IDXGIOutputDuplication,
         info: &DXGI_OUTDUPL_FRAME_INFO,
         width: u32,
         height: u32,
         rotation: DisplayRotation,
-    ) -> Vec<DirtyRect> {
+    ) -> DirtyRegion {
         let total_meta = info.TotalMetadataBufferSize as usize;
+        let mut region = DirtyRegion::default();
         if total_meta == 0 {
-            return Vec::new();
+            return region;
         }
         let rect_size = size_of::<RECT>();
         let needed_rects = total_meta.div_ceil(rect_size).max(1);
@@ -273,34 +276,92 @@ impl DxgiMetadataExtractor {
         let mut required_bytes = 0u32;
         let buf_bytes = (self.dirty_rect_buf.len() * rect_size) as u32;
         // SAFETY: 仅在 `AcquireNextFrame` 持有帧期间查询脏区。
-        let res = unsafe {
+        let dirty_res = unsafe {
             duplication.GetFrameDirtyRects(
                 buf_bytes,
                 self.dirty_rect_buf.as_mut_ptr(),
                 &mut required_bytes,
             )
         };
-        if res.is_err() || required_bytes == 0 {
+        let dirty_ok = dirty_res.is_ok();
+        if dirty_ok && required_bytes > 0 {
+            let count = (required_bytes as usize) / rect_size;
+            for r in &self.dirty_rect_buf[..count.min(self.dirty_rect_buf.len())] {
+                if let Some(rect) = clip_and_rotate_rect(*r, width, height, rotation) {
+                    region.dirty.push(rect);
+                }
+            }
+        }
+        let move_size = size_of::<DXGI_OUTDUPL_MOVE_RECT>();
+        let needed_moves = total_meta.div_ceil(move_size).max(1);
+        if self.move_rect_buf.len() < needed_moves {
+            self.move_rect_buf
+                .resize(needed_moves, DXGI_OUTDUPL_MOVE_RECT::default());
+        }
+        let mut move_bytes = 0u32;
+        let move_buf_bytes = (self.move_rect_buf.len() * move_size) as u32;
+        // SAFETY: 仅在 `AcquireNextFrame` 持有帧期间查询移动矩形，失败时置 `has_metadata = false` 防止误判净帧。
+        let move_res = unsafe {
+            duplication.GetFrameMoveRects(
+                move_buf_bytes,
+                self.move_rect_buf.as_mut_ptr(),
+                &mut move_bytes,
+            )
+        };
+        let moves_ok = move_res.is_ok();
+        if moves_ok && move_bytes > 0 {
+            let count = (move_bytes as usize) / move_size;
+            for mv in &self.move_rect_buf[..count.min(self.move_rect_buf.len())] {
+                if let Some(rect) = clip_and_rotate_rect(mv.DestinationRect, width, height, rotation)
+                {
+                    region.moves.push(rect);
+                }
+            }
+        }
+        // 仅当两项查询均成功时才标记元数据权威，避免 `DXGI_ERROR_MORE_DATA` 等失败导致误丢运动帧。
+        region.has_metadata = dirty_ok && moves_ok;
+        region
+    }
+
+    /// 提取原始桌面坐标中的脏区，并统一变换到 upright 帧坐标（含移动目标矩形）。
+    pub(crate) fn extract_dirty_rects(
+        &mut self,
+        duplication: &IDXGIOutputDuplication,
+        info: &DXGI_OUTDUPL_FRAME_INFO,
+        width: u32,
+        height: u32,
+        rotation: DisplayRotation,
+    ) -> Vec<DirtyRect> {
+        let region = self.extract_dirty_region_inline(duplication, info, width, height, rotation);
+        if region.dirty.is_empty() && region.moves.is_empty() {
             return Vec::new();
         }
-        let count = (required_bytes as usize) / rect_size;
-        self.dirty_rect_buf[..count.min(self.dirty_rect_buf.len())]
-            .iter()
-            .filter_map(|r| {
-                let (x0, y0) = (r.left.max(0) as u32, r.top.max(0) as u32);
-                let (x1, y1) = (
-                    (r.right.max(0) as u32).min(width),
-                    (r.bottom.max(0) as u32).min(height),
-                );
-                (x1 > x0 && y1 > y0)
-                    .then(|| DirtyRect {
-                        x: x0,
-                        y: y0,
-                        width: x1 - x0,
-                        height: y1 - y0,
-                    })
-                    .and_then(|rect| rotate_dirty_rect(rect, width, height, rotation))
-            })
-            .collect()
+        let mut out = Vec::with_capacity(region.dirty.as_slice().len() + region.moves.as_slice().len());
+        out.extend_from_slice(region.dirty.as_slice());
+        out.extend_from_slice(region.moves.as_slice());
+        out
     }
+}
+
+/// 将原始桌面 `RECT` 按源宽高裁剪并旋转至 upright 帧坐标。
+#[inline]
+fn clip_and_rotate_rect(
+    r: RECT,
+    width: u32,
+    height: u32,
+    rotation: DisplayRotation,
+) -> Option<DirtyRect> {
+    let (x0, y0) = (r.left.max(0) as u32, r.top.max(0) as u32);
+    let (x1, y1) = (
+        (r.right.max(0) as u32).min(width),
+        (r.bottom.max(0) as u32).min(height),
+    );
+    (x1 > x0 && y1 > y0)
+        .then(|| DirtyRect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
+        .and_then(|rect| rotate_dirty_rect(rect, width, height, rotation))
 }

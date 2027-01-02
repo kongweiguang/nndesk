@@ -609,10 +609,10 @@ mod platform {
         destroy: FnDestroyProcessTap,
     }
 
-    /// 实时 IOProc 回调共享上下文：仅包含无锁环形缓冲、期望声道数、不连续标记、合并唤醒标志与 C 信号量，
-    /// 严禁互斥锁与堆分配。
+    /// 实时 IOProc 回调共享上下文：使用 `UnsafeCell<SpscProducer>` 消除 Stacked/Tree Borrows UB，
+    /// 仅 IOProc 单线程写入 `producer`，消费端通过共享引用只访问原子字段。
     struct TapCallbackContext {
-        producer: SpscProducer,
+        producer: std::cell::UnsafeCell<SpscProducer>,
         semaphore: DispatchSemaphore,
         expected_channels: usize,
         discontinuity: AtomicBool,
@@ -750,7 +750,7 @@ mod platform {
             let (ring_producer, ring_consumer) =
                 LockFreeAudioRingBuffer::with_min_capacity(16_384).split();
             let mut callback_ctx = Box::new(TapCallbackContext {
-                producer: ring_producer,
+                producer: std::cell::UnsafeCell::new(ring_producer),
                 semaphore,
                 expected_channels: device_channels,
                 discontinuity: AtomicBool::new(false),
@@ -960,8 +960,11 @@ mod platform {
         if client_data.is_null() {
             return 0;
         }
-        // SAFETY: `client_data` 指向 `TapCallbackContext`，生命周期严格长于 IOProc 运行期。
-        let ctx = unsafe { &mut *client_data.cast::<TapCallbackContext>() };
+        // SAFETY: `client_data` 指向 `TapCallbackContext`，生命周期严格长于 IOProc 运行期；
+        // 使用共享引用 `&TapCallbackContext` 避免与消费端并发读取原子字段形成 `&mut` 别名 UB。
+        let ctx = unsafe { &*client_data.cast::<TapCallbackContext>() };
+        // SAFETY: CoreAudio IOProc 严格串行回调，`producer` 仅在本函数内独占访问。
+        let producer = unsafe { &mut *ctx.producer.get() };
         if !input_data.is_null() {
             // 直接从原始分配指针读取头部，并用同一起始指针加字段偏移取得柔性数组成员，
             // 不经过 `&list.buffers[0]`，避免严格 provenance 下越界引用。
@@ -999,7 +1002,7 @@ mod platform {
                         let count = frames * ctx.expected_channels;
                         // SAFETY: 校验已确认指针非空且 data_byte_size 精确覆盖 frames × channels × 4 字节。
                         let slice = unsafe { std::slice::from_raw_parts(ptrs[0], count) };
-                        let written = ctx.producer.push_slice_frames(slice, ctx.expected_channels);
+                        let written = producer.push_slice_frames(slice, ctx.expected_channels);
                         if written != count {
                             ctx.discontinuity.store(true, Ordering::Release);
                         }
@@ -1012,7 +1015,7 @@ mod platform {
                             planes[idx] = unsafe { std::slice::from_raw_parts(ptrs[idx], frames) };
                         }
                         let written =
-                            push_planar_audio_to_ring(&mut ctx.producer, &planes[..num_buffers]);
+                            push_planar_audio_to_ring(producer, &planes[..num_buffers]);
                         let expected = frames * ctx.expected_channels;
                         if written != expected {
                             ctx.discontinuity.store(true, Ordering::Release);

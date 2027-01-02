@@ -74,6 +74,7 @@ const SPA_VIDEO_FORMAT_BGRA: u32 = 12;
 const SPA_PARAM_BUFFERS_DATA_TYPE: u32 = 5;
 const SPA_DATA_MEM_PTR: u32 = 1;
 const SPA_DATA_MEM_FD: u32 = 2;
+const SPA_DATA_DMA_BUF: u32 = 3;
 const SPA_CHUNK_FLAG_CORRUPTED: i32 = 1;
 
 // === 不透明 C 句柄与稳定 ABI 结构体 ===
@@ -760,7 +761,31 @@ unsafe extern "C" fn on_stream_process(user_data: *mut c_void) {
     }
 }
 
+/// `SPA_DATA_MemFd` 临时 `mmap` 映射的 RAII 守卫，确保退出函数时严格配对 `munmap`。
+struct MappedFdGuard {
+    base: *mut c_void,
+    len: usize,
+}
+
+impl Drop for MappedFdGuard {
+    /// 解除 `mmap` 映射，避免进程虚拟地址空间泄漏。
+    fn drop(&mut self) {
+        if !self.base.is_null() && self.len > 0 {
+            // SAFETY: `self.base` 与 `self.len` 来自上方配对成功的 `libc::mmap`。
+            unsafe {
+                let _ = libc::munmap(self.base, self.len);
+            }
+            self.base = ptr::null_mut();
+        }
+    }
+}
+
 /// 将 `PwBuffer` 中的内存帧安全拷贝为紧凑 `BGRA8` `CapturedFrame`（兼容 `BGRA`/`BGRx`/`RGBA`/`RGBx`）。
+///
+/// B15 与安全约束：
+/// - 显式校验 `d0.data_type`，绝不对 `SPA_DATA_DmaBuf` 或未知类型盲目解引用 `d0.data`；
+/// - `SPA_DATA_MemFd` 未预映射时按页对齐安全 `mmap` 并由 RAII 守卫 `munmap`，严格遵守 `d0.mapoffset`；
+/// - 拒绝负 `chunk.stride < 0`，杜绝把底朝上缓冲误按默认正步长读取导致花屏或越界。
 unsafe fn extract_bgra_frame_from_pw_buffer(
     st: &PipeWireStreamCallbackState,
     pw_buf: *mut PwBuffer,
@@ -776,11 +801,11 @@ unsafe fn extract_bgra_frame_from_pw_buffer(
         return None;
     }
     let d0 = unsafe { &*datas };
-    if d0.chunk.is_null() || d0.data.is_null() {
+    if d0.chunk.is_null() {
         return None;
     }
     let chunk = unsafe { &*d0.chunk };
-    if (chunk.flags & SPA_CHUNK_FLAG_CORRUPTED) != 0 || chunk.size == 0 {
+    if (chunk.flags & SPA_CHUNK_FLAG_CORRUPTED) != 0 || chunk.size == 0 || chunk.stride < 0 {
         return None;
     }
 
@@ -804,10 +829,62 @@ unsafe fn extract_bgra_frame_from_pw_buffer(
         return None;
     }
 
-    // SAFETY: 已校验 `offset + src_stride * height <= d0.maxsize`。
-    let src_slice = unsafe {
-        std::slice::from_raw_parts(d0.data.cast::<u8>().add(offset), needed_end - offset)
+    let _mmap_guard: Option<MappedFdGuard>;
+    let data_base: *const u8 = match d0.data_type {
+        SPA_DATA_MEM_PTR => {
+            if d0.data.is_null() {
+                return None;
+            }
+            _mmap_guard = None;
+            d0.data.cast::<u8>()
+        }
+        SPA_DATA_MEM_FD => {
+            if !d0.data.is_null() {
+                _mmap_guard = None;
+                d0.data.cast::<u8>()
+            } else {
+                if d0.fd < 0 || d0.fd > i64::from(c_int::MAX) {
+                    return None;
+                }
+                let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as u64;
+                let raw_off = u64::from(d0.mapoffset);
+                let aligned_off = (raw_off / page_size) * page_size;
+                let delta = (raw_off - aligned_off) as usize;
+                let map_len = delta.checked_add(needed_end)?;
+                let mapped = unsafe {
+                    libc::mmap(
+                        ptr::null_mut(),
+                        map_len,
+                        libc::PROT_READ,
+                        libc::MAP_SHARED,
+                        d0.fd as c_int,
+                        aligned_off as libc::off_t,
+                    )
+                };
+                if mapped == libc::MAP_FAILED || mapped.is_null() {
+                    return None;
+                }
+                _mmap_guard = Some(MappedFdGuard {
+                    base: mapped,
+                    len: map_len,
+                });
+                unsafe { mapped.cast::<u8>().add(delta) }
+            }
+        }
+        SPA_DATA_DMA_BUF => {
+            // DMA-BUF 需要 EGL/VAAPI 或 DMA_BUF_IOCTL_SYNC 导入，严禁直接解引用裸指针。
+            debug!("PipeWire 交付未映射的 SPA_DATA_DmaBuf 缓冲，安全跳过以避免非法内存解引用");
+            return None;
+        }
+        unknown => {
+            debug!(data_type = unknown, "PipeWire 交付未知 SPA 数据类型，安全跳过");
+            return None;
+        }
     };
+
+    // SAFETY: 已按 `data_type` 校验指针来源且 `offset + src_stride * height <= d0.maxsize`。
+    let src_slice =
+        unsafe { std::slice::from_raw_parts(data_base.add(offset), needed_end - offset) };
 
     let total_bytes = (dst_stride as usize).checked_mul(height as usize)?;
     let mut pooled = st.pool.acquire_sized(total_bytes);
