@@ -10,14 +10,14 @@
 mod callbacks;
 mod layout_tx;
 
+#[cfg(target_os = "macos")]
+use callbacks::ensure_objc_callbacks_installed;
+pub(crate) use callbacks::{MacLayoutResyncCanceller, bind_mac_power_mode_slot};
 pub use callbacks::{
     handle_mac_emergency_hotkey_reset, handle_mac_emergency_hotkey_reset_with_cleanup_status,
     handle_mac_gamma_downgraded, is_mac_physical_emergency_hotkey,
     register_mac_privacy_emergency_exit_callback, register_mac_privacy_layout_change_callback,
 };
-pub(crate) use callbacks::{MacLayoutResyncCanceller, bind_mac_power_mode_slot};
-#[cfg(target_os = "macos")]
-use callbacks::ensure_objc_callbacks_installed;
 use layout_tx::simulated_layout_slot;
 pub use layout_tx::{
     LayoutRollbackOutcome, SimulatedMacLayoutSnapshot, inject_mac_privacy_layout_epoch_for_test,
@@ -74,10 +74,14 @@ pub(super) static MAC_LAYOUT_EPOCH: AtomicU64 = AtomicU64::new(1);
 /// 测试注入的模拟布局代次开关：即使运行在 macOS 上也使用可推进的非零模拟代次，
 /// 避免原生 AppKit 未进入事件循环时 epoch==0 使热插拔回归测试被错误丢弃。
 pub(super) static MAC_SIMULATED_LAYOUT_EPOCH: AtomicBool = AtomicBool::new(false);
-pub(super) static MAC_EMERGENCY_CB: OnceLock<Mutex<Option<MacPrivacyEmergencyExitCallback>>> = OnceLock::new();
-pub(super) static MAC_LAYOUT_CB: OnceLock<Mutex<Option<MacPrivacyLayoutChangedCallback>>> = OnceLock::new();
-static MAC_BOUND_MODE_SLOTS: OnceLock<Mutex<Vec<callbacks::BoundMacPrivacyState>>> = OnceLock::new();
-pub(super) static MAC_SIMULATED_LAYOUT: OnceLock<Mutex<SimulatedMacLayoutSnapshot>> = OnceLock::new();
+pub(super) static MAC_EMERGENCY_CB: OnceLock<Mutex<Option<MacPrivacyEmergencyExitCallback>>> =
+    OnceLock::new();
+pub(super) static MAC_LAYOUT_CB: OnceLock<Mutex<Option<MacPrivacyLayoutChangedCallback>>> =
+    OnceLock::new();
+static MAC_BOUND_MODE_SLOTS: OnceLock<Mutex<Vec<callbacks::BoundMacPrivacyState>>> =
+    OnceLock::new();
+pub(super) static MAC_SIMULATED_LAYOUT: OnceLock<Mutex<SimulatedMacLayoutSnapshot>> =
+    OnceLock::new();
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {

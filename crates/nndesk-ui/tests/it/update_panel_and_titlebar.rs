@@ -7,9 +7,7 @@
 use crate::support::InMemoryUiBridge;
 use nndesk_application::ports::storage::AppSettings;
 use nndesk_domain::EndpointIdentity;
-use nndesk_ui::{
-    UiAppBridge, UpdatePanelUiState, UpdatePhase, UpdateStatusSnapshot,
-};
+use nndesk_ui::{UiAppBridge, UpdatePanelUiState, UpdatePhase, UpdateStatusSnapshot};
 
 /// 构造指定版本的 `UpdatePhase::Available` 已配置快照。
 fn available_snapshot(version: &str) -> UpdateStatusSnapshot {

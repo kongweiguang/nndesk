@@ -19,7 +19,9 @@ pub use crate::abr_config::{
 };
 use crate::{abr_config::path_tier, stats::SlidingMinRttTracker};
 
-pub use crate::abr_types::{AbrAdjustmentReason, AbrDecision, AbrLinkActivity, AbrSample, CongestionLevel};
+pub use crate::abr_types::{
+    AbrAdjustmentReason, AbrDecision, AbrLinkActivity, AbrSample, CongestionLevel,
+};
 pub(crate) use crate::abr_types::{BitrateEvalCtx, CongestionSignals};
 
 /// 基于短窗最小 RTT 排队延迟、空闲冻结（`IdleHold`）、唤醒预热与指数震荡退避的自适应码率控制器。

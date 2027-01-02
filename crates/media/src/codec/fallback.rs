@@ -44,8 +44,11 @@ impl EncoderFallbackReason {
 /// 单条视频流当前实际生效的编码与色彩格式。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EffectiveVideoFormat {
-    pub codec: VideoCodecKind, pub chroma: ChromaSubsampling, pub color_depth: ColorDepth,
-    pub hw_accelerated: bool, pub fallback_reason: Option<EncoderFallbackReason>,
+    pub codec: VideoCodecKind,
+    pub chroma: ChromaSubsampling,
+    pub color_depth: ColorDepth,
+    pub hw_accelerated: bool,
+    pub fallback_reason: Option<EncoderFallbackReason>,
 }
 
 impl EffectiveVideoFormat {
@@ -56,7 +59,13 @@ impl EffectiveVideoFormat {
         } else {
             (config.chroma, config.color_depth)
         };
-        Self { codec, chroma, color_depth, hw_accelerated: false, fallback_reason: None }
+        Self {
+            codec,
+            chroma,
+            color_depth,
+            hw_accelerated: false,
+            fallback_reason: None,
+        }
     }
 }
 
@@ -91,18 +100,38 @@ pub struct EncoderSelectionRequest {
 impl EncoderSelectionRequest {
     /// 构造常规启动/热重配请求。
     pub fn new(
-        codec: VideoCodecKind, config: EncoderConfig, prefer_hardware: bool,
-        peer_supported_codecs: Vec<VideoCodecKind>, h264_profile_hint: H264ProfileHint,
+        codec: VideoCodecKind,
+        config: EncoderConfig,
+        prefer_hardware: bool,
+        peer_supported_codecs: Vec<VideoCodecKind>,
+        h264_profile_hint: H264ProfileHint,
     ) -> Self {
-        Self { codec, config, prefer_hardware, peer_supported_codecs, h264_profile_hint, resume_after: None }
+        Self {
+            codec,
+            config,
+            prefer_hardware,
+            peer_supported_codecs,
+            h264_profile_hint,
+            resume_after: None,
+        }
     }
 
     /// 构造运行期持久失败后的下一候选恢复请求。
     pub fn for_recovery(
-        current: EffectiveVideoFormat, config: EncoderConfig, prefer_hardware: bool,
-        peer_supported_codecs: Vec<VideoCodecKind>, h264_profile_hint: H264ProfileHint,
+        current: EffectiveVideoFormat,
+        config: EncoderConfig,
+        prefer_hardware: bool,
+        peer_supported_codecs: Vec<VideoCodecKind>,
+        h264_profile_hint: H264ProfileHint,
     ) -> Self {
-        Self { codec: current.codec, config, prefer_hardware, peer_supported_codecs, h264_profile_hint, resume_after: Some(current) }
+        Self {
+            codec: current.codec,
+            config,
+            prefer_hardware,
+            peer_supported_codecs,
+            h264_profile_hint,
+            resume_after: Some(current),
+        }
     }
 }
 
@@ -393,11 +422,13 @@ pub fn select_encoder(
         let built = match override_ctor {
             Some(ctor) => ctor(candidate),
             None => match candidate.backend {
-                EncoderBackendChoice::Hardware => EncoderFactory::create_hardware_with_profile_hint(
-                    candidate.codec,
-                    candidate.config.clone(),
-                    candidate.profile_hint,
-                ),
+                EncoderBackendChoice::Hardware => {
+                    EncoderFactory::create_hardware_with_profile_hint(
+                        candidate.codec,
+                        candidate.config.clone(),
+                        candidate.profile_hint,
+                    )
+                }
                 EncoderBackendChoice::OpenH264Software => {
                     EncoderFactory::create_software_h264(candidate.config.clone())
                 }
@@ -432,7 +463,8 @@ pub fn select_encoder(
                     effective.color_depth = neg.color_depth;
                 }
                 effective.hw_accelerated = backend.is_hardware() && encoder.is_hardware();
-                let cand_norm = normalize_candidate_config(candidate.codec, &candidate.config, false);
+                let cand_norm =
+                    normalize_candidate_config(candidate.codec, &candidate.config, false);
                 effective.fallback_reason = if candidate.codec != request.codec {
                     Some(EncoderFallbackReason::CodecUnavailable)
                 } else if candidate.backend == EncoderBackendChoice::OpenH264Software

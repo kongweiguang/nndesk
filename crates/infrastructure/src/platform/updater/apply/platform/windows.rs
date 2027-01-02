@@ -20,9 +20,7 @@ use std::{fs, path::Path, path::PathBuf};
 pub use self::install_log::{
     extract_inno_install_log_failure_detail, take_last_update_failure_notice,
 };
-pub use self::script::{
-    render_windows_installer_script, render_windows_installer_script_with_ack,
-};
+pub use self::script::{render_windows_installer_script, render_windows_installer_script_with_ack};
 #[cfg(windows)]
 use crate::{
     error::InfraError,

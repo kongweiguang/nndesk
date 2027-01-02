@@ -16,7 +16,6 @@
 #[path = "probe_subprocess.rs"]
 mod subprocess;
 
-use subprocess::{SubprocessProbeFailure, run_probe_subprocess};
 use std::{
     env,
     io::{self, Write},
@@ -24,6 +23,7 @@ use std::{
     process::ExitCode,
     time::Duration,
 };
+use subprocess::{SubprocessProbeFailure, run_probe_subprocess};
 
 use tracing::{info, warn};
 
@@ -405,13 +405,24 @@ fn probe_local_codecs_isolated_deferred_with_executable_and_platform(
                 {
                     warn!("持久化显卡驱动异常熔断记录失败：{err}");
                 }
-                finish_outcome(software_only_codec_probe_report(), HardwareCodecGuardState::TrippedByDriverFault(fault), true)
+                finish_outcome(
+                    software_only_codec_probe_report(),
+                    HardwareCodecGuardState::TrippedByDriverFault(fault),
+                    true,
+                )
             } else if let Some(prior) = prior_valid_crash_guard {
                 warn!(stage = %failure.stage, reason = %failure.reason, "强制重测探针临时失败，保留既有有效显卡驱动崩溃熔断保护");
-                finish_outcome(software_only_codec_probe_report(), HardwareCodecGuardState::TrippedByDriverFault(prior), false)
+                finish_outcome(
+                    software_only_codec_probe_report(),
+                    HardwareCodecGuardState::TrippedByDriverFault(prior),
+                    false,
+                )
             } else {
                 warn!(stage = %failure.stage, reason = %failure.reason, "硬件编解码隔离探针临时失败，仅进程内降级至 OpenH264 软件编解码（不落盘熔断）");
-                let guard_state = HardwareCodecGuardState::ProbeUnavailable { stage: failure.stage, reason: failure.reason };
+                let guard_state = HardwareCodecGuardState::ProbeUnavailable {
+                    stage: failure.stage,
+                    reason: failure.reason,
+                };
                 finish_outcome(software_only_codec_probe_report(), guard_state, false)
             }
         }
@@ -420,17 +431,28 @@ fn probe_local_codecs_isolated_deferred_with_executable_and_platform(
 
 /// 统一执行外部禁用、用户关闭与同指纹历史熔断短路判定；命中时 0ms 返回软编解结果。
 #[cfg(not(windows))]
-fn evaluate_policy_short_circuit(state_dir: Option<&Path>, force_reprobe: bool) -> Option<DeferredCodecProbeOutcome> {
-    evaluate_policy_short_circuit_for_platform(state_dir, force_reprobe, platform_supports_hardware_codecs())
+fn evaluate_policy_short_circuit(
+    state_dir: Option<&Path>,
+    force_reprobe: bool,
+) -> Option<DeferredCodecProbeOutcome> {
+    evaluate_policy_short_circuit_for_platform(
+        state_dir,
+        force_reprobe,
+        platform_supports_hardware_codecs(),
+    )
 }
 
 /// 带显式平台能力的短路判定，保持生产路径与跨平台测试完全一致。
 fn evaluate_policy_short_circuit_for_platform(
-    state_dir: Option<&Path>, force_reprobe: bool, platform_supported: bool,
+    state_dir: Option<&Path>,
+    force_reprobe: bool,
+    platform_supported: bool,
 ) -> Option<DeferredCodecProbeOutcome> {
     if let Some(outcome) = try_short_circuit_isolated_probe_for_platform(
-        is_hardware_codec_disabled_by_env(), is_hardware_codec_disabled_by_cli(),
-        is_hardware_codec_user_enabled(), platform_supported,
+        is_hardware_codec_disabled_by_env(),
+        is_hardware_codec_disabled_by_cli(),
+        is_hardware_codec_user_enabled(),
+        platform_supported,
     ) {
         return Some(DeferredCodecProbeOutcome::new(outcome));
     }
@@ -444,7 +466,9 @@ fn evaluate_policy_short_circuit_for_platform(
                     Some(saved)
                 } else {
                     info!(exit_code = ?saved.exit_code, stage = %saved.stage, "检测到过期或非原生崩溃的历史熔断记录，自动清理后重新执行隔离硬件编解码探测");
-                    if let Some(dir) = state_dir { clear_driver_fault_record(dir); }
+                    if let Some(dir) = state_dir {
+                        clear_driver_fault_record(dir);
+                    }
                     None
                 }
             }
@@ -454,7 +478,11 @@ fn evaluate_policy_short_circuit_for_platform(
         };
         if let Some(saved) = cached {
             warn!(exit_code = ?saved.exit_code_hex, stage = %saved.stage, "命中同版本显卡驱动真实崩溃熔断记录，跳过硬件探测并安全使用 OpenH264 软件编解码");
-            return Some(finish_outcome(software_only_codec_probe_report(), HardwareCodecGuardState::TrippedByDriverFault(saved), false));
+            return Some(finish_outcome(
+                software_only_codec_probe_report(),
+                HardwareCodecGuardState::TrippedByDriverFault(saved),
+                false,
+            ));
         }
     }
 
@@ -480,4 +508,3 @@ fn guard_state_from_report(
         HardwareCodecGuardState::SoftwareOnlyNoHardware
     }
 }
-

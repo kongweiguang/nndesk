@@ -2,10 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    collections::HashSet,
-    sync::Arc,
-};
+use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::{
     Context, Window,
@@ -14,10 +11,7 @@ use gpui_kit::{
 use nndesk_application::ports::storage::ThemePreference;
 
 use crate::{
-    bridge::{
-        RegistrationMode,
-        UiAppBridge,
-    },
+    bridge::{RegistrationMode, UiAppBridge},
     theme::apply_theme_preference,
 };
 
@@ -448,5 +442,4 @@ impl MainConsoleView {
         }
         view
     }
-
 }

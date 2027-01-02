@@ -16,7 +16,9 @@ use windows::{
             D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, ID3D11Device, ID3D11DeviceContext,
             ID3D11Resource, ID3D11Texture2D,
         },
-        Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC},
+        Dxgi::Common::{
+            DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+        },
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
             DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HGDIOBJ, ReleaseDC, SRCCOPY,
@@ -64,7 +66,9 @@ pub(crate) fn upload_bgra_frame_to_d3d11_texture(
 ) -> Result<ID3D11Texture2D, AppError> {
     let min_bytes = (frame.stride as usize).saturating_mul(frame.height as usize);
     if frame.width == 0 || frame.height == 0 || frame.data.len() < min_bytes {
-        return Err(AppError::Media("初始桌面快照帧尺寸或字节长度不足".to_owned()));
+        return Err(AppError::Media(
+            "初始桌面快照帧尺寸或字节长度不足".to_owned(),
+        ));
     }
     let desc = D3D11_TEXTURE2D_DESC {
         Width: frame.width,
@@ -245,9 +249,14 @@ fn try_bitblt_desktop_rect(
             ..Default::default()
         };
         let mut bits_ptr: *mut core::ffi::c_void = ptr::null_mut();
-        let Ok(dib) =
-            CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0)
-        else {
+        let Ok(dib) = CreateDIBSection(
+            Some(screen_dc),
+            &bmi,
+            DIB_RGB_COLORS,
+            &mut bits_ptr,
+            None,
+            0,
+        ) else {
             let _ = DeleteDC(mem_dc);
             let _ = ReleaseDC(None, screen_dc);
             return false;

@@ -161,7 +161,10 @@ impl PasteboardPromiseStageCache {
     /// 仅供集成测试验证延迟回调执行期间是否仍持有缓存互斥锁。
     #[doc(hidden)]
     pub fn is_locked_for_test(&self) -> bool {
-        matches!(self.active.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+        matches!(
+            self.active.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
     }
 
     /// 在持有缓存锁后校验调用者身份，防止等待锁期间同号新供给取代旧供给。回调只能读原子状态。

@@ -294,4 +294,3 @@ pub struct StunNatProbeResult {
     pub external_addr: SocketAddr,
     pub confirmed_cone: bool,
 }
-

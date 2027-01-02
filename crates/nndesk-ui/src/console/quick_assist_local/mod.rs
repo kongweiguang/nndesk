@@ -12,8 +12,8 @@ mod model;
 pub use model::*;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, FontWeight, Hsla, Pixels,
-    SharedString, Stateful, TestSupportExt as _, Window,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, Hsla, Pixels, SharedString, Stateful,
+    TestSupportExt as _, Window,
     assets::IconName,
     component::{
         Disableable as _, Icon, Sizable as _,
@@ -32,7 +32,6 @@ use crate::{
         ui_surface::{panel_card, soft_tag},
     },
 };
-
 
 /// 告警/引导提示条构造参数，统一复用权限引导、暂停横幅与未设无人值守密码槽位的圆角边框与折行布局。
 pub(super) struct AlertBannerSpec {
@@ -101,9 +100,9 @@ pub fn render_local_device_card(
             .ghost()
             .xsmall()
             .label(crate::i18n::t("console.assist_local.grant_permission"))
-            .on_click(
-                cx.listener(move |v, _, _, cx| actions::open_permission_settings(v, &primary_perm, cx)),
-            )
+            .on_click(cx.listener(move |v, _, _, cx| {
+                actions::open_permission_settings(v, &primary_perm, cx)
+            }))
             .into_any_element();
         let mut spec = banner_spec(
             "assist-permission-readiness-bar",
@@ -187,7 +186,12 @@ pub fn render_local_device_card(
             col.child(
                 div()
                     .opacity(if credentials_active { 1.0 } else { 0.52 })
-                    .child(blocks::render_temp_pin_block(view, &presentation, theme, cx)),
+                    .child(blocks::render_temp_pin_block(
+                        view,
+                        &presentation,
+                        theme,
+                        cx,
+                    )),
             )
         })
         .when(presentation.show_unattended_only_slot, |col| {
@@ -229,12 +233,11 @@ fn render_card_header(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.foreground)
         .child(crate::i18n::t("console.assist_local.card_title"));
-    let switch =
-        Switch::new("assist-allow-incoming")
-            .checked(allow_assist)
-            .on_click(cx.listener(|v, checked: &bool, w, cx| {
-                actions::toggle_allow_incoming_assist(v, *checked, w, cx)
-            }));
+    let switch = Switch::new("assist-allow-incoming")
+        .checked(allow_assist)
+        .on_click(cx.listener(|v, checked: &bool, w, cx| {
+            actions::toggle_allow_incoming_assist(v, *checked, w, cx)
+        }));
     div()
         .flex()
         .flex_wrap()
@@ -431,4 +434,3 @@ pub(super) fn small_icon_button(
         .tooltip(tooltip)
         .on_click(on_click)
 }
-

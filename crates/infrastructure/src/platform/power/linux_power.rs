@@ -35,8 +35,8 @@ pub use audio::{
     parse_pactl_muted_output, parse_wpctl_inspect_id, parse_wpctl_muted_output,
 };
 pub use sleep::{
-    DualLayerInhibitStatus, LinuxSleepInhibitBackend, LinuxSleepInhibitor,
-    SessionInhibitProvider, sanitize_linux_inhibit_reason,
+    DualLayerInhibitStatus, LinuxSleepInhibitBackend, LinuxSleepInhibitor, SessionInhibitProvider,
+    sanitize_linux_inhibit_reason,
 };
 
 use crate::{

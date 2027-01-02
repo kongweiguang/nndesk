@@ -1,5 +1,6 @@
 //! 热切换共享路由与直连入站泵，原有批量流始终保留打开时的连接。@author kongweiguang
 
+use crate::sync::FastRwLock;
 use crate::{
     control_ingress::ControlIngress,
     control_plane::{ControlPlane, run_bi_stream_router},
@@ -20,7 +21,6 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use crate::sync::FastRwLock;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 

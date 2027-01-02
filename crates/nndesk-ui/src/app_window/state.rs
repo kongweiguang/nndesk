@@ -408,6 +408,4 @@ impl WindowInteraction {
         self.apply_binding(snapshot, bridge, !preserve_input, true);
         true
     }
-
 }
-

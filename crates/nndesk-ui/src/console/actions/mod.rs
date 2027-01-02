@@ -7,14 +7,13 @@
 mod launch;
 mod refresh;
 
-
 use gpui_kit::Context;
 use nndesk_domain::{Device, DeviceId, DeviceInfoItem};
 
 pub use super::actions_settings::relay_policy_matches_url;
 use crate::console::{
-    CONSOLE_NOTICE_DURATION, ConsoleNav, ConsoleNotice, MainConsoleView, NoticeKind, console_notice_should_expire,
-    controlled_view::controlled_view_open_target,
+    CONSOLE_NOTICE_DURATION, ConsoleNav, ConsoleNotice, MainConsoleView, NoticeKind,
+    console_notice_should_expire, controlled_view::controlled_view_open_target,
 };
 
 /// 判断当前导航目标在最新设备与只读设备列表快照中是否仍然有效。

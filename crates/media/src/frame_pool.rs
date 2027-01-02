@@ -208,26 +208,54 @@ impl Drop for PooledBuffer {
 
 /// 跨平台 GPU 表面后端标识，为零拷贝管线预留稳定契约。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum GpuSurfaceBackend { D3D11Texture2D, CvPixelBuffer, DmaBuf }
+pub enum GpuSurfaceBackend {
+    D3D11Texture2D,
+    CvPixelBuffer,
+    DmaBuf,
+}
 
 /// 跨平台视频帧表面抽象：当前阶段承载池化 CPU 帧，并保留 GPU 零拷贝句柄分支。
 #[derive(Debug)]
 pub enum FrameSurface {
-    Cpu { width: u32, height: u32, stride: u32, pixel_format: PixelFormat, buffer: PooledBuffer },
-    GpuHandle { backend: GpuSurfaceBackend, width: u32, height: u32, pixel_format: PixelFormat, shared_handle: u64 },
+    Cpu {
+        width: u32,
+        height: u32,
+        stride: u32,
+        pixel_format: PixelFormat,
+        buffer: PooledBuffer,
+    },
+    GpuHandle {
+        backend: GpuSurfaceBackend,
+        width: u32,
+        height: u32,
+        pixel_format: PixelFormat,
+        shared_handle: u64,
+    },
 }
 
 impl FrameSurface {
     /// 返回表面像素宽度。
-    pub fn width(&self) -> u32 { match self { Self::Cpu { width, .. } | Self::GpuHandle { width, .. } => *width } }
+    pub fn width(&self) -> u32 {
+        match self {
+            Self::Cpu { width, .. } | Self::GpuHandle { width, .. } => *width,
+        }
+    }
     /// 返回表面像素高度。
-    pub fn height(&self) -> u32 { match self { Self::Cpu { height, .. } | Self::GpuHandle { height, .. } => *height } }
+    pub fn height(&self) -> u32 {
+        match self {
+            Self::Cpu { height, .. } | Self::GpuHandle { height, .. } => *height,
+        }
+    }
     /// 返回表面像素格式。
     pub fn pixel_format(&self) -> PixelFormat {
-        match self { Self::Cpu { pixel_format, .. } | Self::GpuHandle { pixel_format, .. } => *pixel_format }
+        match self {
+            Self::Cpu { pixel_format, .. } | Self::GpuHandle { pixel_format, .. } => *pixel_format,
+        }
     }
     /// 判断当前表面是否位于 GPU 显存零拷贝路径。
-    pub fn is_gpu_surface(&self) -> bool { matches!(self, Self::GpuHandle { .. }) }
+    pub fn is_gpu_surface(&self) -> bool {
+        matches!(self, Self::GpuHandle { .. })
+    }
 }
 
 /// macOS 零拷贝硬件解码视频表面：直接持有 `IOSurface`-backed `CFRetained<CVPixelBuffer>`，
@@ -272,10 +300,7 @@ pub struct D3d11SharedVideoSurface {
 impl D3d11SharedVideoSurface {
     /// 尝试导出底层纹理的共享 DXGI 句柄（仅当纹理以 `SHARED` 标志创建时可用）。
     pub fn try_shared_handle(&self) -> Option<u64> {
-        use windows::{
-            Win32::Graphics::Dxgi::IDXGIResource,
-            core::Interface,
-        };
+        use windows::{Win32::Graphics::Dxgi::IDXGIResource, core::Interface};
         let dxgi: IDXGIResource = self.texture.cast().ok()?;
         // SAFETY: `IDXGIResource::GetSharedHandle` 仅查询只读句柄值，非共享纹理返回错误并安全转为 `None`。
         let handle = unsafe { dxgi.GetSharedHandle().ok()? };
@@ -302,25 +327,57 @@ pub enum DecodedSurface {
 impl DecodedSurface {
     /// 返回表面对应的协议帧序号。
     pub fn frame_seq(&self) -> u64 {
-        match self { #[cfg(target_os = "macos")] Self::GpuMac(s) => s.frame_seq, #[cfg(windows)] Self::GpuWin(s) => s.frame_seq, Self::CpuBgra(f) => f.frame_seq }
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::GpuMac(s) => s.frame_seq,
+            #[cfg(windows)]
+            Self::GpuWin(s) => s.frame_seq,
+            Self::CpuBgra(f) => f.frame_seq,
+        }
     }
     /// 返回表面像素宽度。
     pub fn width(&self) -> u32 {
-        match self { #[cfg(target_os = "macos")] Self::GpuMac(s) => s.width, #[cfg(windows)] Self::GpuWin(s) => s.width, Self::CpuBgra(f) => f.width }
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::GpuMac(s) => s.width,
+            #[cfg(windows)]
+            Self::GpuWin(s) => s.width,
+            Self::CpuBgra(f) => f.width,
+        }
     }
     /// 返回表面像素高度。
     pub fn height(&self) -> u32 {
-        match self { #[cfg(target_os = "macos")] Self::GpuMac(s) => s.height, #[cfg(windows)] Self::GpuWin(s) => s.height, Self::CpuBgra(f) => f.height }
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::GpuMac(s) => s.height,
+            #[cfg(windows)]
+            Self::GpuWin(s) => s.height,
+            Self::CpuBgra(f) => f.height,
+        }
     }
     /// 返回单帧解码微秒耗时。
     pub fn decode_time_us(&self) -> u32 {
-        match self { #[cfg(target_os = "macos")] Self::GpuMac(s) => s.decode_time_us, #[cfg(windows)] Self::GpuWin(s) => s.decode_time_us, Self::CpuBgra(f) => f.decode_time_us }
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::GpuMac(s) => s.decode_time_us,
+            #[cfg(windows)]
+            Self::GpuWin(s) => s.decode_time_us,
+            Self::CpuBgra(f) => f.decode_time_us,
+        }
     }
     /// 判断当前帧是否走 GPU 零拷贝表面（无 CPU 回读与每帧 `Vec<u8>` 分配）。
-    pub fn is_gpu_surface(&self) -> bool { !matches!(self, Self::CpuBgra(_)) }
+    pub fn is_gpu_surface(&self) -> bool {
+        !matches!(self, Self::CpuBgra(_))
+    }
     /// 若为 CPU BGRA8 帧且需要回收内存，则取出其底层 `Vec<u8>` 交还缓冲池。
     pub fn into_recyclable_cpu_buf(self) -> Option<Vec<u8>> {
-        match self { Self::CpuBgra(frame) => Some(frame.data), #[cfg(target_os = "macos")] Self::GpuMac(_) => None, #[cfg(windows)] Self::GpuWin(_) => None }
+        match self {
+            Self::CpuBgra(frame) => Some(frame.data),
+            #[cfg(target_os = "macos")]
+            Self::GpuMac(_) => None,
+            #[cfg(windows)]
+            Self::GpuWin(_) => None,
+        }
     }
 }
 
@@ -371,7 +428,10 @@ impl<T> AtomicLatestFrameSlot<T> {
     /// 创建空的深度=1 最新帧槽。
     pub fn new() -> Self {
         Self {
-            state: Mutex::new(LatestSlotState { frame: None, closed: false }),
+            state: Mutex::new(LatestSlotState {
+                frame: None,
+                closed: false,
+            }),
             ready: Condvar::new(),
             wakeup: Mutex::new(None),
             pushed: AtomicU64::new(0),
@@ -431,7 +491,9 @@ impl<T> AtomicLatestFrameSlot<T> {
                 return None;
             }
             let wait_for = deadline.saturating_duration_since(now);
-            let (next_guard, wait_res) = self.ready.wait_timeout(guard, wait_for)
+            let (next_guard, wait_res) = self
+                .ready
+                .wait_timeout(guard, wait_for)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             guard = next_guard;
             if wait_res.timed_out() {
@@ -477,5 +539,7 @@ impl<T> AtomicLatestFrameSlot<T> {
 }
 
 impl<T> Default for AtomicLatestFrameSlot<T> {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }

@@ -39,8 +39,6 @@ pub use win_drop_target::{
     normalized_drop_to_screen_point, resolve_drop_target_dir_at_point,
     resolve_system_default_drop_dir,
 };
-#[cfg(windows)]
-pub use win_virtual_file_drop::{create_virtual_file_data_object, create_virtual_file_stream};
 pub use win_virtual_file_drop::{
     DragOutCompleteCallback, VirtualFileClipboardSession, VirtualFileDragHandle,
     VirtualFileDragOutcome, begin_virtual_file_drag_out, configure_service_worker_com_security,
@@ -48,3 +46,5 @@ pub use win_virtual_file_drop::{
     place_virtual_files_on_clipboard, spawn_virtual_file_drag_out,
     spawn_virtual_file_drag_with_runner, unix_secs_to_win32_filetime,
 };
+#[cfg(windows)]
+pub use win_virtual_file_drop::{create_virtual_file_data_object, create_virtual_file_stream};

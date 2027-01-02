@@ -216,7 +216,9 @@ pub fn build_takeover_conflict_presentation(
     }
 }
 
-pub use crate::session::overlays_failed_copy::{build_failed_card_copy_text, build_takeover_conflict_copy_text};
+pub use crate::session::overlays_failed_copy::{
+    build_failed_card_copy_text, build_takeover_conflict_copy_text,
+};
 
 /// 渲染认证失败、远端拒绝接入或媒体管线启动失败后的克制 Apple HIG 恢复卡片。
 ///

@@ -14,9 +14,7 @@ use std::{
 use tokio::{io::ReadBuf, net::UdpSocket, time::Instant};
 
 use crate::{
-    oob_punch_engine::{
-        CHALLENGE_INTERVAL, NOMINATED, Path, REPLY_QUEUE_CAP,
-    },
+    oob_punch_engine::{CHALLENGE_INTERVAL, NOMINATED, Path, REPLY_QUEUE_CAP},
     oob_punch_schedule::MAX_PEER_REFLEXIVE,
     oob_punch_targets::PunchSchedule,
 };
@@ -88,7 +86,13 @@ impl Attempt {
     }
 
     /// 插入路径证据；对 peer-reflexive 严格应用上限并在满池时淘汰最早未验证候选。
-    pub(crate) fn insert_path(&mut self, path: Path, routable: bool, peer_reflexive: bool, now: Instant) {
+    pub(crate) fn insert_path(
+        &mut self,
+        path: Path,
+        routable: bool,
+        peer_reflexive: bool,
+        now: Instant,
+    ) {
         if self.paths.contains_key(&path) {
             return;
         }
@@ -232,4 +236,3 @@ pub(crate) async fn receive(
     })
     .await
 }
-

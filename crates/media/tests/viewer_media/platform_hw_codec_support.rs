@@ -156,7 +156,9 @@ fn effective_guard_state_preserves_all_nine_states_and_explicit_precedence() {
 /// 验证纯短路结果的策略顺序与软件报告。
 #[test]
 fn pure_probe_short_circuit_honors_disable_precedence_and_software_report() {
-    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     let unsupported = try_short_circuit_isolated_probe_for_platform(false, false, true, false)
         .expect("unsupported platform must short circuit");
     assert_eq!(
@@ -222,7 +224,9 @@ impl Drop for TestDir {
 /// 验证注入的不支持平台在强制重测时也不启动子进程或触碰熔断文件。
 #[test]
 fn injected_unsupported_platform_never_spawns_probe_even_when_forced() {
-    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     let _lock = GLOBAL_PROBE_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -321,7 +325,9 @@ fn injected_unsupported_platform_never_spawns_probe_even_when_forced() {
 #[cfg(target_os = "linux")]
 #[test]
 fn real_unsupported_platform_public_probe_entries_never_spawn_or_touch_guard_file() {
-    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     let _lock = GLOBAL_PROBE_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

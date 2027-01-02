@@ -261,12 +261,13 @@ try {{
         reason: format!("写入 Explorer 提权跳板脚本失败：{err}"),
     })?;
 
-    let quoted_script = quote_windows_command_arg(&script_path.to_string_lossy(), true).map_err(
-        |err| InfraError::SystemControl {
-            action: "launch_elevated_host_driver_setup",
-            reason: format!("构造 Explorer 提权跳板参数失败：{err}"),
-        },
-    )?;
+    let quoted_script =
+        quote_windows_command_arg(&script_path.to_string_lossy(), true).map_err(|err| {
+            InfraError::SystemControl {
+                action: "launch_elevated_host_driver_setup",
+                reason: format!("构造 Explorer 提权跳板参数失败：{err}"),
+            }
+        })?;
     let ps_exe = resolve_windows_powershell_exe();
     let ps_args = format!(
         "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File {quoted_script}"

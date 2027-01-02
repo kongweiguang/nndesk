@@ -156,12 +156,11 @@ pub(super) fn hkcu_run_read_raw_value(value_name: &str) -> Result<Option<String>
     for _ in 0..2 {
         let word_len = (data_len as usize).div_ceil(size_of::<u16>()).max(1);
         buf.resize(word_len, 0);
-        let mut cap_bytes = u32::try_from(buf.len() * size_of::<u16>()).map_err(|_| {
-            InfraError::SystemControl {
+        let mut cap_bytes =
+            u32::try_from(buf.len() * size_of::<u16>()).map_err(|_| InfraError::SystemControl {
                 action: "windows_autostart",
                 reason: format!("注册表值 {value_name} 长度超出上限"),
-            }
-        })?;
+            })?;
         // SAFETY: `hkey` 有效且 `buf` 已按字节容量对齐分配。
         read_rc = unsafe {
             RegQueryValueExW(
@@ -230,16 +229,13 @@ pub(super) fn hkcu_run_set_enabled(
         if create_rc != 0 {
             return Err(InfraError::SystemControl {
                 action: "windows_autostart",
-                reason: format!(
-                    "创建或打开 HKCU\\{WINDOWS_RUN_SUBKEY} 失败（错误码 {create_rc}）"
-                ),
+                reason: format!("创建或打开 HKCU\\{WINDOWS_RUN_SUBKEY} 失败（错误码 {create_rc}）"),
             });
         }
         let _key_guard = OwnedHkey(hkey);
         let cmd_w = to_wide_null(cmd);
-        let byte_len = u32::try_from(cmd_w.len() * size_of::<u16>()).map_err(|_| {
-            InfraError::invalid_input("command_line", "开机自启命令行长度超出上限")
-        })?;
+        let byte_len = u32::try_from(cmd_w.len() * size_of::<u16>())
+            .map_err(|_| InfraError::invalid_input("command_line", "开机自启命令行长度超出上限"))?;
         // SAFETY: `hkey` 为有效注册表键句柄，`value_w` 与 `cmd_w` 均以 NUL 结尾且 `byte_len` 已校验不溢出 `u32`。
         let set_rc = unsafe {
             RegSetValueExW(

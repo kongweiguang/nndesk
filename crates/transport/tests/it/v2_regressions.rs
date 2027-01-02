@@ -55,17 +55,18 @@ fn slab_pool_freeze_copy_preserves_bytes() {
 /// B12：2 个国内 STUN 一致 + 1 个海外 STUN 返回矛盾映射时，绝不得升级为全局 EIM 或 `confirmed_cone`。
 #[test]
 fn stun_global_eim_rejects_any_contradicting_observation() {
-    let sample = |ip: [u8; 4], port: u16, tx: u8, order: usize, mapped_ip: [u8; 4], mapped_port: u16| {
-        StunObservationSample {
-            server_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::from(ip)), port),
-            logical_tx_id: [tx; 12],
-            send_order: order,
-            response_origin: None,
-            other_addr: None,
-            mapped_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::from(mapped_ip)), mapped_port),
-            rtt_ms: 15,
-        }
-    };
+    let sample =
+        |ip: [u8; 4], port: u16, tx: u8, order: usize, mapped_ip: [u8; 4], mapped_port: u16| {
+            StunObservationSample {
+                server_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::from(ip)), port),
+                logical_tx_id: [tx; 12],
+                send_order: order,
+                response_origin: None,
+                other_addr: None,
+                mapped_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::from(mapped_ip)), mapped_port),
+                rtt_ms: 15,
+            }
+        };
 
     // 2 个不同服务器 IP 完全一致 -> 合法全局 EIM。
     let consensus = [
@@ -73,7 +74,10 @@ fn stun_global_eim_rejects_any_contradicting_observation() {
         sample([8, 8, 8, 8], 3478, 2, 1, [203, 0, 113, 10], 40000),
     ];
     let ok = classify_stun_samples(50000, &consensus);
-    assert_eq!(ok.v3_evidence.global_mapping, MappingBehavior::EndpointIndependent);
+    assert_eq!(
+        ok.v3_evidence.global_mapping,
+        MappingBehavior::EndpointIndependent
+    );
     assert!(ok.confirmed_cone);
     assert_eq!(ok.topology, StunNatTopology::Cone);
 

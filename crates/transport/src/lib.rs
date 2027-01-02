@@ -4,9 +4,9 @@
 //! @author kongweiguang
 
 pub mod abr;
-pub(crate) mod abr_types;
 pub mod abr_config;
 pub(crate) mod abr_eval;
+pub(crate) mod abr_types;
 pub mod bulk_stream;
 mod control_cutover;
 pub mod control_decode;
@@ -31,9 +31,9 @@ pub(crate) mod negotiated_traversal;
 pub mod net_env;
 pub(crate) mod net_env_mdns;
 pub(crate) mod net_env_probe;
-pub mod oob_punch_engine;
 pub(crate) mod oob_punch_attempt;
 pub(crate) mod oob_punch_drive;
+pub mod oob_punch_engine;
 pub(crate) mod oob_punch_schedule;
 pub(crate) mod oob_punch_targets;
 pub mod oob_punch_wire;
@@ -145,11 +145,6 @@ pub use force_relay::{
     classify_force_relay_paths, resolve_force_relay_url,
 };
 pub use multiplexer::IrohPeerTransport;
-pub use peer_conn::PeerConn;
-pub use slab_pool::{
-    BytesMutSlabPool, DEFAULT_DATAGRAM_SLOT_BYTES, DEFAULT_MAX_RETAINED_SLOT_BYTES,
-    DEFAULT_VIDEO_SLAB_SLOTS, INITIAL_READ_CAP_BYTES,
-};
 pub use net_env::{
     COMMON_LOCAL_PROXY_PORTS, InterfaceAddrSample, LOCAL_PROXY_PROBE_TIMEOUT, LocalNetEnvProbe,
     collect_os_interface_samples, detect_local_interface_env, detect_local_network_env,
@@ -165,7 +160,12 @@ pub use nndesk_application::ports::transport::{
     LanDiscovery, PeerAddress, PeerConnectionStats, PeerTransport, RelayPolicy, TransportEndpoint,
     VideoSendBackpressureToken,
 };
+pub use peer_conn::PeerConn;
 pub use proxy::{normalize_http_proxy_url, parse_windows_proxy_server, resolve_system_http_proxy};
+pub use slab_pool::{
+    BytesMutSlabPool, DEFAULT_DATAGRAM_SLOT_BYTES, DEFAULT_MAX_RETAINED_SLOT_BYTES,
+    DEFAULT_VIDEO_SLAB_SLOTS, INITIAL_READ_CAP_BYTES,
+};
 pub use stats::{
     BASELINE_MIN_RTT_WINDOW, ConnectionPathSnapshot, IpAddressScope, SHORT_MIN_RTT_WINDOW,
     SlidingMinRttTracker, aggregate_sliding_loss_pct, classify_ip_address_scope,

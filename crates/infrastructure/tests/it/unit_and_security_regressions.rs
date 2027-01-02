@@ -15,9 +15,7 @@ use nndesk_infrastructure::{
     SettingsRecoveryState, TomlSettingsStore,
     platform::{
         clipboard_codec::{ClipboardChunkAssembler, ClipboardImageChunk},
-        privacy_curtain_artwork::{
-            rasterize_aa_rounded_rect_bgra, rasterize_radial_glow_bgra,
-        },
+        privacy_curtain_artwork::{rasterize_aa_rounded_rect_bgra, rasterize_radial_glow_bgra},
         virtual_file_source::{
             VirtualFileChunkSource, VirtualFileError,
             promise_cache::{PasteboardPromiseStageCache, PasteboardPromiseTreeEntry},
@@ -219,9 +217,7 @@ mod win_window_fit_unit_tests {
     use windows::{
         Win32::UI::{
             Input::KeyboardAndMouse::{KEYEVENTF_KEYUP, VK_CONTROL, VK_OEM_PLUS},
-            WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPED,
-            },
+            WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPED},
         },
         core::w,
     };

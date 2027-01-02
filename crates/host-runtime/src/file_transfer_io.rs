@@ -556,11 +556,7 @@ async fn prepare_part_file_for_resume(
 }
 
 /// 尽力向对端回发 `FileTransferFrame::Reject`，避免对端长时间等待确认。
-pub async fn send_file_reject(
-    stream: &dyn BulkStream,
-    transfer_id: TransferId,
-    reason: String,
-) {
+pub async fn send_file_reject(stream: &dyn BulkStream, transfer_id: TransferId, reason: String) {
     let _ = stream
         .send_frame(&BulkFrame::FileTransfer(FileTransferFrame::Reject {
             transfer_id,

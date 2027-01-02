@@ -6,8 +6,7 @@ use iroh::endpoint::{ReadError, RecvStream, VarInt};
 use nndesk_protocol::{FrameFlags, VIDEO_FRAME_HEADER_SIZE, WireVideoCodec};
 
 use crate::{
-    video_incoming_queue::MAX_TRACKED_DISPLAYS,
-    video_sender::STILL_REFINEMENT_RESET_ERROR_CODE,
+    video_incoming_queue::MAX_TRACKED_DISPLAYS, video_sender::STILL_REFINEMENT_RESET_ERROR_CODE,
 };
 
 /// 单条入站视频 GoP Uni-Stream 读取结束的显式分类结果。
@@ -57,7 +56,6 @@ pub fn salvage_partial_header_attribution(header_prefix: &[u8]) -> (Option<u16>,
         (None, None)
     }
 }
-
 
 pub(crate) enum HeaderReadResult {
     Complete([u8; VIDEO_FRAME_HEADER_SIZE]),
@@ -122,4 +120,3 @@ pub(crate) async fn read_header_preserving_prefix(recv: &mut RecvStream) -> Head
     }
     HeaderReadResult::Complete(buf)
 }
-

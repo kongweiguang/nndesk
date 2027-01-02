@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-
 use crate::ole_async_support;
 use std::{
     sync::{Arc, Barrier},

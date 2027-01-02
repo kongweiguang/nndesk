@@ -12,9 +12,7 @@ use std::sync::{
 use crate::quic_adapter::QuicConn;
 use iroh::endpoint::{ReadError, RecvStream, VarInt};
 use nndesk_application::ports::transport::IncomingVideoFrame;
-use nndesk_protocol::{
-    DatagramPacket, FrameFlags, VIDEO_FRAME_HEADER_SIZE, VideoFrameHeader,
-};
+use nndesk_protocol::{DatagramPacket, FrameFlags, VIDEO_FRAME_HEADER_SIZE, VideoFrameHeader};
 use tokio::{sync::Semaphore, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, trace, warn};
@@ -36,8 +34,8 @@ pub type DeliveryFeedbackCallback = Arc<dyn Fn(DatagramPacket) + Send + Sync>;
 
 const MAX_CONCURRENT_VIDEO_RECEIVERS: usize = 16;
 
-pub use crate::video_receiver_header::{VideoGopStreamOutcome, salvage_partial_header_attribution};
 use crate::video_receiver_header::{HeaderReadResult, read_header_preserving_prefix};
+pub use crate::video_receiver_header::{VideoGopStreamOutcome, salvage_partial_header_attribution};
 
 /// Plane 2 视频接收循环的交付反馈上下文，收拢协商门禁、回传回调与多屏追踪状态。
 pub struct VideoReceiverFeedbackConfig {

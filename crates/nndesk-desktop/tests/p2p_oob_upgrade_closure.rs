@@ -5,7 +5,7 @@ use nndesk_desktop::account_sync::extract_startup_custom_relay_hint;
 use nndesk_desktop::server_client::ServerHealthResponse;
 use serde_json::json;
 
-#[path = "../../transport/tests/support/punch_proxy.rs"]
+#[path = "../../transport/tests/it/support/punch_proxy.rs"]
 mod punch_proxy;
 
 /// 覆盖旧服缺省与双栈字面地址，防止使用中继 HTTP 端口代替 STUN 端口。

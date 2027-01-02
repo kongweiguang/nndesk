@@ -9,7 +9,11 @@ use std::sync::Arc;
 use gpui_kit::{
     AnyElement, Context, FontWeight, Hsla, Pixels, SharedString, TestSupportExt as _, Window,
     assets::IconName,
-    component::{Disableable as _, Icon, Sizable as _, button::{Button, ButtonVariants as _}, input::Input},
+    component::{
+        Disableable as _, Icon, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        input::Input,
+    },
     div,
     prelude::*,
     px,
@@ -38,14 +42,30 @@ pub(in crate::console) fn render_modal_header(
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
     div()
-        .flex().items_center().justify_between().gap(px(8.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
         .child(
-            div().flex().items_center().gap(px(8.0))
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
                 .child(Icon::new(icon).small().text_color(icon_color))
-                .child(div().text_size(theme.text_heading).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(title)),
+                .child(
+                    div()
+                        .text_size(theme.text_heading)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.foreground)
+                        .child(title),
+                ),
         )
         .child(
-            Button::new(close_id).ghost().xsmall().disabled(close_disabled).icon(IconName::X)
+            Button::new(close_id)
+                .ghost()
+                .xsmall()
+                .disabled(close_disabled)
+                .icon(IconName::X)
                 .on_click(cx.listener(|view, _, window, cx| {
                     view.close_modal_and_clear_lan_credential(window, cx);
                 })),
@@ -69,7 +89,12 @@ fn render_rename_modal(
     on_save: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
-    let RenameModalSpec { title, hint, id_prefix, busy } = spec;
+    let RenameModalSpec {
+        title,
+        hint,
+        id_prefix,
+        busy,
+    } = spec;
     let error_note = view.rename_error.clone();
     let close_id = if id_prefix == "modal-rename" {
         "modal-rename-close"
@@ -91,8 +116,17 @@ fn render_rename_modal(
             busy,
             cx,
         ))
-        .child(div().text_size(theme.text_xs).text_color(theme.muted).child(hint))
-        .child(Input::new(&view.rename_device_input).id("rename_device_input").disabled(busy))
+        .child(
+            div()
+                .text_size(theme.text_xs)
+                .text_color(theme.muted)
+                .child(hint),
+        )
+        .child(
+            Input::new(&view.rename_device_input)
+                .id("rename_device_input")
+                .disabled(busy),
+        )
         .when_some(error_note, |box_el, err| {
             box_el.child(
                 div()
@@ -106,9 +140,32 @@ fn render_rename_modal(
             )
         })
         .child(
-            div().flex().items_center().justify_end().gap(px(8.0)).pt(px(4.0))
-                .child(action_button(cancel_id, ActionButtonVariant::Secondary, t("console.modal.cancel"), None, busy, cx.listener(|view, _, _, cx| view.close_modal(cx))))
-                .child(action_button(save_id, ActionButtonVariant::Primary, if busy { t("console.modal.saving") } else { t("console.modal.save") }, None, busy, on_save)),
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .pt(px(4.0))
+                .child(action_button(
+                    cancel_id,
+                    ActionButtonVariant::Secondary,
+                    t("console.modal.cancel"),
+                    None,
+                    busy,
+                    cx.listener(|view, _, _, cx| view.close_modal(cx)),
+                ))
+                .child(action_button(
+                    save_id,
+                    ActionButtonVariant::Primary,
+                    if busy {
+                        t("console.modal.saving")
+                    } else {
+                        t("console.modal.save")
+                    },
+                    None,
+                    busy,
+                    on_save,
+                )),
         )
         .into_any_element()
 }
@@ -157,7 +214,12 @@ fn render_confirm_modal(
             confirm_disabled,
             cx,
         ))
-        .child(div().text_size(theme.text_sm).text_color(theme.muted).child(body))
+        .child(
+            div()
+                .text_size(theme.text_sm)
+                .text_color(theme.muted)
+                .child(body),
+        )
         .child(
             div()
                 .flex()
@@ -205,11 +267,9 @@ fn spawn_delete_device(
         return;
     }
     let context = match view.active_modal.as_ref() {
-        Some(ConsoleModal::ConfirmDeleteDevice { device_id, context, .. })
-            if *device_id == target_id =>
-        {
-            context.clone()
-        }
+        Some(ConsoleModal::ConfirmDeleteDevice {
+            device_id, context, ..
+        }) if *device_id == target_id => context.clone(),
         _ => return,
     };
     view.delete_busy = true;
@@ -266,7 +326,10 @@ fn power_action_copy(
         ),
         RemotePowerAction::Shutdown => (
             t("console.modal.power_shutdown_title"),
-            tf("console.modal.power_shutdown_body", &[("name", device_name)]),
+            tf(
+                "console.modal.power_shutdown_body",
+                &[("name", device_name)],
+            ),
             t("console.modal.power_shutdown_confirm"),
             t("console.modal.power_shutdown_done"),
         ),
@@ -327,7 +390,11 @@ pub fn render_console_modal(
             cx.listener(|view, _, _, cx| view.submit_rename_local_device(cx)),
             cx,
         ),
-        ConsoleModal::ConfirmDeleteDevice { device_id, device_name, context } => {
+        ConsoleModal::ConfirmDeleteDevice {
+            device_id,
+            device_name,
+            context,
+        } => {
             let target_id = *device_id;
             let display_name = device_name.clone();
             let delete_busy = view.delete_busy;
@@ -359,10 +426,15 @@ pub fn render_console_modal(
                 cx,
             )
         }
-        ConsoleModal::ConfirmPowerAction { device_id, device_name, action } => {
+        ConsoleModal::ConfirmPowerAction {
+            device_id,
+            device_name,
+            action,
+        } => {
             let target_id = *device_id;
             let power_action = *action;
-            let (title, body, confirm_label, done_msg) = power_action_copy(power_action, device_name);
+            let (title, body, confirm_label, done_msg) =
+                power_action_copy(power_action, device_name);
             render_confirm_modal(
                 ConfirmModalSpec {
                     theme,
@@ -386,16 +458,24 @@ pub fn render_console_modal(
                 cx,
             )
         }
-        ConsoleModal::ConnectLanPeer { peer_name, peer_address_label, peer_os, .. } => {
-            quick_assist_lan_connect::render_lan_connect_modal(
-                view, peer_name, peer_address_label, *peer_os, theme, cx,
-            )
-        }
-        ConsoleModal::PromptPeerPassword { peer_name, peer_os, .. } => {
-            crate::console::peer_password_modal::render_peer_password_modal(
-                view, peer_name, *peer_os, theme, cx,
-            )
-        }
+        ConsoleModal::ConnectLanPeer {
+            peer_name,
+            peer_address_label,
+            peer_os,
+            ..
+        } => quick_assist_lan_connect::render_lan_connect_modal(
+            view,
+            peer_name,
+            peer_address_label,
+            *peer_os,
+            theme,
+            cx,
+        ),
+        ConsoleModal::PromptPeerPassword {
+            peer_name, peer_os, ..
+        } => crate::console::peer_password_modal::render_peer_password_modal(
+            view, peer_name, *peer_os, theme, cx,
+        ),
         ConsoleModal::ConfigureWol { device_id, .. } => {
             wol_modal::render_wol_modal_card(view, *device_id, theme, window, cx)
         }
@@ -434,7 +514,9 @@ pub fn render_console_modal(
                 cx,
             )
         }
-        ConsoleModal::ConfirmClearUnattendedPassword { fallback_to_pin_only } => {
+        ConsoleModal::ConfirmClearUnattendedPassword {
+            fallback_to_pin_only,
+        } => {
             let fallback = *fallback_to_pin_only;
             let body = if fallback {
                 t("console.modal.clear_unattended_body_fallback")

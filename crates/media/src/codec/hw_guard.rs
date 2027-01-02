@@ -494,4 +494,3 @@ pub fn current_gpu_driver_fingerprint() -> String {
         format!("os:{}", env::consts::OS)
     }
 }
-

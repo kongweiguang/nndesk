@@ -2,8 +2,10 @@
 //!
 //! @author kongweiguang
 
+use super::settings_drivers::{
+    AudioDriverAction, DisplayDriverAction, DriverActionTarget, DriverBusyState,
+};
 use crate::bridge::PeripheralDriverSnapshot;
-use super::settings_drivers::{AudioDriverAction, DisplayDriverAction, DriverActionTarget, DriverBusyState};
 use crate::{
     bridge::{DriverReadiness, VirtualAudioDriverSummary, VirtualDisplayDriverSummary},
     i18n::{t, tf},

@@ -21,13 +21,13 @@ use crate::{
         quick_assist::{compact_ticket, format_pin},
         settings_tabs::{SettingStatusTone, setting_status_indicator},
     },
-    theme::{
-        ThemeTokens,
-        ui_surface::status_dot,
-    },
+    theme::{ThemeTokens, ui_surface::status_dot},
 };
 
-use super::{render_alert_banner, render_credential_box, render_field_section, small_icon_button, slot_container, model};
+use super::{
+    model, render_alert_banner, render_credential_box, render_field_section, slot_container,
+    small_icon_button,
+};
 use model::*;
 
 /// 渲染「本机协助票据 (Iroh P2P)」及中继在线状态与单键复制按钮，复制前二次校验委派服务与票据有效性。
@@ -269,7 +269,9 @@ pub(super) fn render_primary_action_button(
     };
 
     btn.on_click(cx.listener(move |v, _, w, cx| match action {
-        LocalAssistPrimaryAction::CopyShareBundle => super::actions::copy_verified_share_bundle(v, cx),
+        LocalAssistPrimaryAction::CopyShareBundle => {
+            super::actions::copy_verified_share_bundle(v, cx)
+        }
         LocalAssistPrimaryAction::CopyTicketOnly => super::actions::copy_verified_ticket(
             v,
             crate::i18n::t("console.assist_local.copied_ticket_unattended_notice"),
@@ -281,4 +283,3 @@ pub(super) fn render_primary_action_button(
     }))
     .into_any_element()
 }
-

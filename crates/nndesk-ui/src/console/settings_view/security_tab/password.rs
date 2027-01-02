@@ -19,10 +19,7 @@ use crate::{
     console::{
         MainConsoleView, PendingUnattendedPasswordOp,
         modals::ConsoleModal,
-        settings_tabs::{
-            SettingStatusTone,
-            setting_status_indicator,
-        },
+        settings_tabs::{SettingStatusTone, setting_status_indicator},
     },
     i18n::t,
     theme::ThemeTokens,
@@ -191,4 +188,3 @@ pub(super) fn render_inactive_password_manage_row(
         ))
         .into_any_element()
 }
-

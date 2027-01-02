@@ -362,5 +362,4 @@ impl RemoteSessionView {
             Err(err) => self.show_error_banner(err, cx),
         }
     }
-
 }

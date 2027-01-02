@@ -105,13 +105,8 @@ impl UiAppBridge for InMemoryUiBridge {
                 return Err("请先登录自建服务器账号后再重新绑定本机".to_string());
             }
             guard.account.local_host_unbound = false;
-            if guard
-                .account
-                .sync_summary
-                .contains("本机已解绑")
-            {
-                guard.account.sync_summary =
-                    "本机已重新绑定".to_string();
+            if guard.account.sync_summary.contains("本机已解绑") {
+                guard.account.sync_summary = "本机已重新绑定".to_string();
             }
             Ok(())
         })
@@ -311,9 +306,10 @@ impl UiAppBridge for InMemoryUiBridge {
     fn disconnect_device_sessions(&self, device_id: &DeviceId) -> Result<(), String> {
         self.with_mut(|guard| {
             if guard.active_sessions.remove(device_id).unwrap_or(0) == 0 {
-                return Err(
-                    nndesk_ui::i18n::t("common.bridge.err_no_active_session_to_disconnect").to_owned(),
-                );
+                return Err(nndesk_ui::i18n::t(
+                    "common.bridge.err_no_active_session_to_disconnect",
+                )
+                .to_owned());
             }
             Ok(())
         })
@@ -410,9 +406,7 @@ impl UiAppBridge for InMemoryUiBridge {
             });
         }
         if trimmed.chars().count() < 6 {
-            return Err(
-                "无人值守密码长度至少需要 6 位".to_owned(),
-            );
+            return Err("无人值守密码长度至少需要 6 位".to_owned());
         }
         self.with_mut(|guard| {
             guard.unattended_password_configured = true;
@@ -707,8 +701,7 @@ impl UiAppBridge for InMemoryUiBridge {
             }
             guard.peripheral_drivers.virtual_display.readiness = DriverReadiness::Ready;
             guard.peripheral_drivers.virtual_display.driver_label = "MttVDD".to_owned();
-            guard.peripheral_drivers.virtual_display.detail =
-                "已就绪 · MttVDD".to_owned();
+            guard.peripheral_drivers.virtual_display.detail = "已就绪 · MttVDD".to_owned();
             guard.peripheral_drivers.virtual_display.can_install_bundled = false;
             guard
                 .peripheral_drivers
@@ -752,10 +745,8 @@ impl UiAppBridge for InMemoryUiBridge {
                 return Err(err);
             }
             guard.peripheral_drivers.virtual_audio.readiness = DriverReadiness::Ready;
-            guard.peripheral_drivers.virtual_audio.driver_label =
-                "Steam 虚拟声卡".to_owned();
-            guard.peripheral_drivers.virtual_audio.detail =
-                "已就绪 · Steam 虚拟声卡".to_owned();
+            guard.peripheral_drivers.virtual_audio.driver_label = "Steam 虚拟声卡".to_owned();
+            guard.peripheral_drivers.virtual_audio.detail = "已就绪 · Steam 虚拟声卡".to_owned();
             guard
                 .peripheral_drivers
                 .virtual_audio
@@ -775,8 +766,7 @@ impl UiAppBridge for InMemoryUiBridge {
                         0,
                         DriverChoiceOption {
                             id: "steam_streaming".to_owned(),
-                            label: "Steam 虚拟声卡 · Steam Streaming Microphone"
-                                .to_owned(),
+                            label: "Steam 虚拟声卡 · Steam Streaming Microphone".to_owned(),
                             detail: "Steam Streaming Microphone".to_owned(),
                             ready: true,
                         },
@@ -809,9 +799,7 @@ impl UiAppBridge for InMemoryUiBridge {
                     .update_status
                     .unavailable_reason
                     .clone()
-                    .unwrap_or_else(|| {
-                        "当前构建未配置更新信任根".to_owned()
-                    }));
+                    .unwrap_or_else(|| "当前构建未配置更新信任根".to_owned()));
             }
             match guard.update_status.phase {
                 nndesk_ui::bridge::UpdatePhase::Checking => Ok(()),
@@ -836,9 +824,7 @@ impl UiAppBridge for InMemoryUiBridge {
                     .update_status
                     .manual_update_reason
                     .clone()
-                    .unwrap_or_else(|| {
-                        "当前安装形态需前往发布页手动更新".to_owned()
-                    }));
+                    .unwrap_or_else(|| "当前安装形态需前往发布页手动更新".to_owned()));
             }
             match &guard.update_status.phase {
                 nndesk_ui::bridge::UpdatePhase::Available {
@@ -888,7 +874,8 @@ impl UiAppBridge for InMemoryUiBridge {
             nndesk_ui::bridge::UpdatePhase::ReadyToInstall { version, .. } => {
                 let ver = version.clone();
                 guard.install_restart_count = guard.install_restart_count.saturating_add(1);
-                guard.update_status.phase = nndesk_ui::bridge::UpdatePhase::Installing { version: ver };
+                guard.update_status.phase =
+                    nndesk_ui::bridge::UpdatePhase::Installing { version: ver };
                 Ok(())
             }
             nndesk_ui::bridge::UpdatePhase::Installing { .. } => Ok(()),

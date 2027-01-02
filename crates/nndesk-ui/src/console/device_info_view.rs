@@ -7,12 +7,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, SharedString, TestSupportExt as _,
-    assets::IconName,
-    component::button::Button,
-    div,
-    prelude::*,
-    px,
+    AnyElement, Context, Div, FontWeight, SharedString, TestSupportExt as _, assets::IconName,
+    component::button::Button, div, prelude::*, px,
 };
 use nndesk_domain::{DeviceInfoItem, EndpointIdentity};
 
@@ -50,7 +46,12 @@ fn section_heading(theme: ThemeTokens, title: &'static str) -> Div {
 /// 构造统一对齐脊线的元数据行外壳：固定 `96px` 标签列 + `16px` 间距，不使用 `justify_between`。
 ///
 /// 多行直连地址行采用顶部对齐并将标签微调 `7px`，使标签文字中心对齐首条带边框地址胶囊文本基线。
-pub(super) fn meta_row_shell(theme: ThemeTokens, label: &'static str, first: bool, top_align: bool) -> Div {
+pub(super) fn meta_row_shell(
+    theme: ThemeTokens,
+    label: &'static str,
+    first: bool,
+    top_align: bool,
+) -> Div {
     let row = div()
         .flex()
         .gap(px(16.0))
@@ -94,7 +95,6 @@ fn value_slot(
         None => text.flex_1().into_any_element(),
     }
 }
-
 
 /// 渲染结构化详情卡片：上半「基本信息」，下半「网络与标识」，全部值支持原生划选与零截断换行。
 fn render_metadata_card(

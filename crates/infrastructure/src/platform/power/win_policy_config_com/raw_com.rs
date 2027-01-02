@@ -221,7 +221,11 @@ impl OwnedPolicyConfig {
     }
 
     /// 调用 vtable 索引 13 `SetDefaultEndpoint(wszDeviceId, role)`。
-    pub(super) fn set_default(&self, wide_device_id: &[u16], role: ERole) -> Result<(), InfraError> {
+    pub(super) fn set_default(
+        &self,
+        wide_device_id: &[u16],
+        role: ERole,
+    ) -> Result<(), InfraError> {
         // SAFETY: `self.0` 非空且由 `CoCreateInstance` 按精确 IID 返回，`wide_device_id` 以 NUL 结尾。
         let hr = unsafe {
             let vtbl = &*(*self.0).vtbl;

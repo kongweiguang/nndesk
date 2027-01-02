@@ -30,10 +30,10 @@ use std::{
     },
 };
 
+pub use self::defaults::collect_default_forbidden_roots;
 #[cfg(feature = "desktop")]
 use self::defaults::collect_system_service_allowed_roots;
 use self::defaults::default_console_identity_probe;
-pub use self::defaults::collect_default_forbidden_roots;
 pub use self::paths::{
     AuthorizedRootDirectory, canonical_compare_key, collect_restricted_root_directories,
     dir_modified_unix_secs, is_filesystem_root, is_path_within_root, normalize_display_path,
@@ -47,9 +47,9 @@ pub use self::types::{
     ClipboardOfferRollback, ConsoleIdentityProbe, FileAccessOperation, FileSessionTrust,
     HostFileAccessPolicy, MAX_OFFERED_CLIPBOARD_FILES,
 };
+use crate::error::InfraError;
 #[cfg(feature = "desktop")]
 use crate::platform::win_session::ActiveConsoleUserDirs;
-use crate::error::InfraError;
 
 /// 线程安全的被控端文件访问安全边界验证器（支持动态刷新剪贴板显式 Offer 文件白名单）。
 #[derive(Clone)]

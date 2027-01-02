@@ -24,7 +24,11 @@ use super::{DecodedSurfaceLayout, MfD3d11Context, StagingTextureCache, ensure_st
 /// 尝试零拷贝提取 `IMFDXGIBuffer` 背后的 `ID3D11Texture2D`、子资源切片索引与 `DXGI_FORMAT`。
 pub(crate) fn try_extract_dxgi_texture(
     buffer: &windows::Win32::Media::MediaFoundation::IMFMediaBuffer,
-) -> Option<(ID3D11Texture2D, u32, windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT)> {
+) -> Option<(
+    ID3D11Texture2D,
+    u32,
+    windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+)> {
     let dxgi_buf = buffer.cast::<IMFDXGIBuffer>().ok()?;
     let mut raw_tex: *mut c_void = ptr::null_mut();
     // SAFETY: 按 `ID3D11Texture2D::IID` 查询底层 DXGI 纹理句柄并交由 `from_raw` RAII 托管。
@@ -58,7 +62,9 @@ pub fn copy_dxgi_surface_to_scratch(
     let (src_tex, subresource, _) = try_extract_dxgi_texture(
         &dxgi_buf
             .cast::<windows::Win32::Media::MediaFoundation::IMFMediaBuffer>()
-            .map_err(|err| AppError::Media(format!("IMFDXGIBuffer 转 IMFMediaBuffer 失败：{err}")))?,
+            .map_err(|err| {
+                AppError::Media(format!("IMFDXGIBuffer 转 IMFMediaBuffer 失败：{err}"))
+            })?,
     )
     .ok_or_else(|| AppError::Media("IMFDXGIBuffer::GetResource 失败".to_owned()))?;
 
@@ -75,19 +81,33 @@ pub fn copy_dxgi_surface_to_scratch(
         DXGI_FORMAT_NV12 => (
             width as usize,
             true,
-            DecodedSurfaceLayout::Nv12 { stride_bytes: width },
+            DecodedSurfaceLayout::Nv12 {
+                stride_bytes: width,
+            },
         ),
         DXGI_FORMAT_P010 => {
             let stride = width
                 .checked_mul(2)
                 .ok_or_else(|| AppError::Media("P010 行字节宽度溢出".to_owned()))?;
-            (stride as usize, true, DecodedSurfaceLayout::P010 { stride_bytes: stride })
+            (
+                stride as usize,
+                true,
+                DecodedSurfaceLayout::P010 {
+                    stride_bytes: stride,
+                },
+            )
         }
         DXGI_FORMAT_AYUV => {
             let stride = width
                 .checked_mul(4)
                 .ok_or_else(|| AppError::Media("AYUV 行字节宽度溢出".to_owned()))?;
-            (stride as usize, false, DecodedSurfaceLayout::Ayuv { stride_bytes: stride })
+            (
+                stride as usize,
+                false,
+                DecodedSurfaceLayout::Ayuv {
+                    stride_bytes: stride,
+                },
+            )
         }
         other => {
             return Err(AppError::Media(format!(
@@ -161,11 +181,19 @@ pub(crate) unsafe fn copy_semiplanar_strided(
     // SAFETY: 调用方已校验边界覆盖 Y 与 UV 平面。
     unsafe {
         for row in 0..height {
-            ptr::copy_nonoverlapping(src_base.add(row * src_stride), dst_y.as_mut_ptr().add(row * row_bytes), row_bytes);
+            ptr::copy_nonoverlapping(
+                src_base.add(row * src_stride),
+                dst_y.as_mut_ptr().add(row * row_bytes),
+                row_bytes,
+            );
         }
         let uv_base = src_base.add(src_coded_height * src_stride);
         for row in 0..uv_rows {
-            ptr::copy_nonoverlapping(uv_base.add(row * src_stride), dst_uv.as_mut_ptr().add(row * row_bytes), row_bytes);
+            ptr::copy_nonoverlapping(
+                uv_base.add(row * src_stride),
+                dst_uv.as_mut_ptr().add(row * row_bytes),
+                row_bytes,
+            );
         }
     }
 }
@@ -185,7 +213,11 @@ pub(crate) unsafe fn copy_packed_rows_strided(
     // SAFETY: 调用方已校验 `src_base` 非空及有效步长与边界。
     unsafe {
         for row in 0..height {
-            ptr::copy_nonoverlapping(src_base.add(row * src_stride), dst_bytes.as_mut_ptr().add(row * row_bytes), row_bytes);
+            ptr::copy_nonoverlapping(
+                src_base.add(row * src_stride),
+                dst_bytes.as_mut_ptr().add(row * row_bytes),
+                row_bytes,
+            );
         }
     }
 }
@@ -214,15 +246,27 @@ pub(crate) unsafe fn copy_i420_planar_strided(
     // SAFETY: 调用方已校验 `src_base` 非空且三平面总内存覆盖 Y/U/V 全量有效行。
     unsafe {
         for row in 0..height {
-            ptr::copy_nonoverlapping(src_base.add(row * src_stride), dst_y.as_mut_ptr().add(row * row_bytes), row_bytes);
+            ptr::copy_nonoverlapping(
+                src_base.add(row * src_stride),
+                dst_y.as_mut_ptr().add(row * row_bytes),
+                row_bytes,
+            );
         }
         let u_base = src_base.add(src_coded_height * src_stride);
         for row in 0..uv_rows {
-            ptr::copy_nonoverlapping(u_base.add(row * src_uv_stride), dst_u.as_mut_ptr().add(row * uv_row_bytes), uv_row_bytes);
+            ptr::copy_nonoverlapping(
+                u_base.add(row * src_uv_stride),
+                dst_u.as_mut_ptr().add(row * uv_row_bytes),
+                uv_row_bytes,
+            );
         }
         let v_base = u_base.add(src_coded_uv_rows * src_uv_stride);
         for row in 0..uv_rows {
-            ptr::copy_nonoverlapping(v_base.add(row * src_uv_stride), dst_v.as_mut_ptr().add(row * uv_row_bytes), uv_row_bytes);
+            ptr::copy_nonoverlapping(
+                v_base.add(row * src_uv_stride),
+                dst_v.as_mut_ptr().add(row * uv_row_bytes),
+                uv_row_bytes,
+            );
         }
     }
 }

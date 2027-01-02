@@ -17,10 +17,7 @@ use gpui_kit::{
 };
 use nndesk_domain::TransferState;
 
-use crate::{
-    file_transfer::FileTransferView,
-    theme::ThemeTokens,
-};
+use crate::{file_transfer::FileTransferView, theme::ThemeTokens};
 
 /// 渲染底部 `220px`「传输列表」区：标题与 4 枚批量按钮、表头与可滚动任务表格。
 pub fn render_transfer_queue(
@@ -76,7 +73,9 @@ pub fn render_transfer_queue(
     } else {
         for item in &view.transfers {
             let confirming = view.confirming_cancel_transfer == Some(item.task.id);
-            rows = rows.child(super::queue_row::render_transfer_row(item, confirming, theme, cx));
+            rows = rows.child(super::queue_row::render_transfer_row(
+                item, confirming, theme, cx,
+            ));
         }
     }
 
@@ -315,4 +314,3 @@ pub fn format_display_transfer_path(raw: &str) -> String {
     }
     trimmed.to_owned()
 }
-

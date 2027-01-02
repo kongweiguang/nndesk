@@ -3,6 +3,6 @@
 //! @author kongweiguang
 
 pub use nndesk_host_runtime::fs_browser::{
-    handle_file_browser_stream, handle_file_browser_stream_with_guard,
-    reject_file_browser_request,
+    create_directory_blocking, handle_file_browser_stream, handle_file_browser_stream_with_guard,
+    list_directory_blocking, list_roots_blocking, reject_file_browser_request,
 };

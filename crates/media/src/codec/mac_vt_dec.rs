@@ -178,27 +178,47 @@ impl MacVtDecoder {
         let candidates: &[u32] = if use_p010 {
             &[K_CV_PIXEL_FORMAT_TYPE_P010_VIDEO]
         } else if is_chroma_444 {
-            &[K_CV_PIXEL_FORMAT_TYPE_444V, K_CV_PIXEL_FORMAT_TYPE_32BGRA, K_CV_PIXEL_FORMAT_TYPE_420V]
+            &[
+                K_CV_PIXEL_FORMAT_TYPE_444V,
+                K_CV_PIXEL_FORMAT_TYPE_32BGRA,
+                K_CV_PIXEL_FORMAT_TYPE_420V,
+            ]
         } else {
             &[K_CV_PIXEL_FORMAT_TYPE_420V]
         };
-        let (mut last_status, mut created_session, mut selected_format): (OsStatus, VtDecompressionSessionRef, u32) =
-            (-1, ptr::null_mut(), K_CV_PIXEL_FORMAT_TYPE_420V);
+        let (mut last_status, mut created_session, mut selected_format): (
+            OsStatus,
+            VtDecompressionSessionRef,
+            u32,
+        ) = (-1, ptr::null_mut(), K_CV_PIXEL_FORMAT_TYPE_420V);
         for &pixel_format in candidates {
             let io_surface = CfDictBuilder::new(0)?;
             let mut dest_attrs = CfDictBuilder::new(2)?;
             let mut decoder_spec = CfDictBuilder::new(2)?;
             unsafe {
                 dest_attrs.set_i32(K_CV_PIXEL_BUFFER_PIXEL_FORMAT_TYPE_KEY, pixel_format as i32)?;
-                dest_attrs.set_raw(K_CV_PIXEL_BUFFER_IO_SURFACE_PROPERTIES_KEY, io_surface.as_dict());
+                dest_attrs.set_raw(
+                    K_CV_PIXEL_BUFFER_IO_SURFACE_PROPERTIES_KEY,
+                    io_surface.as_dict(),
+                );
                 decoder_spec.set_bool(K_VT_DEC_SPEC_ENABLE_HW, true);
                 decoder_spec.set_bool(K_VT_DEC_SPEC_REQUIRE_HW, true);
             }
             drop(io_surface);
-            let callback_record = VtDecompressionOutputCallbackRecord { decompression_output_callback: Some(vt_decode_output_callback), decompression_output_ref_con: ptr::null_mut() };
+            let callback_record = VtDecompressionOutputCallbackRecord {
+                decompression_output_callback: Some(vt_decode_output_callback),
+                decompression_output_ref_con: ptr::null_mut(),
+            };
             let mut raw_session: VtDecompressionSessionRef = ptr::null_mut();
             let status = unsafe {
-                vt_decompression_session_create(K_CF_ALLOCATOR_DEFAULT, fmt.as_ptr(), decoder_spec.as_dict(), dest_attrs.as_dict(), &callback_record, &mut raw_session)
+                vt_decompression_session_create(
+                    K_CF_ALLOCATOR_DEFAULT,
+                    fmt.as_ptr(),
+                    decoder_spec.as_dict(),
+                    dest_attrs.as_dict(),
+                    &callback_record,
+                    &mut raw_session,
+                )
             };
             if status == 0 && !raw_session.is_null() {
                 (created_session, selected_format) = (raw_session, pixel_format);
@@ -207,14 +227,24 @@ impl MacVtDecoder {
             last_status = status;
         }
         if created_session.is_null() {
-            return Err(AppError::Media(format!("VTDecompressionSessionCreate 失败：OSStatus={last_status}, hdr10={is_hdr10}, 444={is_chroma_444}")));
+            return Err(AppError::Media(format!(
+                "VTDecompressionSessionCreate 失败：OSStatus={last_status}, hdr10={is_hdr10}, 444={is_chroma_444}"
+            )));
         }
         unsafe {
-            let rt_st = vt_set_property(created_session, K_VT_DECOMP_PROP_REAL_TIME, K_CF_BOOLEAN_TRUE);
-            if rt_st != 0 { warn!(status = rt_st, "VideoToolbox 解码会话拒绝 RealTime 属性"); }
+            let rt_st = vt_set_property(
+                created_session,
+                K_VT_DECOMP_PROP_REAL_TIME,
+                K_CF_BOOLEAN_TRUE,
+            );
+            if rt_st != 0 {
+                warn!(status = rt_st, "VideoToolbox 解码会话拒绝 RealTime 属性");
+            }
         }
         self.format_desc = Some(fmt);
-        self.session = Some(VtDecompressionSessionGuard { raw: created_session });
+        self.session = Some(VtDecompressionSessionGuard {
+            raw: created_session,
+        });
         (self.current_hdr10, self.current_chroma_444) = (is_hdr10, is_chroma_444);
         info!(codec = ?self.codec, hdr10 = is_hdr10, chroma_444 = is_chroma_444, out_fourcc = format_args!("0x{selected_format:08X}"), "Apple VideoToolbox 硬件解码会话就绪");
         Ok(())
@@ -308,13 +338,21 @@ impl MacVtDecoder {
             .raw;
 
         let mut dst_bgra = dst_bgra;
-        if let Some(bgra) = dst_bgra.as_deref_mut() { std::mem::swap(&mut self.decode_slot.bgra_out, bgra); }
+        if let Some(bgra) = dst_bgra.as_deref_mut() {
+            std::mem::swap(&mut self.decode_slot.bgra_out, bgra);
+        }
         self.decode_slot.prepare_for_frame(zero_copy_mode);
         let slot_ptr = (&raw mut *self.decode_slot).cast::<c_void>();
         let mut info_flags: u32 = 0;
         // SAFETY: `decode_slot` 堆稳定且生命周期长于 `session`；未同步交付时无论 `st` 如何均强制等待回调收束。
         let decode_status = unsafe {
-            let st = vt_decompression_session_decode_frame(session_raw, sample_buffer.as_mut_ptr(), 0, slot_ptr, &mut info_flags);
+            let st = vt_decompression_session_decode_frame(
+                session_raw,
+                sample_buffer.as_mut_ptr(),
+                0,
+                slot_ptr,
+                &mut info_flags,
+            );
             if !self.decode_slot.delivered.load(Ordering::Acquire) {
                 let _ = vt_decompression_session_wait_for_asynchronous_frames(session_raw);
             }
@@ -322,18 +360,40 @@ impl MacVtDecoder {
         };
         drop(sample_buffer);
 
-        let (slot_status, slot_width, slot_height) = (self.decode_slot.status, self.decode_slot.width, self.decode_slot.height);
+        let (slot_status, slot_width, slot_height) = (
+            self.decode_slot.status,
+            self.decode_slot.width,
+            self.decode_slot.height,
+        );
         let slot_convert_error = self.decode_slot.convert_error.take();
         let slot_delivered = self.decode_slot.delivered.load(Ordering::Acquire);
         let retained_surface = self.decode_slot.retained_surface.take();
 
-        if decode_status != 0 || slot_status != 0 || slot_convert_error.is_some() || !slot_delivered || slot_width == 0 || slot_height == 0 {
-            if let Some(bgra) = dst_bgra { std::mem::swap(&mut self.decode_slot.bgra_out, bgra); }
+        if decode_status != 0
+            || slot_status != 0
+            || slot_convert_error.is_some()
+            || !slot_delivered
+            || slot_width == 0
+            || slot_height == 0
+        {
+            if let Some(bgra) = dst_bgra {
+                std::mem::swap(&mut self.decode_slot.bgra_out, bgra);
+            }
             if decode_status != 0 || slot_status != 0 {
-                self.handle_decode_failure(if decode_status != 0 { decode_status } else { slot_status }, Instant::now());
+                self.handle_decode_failure(
+                    if decode_status != 0 {
+                        decode_status
+                    } else {
+                        slot_status
+                    },
+                    Instant::now(),
+                );
                 return Ok(None);
             }
-            return match slot_convert_error { Some(err) => Err(err), None => Ok(None) };
+            return match slot_convert_error {
+                Some(err) => Err(err),
+                None => Ok(None),
+            };
         }
         let decode_time_us = now.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         self.recovery.on_decode_success();
@@ -452,7 +512,8 @@ unsafe extern "C" fn vt_decode_output_callback(
             return;
         };
         let retained = unsafe { CFRetained::retain(nn) };
-        let width = objc2_core_video::CVPixelBufferGetWidth(&retained).min(u32::MAX as usize) as u32;
+        let width =
+            objc2_core_video::CVPixelBufferGetWidth(&retained).min(u32::MAX as usize) as u32;
         let height =
             objc2_core_video::CVPixelBufferGetHeight(&retained).min(u32::MAX as usize) as u32;
         if width == 0 || height == 0 {

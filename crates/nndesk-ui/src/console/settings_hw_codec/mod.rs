@@ -16,9 +16,7 @@ mod row;
 pub use outcome::describe_hardware_codec_outcome_notice;
 use outcome::{external_disable_subtitle, platform_unsupported_subtitle};
 
-use gpui_kit::{
-    Hsla,
-};
+use gpui_kit::Hsla;
 
 use crate::{
     bridge::{
@@ -27,9 +25,7 @@ use crate::{
     },
     console::{
         SettingsSyncOperation,
-        settings_tabs::{
-            SettingStatusTone, setting_status_colors,
-        },
+        settings_tabs::{SettingStatusTone, setting_status_colors},
     },
     i18n::{t, tf},
     theme::ThemeTokens,

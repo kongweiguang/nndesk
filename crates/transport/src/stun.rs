@@ -440,7 +440,6 @@ pub(crate) async fn finalize_probe_samples(
     classify_stun_topology_with_reachability(local_port, &[], real_public_ips.len(), wan_tcp_ok)
 }
 
-
 /// 使用独立临时 UDP 套接字向给定异源 STUN 列表探测本机 NAT 拓扑。
 pub async fn probe_stun_topology_with_servers(servers: &[&str]) -> StunTopologyProbe {
     let Ok(socket) =

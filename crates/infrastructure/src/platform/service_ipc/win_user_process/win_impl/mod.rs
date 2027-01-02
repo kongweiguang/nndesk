@@ -102,8 +102,7 @@ fn parse_environment_block_from_ptr(
         // SAFETY: 环境块由 `CreateEnvironmentBlock` 返回，调用方保证指针有效直到本函数返回。
         let unit = unsafe { *ptr.add(units.len()) };
         units.push(unit);
-        if unit == 0 && units.len() >= 2 && units.get(units.len().saturating_sub(2)) == Some(&0)
-        {
+        if unit == 0 && units.len() >= 2 && units.get(units.len().saturating_sub(2)) == Some(&0) {
             break;
         }
     }
@@ -139,13 +138,11 @@ fn render_command_line(
             crate::platform::win_session::build_worker_command_line(executable, args)
         }
         CommandLineSource::RawTail(tail) => {
-            crate::platform::win_session::quote_windows_command_arg(exe, true).map(
-                |mut head| {
-                    head.push(' ');
-                    head.push_str(tail);
-                    head
-                },
-            )
+            crate::platform::win_session::quote_windows_command_arg(exe, true).map(|mut head| {
+                head.push(' ');
+                head.push_str(tail);
+                head
+            })
         }
     };
     rendered.map_err(|err| {

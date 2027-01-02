@@ -5,7 +5,6 @@
 //!
 //! @author kongweiguang
 
-
 use std::{
     error::Error,
     path::PathBuf,

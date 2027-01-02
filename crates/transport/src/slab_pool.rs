@@ -151,7 +151,9 @@ pub(crate) async fn read_exact_incremental_vec(
                 .max(INITIAL_READ_CAP_BYTES)
                 .saturating_mul(2)
                 .min(total_expected);
-            let grow = next_target.saturating_sub(out.len()).max(remaining.min(8 * 1024));
+            let grow = next_target
+                .saturating_sub(out.len())
+                .max(remaining.min(8 * 1024));
             out.reserve(grow.min(remaining));
         }
         let chunk_max = remaining.min(scratch.len());

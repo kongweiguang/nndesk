@@ -269,7 +269,9 @@ impl InputBridge {
     }
 
     /// 释放当前活跃的合成缩放修饰键（若存在且未被物理 `Ctrl` 接管），确保手势结束或中途切修饰键时零卡键。
-    pub(in crate::session) fn release_synthetic_pinch_modifier(&mut self) -> Vec<ReliableInputEvent> {
+    pub(in crate::session) fn release_synthetic_pinch_modifier(
+        &mut self,
+    ) -> Vec<ReliableInputEvent> {
         let Some(tracked) = self.synthetic_pinch_modifier.take() else {
             return Vec::new();
         };

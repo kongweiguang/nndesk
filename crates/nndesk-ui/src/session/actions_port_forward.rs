@@ -10,15 +10,13 @@ use uuid::Uuid;
 
 use crate::{
     console::port_forward_drawer::{
-            resolve_port_forward_add_feedback, resolve_port_forward_toggle_feedback,
-        },
+        resolve_port_forward_add_feedback, resolve_port_forward_toggle_feedback,
+    },
     session::{
-        RemoteSessionView,
-        actions_controls::close_blocking_popovers_for_mini_mode,
+        RemoteSessionView, actions_controls::close_blocking_popovers_for_mini_mode,
         capabilities::BannerTone,
     },
 };
-
 
 impl RemoteSessionView {
     pub(crate) fn open_session_port_forward_modal(

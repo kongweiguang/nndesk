@@ -193,7 +193,8 @@ impl HostSessionOrchestrator {
         let hardware =
             (incoming.record.is_desktop_video_session() || !replaced.is_empty()).then(|| {
                 self.virtual_display_op_lock
-                    .lock().unwrap_or_else(|p| p.into_inner())
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
             });
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(hardware) = &hardware {

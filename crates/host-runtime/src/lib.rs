@@ -6,7 +6,7 @@
 //!
 //! @author kongweiguang
 
-#![deny(clippy::unwrap_used, clippy::expect_used)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod bulk_handler;
 pub mod cloud_sync;
@@ -22,11 +22,11 @@ pub mod host_net_diag;
 pub mod host_prefs;
 pub mod loopback_peer;
 pub mod proactive_push;
+#[path = "session_profile_commit.rs"]
+pub mod profile_commit;
 pub mod session_control;
 pub mod session_control_os;
 pub mod session_media_reconfig;
-#[path = "session_profile_commit.rs"]
-pub mod profile_commit;
 pub mod session_pumps;
 pub mod session_vclip_bridge;
 pub mod shared_peer;

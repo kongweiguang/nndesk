@@ -472,4 +472,3 @@ pub fn try_convert_dxgi_nv12_direct_to_bgra(
     }
     Ok(true)
 }
-

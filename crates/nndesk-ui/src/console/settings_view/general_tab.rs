@@ -13,8 +13,7 @@ use nndesk_application::ports::storage::{LanguagePreference, ThemePreference};
 
 use crate::{
     console::{
-        MainConsoleView,
-        settings_host_service,
+        MainConsoleView, settings_host_service,
         settings_hw_codec::render_hardware_codec_row,
         settings_tabs::{choice_button, setting_row},
     },

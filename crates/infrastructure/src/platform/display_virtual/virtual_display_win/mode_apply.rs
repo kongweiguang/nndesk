@@ -25,12 +25,12 @@ use super::{
     enumerate_host_display_adapters, enumerate_supported_modes, is_windows_virtual_adapter_usable,
     read_current_display_mode, to_wide_null,
 };
-use crate::{error::InfraError, platform::virtual_display::DisplayAdapterInfo};
 #[cfg(windows)]
 use crate::platform::virtual_display::{
     DisplayModeCandidate, format_disp_change_error, pick_plugged_virtual_adapter,
     select_best_display_mode,
 };
+use crate::{error::InfraError, platform::virtual_display::DisplayAdapterInfo};
 
 /// 临时未命名手动重置内核等待事件的 RAII 守卫，确保任意早期 `?` 返回都配对释放 `HANDLE`。
 #[cfg(windows)]

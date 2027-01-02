@@ -28,9 +28,7 @@ use crate::{
     bridge::{UpdatePhase, UpdateStatusSnapshot},
     console::{
         MainConsoleView,
-        settings_update::{
-            format_bytes, format_version_tag, summarize_release_notes,
-        },
+        settings_update::{format_bytes, format_version_tag, summarize_release_notes},
     },
     i18n::{t, tf},
     theme::{ThemeTokens, ui_surface::mono_meta_badge},
@@ -331,4 +329,3 @@ fn render_panel_body(status: &UpdateStatusSnapshot, theme: ThemeTokens) -> AnyEl
         UpdatePhase::Idle | UpdatePhase::UpToDate { .. } => div().into_any_element(),
     }
 }
-

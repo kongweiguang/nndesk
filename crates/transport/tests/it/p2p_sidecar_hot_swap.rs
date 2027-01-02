@@ -1,5 +1,6 @@
 //! 真实双端点与临时双向 TLS 直连的四平面交接回归。@author kongweiguang
 
+use crate::support::punch_proxy;
 use nndesk_application::ports::transport::{PeerConnectionStats, PeerTransport};
 use nndesk_domain::P2pUpgradePhase;
 use nndesk_protocol::{
@@ -12,7 +13,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
-use crate::support::punch_proxy;
 
 /// 显式模拟中继才能在环回环境测试热切换。
 fn relay_fixture() -> EndpointConfig {

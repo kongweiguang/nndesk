@@ -319,7 +319,11 @@ impl RoundContext {
             observed,
             _env: &env,
             round_permit,
-            handshaking: &mut || { if let Some(f) = hs.take() { f(); } },
+            handshaking: &mut || {
+                if let Some(f) = hs.take() {
+                    f();
+                }
+            },
         })
         .await
     }
@@ -327,8 +331,7 @@ impl RoundContext {
 
 pub use crate::p2p_upgrade_round_types::V3RoundTelemetry;
 pub(crate) use crate::p2p_upgrade_round_types::{
-    EstablishParams, RoundContext, nonce, offer_matches, receive, signal,
-    signal_with_permit,
+    EstablishParams, RoundContext, nonce, offer_matches, receive, signal, signal_with_permit,
 };
 
 #[cfg(test)]

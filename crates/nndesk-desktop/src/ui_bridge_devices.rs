@@ -9,27 +9,20 @@ use std::{
 };
 
 use nndesk_application::{
-    ControlMessage, RemotePowerAction, ShutdownDeadline, clean_peer_display_name_for_os,
+    clean_peer_display_name_for_os,
     ports::{
         storage::DeviceRepository,
         transport::{DiscoveredLanPeer, RelayPolicy, TransportEndpoint},
     },
 };
-use nndesk_domain::{
-    AccessMode, AccountScope, Device, DeviceId, LocalDeviceProvenance, QuickLaunchPreset,
-    WakeOnLanConfig,
-};
+use nndesk_domain::{AccountScope, Device, DeviceId};
 use nndesk_ui::{
     DeviceActionContext, LocalNodeStatus,
     i18n::{t, tf},
 };
-use tracing::warn;
 
 use super::{DesktopUiBridge, await_off_gui};
-use crate::{
-    runtime::{DesktopRuntime, WindowCommand},
-    session_bridge::is_real_gui_thread,
-};
+use crate::{runtime::DesktopRuntime, session_bridge::is_real_gui_thread};
 
 /// 只在调用方给定的账号或本地投影中解析设备，绝不按当前会话二次改投同主键目标。
 async fn resolve_device_in_scope(
@@ -391,5 +384,4 @@ impl DesktopUiBridge {
             },
         )
     }
-
 }

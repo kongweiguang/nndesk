@@ -5,11 +5,8 @@
 use super::state::FilePaneSide;
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, MouseButton,
-    Render, Window,
-    div,
-    prelude::*,
-    px,
+    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, MouseButton, Render, Window, div,
+    prelude::*, px,
 };
 
 use crate::{

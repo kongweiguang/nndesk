@@ -2,17 +2,10 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{
-    Context, MouseDownEvent, Window,
-};
+use gpui_kit::{Context, MouseDownEvent, Window};
 use nndesk_domain::DeviceOs;
 
-use crate::{
-    session::RemoteSessionView,
-    theme::ui_surface::session_topbar_budget,
-};
-
-
+use crate::{session::RemoteSessionView, theme::ui_surface::session_topbar_budget};
 
 /// 顶栏在不同窗口宽度与紧凑小窗模式（520×340）下的自适应布局决策。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -118,4 +111,3 @@ pub(super) fn dismiss_topbar_popover_on_drag(
     view.active_topbar_popover = None;
     view.restore_canvas_capture_state(window, cx);
 }
-

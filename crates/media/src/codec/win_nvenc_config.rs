@@ -44,8 +44,7 @@ use crate::codec::{
         NV_ENC_PARAMS_RC_VBR, NV_ENC_PRESET_CONFIG_VER, NV_ENC_PRESET_P1_GUID,
         NV_ENC_PRESET_P3_GUID, NV_ENC_SUCCESS, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
         NV_ENC_VUI_COLOR_PRIMARIES_BT709, NV_ENC_VUI_MATRIX_COEFFS_BT709,
-        NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709, NvEncBuf, NvEncodeApi, load_nvenc_api,
-        nvenc_err,
+        NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709, NvEncBuf, NvEncodeApi, load_nvenc_api, nvenc_err,
     },
 };
 

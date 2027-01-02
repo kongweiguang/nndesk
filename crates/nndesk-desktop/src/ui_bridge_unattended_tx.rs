@@ -7,16 +7,12 @@ use std::{sync::Arc, time::Duration};
 use nndesk_application::ports::storage::SecretVault;
 use nndesk_infrastructure::UNATTENDED_PASSWORD_HASH_KEY;
 use nndesk_ui::i18n::{t, tf};
-use tracing::warn;
 use zeroize::Zeroizing;
 
-use super::{DesktopUiBridge, await_off_gui};
 use crate::{
     desktop_prefs::PreferencesFence,
-    runtime::{DesktopRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY, WindowCommand},
-    session_bridge::is_real_gui_thread,
+    runtime::{DesktopRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY},
 };
-
 
 /// 本地两类凭据的原始密文快照；恢复时无需重新计算 Argon2，也不接触明文旧密码。
 pub(super) struct LocalCredentialCheckpoint {
@@ -131,7 +127,11 @@ pub(super) async fn restore_local_checkpoint(
 }
 
 /// 在原始错误后追加恢复结果，绝不把恢复失败包装成成功或丢失原始原因。
-pub(super) fn with_restore_result(operation: &str, error: String, restore: Result<(), String>) -> String {
+pub(super) fn with_restore_result(
+    operation: &str,
+    error: String,
+    restore: Result<(), String>,
+) -> String {
     match restore {
         Ok(()) => tf(
             "desktop.unattended.op_error",
@@ -266,4 +266,3 @@ pub(super) async fn rollback_committed_unattended_state(
         }
     }
 }
-

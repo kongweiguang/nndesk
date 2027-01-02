@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-
 use nndesk_application::AppError;
 use nndesk_domain::{NatProfile, PunchRole, plan_traversal};
 use nndesk_protocol::P2pUpgradeMessage as Signal;
@@ -13,7 +12,8 @@ use crate::{
     negotiated_traversal::RoundPermit,
     oob_quic_sidecar::{DirectQuicSidecar, EphemeralSidecarIdentity},
     p2p_upgrade_round_types::{
-        ObservedSocket, PunchV12Params, RoundContext, RoundEnvironment, V3RoundTelemetry, receive, signal_with_permit, strategy_to_mode,
+        ObservedSocket, PunchV12Params, RoundContext, RoundEnvironment, V3RoundTelemetry, receive,
+        signal_with_permit, strategy_to_mode,
     },
 };
 
@@ -40,7 +40,15 @@ impl RoundContext {
     pub(crate) async fn establish_legacy_v12(
         &self,
         ctx: LegacyV12Ctx<'_>,
-    ) -> Result<(std::sync::Arc<DirectQuicSidecar>, noq::SendStream, noq::RecvStream, V3RoundTelemetry), AppError> {
+    ) -> Result<
+        (
+            std::sync::Arc<DirectQuicSidecar>,
+            noq::SendStream,
+            noq::RecvStream,
+            V3RoundTelemetry,
+        ),
+        AppError,
+    > {
         let LegacyV12Ctx {
             mux,
             rx,
@@ -230,7 +238,8 @@ impl RoundContext {
             ..Default::default()
         };
         if initiator {
-            let (remote_nat, remote_stride) = *self.remote_nat.lock().unwrap_or_else(|p| p.into_inner());
+            let (remote_nat, remote_stride) =
+                *self.remote_nat.lock().unwrap_or_else(|p| p.into_inner());
             let mode = crate::oob_punch_wire::round_punch_mode(
                 &observed.probe,
                 remote_nat,

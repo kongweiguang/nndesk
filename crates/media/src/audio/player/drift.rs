@@ -268,7 +268,9 @@ impl PlaybackPipeline {
             .clamp(1, RESAMPLE_PULL_FRAMES_48K);
             let playout_now_us = playout_override.unwrap_or_else(|| {
                 let lag = (ring.available_read() / dst_ch).saturating_add(callback_inflight_frames);
-                now_us.saturating_add((lag as u64).saturating_mul(1_000_000) / u64::from(self.dst_rate))
+                now_us.saturating_add(
+                    (lag as u64).saturating_mul(1_000_000) / u64::from(self.dst_rate),
+                )
             });
             let written = self.jitter.pop_available_at(
                 &mut self.pull_48k_scratch[..want_in * self.src_channels],

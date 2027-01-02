@@ -717,7 +717,9 @@ fn run(spec: &WindowMediaSpec, control: &Control) -> Result<WindowMediaStatus, A
             return Ok(WindowMediaStatus::Denied);
         }
         let Some(active_enc) = encoder.as_ref() else {
-            return Err(AppError::InvalidState("窗口编码器读取类型前缺失".to_owned()));
+            return Err(AppError::InvalidState(
+                "窗口编码器读取类型前缺失".to_owned(),
+            ));
         };
         let active_kind = active_enc.kind();
         let header = window_video_frame_header(

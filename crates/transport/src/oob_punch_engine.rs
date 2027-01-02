@@ -10,9 +10,7 @@ use std::{
 
 use crate::{IpAddressScope, classify_ip_address_scope};
 use nndesk_application::AppError;
-use nndesk_domain::{
-    EffectiveTraversalPlanV3, MAX_V3_PPS, MAX_V3_SOCKETS, PunchRole,
-};
+use nndesk_domain::{EffectiveTraversalPlanV3, MAX_V3_PPS, MAX_V3_SOCKETS, PunchRole};
 use nndesk_protocol::{MAX_P2P_UPGRADE_CANDIDATES, PunchMode};
 use tokio::net::UdpSocket;
 use tokio_util::sync::CancellationToken;
@@ -177,8 +175,8 @@ pub(crate) fn is_expansion_ip(ip: IpAddr, allow_loopback: bool) -> bool {
     }
 }
 
-pub use crate::oob_punch_targets::{PunchSchedule, nomination_grace};
 use crate::oob_punch_drive::drive;
+pub use crate::oob_punch_targets::{PunchSchedule, nomination_grace};
 
 /// 统一入口：直接网络 socket 发送。
 pub async fn execute_oob_punch(
@@ -260,4 +258,3 @@ where
         socket,
     })
 }
-

@@ -7,11 +7,11 @@
 #[path = "annex_b_nal.rs"]
 mod nal;
 
-use nal::{strip_leading_start_code, update_cached_nal};
 pub use nal::{
     annex_b_to_length_prefixed, append_vt_sample_to_annex_b, iter_annex_b_nals,
     iter_length_prefixed_nals, length_prefixed_to_annex_b,
 };
+use nal::{strip_leading_start_code, update_cached_nal};
 
 use nndesk_application::AppError;
 use nndesk_domain::VideoCodecKind;
@@ -450,4 +450,3 @@ pub fn contains_idr(codec: VideoCodecKind, data: &[u8]) -> bool {
     let mut cache = ParameterSetCache::new();
     cache.inspect_and_update(codec, data).has_idr
 }
-

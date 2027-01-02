@@ -59,12 +59,7 @@ impl InputPumpState {
 
     /// 仅失效指定绑定的待发指针移动，保留兄弟窗口排队事件与顺序屏障。
     #[cfg(windows)]
-    pub fn remove_pointers_binding(
-        &self,
-        window_id: u64,
-        stream_slot: u16,
-        generation: u64,
-    ) {
+    pub fn remove_pointers_binding(&self, window_id: u64, stream_slot: u16, generation: u64) {
         let _gate = self
             .gate
             .lock()

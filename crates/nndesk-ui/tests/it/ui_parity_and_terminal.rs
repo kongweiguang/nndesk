@@ -15,8 +15,8 @@ use nndesk_domain::{
     TelemetrySnapshot, VideoCodecKind,
 };
 use nndesk_ui::{
-    InMemoryTerminalBridge, SessionFeature, TerminalSelection,
-    TerminalSessionBridge, ThemeTokens, UiAppBridge, compute_terminal_grid_dimensions,
+    InMemoryTerminalBridge, SessionFeature, TerminalSelection, TerminalSessionBridge, ThemeTokens,
+    UiAppBridge, compute_terminal_grid_dimensions,
     console::{
         device_hero::HERO_ACTION_LABELS,
         port_forward_drawer::{PORT_FORWARD_TEMPLATES, evaluate_local_port_conflict},

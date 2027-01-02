@@ -423,4 +423,3 @@ pub fn settle_pending_quality_codec_change(
         false,
     )
 }
-

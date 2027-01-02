@@ -17,9 +17,7 @@ use nndesk_domain::{DeviceId, TransferId};
 
 use crate::{
     bridge::UiExtraPreferences,
-    console::{
-        MainConsoleView, NoticeKind, modals::ConsoleModal,
-    },
+    console::{MainConsoleView, NoticeKind, modals::ConsoleModal},
     i18n::{apply_language_preference, t, tf},
     theme::apply_theme_preference,
 };

@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-
 use std::{error::Error, path::Path};
 
 use nndesk_infrastructure::{

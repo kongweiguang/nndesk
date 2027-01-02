@@ -1,6 +1,5 @@
 //! Windows 目录与 Shell 图标回归。@author kongweiguang
 
-
 use nndesk_application::ports::system::{
     HostPowerControlPort, InstalledAppDescriptor, stable_app_id,
 };

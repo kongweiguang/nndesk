@@ -2,24 +2,20 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{
-    AnyElement, Context, SharedString, assets::IconName, div,
-    prelude::*, px,
-};
+use gpui_kit::{AnyElement, Context, SharedString, assets::IconName, div, prelude::*, px};
 use nndesk_application::{IdrReason, RemotePowerAction};
 
 use crate::{
     session::{
         RemoteSessionView,
         control_center_kit::{
-            AppleSwitchRowSpec, apple_action_button, apple_group_card,
-            apple_section_header, apple_switch_row,
+            AppleSwitchRowSpec, apple_action_button, apple_group_card, apple_section_header,
+            apple_switch_row,
         },
         input_bridge::{LocalShortcutAction, format_local_shortcut},
     },
     theme::ThemeTokens,
 };
-
 
 /// 渲染「调试与电源」卡片（性能监控浮窗 / 隐藏全屏顶部提示条 / 刷新画面 / 导出诊断日志 + 独立分隔危险电源操作）。
 pub(super) fn render_debug_and_power_card(

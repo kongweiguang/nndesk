@@ -7,7 +7,9 @@ use gpui_kit::FontWeight;
 use gpui_kit::{
     AnyElement, Context,
     component::{Sizable as _, button::Button, input::Input, switch::Switch},
-    div, prelude::*, px,
+    div,
+    prelude::*,
+    px,
 };
 use nndesk_application::ports::transport::RelayPolicy;
 
@@ -16,7 +18,10 @@ use crate::{
     console::MainConsoleView,
     i18n::{t, tf},
     link_diagnostics_panel::{LinkDiagSectionSpec, render_link_diagnostics_section},
-    theme::{ThemeTokens, ui_surface::{mono_meta_badge, panel_card, section_header}},
+    theme::{
+        ThemeTokens,
+        ui_surface::{mono_meta_badge, panel_card, section_header},
+    },
 };
 
 /// 渲染「网络」分页中继策略、自定义中继 URL、码率上限预设与 mDNS 发现卡片。

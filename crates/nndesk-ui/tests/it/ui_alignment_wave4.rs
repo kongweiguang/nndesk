@@ -14,8 +14,7 @@ use nndesk_application::{
 };
 use nndesk_domain::{AccessMode, Device, DeviceOs, EndpointIdentity, SessionId, StreamProfile};
 use nndesk_ui::{
-    ConsoleNav, IncomingControllerSession, PortForwardRuleView,
-    SessionCommandBridge, UiAppBridge,
+    ConsoleNav, IncomingControllerSession, PortForwardRuleView, SessionCommandBridge, UiAppBridge,
     console::{
         controlled_view::{
             controlled_view_open_target, count_unique_controller_devices,

@@ -12,24 +12,19 @@ use std::{
 
 use gpui_kit::{
     Context, Entity, FocusHandle, Subscription, Window,
-    component::{
-        input::InputState,
-        select::SelectState,
-    },
+    component::{input::InputState, select::SelectState},
     prelude::*,
 };
 use nndesk_application::ports::{
-    storage::AppSettings,
-    system::PlatformPermissionState,
-    transport::DiscoveredLanPeer,
+    storage::AppSettings, system::PlatformPermissionState, transport::DiscoveredLanPeer,
 };
 use nndesk_domain::{Device, DeviceId, DeviceInfoItem, EndpointIdentity, TransferId};
 
 use crate::bridge::{
-        AccountSessionSnapshot, IncomingControllerSession, LocalNodeStatus,
-        PeripheralDriverSnapshot, PortForwardRuleView, RegistrationMode, TransferProgressItem,
-        UiAppBridge, UiExtraPreferences, UpdateStatusSnapshot,
-    };
+    AccountSessionSnapshot, IncomingControllerSession, LocalNodeStatus, PeripheralDriverSnapshot,
+    PortForwardRuleView, RegistrationMode, TransferProgressItem, UiAppBridge, UiExtraPreferences,
+    UpdateStatusSnapshot,
+};
 
 mod account_auth;
 mod account_registration;
@@ -46,8 +41,8 @@ pub mod device_detail;
 pub mod device_grid;
 pub mod device_hero;
 mod device_hero_cta;
-pub mod device_info_model;
 mod device_info_addrs;
+pub mod device_info_model;
 pub mod device_info_view;
 pub mod file_drawer;
 mod init;
@@ -69,8 +64,8 @@ mod quick_assist_recent;
 mod render;
 mod settings_about;
 pub mod settings_drivers;
-mod settings_drivers_format;
 mod settings_drivers_actions;
+mod settings_drivers_format;
 mod settings_drivers_install;
 mod settings_drivers_view;
 pub mod settings_host_service;
@@ -306,7 +301,7 @@ pub struct MainConsoleView {
     pub(super) _input_subs: Vec<Subscription>,
 }
 
-    /// 创建主控制台视图并应用初始三态外观偏好，自动聚焦根焦点句柄并监听系统外观变更与输入框事件。
+/// 创建主控制台视图并应用初始三态外观偏好，自动聚焦根焦点句柄并监听系统外观变更与输入框事件。
 impl MainConsoleView {
     pub(crate) fn sync_security_tab_snapshot(&mut self) {
         self.ui_prefs = self.bridge.ui_preferences();

@@ -20,9 +20,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    bridge::{
-        DriverReadiness, PeripheralDriverSnapshot,
-    },
+    bridge::{DriverReadiness, PeripheralDriverSnapshot},
     console::{
         MainConsoleView,
         settings_drivers::{
@@ -97,7 +95,9 @@ pub(crate) fn render_drivers_tab(
         .child(display_card)
         .child(audio_card)
         .when_some(last_error, |col, err| {
-            col.child(super::settings_drivers_install::render_driver_error_bar(err, theme))
+            col.child(super::settings_drivers_install::render_driver_error_bar(
+                err, theme,
+            ))
         })
         .into_any_element()
 }
@@ -205,7 +205,11 @@ fn render_display_driver_card(
             .child(super::settings_drivers_install::render_install_action_row(
                 t("settings.drivers.install_and_get_title"),
                 install_hint,
-                super::settings_drivers_install::render_display_install_actions(display, display_action, cx),
+                super::settings_drivers_install::render_display_install_actions(
+                    display,
+                    display_action,
+                    cx,
+                ),
                 theme,
             ));
     }
@@ -337,4 +341,3 @@ fn render_card_title_with_status(
         )
         .into_any_element()
 }
-

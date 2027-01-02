@@ -11,8 +11,8 @@ use std::{
 use nndesk_application::AppError;
 use nndesk_domain::{
     EffectiveTraversalPlanV3, EgressBehavior, EgressNatProfile, MAX_V3_EGRESS_PROFILES, NatProfile,
-    NatProfileV3, PortAllocationV3, PunchRole, Reachability, TraversalPlan,
-    TraversalResourceLimit, TraversalStrategy,
+    NatProfileV3, PortAllocationV3, PunchRole, Reachability, TraversalPlan, TraversalResourceLimit,
+    TraversalStrategy,
 };
 use nndesk_protocol::{ControlMessage, P2pUpgradeMessage as Signal, PunchMode};
 use tokio::{net::UdpSocket, sync::mpsc};
@@ -21,9 +21,11 @@ use crate::{
     multiplexer_sidecar::SidecarMux,
     negotiated_traversal::{NegotiatedTraversal, RoundPermit},
     oob_quic_sidecar::EphemeralSidecarIdentity,
-    stun::{StunEgressBehavior, StunPortAllocationV3, StunReachability, StunTopologyProbe, StunV3Evidence},
+    stun::{
+        StunEgressBehavior, StunPortAllocationV3, StunReachability, StunTopologyProbe,
+        StunV3Evidence,
+    },
 };
-
 
 pub(crate) struct RoundContext {
     pub local: String,
@@ -335,4 +337,3 @@ pub(crate) fn desired_extra_sockets(plan: Option<&TraversalPlan>, role: PunchRol
     let prediction_aux = usize::from(matches!(plan.strategy, TraversalStrategy::DualPredictable));
     difficult_extra + prediction_aux
 }
-

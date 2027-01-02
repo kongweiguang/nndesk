@@ -15,12 +15,11 @@ use std::{
 
 use nndesk_domain::DeviceId;
 use nndesk_infrastructure::{
-    CONFIG_ROOT_ENV_VAR, DriverSetupAction, HostServiceRuntimeState, NNDESK_SERVICE_NAME,
+    DriverSetupAction, HostServiceRuntimeState, NNDESK_SERVICE_NAME,
     launch_elevated_host_driver_setup, query_windows_service_status,
 };
 use nndesk_ui::{
-    HardwareCodecMode, HardwareCodecStatusSnapshot, HostServiceStatusSnapshot,
-    bridge::HardwareCodecSettingError,
+    HostServiceStatusSnapshot,
     i18n::{t, tf},
 };
 use tracing::warn;
@@ -427,5 +426,4 @@ impl DesktopUiBridge {
         }
         Ok(t("desktop.service.enabled_running").to_owned())
     }
-
 }

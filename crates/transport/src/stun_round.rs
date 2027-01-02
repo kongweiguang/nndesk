@@ -369,4 +369,3 @@ pub(crate) async fn confirm_wan_tcp_reachable(targets: &[SocketAddr], budget: Du
     set.abort_all();
     reachable
 }
-

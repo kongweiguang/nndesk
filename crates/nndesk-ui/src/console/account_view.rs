@@ -18,10 +18,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    console::{
-        AccountBusyState, MainConsoleView, NoticeKind,
-        actions::relay_policy_matches_url,
-    },
+    console::{AccountBusyState, MainConsoleView, NoticeKind, actions::relay_policy_matches_url},
     theme::{
         ThemeTokens,
         ui_surface::{panel_card, soft_tag, status_dot},
@@ -83,10 +80,11 @@ pub fn render(
                 ),
         )
         .child(body)
-        .child(super::account_view_cards::render_local_node_identity_card(view, theme, cx))
+        .child(super::account_view_cards::render_local_node_identity_card(
+            view, theme, cx,
+        ))
         .into_any_element()
 }
-
 
 /// 渲染已登录态卡片：展示账号名、服务器地址、设备同步状态、`立即同步设备` 与危险 `退出登录`。
 fn render_signed_in_card(
@@ -458,4 +456,3 @@ fn render_advertised_relay_banner(
         )
         .into_any_element()
 }
-

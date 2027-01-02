@@ -105,7 +105,8 @@ pub(crate) struct VideoSendHub {
     /// 权威快照中的真实主屏；尚未接入快照时才回退为已注册槽位中的最小 ID。
     pub(crate) primary_display_id: StdMutex<Option<u16>>,
     /// 编码端本轮重配产生的权威拓扑；存在时禁止发送端另行推算主屏和暂停集合。
-    pub(crate) authoritative_budget: StdMutex<Option<nndesk_domain::stream::DisplayBudgetAssignment>>,
+    pub(crate) authoritative_budget:
+        StdMutex<Option<nndesk_domain::stream::DisplayBudgetAssignment>>,
     pub(crate) slots: StdMutex<HashMap<u16, DisplaySendSlot>>,
     pub(crate) retired_metrics: StdMutex<VideoQueueMetrics>,
     pub(crate) retired_tasks: StdMutex<Vec<JoinHandle<()>>>,

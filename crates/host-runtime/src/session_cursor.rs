@@ -87,12 +87,7 @@ impl HostCursorRegistry {
     }
 
     /// 读取 Map 权威条目时核对同一 Move 不变身份，避免重复挂载重置已呈现状态。
-    pub fn runner_binding_matches(
-        &self,
-        display_id: u16,
-        generation: u64,
-        identity: u64,
-    ) -> bool {
+    pub fn runner_binding_matches(&self, display_id: u16, generation: u64, identity: u64) -> bool {
         let state = self.lock();
         Self::stream_ref(&state, display_id).is_some_and(|stream| {
             stream.runner_generation == generation && stream.runner_identity == identity
@@ -390,10 +385,7 @@ impl HostCursorRegistry {
     }
 
     /// 迟到能力变更后强制重发最后呈现和完整快照，饱和时保留耐久状态。
-    pub fn set_peer_supports_cursor_presentation(
-        &self,
-        supported: bool,
-    ) -> Vec<ControlMessage> {
+    pub fn set_peer_supports_cursor_presentation(&self, supported: bool) -> Vec<ControlMessage> {
         let mut messages = Vec::new();
         let mut state = self.lock();
         state.peer_supported = supported;

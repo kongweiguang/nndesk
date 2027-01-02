@@ -2,33 +2,19 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use nndesk_application::{
-    ControlMessage, RemotePowerAction, ShutdownDeadline, clean_peer_display_name_for_os,
-    ports::{
-        storage::DeviceRepository,
-        transport::{DiscoveredLanPeer, RelayPolicy, TransportEndpoint},
-    },
+    ControlMessage, RemotePowerAction, ShutdownDeadline, ports::storage::DeviceRepository,
 };
 use nndesk_domain::{
-    AccessMode, AccountScope, Device, DeviceId, LocalDeviceProvenance, QuickLaunchPreset,
-    WakeOnLanConfig,
+    AccessMode, Device, DeviceId, LocalDeviceProvenance, QuickLaunchPreset, WakeOnLanConfig,
 };
-use nndesk_ui::{
-    DeviceActionContext, LocalNodeStatus,
-    i18n::{t, tf},
-};
+use nndesk_ui::{DeviceActionContext, i18n::t};
 use tracing::warn;
 
 use super::{DesktopUiBridge, await_off_gui};
-use crate::{
-    runtime::{DesktopRuntime, WindowCommand},
-    session_bridge::is_real_gui_thread,
-};
+use crate::{runtime::WindowCommand, session_bridge::is_real_gui_thread};
 
 use super::devices::{resolve_device_for_action, resolve_device_for_action_with_context};
 

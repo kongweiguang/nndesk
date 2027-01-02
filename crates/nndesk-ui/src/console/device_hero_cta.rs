@@ -21,10 +21,7 @@ use gpui_kit::{
 use nndesk_domain::{AccessMode, StreamProfile};
 
 use crate::{
-    console::{
-        MainConsoleView, NoticeKind,
-        device_detail::render_device_context_menu,
-    },
+    console::{MainConsoleView, NoticeKind, device_detail::render_device_context_menu},
     theme::ThemeTokens,
 };
 
@@ -251,4 +248,3 @@ pub(crate) fn render_command_cta_cluster(
         )
         .into_any_element()
 }
-

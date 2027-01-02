@@ -13,8 +13,8 @@ use crate::{
     multiplexer_sidecar::SidecarMux,
     negotiated_traversal::{NegotiatedTraversalState, RoundRevokeReason},
     p2p_upgrade_exec::{
-        ActivateSidecarCtx, activate, native_direct_unless_sticky_oob,
-        wait_for_abort_nonce, wait_for_revocation, wait_for_round_permit_revoked,
+        ActivateSidecarCtx, activate, native_direct_unless_sticky_oob, wait_for_abort_nonce,
+        wait_for_revocation, wait_for_round_permit_revoked,
     },
     p2p_upgrade_path::{
         ActivePathClass, ROUND_BUDGET, RoundCompletion, Stage, Start, State, UpgradePolicy,
@@ -94,11 +94,21 @@ impl P2pUpgradeController {
                 let mut next = Instant::now() + timing.initial_delay;
                 let mut previous_policy = *policy_rx.borrow();
                 let mut recent: VecDeque<u64> = VecDeque::new();
-                let mut addresses = ctx.endpoint.read().unwrap_or_else(|p| p.into_inner()).endpoint.watch_addr();
+                let mut addresses = ctx
+                    .endpoint
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .endpoint
+                    .watch_addr();
                 // 先消费初始快照，避免未初始化 watcher 的 updated/changed 立即就绪导致空转。
                 let mut seen_address_signature = address_signature(&addresses.get());
                 let mut last_network_change: Option<Instant> = None;
-                let mut network_generation = ctx.endpoint.read().unwrap_or_else(|p| p.into_inner()).stun.generation();
+                let mut network_generation = ctx
+                    .endpoint
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .stun
+                    .generation();
                 let _ = network_generation.borrow_and_update();
                 let mut watching = true;
                 let mut watching_generation = true;
@@ -491,7 +501,6 @@ impl P2pUpgradeController {
             task: tokio::sync::Mutex::new(Some(task)),
         }
     }
-
 }
 
 #[cfg(test)]

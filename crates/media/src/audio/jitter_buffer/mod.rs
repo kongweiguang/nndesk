@@ -76,7 +76,13 @@ impl AdaptiveJitterBuffer {
         _trim_target_ms: usize,
     ) -> Self {
         let initial_ms = DEFAULT_INITIAL_TARGET_MS.max(prebuffer_ms);
-        Self::build(sample_rate, channels, prebuffer_ms, initial_ms, max_buffer_ms.max(initial_ms))
+        Self::build(
+            sample_rate,
+            channels,
+            prebuffer_ms,
+            initial_ms,
+            max_buffer_ms.max(initial_ms),
+        )
     }
 
     /// 内部构造器：一次性预分配全部环形槽位与 scratch。
@@ -180,9 +186,15 @@ impl AdaptiveJitterBuffer {
         t.min_target_frames = self
             .prebuffer_frames
             .max((sr * DEFAULT_MIN_TARGET_MS) / 1000 + frames_48k);
-        t.initial_target_frames = ((sr * DEFAULT_INITIAL_TARGET_MS) / 1000).max(t.min_target_frames);
-        t.max_target_frames = t.max_target_frames.max(t.initial_target_frames).max(t.min_target_frames);
-        t.target_frames = t.target_frames.clamp(t.min_target_frames, t.max_target_frames);
+        t.initial_target_frames =
+            ((sr * DEFAULT_INITIAL_TARGET_MS) / 1000).max(t.min_target_frames);
+        t.max_target_frames = t
+            .max_target_frames
+            .max(t.initial_target_frames)
+            .max(t.min_target_frames);
+        t.target_frames = t
+            .target_frames
+            .clamp(t.min_target_frames, t.max_target_frames);
         t.recompute_anchor_playout();
     }
 
@@ -245,7 +257,10 @@ impl AdaptiveJitterBuffer {
             return Ok(());
         }
         self.stats.received_packets += 1;
-        if frame_ms == 0 || frame_ms > 20 || decoder.validate_packet_duration(payload, frame_ms).is_err() {
+        if frame_ms == 0
+            || frame_ms > 20
+            || decoder.validate_packet_duration(payload, frame_ms).is_err()
+        {
             self.stats.decode_errors += 1;
             return Ok(());
         }
@@ -358,7 +373,8 @@ impl AdaptiveJitterBuffer {
             }
             self.in_sustained_underrun = false;
             self.consecutive_plc = 0;
-            self.resume_fade_start.copy_from_slice(&self.last_output_frame);
+            self.resume_fade_start
+                .copy_from_slice(&self.last_output_frame);
             self.resume_fade_pos = 0;
         } else if !self.playing
             && self.pcm_ring.is_empty()
@@ -385,12 +401,14 @@ impl AdaptiveJitterBuffer {
             self.timing.frame_duration_us = u64::from(frame_ms) * 1000;
         }
         self.timing.last_packet_arrival_us = arrival_us;
-        self.timing.update_jitter_and_target(unwrapped, arrival_us, arrival_us);
+        self.timing
+            .update_jitter_and_target(unwrapped, arrival_us, arrival_us);
         if self.expected_seq.is_some_and(|exp| unwrapped != exp) {
             self.stats.reordered_packets += 1;
         }
         if matches!(
-            self.reorder_ring.insert(unwrapped, frame_ms, payload, self.expected_seq),
+            self.reorder_ring
+                .insert(unwrapped, frame_ms, payload, self.expected_seq),
             RingInsertResult::InsertedEvictedFuture | RingInsertResult::DroppedTooFar
         ) {
             self.stats.late_dropped_packets += 1;
@@ -465,9 +483,11 @@ impl AdaptiveJitterBuffer {
         self.in_sustained_underrun = false;
         self.consecutive_plc = 0;
         self.legacy_now_us = None;
-        self.underrun_fade_start.copy_from_slice(&self.last_output_frame);
+        self.underrun_fade_start
+            .copy_from_slice(&self.last_output_frame);
         self.underrun_fade_pos = self.fade_frames;
-        self.resume_fade_start.copy_from_slice(&self.last_output_frame);
+        self.resume_fade_start
+            .copy_from_slice(&self.last_output_frame);
         self.resume_fade_pos = self.fade_frames;
         self.default_frame_samples_per_ch = (self.sample_rate as usize * 10) / 1000;
     }

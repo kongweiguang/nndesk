@@ -138,4 +138,3 @@ pub(crate) struct BitrateEvalCtx<'a> {
     pub(crate) cap_kbps: f32,
     pub(crate) effective_rtt_u32: u32,
 }
-

@@ -375,5 +375,3 @@ pub fn classify_stun_samples_with_generation(
         v3_evidence: evidence,
     }
 }
-
-

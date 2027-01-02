@@ -22,7 +22,7 @@ type TestFrameSlot =
 
 /// 构造同应用会话壳，复用生产状态转换以覆盖断线和重试流程。
 fn window_state(shell: SessionId, app_id: &str) -> WindowState {
-    let (sender, _) = mpsc::unbounded_channel();
+    let (sender, _) = mpsc::channel(256);
     WindowState {
         app: QuickLaunchApp {
             id: uuid::Uuid::nil(),
@@ -80,7 +80,7 @@ fn viewer_handshake_advertises_input_epoch_capability() {
 /// 重连后即使远端复用了窗口号，旧界面的选窗回调也不能冒充当前选择。
 fn candidate_callbacks_keep_connection_identity() {
     let shell = SessionId::new();
-    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (sender, mut receiver) = mpsc::channel(256);
     let ticket = Ticket {
         connection_generation: 1,
         window_id: 0,
@@ -168,7 +168,7 @@ async fn revoke_clears_connection_scoped_state_for_manual_reconnect() {
         crate::runtime::DesktopRuntime::start(tokio::runtime::Handle::current(), layout, true)
             .await
             .unwrap();
-    let (sender, receiver) = mpsc::unbounded_channel();
+    let (sender, receiver) = mpsc::channel(256);
     let (done, _) = tokio::sync::watch::channel(false);
     let mut router = Router::default();
     assert!(router.begin_connection(1));
@@ -225,7 +225,10 @@ async fn revoke_clears_connection_scoped_state_for_manual_reconnect() {
     );
 
     let queued = window_state(SessionId::new(), "c").app;
-    actor.sender.send(Intent::Launch(queued.clone())).unwrap();
+    actor
+        .sender
+        .try_send(Intent::Launch(queued.clone()))
+        .unwrap();
     actor.end_revoked("远端已撤权".into());
     assert!(!actor.accepting.load(std::sync::atomic::Ordering::Acquire));
     assert_eq!(actor.windows.len(), 3);
@@ -255,7 +258,7 @@ async fn pending_activation_supersedes_reverts_and_retires_on_generation() {
         crate::runtime::DesktopRuntime::start(tokio::runtime::Handle::current(), layout, true)
             .await
             .unwrap();
-    let (sender, receiver) = mpsc::unbounded_channel();
+    let (sender, receiver) = mpsc::channel(256);
     let (done, _) = tokio::sync::watch::channel(false);
     let mut router = Router::default();
     assert!(router.begin_connection(1));
@@ -264,7 +267,7 @@ async fn pending_activation_supersedes_reverts_and_retires_on_generation() {
     let shell_b = router.create_shell("b".into());
     assert!(router.attach(shell_a, 7));
     assert!(router.attach(shell_b, 8));
-    let make_state = |shell: SessionId, window_id: u64, sender: &mpsc::UnboundedSender<Intent>| {
+    let make_state = |shell: SessionId, window_id: u64, sender: &mpsc::Sender<Intent>| {
         let mut state = window_state(shell, "app");
         state.snapshot.status = Status::Streaming;
         state.snapshot.window_id = window_id;
@@ -430,8 +433,8 @@ async fn pause_revokes_input_continuity_but_keeps_command_tickets() {
     let commands = runtime.take_window_command_receiver().unwrap();
     while commands.try_recv().is_ok() {}
 
-    let (sender, _intents) = mpsc::unbounded_channel();
-    let (_unused_sender, actor_receiver) = mpsc::unbounded_channel();
+    let (sender, _intents) = mpsc::channel(256);
+    let (_unused_sender, actor_receiver) = mpsc::channel(256);
     let (done, _) = tokio::sync::watch::channel(false);
     let mut router = Router::default();
     assert!(router.begin_connection(1));
@@ -674,7 +677,7 @@ fn route_intent(actor: &Actor, intent: Intent) -> Option<nndesk_protocol::Contro
 }
 
 /// 连续重绑产生的任何残留 Intent 都不得包含全释放。
-fn assert_no_release_all(receiver: &mut mpsc::UnboundedReceiver<Intent>) {
+fn assert_no_release_all(receiver: &mut mpsc::Receiver<Intent>) {
     while let Ok(intent) = receiver.try_recv() {
         assert!(!matches!(
             intent,
@@ -717,8 +720,8 @@ async fn actor_catalog_bound_path_preserves_epoch_and_atomically_replaces_presen
     };
     assert_eq!(router.bind(initial_binding), Some(shell));
 
-    let (sender, mut intents) = mpsc::unbounded_channel();
-    let (_unused_sender, actor_receiver) = mpsc::unbounded_channel();
+    let (sender, mut intents) = mpsc::channel(256);
+    let (_unused_sender, actor_receiver) = mpsc::channel(256);
     let (done, _) = tokio::sync::watch::channel(false);
     let continuity = InputContinuity {
         connection_generation: 1,
@@ -932,8 +935,8 @@ async fn legacy_rebind_blocked_catalog_and_reconnect_attempt_clamping() {
             .await
             .unwrap();
     let _commands = runtime.take_window_command_receiver().unwrap();
-    let (sender, _intents) = mpsc::unbounded_channel();
-    let (_unused_sender, actor_receiver) = mpsc::unbounded_channel();
+    let (sender, _intents) = mpsc::channel(256);
+    let (_unused_sender, actor_receiver) = mpsc::channel(256);
     let (done, _) = tokio::sync::watch::channel(false);
     let mut router = Router::default();
     assert!(router.begin_connection(1));

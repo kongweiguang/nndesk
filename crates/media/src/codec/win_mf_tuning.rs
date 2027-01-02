@@ -35,15 +35,11 @@ use windows::{
     core::GUID,
 };
 
-pub use cpu_downscale::{
-    downscale_captured_frame_into, expand_nv12_to_p010_into, pack_yuv444_to_ayuv_into,
-};
 pub(crate) use crate::codec::win_d3d11_vp::{D3d11VideoScalingConverter, VideoScaleSpec};
 use crate::{
     codec::{
         clamp_encoder_bitrate_bps, compute_canonical_rate_control_budget,
-        resolve_encoder_bitrate_bps,
-        resolve_encoder_max_bitrate_bps, resolve_encoder_vbv_bytes,
+        resolve_encoder_bitrate_bps, resolve_encoder_max_bitrate_bps, resolve_encoder_vbv_bytes,
         win_mf_common::{build_video_media_type, codec_to_mf_subtype},
         win_mf_d3d::{codec_api_set_bool, codec_api_set_u32},
     },
@@ -51,6 +47,9 @@ use crate::{
         ColorSpace, I420Layout, Nv12Layout, Yuv444Layout, bgra_to_nv12_into, bgra_to_yuv444_into,
         i420_to_nv12_into,
     },
+};
+pub use cpu_downscale::{
+    downscale_captured_frame_into, expand_nv12_to_p010_into, pack_yuv444_to_ayuv_into,
 };
 
 /// 硬件编码器最终协商落地的输入表面格式与色深/色度元信息（供 `EncodedPacketMeta` 如实上报）。
@@ -497,4 +496,3 @@ fn prepare_nv12_scratch(
     }
     Ok(layout)
 }
-

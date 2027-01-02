@@ -5,15 +5,13 @@
 use std::{sync::Arc, time::Duration};
 
 use nndesk_application::ports::storage::SecretVault;
-use nndesk_infrastructure::UNATTENDED_PASSWORD_HASH_KEY;
 use nndesk_ui::i18n::{t, tf};
 use tracing::warn;
 use zeroize::Zeroizing;
 
 use super::{DesktopUiBridge, await_off_gui};
 use crate::{
-    desktop_prefs::PreferencesFence,
-    runtime::{DesktopRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY, WindowCommand},
+    runtime::{UNATTENDED_CHALLENGE_SECRET_VAULT_KEY, WindowCommand},
     session_bridge::is_real_gui_thread,
 };
 

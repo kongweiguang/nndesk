@@ -15,9 +15,8 @@ use crate::{
         RemoteSessionView,
         capabilities::{BannerTone, SessionFeature},
         control_center_kit::{
-            AppleSwitchRowSpec, AppleToolTileSpec, apple_group_card,
-            apple_section_header, apple_segment_item, apple_segmented_trough, apple_switch_row,
-            apple_tool_tile,
+            AppleSwitchRowSpec, AppleToolTileSpec, apple_group_card, apple_section_header,
+            apple_segment_item, apple_segmented_trough, apple_switch_row, apple_tool_tile,
         },
         input_bridge::{LocalShortcutAction, format_local_shortcut},
     },
@@ -455,4 +454,3 @@ fn render_peripherals_card(
         )
         .into_any_element()
 }
-

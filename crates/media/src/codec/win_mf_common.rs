@@ -23,14 +23,13 @@ use windows::{
     Win32::{
         Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK},
         Media::MediaFoundation::{
-            IMFActivate, IMFMediaBuffer, IMFMediaEventGenerator, IMFSample,
-            IMFTransform, METransformHaveOutput, METransformNeedInput, MF_E_NO_EVENTS_AVAILABLE,
+            IMFActivate, IMFMediaBuffer, IMFMediaEventGenerator, IMFSample, IMFTransform,
+            METransformHaveOutput, METransformNeedInput, MF_E_NO_EVENTS_AVAILABLE,
             MF_EVENT_FLAG_NO_WAIT, MF_LOW_LATENCY, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
-            MF_VERSION, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFSTARTUP_NOSOCKET,
-            MFStartup,
-            MFT_CATEGORY_VIDEO_DECODER, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
-            MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
-            MFT_ENUM_FLAG_SYNCMFT, MFT_FRIENDLY_NAME_Attribute,
+            MF_VERSION, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
+            MFSTARTUP_NOSOCKET, MFStartup, MFT_CATEGORY_VIDEO_DECODER, MFT_CATEGORY_VIDEO_ENCODER,
+            MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_LOCALMFT,
+            MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_FRIENDLY_NAME_Attribute,
             MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
             MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_HEVC,
         },
@@ -474,4 +473,3 @@ impl AsyncMftEvents {
         }
     }
 }
-

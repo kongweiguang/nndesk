@@ -75,13 +75,48 @@ pub const NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709: u32 = 1;
 pub const NV_ENC_VUI_MATRIX_COEFFS_BT709: u32 = 1;
 
 /// 编解码器、Profile 与低延迟预设 GUID 常量。
-pub const NV_ENC_CODEC_H264_GUID: GUID = GUID::from_values(0x6bc8_2762, 0x4e63, 0x4ca4, [0xaa, 0x85, 0x1e, 0x50, 0xf3, 0x21, 0xf6, 0xbf]);
-pub const NV_ENC_CODEC_HEVC_GUID: GUID = GUID::from_values(0x790c_dc88, 0x4522, 0x4d7b, [0x94, 0x25, 0xbd, 0xa9, 0x97, 0x5f, 0x76, 0x03]);
-pub const NV_ENC_CODEC_PROFILE_AUTOSELECT_GUID: GUID = GUID::from_values(0xbfd6_f8e7, 0x233c, 0x4341, [0x8b, 0x3e, 0x48, 0x18, 0x52, 0x38, 0x03, 0xf4]);
-pub const NV_ENC_H264_PROFILE_HIGH_GUID: GUID = GUID::from_values(0xe7cb_c309, 0x4f7a, 0x4b89, [0xaf, 0x2a, 0xd5, 0x37, 0xc9, 0x2b, 0xe3, 0x10]);
-pub const NV_ENC_H264_PROFILE_HIGH_444_GUID: GUID = GUID::from_values(0x7ac6_63cb, 0xa598, 0x4960, [0xb8, 0x44, 0x33, 0x9b, 0x26, 0x1a, 0x7d, 0x52]);
-pub const NV_ENC_HEVC_PROFILE_MAIN_GUID: GUID = GUID::from_values(0xb514_c39a, 0xb55b, 0x40fa, [0x87, 0x8f, 0xf1, 0x25, 0x3b, 0x4d, 0xfd, 0xec]);
-pub const NV_ENC_HEVC_PROFILE_MAIN10_GUID: GUID = GUID::from_values(0xfa4d_2b6c, 0x3a5b, 0x411a, [0x80, 0x18, 0x0a, 0x3f, 0x5e, 0x3c, 0x9b, 0xe5]);
+pub const NV_ENC_CODEC_H264_GUID: GUID = GUID::from_values(
+    0x6bc8_2762,
+    0x4e63,
+    0x4ca4,
+    [0xaa, 0x85, 0x1e, 0x50, 0xf3, 0x21, 0xf6, 0xbf],
+);
+pub const NV_ENC_CODEC_HEVC_GUID: GUID = GUID::from_values(
+    0x790c_dc88,
+    0x4522,
+    0x4d7b,
+    [0x94, 0x25, 0xbd, 0xa9, 0x97, 0x5f, 0x76, 0x03],
+);
+pub const NV_ENC_CODEC_PROFILE_AUTOSELECT_GUID: GUID = GUID::from_values(
+    0xbfd6_f8e7,
+    0x233c,
+    0x4341,
+    [0x8b, 0x3e, 0x48, 0x18, 0x52, 0x38, 0x03, 0xf4],
+);
+pub const NV_ENC_H264_PROFILE_HIGH_GUID: GUID = GUID::from_values(
+    0xe7cb_c309,
+    0x4f7a,
+    0x4b89,
+    [0xaf, 0x2a, 0xd5, 0x37, 0xc9, 0x2b, 0xe3, 0x10],
+);
+pub const NV_ENC_H264_PROFILE_HIGH_444_GUID: GUID = GUID::from_values(
+    0x7ac6_63cb,
+    0xa598,
+    0x4960,
+    [0xb8, 0x44, 0x33, 0x9b, 0x26, 0x1a, 0x7d, 0x52],
+);
+pub const NV_ENC_HEVC_PROFILE_MAIN_GUID: GUID = GUID::from_values(
+    0xb514_c39a,
+    0xb55b,
+    0x40fa,
+    [0x87, 0x8f, 0xf1, 0x25, 0x3b, 0x4d, 0xfd, 0xec],
+);
+pub const NV_ENC_HEVC_PROFILE_MAIN10_GUID: GUID = GUID::from_values(
+    0xfa4d_2b6c,
+    0x3a5b,
+    0x411a,
+    [0x80, 0x18, 0x0a, 0x3f, 0x5e, 0x3c, 0x9b, 0xe5],
+);
 pub const NV_ENC_HEVC_PROFILE_FREXT_GUID: GUID = GUID::from_values(
     0x51ec_32b5,
     0x1b4c,
@@ -123,21 +158,35 @@ impl<const N: usize> NvEncBuf<N> {
     }
 
     /// 返回不可变原始字节指针供 FFI 调用读取。
-    pub fn as_ptr(&self) -> *const c_void { self.bytes.as_ptr().cast() }
+    pub fn as_ptr(&self) -> *const c_void {
+        self.bytes.as_ptr().cast()
+    }
     /// 返回可变原始字节指针供 FFI 调用写入。
-    pub fn as_mut_ptr(&mut self) -> *mut c_void { self.bytes.as_mut_ptr().cast() }
+    pub fn as_mut_ptr(&mut self) -> *mut c_void {
+        self.bytes.as_mut_ptr().cast()
+    }
     /// 返回内部字节切片引用（供嵌套结构体拷贝，如 `presetCfg`）。
-    pub fn as_bytes(&self) -> &[u8] { &self.bytes }
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
     /// 返回内部可变字节切片引用。
-    pub fn as_bytes_mut(&mut self) -> &mut [u8] { &mut self.bytes }
+    pub fn as_bytes_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
     /// 在字节偏移 `offset` 写入 `u32`（小端）。
-    pub fn write_u32(&mut self, offset: usize, val: u32) { self.bytes[offset..offset + 4].copy_from_slice(&val.to_le_bytes()); }
+    pub fn write_u32(&mut self, offset: usize, val: u32) {
+        self.bytes[offset..offset + 4].copy_from_slice(&val.to_le_bytes());
+    }
     /// 在字节偏移 `offset` 读取 `u32`（小端）。
     pub fn read_u32(&self, offset: usize) -> u32 {
-        let mut raw = [0u8; 4]; raw.copy_from_slice(&self.bytes[offset..offset + 4]); u32::from_le_bytes(raw)
+        let mut raw = [0u8; 4];
+        raw.copy_from_slice(&self.bytes[offset..offset + 4]);
+        u32::from_le_bytes(raw)
     }
     /// 在字节偏移 `offset` 写入 `i32`（小端）。
-    pub fn write_i32(&mut self, offset: usize, val: i32) { self.bytes[offset..offset + 4].copy_from_slice(&val.to_le_bytes()); }
+    pub fn write_i32(&mut self, offset: usize, val: i32) {
+        self.bytes[offset..offset + 4].copy_from_slice(&val.to_le_bytes());
+    }
 
     /// 在字节偏移 `offset` 写入单字节 `u8`。
     pub fn write_u8(&mut self, offset: usize, val: u8) {

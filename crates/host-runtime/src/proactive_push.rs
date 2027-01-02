@@ -4,13 +4,15 @@
 //! @author kongweiguang
 
 use std::{
-    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 use nndesk_application::{
-    ControlMessage, HostSessionOrchestrator, SystemControlKind,
-    ports::system::HostPowerControlPort,
+    ControlMessage, HostSessionOrchestrator, SystemControlKind, ports::system::HostPowerControlPort,
 };
 use nndesk_domain::{PrivacyScreenMode, SessionId};
 use nndesk_protocol::FEAT_SYSTEM_CONTROL_TRACKED_ACK;

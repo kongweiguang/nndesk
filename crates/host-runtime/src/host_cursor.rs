@@ -352,10 +352,7 @@ impl HostCursorRegistry {
     }
 
     /// 只读定位当前流，供代次检查和快照读取复用。
-    pub fn stream_ref(
-        state: &CursorRegistryState,
-        display_id: u16,
-    ) -> Option<&CursorStreamState> {
+    pub fn stream_ref(state: &CursorRegistryState, display_id: u16) -> Option<&CursorStreamState> {
         if state.primary_display_id == Some(display_id) {
             state.primary.as_ref()
         } else {

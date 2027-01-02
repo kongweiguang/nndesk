@@ -20,12 +20,12 @@ use nndesk_domain::{
 
 use uuid::Uuid;
 
-use nndesk_ui::bridge::{
-    AccountSessionSnapshot, IncomingControllerSession, InstalledAppDescriptor,
-    LocalNodeStatus, PeripheralDriverSnapshot, PortForwardRuleView, SessionLaunchRequest,
-    TransferProgressItem, UiExtraPreferences,
-};
 use nndesk_ui::bridge::RemoteFsEntry;
+use nndesk_ui::bridge::{
+    AccountSessionSnapshot, IncomingControllerSession, InstalledAppDescriptor, LocalNodeStatus,
+    PeripheralDriverSnapshot, PortForwardRuleView, SessionLaunchRequest, TransferProgressItem,
+    UiExtraPreferences,
+};
 
 pub(crate) struct InMemoryBridgeState {
     pub(crate) node_status: LocalNodeStatus,
@@ -190,7 +190,10 @@ impl InMemoryUiBridge {
                 return Err(err);
             }
             if guard.settings.revision != expected_revision {
-                return Err(format!("配置版本冲突（期望 {expected_revision}，当前 {}），请重试", guard.settings.revision));
+                return Err(format!(
+                    "配置版本冲突（期望 {expected_revision}，当前 {}），请重试",
+                    guard.settings.revision
+                ));
             }
             if matches!(&draft.relay_policy, RelayPolicy::Custom(urls) if urls.is_empty()) {
                 return Err("自定义私有中继列表不能为空".to_owned());

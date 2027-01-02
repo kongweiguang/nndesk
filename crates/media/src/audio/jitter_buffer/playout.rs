@@ -121,7 +121,8 @@ impl AdaptiveJitterBuffer {
         self.playing = true;
         self.in_sustained_underrun = false;
         self.consecutive_plc = 0;
-        self.resume_fade_start.copy_from_slice(&self.last_output_frame);
+        self.resume_fade_start
+            .copy_from_slice(&self.last_output_frame);
         self.resume_fade_pos = 0;
         Ok(true)
     }
@@ -211,7 +212,8 @@ impl AdaptiveJitterBuffer {
         self.in_sustained_underrun = true;
         self.stats.sustained_underrun_events += 1;
         self.stats.underrun_events += 1;
-        self.underrun_fade_start.copy_from_slice(&self.last_output_frame);
+        self.underrun_fade_start
+            .copy_from_slice(&self.last_output_frame);
         self.underrun_fade_pos = 0;
         self.resume_fade_pos = self.fade_frames;
         self.timing.note_instability(now_us, 10);

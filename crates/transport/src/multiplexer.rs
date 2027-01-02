@@ -15,9 +15,7 @@ use std::{
 
 use bytes::Bytes;
 use iroh::endpoint::Connection;
-use nndesk_application::{
-    AppError, executor::ShutdownDeadline,
-};
+use nndesk_application::{AppError, executor::ShutdownDeadline};
 use nndesk_domain::EndpointIdentity;
 use nndesk_protocol::BulkChannelKind;
 use tokio::{
@@ -32,13 +30,10 @@ use crate::{
         build_throttled_recv_reset_hook, run_bi_stream_router,
     },
     stats::ConnectionStatsTracker,
-    video_display_hub::{
-        IdrCallbackSlots, VideoSendHub,
-    },
+    video_display_hub::{IdrCallbackSlots, VideoSendHub},
     video_queue::{VideoFrameBacklog, VideoQueueConfig},
     video_receiver::{
-        IncomingVideoQueue, VideoReceiverFeedbackConfig,
-        run_video_receiver_with_feedback,
+        IncomingVideoQueue, VideoReceiverFeedbackConfig, run_video_receiver_with_feedback,
     },
     video_sender::IdrNeededCallback,
 };

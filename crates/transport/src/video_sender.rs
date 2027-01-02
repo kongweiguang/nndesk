@@ -8,10 +8,7 @@
 //! @author kongweiguang
 
 use std::{
-    sync::{
-        Arc,
-        atomic::Ordering,
-    },
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -26,8 +23,9 @@ pub use crate::video_idr_demand::{
 };
 pub use crate::video_sender_budget::{BudgetPauseState, SenderFeedbackHandle};
 pub(crate) use crate::video_sender_budget::{
-    SenderOperationOutcome, SenderSlotHooks, cleanup_budget_pause, compute_effective_rb_bps, encode_relay_cap_policy, prepare_budget_resume, run_until_sender_interrupt, wait_for_budget_pause,
-    wait_for_budget_resume,
+    SenderOperationOutcome, SenderSlotHooks, cleanup_budget_pause, compute_effective_rb_bps,
+    encode_relay_cap_policy, prepare_budget_resume, run_until_sender_interrupt,
+    wait_for_budget_pause, wait_for_budget_resume,
 };
 pub(crate) use crate::video_sender_write::VIDEO_DELTA_PRIORITY;
 
@@ -49,8 +47,8 @@ const FIRST_IDR_WAIT_POLL: Duration = Duration::from_millis(5);
 pub const VIDEO_RESET_ERROR_CODE: u32 = 0x1002;
 pub const STILL_REFINEMENT_RESET_ERROR_CODE: u32 = 0x1003;
 
-pub use crate::video_sender_write::{run_video_sender, run_video_sender_with_feedback};
 pub(crate) use crate::video_sender_write::VideoSenderRunConfig;
+pub use crate::video_sender_write::{run_video_sender, run_video_sender_with_feedback};
 
 /// 支持注入 `SenderFeedbackHandle` 的内部视频发送主循环。
 pub(crate) async fn run_video_sender_with_slot_and_feedback(config: VideoSenderRunConfig) {

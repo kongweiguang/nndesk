@@ -15,9 +15,9 @@ use nndesk_application::{
 };
 use nndesk_domain::PrivacyScreenMode;
 
+use super::{MacPowerControl, apps, mac_host_capabilities};
 #[cfg(target_os = "macos")]
 use super::{mute, native};
-use super::{MacPowerControl, apps, mac_host_capabilities};
 #[cfg(target_os = "macos")]
 use crate::platform::win_apps::validate_launch_path;
 use crate::{

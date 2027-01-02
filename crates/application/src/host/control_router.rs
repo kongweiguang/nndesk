@@ -572,7 +572,8 @@ impl HostSessionOrchestrator {
         session_id: SessionId,
     ) -> Option<CommittedHostMediaProfile> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .get(&session_id)
             .map(committed_media_snapshot)
@@ -786,7 +787,8 @@ impl HostSessionOrchestrator {
     ) -> Result<(), AppError> {
         let _vdd_guard = self
             .virtual_display_op_lock
-            .lock().unwrap_or_else(|p| p.into_inner());
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         match message {
             ControlMessage::AttachVirtualDisplay {
                 slot,

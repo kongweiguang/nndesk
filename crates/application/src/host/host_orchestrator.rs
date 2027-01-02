@@ -445,21 +445,24 @@ impl HostSessionOrchestrator {
     /// 查询当前生效的远程协助鉴权模式。
     pub fn assist_auth_mode(&self) -> AssistAuthMode {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .assist_auth_mode
     }
 
     /// 热更新宿主机平台能力与缺失权限声明。
     pub fn set_platform_capabilities(&self, capabilities: HostPlatformCapabilities) {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .platform_capabilities = capabilities;
     }
 
     /// 查询当前缓存的宿主机平台能力矩阵快照。
     pub fn platform_capabilities(&self) -> HostPlatformCapabilities {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .platform_capabilities
             .clone()
     }
@@ -470,7 +473,8 @@ impl HostSessionOrchestrator {
     /// 而是将句柄暂存于 `retained_virtual_displays` 供后续重连自动重新纳管，满足服务器常驻高分桌面需求。
     pub fn set_keep_virtual_displays_on_disconnect(&self, enabled: bool) {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .keep_virtual_displays_on_disconnect = enabled;
         if !enabled {
             self.cleanup_retained_virtual_displays_if_disabled();
@@ -480,14 +484,16 @@ impl HostSessionOrchestrator {
     /// 查询当前「断开远控后保留虚拟显示器」开关状态。
     pub fn keep_virtual_displays_on_disconnect(&self) -> bool {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .keep_virtual_displays_on_disconnect
     }
 
     /// 返回当前因断开保留而暂存、等待下次重连纳管的虚拟显示器句柄快照。
     pub fn retained_virtual_displays(&self) -> Vec<VirtualDisplayHandle> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .retained_virtual_displays
             .clone()
     }
@@ -497,7 +503,8 @@ impl HostSessionOrchestrator {
         std::mem::take(
             &mut self
                 .state
-                .lock().unwrap_or_else(|p| p.into_inner())
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
                 .discarded_retained_displays,
         )
     }
@@ -512,7 +519,8 @@ impl HostSessionOrchestrator {
     ) -> Result<TemporaryPin, AppError> {
         let pin = TemporaryPin::generate_from_entropy(entropy, now, ttl_secs, single_use)?;
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .temporary_pin = Some(pin.clone());
         Ok(pin)
     }
@@ -551,7 +559,8 @@ impl HostSessionOrchestrator {
     /// 配置或清除无人值守模式核验密钥。
     pub fn set_unattended_secret(&self, secret: Option<Vec<u8>>) {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .unattended_secret = secret;
     }
 
@@ -613,7 +622,8 @@ impl HostSessionOrchestrator {
     /// 返回当前生效的安全访问策略快照。
     pub fn access_policy(&self) -> AccessPolicy {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .policy
             .clone()
     }
@@ -621,7 +631,8 @@ impl HostSessionOrchestrator {
     /// 返回被控端当前宣告的编码器能力矩阵。
     pub fn host_capabilities(&self) -> CodecCapabilities {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .config
             .capabilities
             .clone()
@@ -630,7 +641,8 @@ impl HostSessionOrchestrator {
     /// 热更新被控端宣告的编码器与音频设备能力矩阵。
     pub fn update_host_capabilities(&self, capabilities: CodecCapabilities) {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .config
             .capabilities = capabilities;
     }
@@ -641,7 +653,8 @@ impl HostSessionOrchestrator {
         let trimmed = next.trim();
         if !trimmed.is_empty() {
             self.state
-                .lock().unwrap_or_else(|p| p.into_inner())
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
                 .config
                 .host_name = trimmed.chars().take(64).collect();
         }
@@ -650,7 +663,8 @@ impl HostSessionOrchestrator {
     /// 查询被控端当前对外通告的计算机显示名称。
     pub fn host_name(&self) -> String {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .config
             .host_name
             .clone()
@@ -691,7 +705,8 @@ impl HostSessionOrchestrator {
     /// 判断指定会话当前是否仍处于活跃会话表中。
     pub fn is_session_active(&self, session_id: SessionId) -> bool {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .contains_key(&session_id)
     }
@@ -1116,7 +1131,8 @@ impl HostSessionOrchestrator {
         } = params;
         let _vdd_guard = self
             .virtual_display_op_lock
-            .lock().unwrap_or_else(|p| p.into_inner());
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let owns_current = |guard: &HostInternalState| {
             if expected_topology_generation
                 .is_some_and(|expected| guard.topology_generation != expected)
@@ -1269,7 +1285,8 @@ impl HostSessionOrchestrator {
     ) -> Result<(), AppError> {
         let _vdd_guard = self
             .virtual_display_op_lock
-            .lock().unwrap_or_else(|p| p.into_inner());
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let displays = guard.config.displays.clone();
         let host_caps = guard.config.capabilities.clone();
@@ -1352,7 +1369,8 @@ impl HostSessionOrchestrator {
     ) -> Result<bool, AppError> {
         let _vdd_guard = self
             .virtual_display_op_lock
-            .lock().unwrap_or_else(|p| p.into_inner());
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if guard.topology_generation != expected_topology_generation {
             return Ok(false);
@@ -1481,7 +1499,8 @@ impl HostSessionOrchestrator {
     /// 返回当前被控端已缓存的显示器拓扑快照。
     pub fn displays(&self) -> Vec<DisplayDescriptor> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .config
             .displays
             .clone()
@@ -1490,7 +1509,8 @@ impl HostSessionOrchestrator {
     /// 返回当前活跃会话的权威记录副本，避免鉴权返回值在后续拓扑刷新后继续携带旧协商编号。
     pub fn session_record(&self, session_id: SessionId) -> Option<HostSessionRecord> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .get(&session_id)
             .map(|entry| entry.record.clone())
@@ -1539,7 +1559,10 @@ impl HostSessionOrchestrator {
                     .cloned()
                     .unwrap_or_else(|| entry.record.current_profile.clone());
                 entry.display_slots.unsubscribe_display(current_id);
-                if let Err(err) = entry.display_slots.subscribe_display(target_id, profile.clone()) {
+                if let Err(err) = entry
+                    .display_slots
+                    .subscribe_display(target_id, profile.clone())
+                {
                     tracing::warn!(%err, current_id, target_id, "迁移会话订阅目标显示器失败，回滚保留原槽位");
                     let _ = entry.display_slots.subscribe_display(current_id, profile);
                 } else {
@@ -1555,7 +1578,8 @@ impl HostSessionOrchestrator {
     /// 查询指定活跃会话当前绑定的目标主显示器标识。
     pub fn active_display_id(&self, session_id: SessionId) -> Option<u16> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .get(&session_id)
             .map(|entry| entry.record.active_display_id)
@@ -1564,7 +1588,8 @@ impl HostSessionOrchestrator {
     /// 查询指定会话已激活的全部多槽位虚拟显示器句柄快照。
     pub fn session_virtual_displays(&self, session_id: SessionId) -> Vec<VirtualDisplayHandle> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .get(&session_id)
             .map(|entry| entry.display_slots.active_handles())
@@ -1574,7 +1599,8 @@ impl HostSessionOrchestrator {
     /// 查询指定会话当前所有单连接分窗订阅的 `(display_id -> StreamProfile)` 映射。
     pub fn subscribed_displays(&self, session_id: SessionId) -> BTreeMap<u16, StreamProfile> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .get(&session_id)
             .map(|entry| entry.display_slots.subscribed_displays().clone())
@@ -1630,7 +1656,8 @@ impl HostSessionOrchestrator {
     /// 返回当前所有活跃入站会话快照。
     pub fn active_sessions(&self) -> Vec<HostSessionRecord> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .values()
             .map(|entry| entry.record.clone())
@@ -1646,7 +1673,8 @@ impl HostSessionOrchestrator {
     /// 查询当前是否允许同账号动态信任设备显式接管活跃交互会话。
     pub fn allow_same_account_takeover(&self) -> bool {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .policy
             .allow_same_account_takeover
     }
@@ -1835,7 +1863,8 @@ impl HostSessionOrchestrator {
     /// 查询指定会话当前的硬/软编解码偏好（默认 `true`）。
     pub fn session_prefers_hardware_codec(&self, session_id: SessionId) -> Option<bool> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .get(&session_id)
             .map(|entry| entry.prefer_hardware_codec)
@@ -1847,7 +1876,8 @@ impl HostSessionOrchestrator {
         session_id: SessionId,
     ) -> Option<Option<EffectiveStreamConstraint>> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .get(&session_id)
             .map(|entry| entry.effective_fallback.clone())
@@ -1856,7 +1886,8 @@ impl HostSessionOrchestrator {
     /// 查询指定会话对端上报的扩展能力快照（旧版主控端未上报时为 `None`）。
     pub fn peer_capabilities_ext(&self, session_id: SessionId) -> Option<PeerCapabilitiesExtInfo> {
         self.state
-            .lock().unwrap_or_else(|p| p.into_inner())
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .sessions
             .get(&session_id)
             .and_then(|entry| entry.peer_capabilities_ext.clone())
@@ -1872,7 +1903,8 @@ impl HostSessionOrchestrator {
     ) -> Arc<tokio::sync::Mutex<()>> {
         let mut guard = self
             .peer_handshake_locks
-            .lock().unwrap_or_else(|p| p.into_inner());
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         if let Some(existing) = guard.get(peer_id).and_then(Weak::upgrade) {
             return existing;
         }
@@ -1984,7 +2016,8 @@ impl HostSessionOrchestrator {
             {
                 let _vdd_guard = self
                     .virtual_display_op_lock
-                    .lock().unwrap_or_else(|p| p.into_inner());
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
                 if let Some(port) = self.virtual_display_port.as_deref() {
                     let _ = session.display_slots.restore_all_for_session(port);
                 }
@@ -1998,7 +2031,8 @@ impl HostSessionOrchestrator {
         let restore_all_res = {
             let _vdd_guard = self
                 .virtual_display_op_lock
-                .lock().unwrap_or_else(|p| p.into_inner());
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             self.virtual_display_port
                 .as_ref()
                 .map_or(Ok(()), |port| port.restore_all())

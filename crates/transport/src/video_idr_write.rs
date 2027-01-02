@@ -13,7 +13,6 @@ use std::{
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use nndesk_domain::TransportPathKind;
 use crate::{
     stats::ConnectionPathSnapshot,
     video_idr_demand::{
@@ -22,6 +21,7 @@ use crate::{
     },
     video_queue::VideoFrameBacklog,
 };
+use nndesk_domain::TransportPathKind;
 
 /// 将 `read_exact` 错误精确判定为正常流尾（`false`）或流重置/半截截断（`true`）。
 pub fn is_read_exact_stream_reset(
@@ -476,4 +476,3 @@ pub fn in_flight_budget_for_link(path: TransportPathKind, rtt_ms: u32) -> (usize
         }
     }
 }
-

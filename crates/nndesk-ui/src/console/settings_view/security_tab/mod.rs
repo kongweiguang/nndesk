@@ -11,10 +11,7 @@ mod password;
 pub use actions::{should_apply_unattended_password_result, unattended_password_result_notice};
 use gpui_kit::{
     AnyElement, Context, SharedString, Window,
-    component::{
-        Disableable as _,
-        switch::Switch,
-    },
+    component::{Disableable as _, switch::Switch},
     div,
     prelude::*,
     px,
@@ -24,9 +21,7 @@ use crate::{
     bridge::AssistAuthMode,
     console::{
         MainConsoleView, NoticeKind,
-        settings_tabs::{
-            choice_button_with_disabled, setting_row, setting_row_with_desc,
-        },
+        settings_tabs::{choice_button_with_disabled, setting_row, setting_row_with_desc},
     },
     i18n::{t, tf},
     theme::{
@@ -217,7 +212,6 @@ fn render_auth_mode_row(
         controls,
     )
 }
-
 
 /// 渲染「安全」分页：同账号控制权限、允许外部设备接入、外部验证方式与无人值守密码、协助文件互传权限。
 pub(in crate::console) fn render_security_tab(

@@ -25,11 +25,11 @@ use windows::{
     core::Interface,
 };
 
+use self::shared_nt::CrossAdapterSharedNt;
 pub(crate) use self::snapshot::{
     StagingTextureCache, capture_gdi_desktop_snapshot_bgra, readback_desktop_via_staging,
     upload_bgra_frame_to_d3d11_texture,
 };
-use self::shared_nt::CrossAdapterSharedNt;
 use crate::capture::win_dxgi_hdr::is_hdr_tonemap_unavailable;
 
 const PREFERRED_HDR_DUPLICATION_FORMATS: [DXGI_FORMAT; 2] =
@@ -124,16 +124,13 @@ impl CrossAdapterTextureBridge {
         encoder_device: &ID3D11Device,
     ) -> Result<ID3D11Texture2D, AppError> {
         let textures = &mut self.textures;
-        if let Some(tex) = self.shared_nt.try_copy(
-            capture_ctx,
-            desktop_tex,
-            src_desc,
-            encoder_device,
-            || {
-                let dst_desc = encoder_ring_desc(src_desc);
-                textures.ensure(encoder_device, &dst_desc).ok()
-            },
-        ) {
+        if let Some(tex) =
+            self.shared_nt
+                .try_copy(capture_ctx, desktop_tex, src_desc, encoder_device, || {
+                    let dst_desc = encoder_ring_desc(src_desc);
+                    textures.ensure(encoder_device, &dst_desc).ok()
+                })
+        {
             return Ok(tex);
         }
         let enc_tex = self.ensure_encoder_texture(encoder_device, src_desc)?;
@@ -152,7 +149,9 @@ impl CrossAdapterTextureBridge {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             capture_ctx
                 .Map(&staging_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-                .map_err(|err| AppError::Media(format!("跨适配器映射采集 staging 纹理失败：{err}")))?;
+                .map_err(|err| {
+                    AppError::Media(format!("跨适配器映射采集 staging 纹理失败：{err}"))
+                })?;
             if mapped.pData.is_null() || (mapped.RowPitch as usize) < min_row_bytes {
                 capture_ctx.Unmap(&staging_res, 0);
                 return Err(AppError::Media(format!(

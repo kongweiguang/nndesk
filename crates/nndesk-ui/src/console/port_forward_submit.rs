@@ -288,7 +288,6 @@ pub(crate) fn submit_add_port_forward(
     .detach();
 }
 
-
 impl MainConsoleView {
     /// 在后台线程启停指定端口映射规则，按桥接返回的真实监听态弹出诚实提示。
     pub(crate) fn toggle_port_forward_rule_async(

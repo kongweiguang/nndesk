@@ -9,10 +9,7 @@ use gpui_kit::{SharedString, component::select::SelectItem};
 
 pub(crate) use crate::console::settings_drivers_view::render_drivers_tab;
 use crate::{
-    bridge::{
-        DriverReadiness, VirtualAudioDriverSummary,
-        VirtualDisplayDriverSummary,
-    },
+    bridge::{DriverReadiness, VirtualAudioDriverSummary, VirtualDisplayDriverSummary},
     i18n::{t, tf},
 };
 
@@ -304,8 +301,8 @@ fn format_offline_audio_pref_label(pref: &str) -> String {
     }
 }
 
-pub use crate::console::settings_drivers_format::{
-    format_virtual_audio_status, format_virtual_display_status,
-    resolve_audio_driver_action, resolve_display_driver_action,
-};
 pub(crate) use crate::console::settings_drivers_format::non_empty_url;
+pub use crate::console::settings_drivers_format::{
+    format_virtual_audio_status, format_virtual_display_status, resolve_audio_driver_action,
+    resolve_display_driver_action,
+};

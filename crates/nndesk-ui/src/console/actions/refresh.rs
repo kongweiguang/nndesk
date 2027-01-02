@@ -8,11 +8,8 @@ use gpui_kit::Context;
 use nndesk_domain::DeviceId;
 
 use crate::console::{
-    ConsoleNav, MainConsoleView, NoticeKind,
-    SettingsSyncOperation,
-    controlled_view::reconcile_controlled_nav_transition,
-    modals::ConsoleModal,
-    settings_hw_codec,
+    ConsoleNav, MainConsoleView, NoticeKind, SettingsSyncOperation,
+    controlled_view::reconcile_controlled_nav_transition, modals::ConsoleModal, settings_hw_codec,
 };
 
 /// 判断当前导航目标在最新设备与只读设备列表快照中是否仍然有效。
@@ -263,5 +260,4 @@ impl MainConsoleView {
             cx.notify();
         }
     }
-
 }

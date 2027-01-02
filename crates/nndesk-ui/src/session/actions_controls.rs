@@ -397,6 +397,4 @@ impl RemoteSessionView {
             cx,
         );
     }
-
 }
-

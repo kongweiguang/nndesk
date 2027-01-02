@@ -113,7 +113,8 @@ impl JitterTimingState {
         }
         let delay_us = (transit_us - self.min_transit_us).max(0) as f64;
         self.peak_transit_us = (self.peak_transit_us - 1_000.0).max(0.0).max(delay_us);
-        if let (Some(prev_arr), Some(prev_seq)) = (self.last_jitter_arrival_us, self.last_jitter_seq)
+        if let (Some(prev_arr), Some(prev_seq)) =
+            (self.last_jitter_arrival_us, self.last_jitter_seq)
             && unwrapped > prev_seq
         {
             let d = (arrival_us.saturating_sub(prev_arr) as f64

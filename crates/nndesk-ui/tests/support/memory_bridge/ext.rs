@@ -13,11 +13,11 @@ use nndesk_domain::{
 };
 use uuid::Uuid;
 
-use nndesk_ui::bridge::{
-    AccountSessionSnapshot, InstalledAppDescriptor, PortForwardRuleView,
-    ServerProbeResult, TransferProgressItem, UiExtraPreferences,
-};
 use nndesk_ui::RegistrationMode;
+use nndesk_ui::bridge::{
+    AccountSessionSnapshot, InstalledAppDescriptor, PortForwardRuleView, ServerProbeResult,
+    TransferProgressItem, UiExtraPreferences,
+};
 
 pub(super) use super::fs;
 
@@ -82,7 +82,9 @@ pub(super) fn sync_account_devices(state: &mut InMemoryBridgeState) -> Result<us
 pub(super) fn test_server_connection(server_url: &str) -> Result<ServerProbeResult, String> {
     let trimmed = server_url.trim();
     if trimmed.is_empty() {
-        return Err("请输入自建服务器地址（如 https://nndesk.example.com 或 192.168.1.10:8787）".to_owned());
+        return Err(
+            "请输入自建服务器地址（如 https://nndesk.example.com 或 192.168.1.10:8787）".to_owned(),
+        );
     }
     if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") && !trimmed.contains(':')
     {
@@ -161,7 +163,9 @@ pub(super) fn add_port_forward_rule(
         .iter()
         .any(|existing| existing.rule.conflicts_with(&rule))
     {
-        return Err(format!("本地端口 {local_port} 已被其他映射规则占用，请更换监听端口"));
+        return Err(format!(
+            "本地端口 {local_port} 已被其他映射规则占用，请更换监听端口"
+        ));
     }
     let active_local_addr = Some(format!("{}:{}", rule.bind_host, rule.bind_port));
     let rule_id = rule.id;

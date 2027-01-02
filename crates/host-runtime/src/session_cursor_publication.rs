@@ -408,11 +408,7 @@ impl HostCursorRegistry {
     }
 
     /// 启动容量感知泵；Feed 通知不在此消费，避免与视频桥抢占边界。
-    pub fn spawn_pump(
-        &self,
-        display_id: u16,
-        cancel: CancellationToken,
-    ) -> Option<JoinHandle<()>> {
+    pub fn spawn_pump(&self, display_id: u16, cancel: CancellationToken) -> Option<JoinHandle<()>> {
         let state = self.lock();
         let stream = Self::stream_ref(&state, display_id)?;
         let generation = stream.runner_generation;

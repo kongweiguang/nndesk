@@ -7,17 +7,14 @@
 //! @author kongweiguang
 
 use std::{
-    sync::{
-        Arc, Mutex as StdMutex,
-        atomic::AtomicBool,
-    },
+    sync::{Arc, Mutex as StdMutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
 use bytes::{Bytes, BytesMut};
 use iroh::endpoint::{Connection, VarInt};
-use std::sync::atomic::{AtomicU32, AtomicUsize};
 use nndesk_protocol::VIDEO_FRAME_HEADER_SIZE;
+use std::sync::atomic::{AtomicU32, AtomicUsize};
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::debug;

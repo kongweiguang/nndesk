@@ -45,8 +45,8 @@ pub use waiting::{
     should_show_waiting_frame_elevation_button,
 };
 
-use failed::render_failed_card;
 use super::overlays_waiting_card::render_waiting_first_frame_card;
+use failed::render_failed_card;
 
 use crate::{session::RemoteSessionView, theme::ThemeTokens};
 

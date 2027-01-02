@@ -200,13 +200,14 @@ pub(super) fn run_command_checked(
     program: &str,
     args: &[&str],
 ) -> Result<(), InfraError> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|err| InfraError::SystemControl {
-            action,
-            reason: format!("执行 {program} 失败：{err}"),
-        })?;
+    let output =
+        Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|err| InfraError::SystemControl {
+                action,
+                reason: format!("执行 {program} 失败：{err}"),
+            })?;
     if output.status.success() {
         Ok(())
     } else {

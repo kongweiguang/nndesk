@@ -52,10 +52,16 @@ pub(crate) enum ConsoleModal {
         action: RemotePowerAction,
     },
     /// 远端目录多选独立于本地排序，离线也能进入管理页。
-    QuickAppPicker { device_id: DeviceId },
-    QuickAppManager { device_id: DeviceId },
+    QuickAppPicker {
+        device_id: DeviceId,
+    },
+    QuickAppManager {
+        device_id: DeviceId,
+    },
     /// 居中端口映射管理弹层（支持自定义规则名称与内网跳板）。
-    PortForward { device_id: Option<DeviceId> },
+    PortForward {
+        device_id: Option<DeviceId>,
+    },
     /// 局域网设备连接凭据确认弹层，目标票据仅保存在内存中且不在界面展示。
     ConnectLanPeer {
         peer_name: String,
@@ -76,7 +82,9 @@ pub(crate) enum ConsoleModal {
     /// 停用并卸载 Windows 后台系统服务二次确认弹层。
     ConfirmDisableHostService,
     /// 清除固定无人值守密码二次确认弹层（处于仅无人值守密码模式时提示将自动回退临时验证码）。
-    ConfirmClearUnattendedPassword { fallback_to_pin_only: bool },
+    ConfirmClearUnattendedPassword {
+        fallback_to_pin_only: bool,
+    },
 }
 
 impl MainConsoleView {

@@ -13,14 +13,14 @@ use tokio::net::UdpSocket;
 use crate::{
     net_env::is_unusable_direct_ip,
     stun::{
-        FALLBACK_OVERSEAS_STUN_SERVERS,
-        MAX_EPHEMERAL_STRIDE_SOCKETS, STUN_ATTR_CHANGE_REQUEST, collect_round_on_socket,
-        new_tx_id,
+        FALLBACK_OVERSEAS_STUN_SERVERS, MAX_EPHEMERAL_STRIDE_SOCKETS, STUN_ATTR_CHANGE_REQUEST,
+        collect_round_on_socket, new_tx_id,
     },
     stun_wire::{
         ParsedStunBindingResponse, StunObservationSample, StunPortAllocationV3, StunReachability,
-        build_stun_binding_request, build_stun_change_request, detect_sequential_window, is_valid_public_ipv6_mapping,
-        parse_stun_binding_response, parse_stun_binding_response_full,
+        build_stun_binding_request, build_stun_change_request, detect_sequential_window,
+        is_valid_public_ipv6_mapping, parse_stun_binding_response,
+        parse_stun_binding_response_full,
     },
     udp_socket::{bind_resilient_udp_socket, is_transient_udp_recv_error},
 };
@@ -307,4 +307,3 @@ pub async fn check_ipv6_udp_reachability(
     }
     StunReachability::Unknown
 }
-

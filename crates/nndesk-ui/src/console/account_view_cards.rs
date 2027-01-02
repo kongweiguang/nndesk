@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-
 use gpui_kit::{
     AnyElement, Context, FontWeight, SharedString,
     assets::IconName,
@@ -18,9 +17,7 @@ use gpui_kit::{
 
 use crate::{
     bridge::RegistrationMode,
-    console::{
-        ConsoleNav, MainConsoleView, settings_view::SettingsTab,
-    },
+    console::{ConsoleNav, MainConsoleView, settings_view::SettingsTab},
     theme::{
         ThemeTokens,
         ui_surface::{panel_card, selectable_text, soft_tag, status_dot},
@@ -260,7 +257,6 @@ pub(super) fn render_signed_out_card(
         )
         .into_any_element()
 }
-
 
 /// 渲染底部本机 P2P 节点状态与 `EndpointId` 速览卡片，方便离线直连复制身份标识。
 pub(super) fn render_local_node_identity_card(

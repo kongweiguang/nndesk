@@ -87,11 +87,13 @@ pub struct TrackedSessionWindowSize(nndesk_client_runtime::window_bounds::Tracke
 impl TrackedSessionWindowSize {
     /// 以打开窗口时的初始记忆值与实际默认尺寸初始化跟踪器。
     pub fn new(initial: Option<RememberedWindowSize>, default_size: Size<Pixels>) -> Self {
-        Self(nndesk_client_runtime::window_bounds::TrackedWindowSize::new(
-            initial,
-            default_size.width.as_f32(),
-            default_size.height.as_f32(),
-        ))
+        Self(
+            nndesk_client_runtime::window_bounds::TrackedWindowSize::new(
+                initial,
+                default_size.width.as_f32(),
+                default_size.height.as_f32(),
+            ),
+        )
     }
 
     /// 吸收一次来自 GPUI 的窗口几何观测；迷你窗与最小化/低于最小尺寸的矩形会被静默忽略。

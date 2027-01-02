@@ -55,7 +55,8 @@ impl HostSessionOrchestrator {
     ) -> Option<(ActiveHostSession, Result<(), AppError>)> {
         let vdd_guard = self
             .virtual_display_op_lock
-            .lock().unwrap_or_else(|p| p.into_inner());
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let (session, handles, snapshot) = {
             let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let mut session = guard.remove_session(session_id)?;
@@ -84,7 +85,8 @@ impl HostSessionOrchestrator {
     pub(crate) fn cleanup_retained_virtual_displays_if_disabled(&self) {
         let vdd_guard = self
             .virtual_display_op_lock
-            .lock().unwrap_or_else(|p| p.into_inner());
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let (revoked, retained) = {
             let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let revoked = std::mem::take(&mut guard.slot_registry.pending_revocations);

@@ -17,9 +17,7 @@ use gpui_kit::{
 use crate::{
     console::{
         MainConsoleView,
-        settings_tabs::{
-            setting_row, setting_status_indicator,
-        },
+        settings_tabs::{setting_row, setting_status_indicator},
     },
     i18n::t,
     theme::ThemeTokens,

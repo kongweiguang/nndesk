@@ -28,10 +28,11 @@ pub use self::win_probe::{
     CF_HDROP_FORMAT_ID, CF_UNICODETEXT_FORMAT_ID, ClipboardFileFallback, ClipboardFormatEnumStep,
     ClipboardFormatEnumStop, ClipboardFormatProbeOutcome, HRESULT_CLIPBRD_E_BAD_DATA,
     HRESULT_CLIPBRD_E_CANT_OPEN, HRESULT_DV_E_DVASPECT, HRESULT_DV_E_FORMATETC,
-    HRESULT_DV_E_LINDEX, HRESULT_DV_E_TYMED, HRESULT_RPC_E_CHANGED_MODE, MAX_CLIPBOARD_ENUM_FORMATS,
-    MAX_PROBE_RESPONSE_BYTES, OleGetDataDisposition, PROBE_PIPE_PREFIX, WIN32_ERROR_SUCCESS,
-    classify_ole_getdata_hresult, decide_clipboard_file_fallback, encode_probe_paths_bounded,
-    is_ole_data_object_format_name_utf16, probe_clipboard_formats_with, validate_probe_pipe_name,
+    HRESULT_DV_E_LINDEX, HRESULT_DV_E_TYMED, HRESULT_RPC_E_CHANGED_MODE,
+    MAX_CLIPBOARD_ENUM_FORMATS, MAX_PROBE_RESPONSE_BYTES, OleGetDataDisposition, PROBE_PIPE_PREFIX,
+    WIN32_ERROR_SUCCESS, classify_ole_getdata_hresult, decide_clipboard_file_fallback,
+    encode_probe_paths_bounded, is_ole_data_object_format_name_utf16, probe_clipboard_formats_with,
+    validate_probe_pipe_name,
 };
 use crate::{
     error::InfraError,

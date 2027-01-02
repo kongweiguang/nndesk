@@ -97,7 +97,9 @@ fn codec_probe_discovers_capabilities_and_ranks_hardware_first() {
 /// 回归测试：仅在编解码器同时支持 HEVC 时双向能力才宣告 HEVC，单边缺失不误宣告，同时按角色能力精确区分。
 #[test]
 fn capabilities_advertise_hevc_only_when_both_encode_and_decode_exist() {
-    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     let h264_sw_enc = CodecDescriptor {
         codec: VideoCodecKind::H264,
         backend: CodecBackendKind::OpenH264Software,
@@ -769,7 +771,9 @@ fn mf_admission_deduplicates_duplicate_same_backend_candidates() {
 /// 验证跨平台 `CodecBackendKind` 优先级分值单调序与 H.264 软解 `prefers_constrained_baseline` 治本规则。
 #[test]
 fn backend_priority_scores_and_constrained_baseline_rule_are_exact() {
-    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     assert_eq!(CodecBackendKind::NvencNative.priority_score(), 1100);
     assert_eq!(CodecBackendKind::VideoToolbox.priority_score(), 1050);
     assert_eq!(CodecBackendKind::MfNvenc.priority_score(), 1000);

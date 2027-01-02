@@ -14,7 +14,8 @@ use crate::{
         capabilities::BannerTone,
         capture_policy::{
             OsInputLockInput, resolve_fullscreen_input_lock_transition, resolve_os_input_lock_plan,
-        }, fullscreen_hud,
+        },
+        fullscreen_hud,
         input_bridge::{LocalShortcutAction, format_local_shortcut},
     },
 };
@@ -221,4 +222,3 @@ impl RemoteSessionView {
         }
     }
 }
-

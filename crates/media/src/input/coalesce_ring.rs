@@ -224,9 +224,7 @@ impl CoalescingInputConsumer {
         }
         // SAFETY: `r != w` 保证槽位已 Release 发布。
         let event = unsafe { *inner.slots[r & INPUT_COALESCE_RING_MASK].get() };
-        inner
-            .read_pos
-            .store(r.wrapping_add(1), Ordering::Release);
+        inner.read_pos.store(r.wrapping_add(1), Ordering::Release);
         Some(event)
     }
 

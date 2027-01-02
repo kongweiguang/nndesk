@@ -79,7 +79,9 @@ pub fn render_file_pane(
             col.child(super::pane_bars::render_remote_service_scope_hint(theme))
         })
         .when(pane.creating_folder, |col| {
-            col.child(super::pane_bars::render_new_folder_bar(view, side, theme, cx))
+            col.child(super::pane_bars::render_new_folder_bar(
+                view, side, theme, cx,
+            ))
         })
         .child(render_table_header(side, pane, theme, cx))
         .child(render_file_rows(side, pane, theme, cx))
@@ -444,7 +446,9 @@ fn render_path_bar(
                         anchored()
                             .anchor(Anchor::TopLeft)
                             .snap_to_window_with_margin(px(8.0))
-                            .child(super::pane_bars::render_quick_jump_menu(side, roots, theme, cx)),
+                            .child(super::pane_bars::render_quick_jump_menu(
+                                side, roots, theme, cx,
+                            )),
                     )
                     .with_priority(1),
                 ),
@@ -452,4 +456,3 @@ fn render_path_bar(
         })
         .into_any_element()
 }
-

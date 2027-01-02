@@ -2008,10 +2008,8 @@ impl HostLoopState {
                 let encoded_tx = self.encoded_tx.clone();
                 let counters = Arc::clone(&self.counters);
                 let encoded_cap = self.encoded_scratch.len().max(64 * 1024);
-                let payload = std::mem::replace(
-                    &mut self.encoded_scratch,
-                    Vec::with_capacity(encoded_cap),
-                );
+                let payload =
+                    std::mem::replace(&mut self.encoded_scratch, Vec::with_capacity(encoded_cap));
                 let input = PacketDispatchInput {
                     codec: self.encoder.kind(),
                     display_id: frame.display_id,

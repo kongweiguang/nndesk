@@ -312,7 +312,8 @@ impl DxgiMetadataExtractor {
         if moves_ok && move_bytes > 0 {
             let count = (move_bytes as usize) / move_size;
             for mv in &self.move_rect_buf[..count.min(self.move_rect_buf.len())] {
-                if let Some(rect) = clip_and_rotate_rect(mv.DestinationRect, width, height, rotation)
+                if let Some(rect) =
+                    clip_and_rotate_rect(mv.DestinationRect, width, height, rotation)
                 {
                     region.moves.push(rect);
                 }
@@ -336,7 +337,8 @@ impl DxgiMetadataExtractor {
         if region.dirty.is_empty() && region.moves.is_empty() {
             return Vec::new();
         }
-        let mut out = Vec::with_capacity(region.dirty.as_slice().len() + region.moves.as_slice().len());
+        let mut out =
+            Vec::with_capacity(region.dirty.as_slice().len() + region.moves.as_slice().len());
         out.extend_from_slice(region.dirty.as_slice());
         out.extend_from_slice(region.moves.as_slice());
         out

@@ -144,10 +144,9 @@ pub fn union_rect(a: DirtyRect, b: DirtyRect) -> DirtyRect {
     let x0 = a.x.min(b.x);
     let y0 = a.y.min(b.y);
     let x1 = a.x.saturating_add(a.width).max(b.x.saturating_add(b.width));
-    let y1 = a
-        .y
-        .saturating_add(a.height)
-        .max(b.y.saturating_add(b.height));
+    let y1 =
+        a.y.saturating_add(a.height)
+            .max(b.y.saturating_add(b.height));
     DirtyRect {
         x: x0,
         y: y0,
@@ -187,6 +186,7 @@ pub fn compute_bounding_box(rects: &[DirtyRect], max_w: u32, max_h: u32) -> Opti
 /// - Stage 1：稀疏 64 字节步长（行步长自动按高度取 `>= 1/32`）`u64` 抽样快速判定，动态画面 `< 3%` 内存读取即短路；
 /// - Stage 2：仅当稀疏抽样全部命中一致时，才对该包围盒执行精确逐行切片比对。
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn plane_region_identical(
     prev: &[u8],
     prev_stride: usize,
@@ -289,7 +289,12 @@ pub fn frames_visually_identical_fast(prev: &CapturedFrame, curr: &CapturedFrame
     let h = prev.height as usize;
     let bbox = compute_bounding_box(&curr.dirty_rects, prev.width, prev.height);
     let (x0, y0, bw, bh) = match bbox {
-        Some(r) => (r.x as usize, r.y as usize, r.width as usize, r.height as usize),
+        Some(r) => (
+            r.x as usize,
+            r.y as usize,
+            r.width as usize,
+            r.height as usize,
+        ),
         None => (0, 0, w, h),
     };
     let y1 = y0 + bh;

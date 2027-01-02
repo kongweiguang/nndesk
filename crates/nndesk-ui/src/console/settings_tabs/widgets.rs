@@ -2,9 +2,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{
-    AnyElement, FontWeight, Hsla, SharedString, div, prelude::*, px,
-};
+use gpui_kit::{AnyElement, FontWeight, Hsla, SharedString, div, prelude::*, px};
 
 use crate::theme::ThemeTokens;
 
@@ -165,4 +163,3 @@ pub(crate) fn choice_button(
 ) -> AnyElement {
     choice_button_with_disabled(id, label, active, false, theme, on_click)
 }
-

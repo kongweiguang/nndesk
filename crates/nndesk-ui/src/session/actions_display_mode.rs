@@ -2,10 +2,8 @@
 //!
 //! @author kongweiguang
 
-
 use gpui_kit::{Context, Window};
 use nndesk_application::ports::media::VirtualDisplaySpec;
-
 
 use crate::session::{
     RemoteSessionView, ResolutionPreset,

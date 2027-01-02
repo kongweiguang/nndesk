@@ -21,10 +21,10 @@ use nndesk_domain::{
     StreamProfile, TelemetrySnapshot,
 };
 use nndesk_ui::{
-    BannerTone, CursorOverlayStore, InputBridge, KeyDispatchOutcome,
-    LocalShortcutAction, MACOS_TRAFFIC_LIGHT_INSET_PX, ScaleMode, SessionCommandBridge,
-    SessionFeature, SystemControlAck, SystemControlAckTracker, ThemeTokens, UiAppBridge,
-    ViewportGeometry, WHEEL_SEQUENCE_RESET_TIMEOUT, WheelDeltaAccumulator, WheelSystemScrollScale,
+    BannerTone, CursorOverlayStore, InputBridge, KeyDispatchOutcome, LocalShortcutAction,
+    MACOS_TRAFFIC_LIGHT_INSET_PX, ScaleMode, SessionCommandBridge, SessionFeature,
+    SystemControlAck, SystemControlAckTracker, ThemeTokens, UiAppBridge, ViewportGeometry,
+    WHEEL_SEQUENCE_RESET_TIMEOUT, WheelDeltaAccumulator, WheelSystemScrollScale,
     compute_cursor_overlay_bounds, console_titlebar_budget, control_center_right_offset_px,
     evaluate_feature_capability, format_shortcut_for_os,
     gpui_kit::{Keystroke, Modifiers, ScrollDelta, point, px},

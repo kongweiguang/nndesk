@@ -570,7 +570,8 @@ fn linux_dual_layer_sleep_inhibitor_is_fully_decoupled() -> TestResult {
 /// 可选色域属性 setter 必须通过 `respondsToSelector:` 门控，防止低版本/变更版本触发运行期异常。
 #[test]
 fn mac_virtual_display_probes_required_selectors_and_gates_optional_color_setters() {
-    let source = include_str!("../../src/platform/display_virtual/mac_virtual_display.m").replace("\r\n", "\n");
+    let source = include_str!("../../src/platform/display_virtual/mac_virtual_display.m")
+        .replace("\r\n", "\n");
     let supported_body = source
         .split_once("bool nndesk_mac_vd_is_supported(void) {")
         .expect("nndesk_mac_vd_is_supported function")

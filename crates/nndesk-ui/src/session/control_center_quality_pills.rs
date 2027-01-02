@@ -2,9 +2,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{
-    AnyElement, Context,
-};
+use gpui_kit::{AnyElement, Context};
 use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 
 use super::control_center_quality::{
@@ -13,13 +11,10 @@ use super::control_center_quality::{
 
 use crate::{
     session::{
-        RemoteSessionView,
-        capabilities::BannerTone,
-        control_center_kit::apple_segment_item,
+        RemoteSessionView, capabilities::BannerTone, control_center_kit::apple_segment_item,
     },
     theme::ThemeTokens,
 };
-
 
 /// 渲染码率策略预设分段项；不提前乐观覆写 `custom_bitrate_enabled`，仅在桥接提交成功后更新状态。
 pub(super) fn bitrate_pill(

@@ -220,7 +220,11 @@ impl ReorderPacketRing {
     }
 
     /// 若 `seq` 命中则弹出该槽位并执行消费闭包（避免额外 payload 拷贝）。
-    pub(super) fn take_seq_with<R>(&mut self, seq: i64, f: impl FnOnce(u8, &[u8]) -> R) -> Option<R> {
+    pub(super) fn take_seq_with<R>(
+        &mut self,
+        seq: i64,
+        f: impl FnOnce(u8, &[u8]) -> R,
+    ) -> Option<R> {
         let idx = Self::index_for(seq);
         if !self.slots[idx].occupied || self.slots[idx].seq != seq {
             return None;

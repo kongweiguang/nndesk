@@ -16,9 +16,9 @@ pub use types::{
     AMYUNI_IOCTL_PLUG, AMYUNI_USBMMIDD_GUID_U128, IddDriverProtocol, IddDriverTransport,
     MAX_EXTENDED_VIRTUAL_DISPLAYS, MAX_TOTAL_ACTIVE_DISPLAYS, PARSEC_KEEPALIVE_INTERVAL,
     PARSEC_VDD_ADAPTER_GUID_U128, PARSEC_VDD_IOCTL_ADD, PARSEC_VDD_IOCTL_REMOVE,
-    PARSEC_VDD_IOCTL_UPDATE, PARSEC_VDD_IOCTL_VERSION, PluggedIddSlot, SUDO_VDA_INTERFACE_GUID_U128,
-    VirtualDisplayDiagKind, VirtualDisplayDiagnostic, VirtualDisplayMountMode,
-    should_fallback_after_plug_diagnostic, validate_virtual_slot_quota,
+    PARSEC_VDD_IOCTL_UPDATE, PARSEC_VDD_IOCTL_VERSION, PluggedIddSlot,
+    SUDO_VDA_INTERFACE_GUID_U128, VirtualDisplayDiagKind, VirtualDisplayDiagnostic,
+    VirtualDisplayMountMode, should_fallback_after_plug_diagnostic, validate_virtual_slot_quota,
 };
 
 pub use crate::platform::win_idd_ioctl::{

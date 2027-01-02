@@ -3,12 +3,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
-    assets::IconName,
-    component::Icon,
-    div,
-    prelude::*,
-    px,
+    AnyElement, Context, FontWeight, MouseButton, SharedString, Window, assets::IconName,
+    component::Icon, div, prelude::*, px,
 };
 use nndesk_domain::AccessMode;
 
@@ -25,9 +21,9 @@ use crate::{
 };
 
 use super::security_popover::{
-    PrivacyPopoverSubtitleInput, current_security_status,
-    format_input_lock_popover_subtitle, format_privacy_popover_subtitle,
-    render_security_shield_emblem, resolve_privacy_popover_click_target, security_badge_colors,
+    PrivacyPopoverSubtitleInput, current_security_status, format_input_lock_popover_subtitle,
+    format_privacy_popover_subtitle, render_security_shield_emblem,
+    resolve_privacy_popover_click_target, security_badge_colors,
 };
 
 /// 渲染点击顶栏盾牌图标弹出的「安全状态」快捷防护卡片：

@@ -7,8 +7,8 @@ use nndesk_application::ports::storage::AppSettings;
 use nndesk_application::ports::system::{PermissionStatus, PlatformPermissionState};
 use nndesk_domain::{AccessMode, DeviceOs, EndpointIdentity};
 use nndesk_ui::{
-    HostPlatformCapabilities, RegistrationError, RegistrationErrorKind,
-    RegistrationMode, SessionFeature, UiAppBridge,
+    HostPlatformCapabilities, RegistrationError, RegistrationErrorKind, RegistrationMode,
+    SessionFeature, UiAppBridge,
     console::{
         account_view::{
             AccountRequestScope, INVITE_REQUIRED_PLACEHOLDER, UNKNOWN_INVITE_PLACEHOLDER,

@@ -28,8 +28,8 @@ use nndesk_application::{
     ports::transport::{IncomingVideoFrame, PeerConnectionStats},
 };
 use nndesk_protocol::{
-    BulkChannelKind, BulkFrame, ControlMessage, DatagramPacket, WebRtcSignalKind, encode_control_frame,
-    encode_webrtc_bulk_mux,
+    BulkChannelKind, BulkFrame, ControlMessage, DatagramPacket, WebRtcSignalKind,
+    encode_control_frame, encode_webrtc_bulk_mux,
 };
 use str0m::change::SdpOffer;
 use tokio::sync::{mpsc, oneshot};

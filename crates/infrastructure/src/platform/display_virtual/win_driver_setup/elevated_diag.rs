@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(windows)]
+use super::ELEVATED_DIAG_DIR_SDDL;
 use super::{
     ELEVATED_OP_DIAGNOSTIC_FILENAME, HOST_INSTALL_SERVICE_ARG, HOST_SETUP_STEAM_AUDIO_ARG,
     HOST_SETUP_VDD_ARG, HOST_UNINSTALL_SERVICE_ARG,
 };
-#[cfg(windows)]
-use super::ELEVATED_DIAG_DIR_SDDL;
 use crate::error::InfraError;
 
 /// `extract_matching_elevated_error` 返回诊断文本的最大 Unicode 字符数，防止异常长错误淹没 UI 提示框。

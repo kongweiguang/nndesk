@@ -25,8 +25,7 @@ use std::{
 };
 
 use nndesk_application::{
-    AppError, BulkChannelKind, ControlMessage,
-    ports::transport::PeerTransport,
+    AppError, BulkChannelKind, ControlMessage, ports::transport::PeerTransport,
     tools::VirtualClipboardShelf,
 };
 use nndesk_infrastructure::HostFileAccessGuard;
@@ -207,7 +206,9 @@ impl nndesk_application::ports::transport::BulkStream for WebRtcSubstreamBulkAda
     fn send_frame<'life0, 'life1, 'async_trait>(
         &'life0 self,
         frame: &'life1 BulkFrame,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), AppError>> + Send + 'async_trait>>
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<(), AppError>> + Send + 'async_trait>,
+    >
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
@@ -231,7 +232,11 @@ impl nndesk_application::ports::transport::BulkStream for WebRtcSubstreamBulkAda
     fn recv_frame<'life0, 'async_trait>(
         &'life0 self,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Option<BulkFrame>, AppError>> + Send + 'async_trait>,
+        Box<
+            dyn std::future::Future<Output = Result<Option<BulkFrame>, AppError>>
+                + Send
+                + 'async_trait,
+        >,
     >
     where
         'life0: 'async_trait,
@@ -242,7 +247,9 @@ impl nndesk_application::ports::transport::BulkStream for WebRtcSubstreamBulkAda
 
     fn close<'life0, 'async_trait>(
         &'life0 self,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), AppError>> + Send + 'async_trait>>
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<(), AppError>> + Send + 'async_trait>,
+    >
     where
         'life0: 'async_trait,
         Self: 'async_trait,

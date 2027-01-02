@@ -273,7 +273,8 @@ pub(crate) fn render_quality_tab(
                             );
                             return;
                         }
-                        let base = super::control_center_quality_pills::effective_profile_snapshot(view);
+                        let base =
+                            super::control_center_quality_pills::effective_profile_snapshot(view);
                         let (next, _) = resolve_chroma_hdr_transition(
                             &base,
                             Some(ChromaSubsampling::Yuv420),
@@ -301,7 +302,8 @@ pub(crate) fn render_quality_tab(
                             view.show_banner_with_tone(BannerTone::Info, reason, cx);
                             return;
                         }
-                        let base = super::control_center_quality_pills::effective_profile_snapshot(view);
+                        let base =
+                            super::control_center_quality_pills::effective_profile_snapshot(view);
                         let (next, _) = resolve_chroma_hdr_transition(
                             &base,
                             Some(ChromaSubsampling::Yuv444),
@@ -435,4 +437,3 @@ pub(crate) fn render_quality_tab(
         .child(relay_card)
         .into_any_element()
 }
-

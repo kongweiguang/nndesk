@@ -15,8 +15,8 @@ pub use matching::{
 };
 use nndesk_application::ports::media::VirtualDisplayHandle;
 pub use nndesk_domain::{VirtualDisplayDriverKind, classify_virtual_driver};
-pub use recovery::virtual_display_state_path;
 pub(crate) use recovery::verify_idd_recovery_without_relight;
+pub use recovery::virtual_display_state_path;
 pub(crate) use recovery::{
     PersistedVirtualDisplayState, drain_all_virtual_displays_on_port, load_persisted_state,
     recovered_index_unconfirmed, recovery_error, remove_persisted_state, save_persisted_state,

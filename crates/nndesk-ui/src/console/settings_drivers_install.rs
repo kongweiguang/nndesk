@@ -17,15 +17,10 @@ use gpui_kit::{
 };
 
 use crate::{
-    bridge::{
-        DriverReadiness, VirtualAudioDriverSummary,
-        VirtualDisplayDriverSummary,
-    },
+    bridge::{DriverReadiness, VirtualAudioDriverSummary, VirtualDisplayDriverSummary},
     console::{
         MainConsoleView,
-        settings_drivers::{
-            AudioDriverAction, DisplayDriverAction, non_empty_url,
-        },
+        settings_drivers::{AudioDriverAction, DisplayDriverAction, non_empty_url},
         settings_drivers_actions::{
             trigger_enable_steam_virtual_audio, trigger_install_virtual_display_driver,
             trigger_open_driver_url,

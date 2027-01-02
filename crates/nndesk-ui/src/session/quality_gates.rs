@@ -2,11 +2,10 @@
 //!
 //! @author kongweiguang
 
-
 use super::control_center_quality::model::{
-    PendingQualityCodecChange, QualityCodecSettlement, QualityNegotiationFeedback, codec_display_label,
-    collect_applicable_codec_adjustment_reasons, remote_rejects_pending_format,
-    settle_pending_quality_codec_change_with_context,
+    PendingQualityCodecChange, QualityCodecSettlement, QualityNegotiationFeedback,
+    codec_display_label, collect_applicable_codec_adjustment_reasons,
+    remote_rejects_pending_format, settle_pending_quality_codec_change_with_context,
 };
 
 /// 联合裁决在途编码切换结算与被动 `adjustment_reasons` 提示，确保单次快照应用最多弹出一条横幅。

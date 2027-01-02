@@ -13,12 +13,12 @@ mod mode_apply;
 #[cfg(windows)]
 use std::mem::size_of;
 
+pub(crate) use mode_apply::wait_for_plugged_virtual_adapter;
 #[cfg(windows)]
 pub(crate) use mode_apply::{
     WaitEventGuard, apply_in_memory_display_mode, attach_in_memory_display_positioned,
     is_host_display_adapter_active, resolve_best_in_memory_mode,
 };
-pub(crate) use mode_apply::wait_for_plugged_virtual_adapter;
 #[cfg(windows)]
 use windows::{
     Win32::Graphics::Gdi::{

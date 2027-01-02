@@ -96,4 +96,3 @@ pub(crate) fn bytes_to_kbps(bytes: u64, elapsed_secs: f64) -> u32 {
         kbps.round() as u32
     }
 }
-

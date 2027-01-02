@@ -113,9 +113,8 @@ fn first_device_interface_path(guid_u128: u128) -> Option<Vec<u16>> {
         return None;
     }
     let mut buf = vec![0u16; char_len as usize];
-    if unsafe {
-        CM_Get_Device_Interface_ListW(&guid, ptr::null(), buf.as_mut_ptr(), char_len, 0)
-    } != 0
+    if unsafe { CM_Get_Device_Interface_ListW(&guid, ptr::null(), buf.as_mut_ptr(), char_len, 0) }
+        != 0
         || buf[0] == 0
     {
         return None;
@@ -141,10 +140,7 @@ impl Drop for OwnedRawHandle {
 
 /// 通过 Windows `overlapped` 异步 I/O 发送 Parsec VDD 控制码，并在超时取消后防止内核悬垂写。
 #[cfg(windows)]
-pub(super) fn parsec_ioctl(
-    code: u32,
-    in_buf: &[u8; 32],
-) -> Result<u32, VirtualDisplayDiagnostic> {
+pub(super) fn parsec_ioctl(code: u32, in_buf: &[u8; 32]) -> Result<u32, VirtualDisplayDiagnostic> {
     let path = first_device_interface_path(PARSEC_VDD_ADAPTER_GUID_U128).ok_or_else(|| {
         VirtualDisplayDiagnostic {
             kind: VirtualDisplayDiagKind::DriverNotInstalled,

@@ -2,13 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    future::Future,
-    net::SocketAddr,
-    pin::Pin,
-    sync::Arc,
-    time::Instant,
-};
+use std::{future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Instant};
 
 use nndesk_application::{
     AppError, BulkChannelKind, ControlMessage,

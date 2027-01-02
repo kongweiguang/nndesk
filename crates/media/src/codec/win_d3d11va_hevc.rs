@@ -104,9 +104,19 @@ impl WinD3d11vaHevcDecoder {
         let (device, context, video_device, video_context) = create_protected_video_device()?;
         let ayuv_converter = D3d11AyuvToBgraConverter::new(device.clone(), context.clone())?;
         Ok(Self {
-            device, context, video_device, video_context, ayuv_converter,
-            nv12_staging: None, uv_scratch: Vec::new(), params, dpb: HevcDpb::new(),
-            pool: None, feedback_seq: 0, stand_in_count: 0, pending_idr_request: false,
+            device,
+            context,
+            video_device,
+            video_context,
+            ayuv_converter,
+            nv12_staging: None,
+            uv_scratch: Vec::new(),
+            params,
+            dpb: HevcDpb::new(),
+            pool: None,
+            feedback_seq: 0,
+            stand_in_count: 0,
+            pending_idr_request: false,
         })
     }
 
@@ -143,7 +153,12 @@ impl WinD3d11vaHevcDecoder {
         self.pending_idr_request = true;
         let (device, context, video_device, video_context) = create_protected_video_device()?;
         self.ayuv_converter = D3d11AyuvToBgraConverter::new(device.clone(), context.clone())?;
-        (self.device, self.context, self.video_device, self.video_context) = (device, context, video_device, video_context);
+        (
+            self.device,
+            self.context,
+            self.video_device,
+            self.video_context,
+        ) = (device, context, video_device, video_context);
         Ok(true)
     }
 
@@ -206,7 +221,9 @@ impl WinD3d11vaHevcDecoder {
                 let dev_hr = maybe_hr.unwrap_or_else(|| self.device_removed_hresult());
                 if self.handle_device_lost_hresult(dev_hr)? {
                     let has_idr = split_hevc_annex_b_nals(&packet.payload)
-                        .into_iter().filter_map(hevc_nal_type).any(is_hevc_idr);
+                        .into_iter()
+                        .filter_map(hevc_nal_type)
+                        .any(is_hevc_idr);
                     if has_idr && let Ok(info) = self.decode_access_unit_surface(packet) {
                         self.pending_idr_request = false;
                         return Ok(info);
@@ -226,24 +243,38 @@ impl WinD3d11vaHevcDecoder {
         use crate::frame_pool::{D3d11SharedVideoSurface, DecodedSurface};
         use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_AYUV, DXGI_FORMAT_NV12};
 
-        if packet.payload.is_empty() { return Ok(None); }
+        if packet.payload.is_empty() {
+            return Ok(None);
+        }
         let started = Instant::now();
-        let Some((surface_idx, width, height, chroma_idc)) = self.decode_surface_with_recovery(packet)? else {
+        let Some((surface_idx, width, height, chroma_idc)) =
+            self.decode_surface_with_recovery(packet)?
+        else {
             return Ok(None);
         };
-        let pool = self.pool.as_ref().ok_or_else(|| AppError::Media("D3D11VA 表面池未就绪".to_owned()))?;
+        let pool = self
+            .pool
+            .as_ref()
+            .ok_or_else(|| AppError::Media("D3D11VA 表面池未就绪".to_owned()))?;
         Ok(Some(DecodedSurface::GpuWin(D3d11SharedVideoSurface {
             texture: pool.texture.clone(),
             array_slice: surface_idx as u32,
-            dxgi_format: if chroma_idc == 3 { DXGI_FORMAT_AYUV } else { DXGI_FORMAT_NV12 },
+            dxgi_format: if chroma_idc == 3 {
+                DXGI_FORMAT_AYUV
+            } else {
+                DXGI_FORMAT_NV12
+            },
             frame_seq: packet.header.frame_seq,
             capture_timestamp_us: packet.header.capture_timestamp_us,
             decode_time_us: started.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
-            width, height, is_hdr10: false, is_chroma_444: chroma_idc == 3,
+            width,
+            height,
+            is_hdr10: false,
+            is_chroma_444: chroma_idc == 3,
         })))
     }
 
-    /// 零拷贝硬解成功后如需回读 BGRA8 由 `decode_into` 复用 `readback_decoded_surface`。
+    // 零拷贝硬解成功后如需回读 BGRA8 由 `decode_into` 复用 `readback_decoded_surface`。
 
     /// 对单个已完成分片聚合的 HEVC 图像执行 DPB 参考求解、DXVA 缓冲提交与 DPB 提交。
     fn decode_one_picture(
@@ -285,12 +316,23 @@ impl WinD3d11vaHevcDecoder {
         }
         let surface_idx = self.acquire_free_surface().map_err(|e| (e, None))?;
         self.feedback_seq = self.feedback_seq.wrapping_add(1).max(1);
-        let base_pp = build_dxva_pic_params_main(&sps, &pps, &pic.sh, self.dpb.refs(), &pic_refs, surface_idx, self.feedback_seq);
+        let base_pp = build_dxva_pic_params_main(
+            &sps,
+            &pps,
+            &pic.sh,
+            self.dpb.refs(),
+            &pic_refs,
+            surface_idx,
+            self.feedback_seq,
+        );
         let qm = sps.scaling_list_enabled().then(|| {
             let sl = pps.scaling_list.as_ref().or(sps.scaling_list.as_ref());
             build_dxva_qmatrix(&sl.cloned().unwrap_or_else(HevcScalingList::defaults))
         });
-        let pool_ref = self.pool.as_ref().ok_or_else(|| (AppError::Media("D3D11VA 表面池未就绪".to_owned()), None))?;
+        let pool_ref = self
+            .pool
+            .as_ref()
+            .ok_or_else(|| (AppError::Media("D3D11VA 表面池未就绪".to_owned()), None))?;
         let rext_storage;
         let pp_bytes = if sps.chroma_format_idc == 3 {
             rext_storage = build_dxva_pic_params_rext(base_pp, &sps, &pps);
@@ -298,7 +340,14 @@ impl WinD3d11vaHevcDecoder {
         } else {
             dxva_struct_bytes(&base_pp)
         };
-        submit_dxva_frame_buffers(&self.video_context, pool_ref, surface_idx, pp_bytes, qm.as_ref(), &pic.slices)?;
+        submit_dxva_frame_buffers(
+            &self.video_context,
+            pool_ref,
+            surface_idx,
+            pp_bytes,
+            qm.as_ref(),
+            &pic.slices,
+        )?;
         self.dpb
             .commit_decoded_picture(surface_idx, pic_refs.poc)
             .map_err(|e| (e, None))?;
@@ -416,20 +465,43 @@ impl WinD3d11vaHevcDecoder {
         unsafe {
             let src_res: ID3D11Resource = tex.cast().map_err(|e| d3d_err("tex cast", e))?;
             let dst_res: ID3D11Resource = staging.cast().map_err(|e| d3d_err("stg cast", e))?;
-            self.context.CopySubresourceRegion(&dst_res, 0, 0, 0, 0, &src_res, surface_idx as u32, None);
+            self.context.CopySubresourceRegion(
+                &dst_res,
+                0,
+                0,
+                0,
+                0,
+                &src_res,
+                surface_idx as u32,
+                None,
+            );
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context.Map(&dst_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+            self.context
+                .Map(&dst_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .map_err(|e| d3d_err("Map(NV12 Staging)", e))?;
             let pitch = mapped.RowPitch as usize;
             let res = if mapped.pData.is_null() || pitch < even_w as usize {
                 Err(AppError::Media("NV12 Staging 映射无效".to_owned()))
             } else {
-                Nv12Layout::with_strides(even_w, even_h, mapped.RowPitch, mapped.RowPitch).and_then(|l| {
-                    let base = mapped.pData.cast::<u8>();
-                    let y = std::slice::from_raw_parts(base, l.y_len);
-                    let uv = std::slice::from_raw_parts(base.add((aligned_h as usize) * pitch), l.uv_len);
-                    nv12_planes_to_bgra_into_with_scratch(y, uv, l, ColorSpace::Bt709Limited, bgra_stride, &mut self.uv_scratch, dst_bgra)
-                })
+                Nv12Layout::with_strides(even_w, even_h, mapped.RowPitch, mapped.RowPitch).and_then(
+                    |l| {
+                        let base = mapped.pData.cast::<u8>();
+                        let y = std::slice::from_raw_parts(base, l.y_len);
+                        let uv = std::slice::from_raw_parts(
+                            base.add((aligned_h as usize) * pitch),
+                            l.uv_len,
+                        );
+                        nv12_planes_to_bgra_into_with_scratch(
+                            y,
+                            uv,
+                            l,
+                            ColorSpace::Bt709Limited,
+                            bgra_stride,
+                            &mut self.uv_scratch,
+                            dst_bgra,
+                        )
+                    },
+                )
             };
             self.context.Unmap(&dst_res, 0);
             res.map_err(|e| (e, None))
@@ -460,12 +532,18 @@ impl VideoDecoder for WinD3d11vaHevcDecoder {
         packet: &EncodedFrame,
         dst_bgra: &mut Vec<u8>,
     ) -> Result<Option<DecodedFrame>, AppError> {
-        if packet.payload.is_empty() { return Ok(None); }
+        if packet.payload.is_empty() {
+            return Ok(None);
+        }
         let started = Instant::now();
-        let Some((surface_idx, width, height, chroma_idc)) = self.decode_surface_with_recovery(packet)? else {
+        let Some((surface_idx, width, height, chroma_idc)) =
+            self.decode_surface_with_recovery(packet)?
+        else {
             return Ok(None);
         };
-        if let Err((err, maybe_hr)) = self.readback_decoded_surface(surface_idx, width, height, chroma_idc, dst_bgra) {
+        if let Err((err, maybe_hr)) =
+            self.readback_decoded_surface(surface_idx, width, height, chroma_idc, dst_bgra)
+        {
             let dev_hr = maybe_hr.unwrap_or_else(|| self.device_removed_hresult());
             let _ = self.handle_device_lost_hresult(dev_hr)?;
             return Err(err);
@@ -474,7 +552,10 @@ impl VideoDecoder for WinD3d11vaHevcDecoder {
             frame_seq: packet.header.frame_seq,
             capture_timestamp_us: packet.header.capture_timestamp_us,
             decode_time_us: started.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
-            width, height, stride: width * 4, pixel_format: PixelFormat::Bgra8,
+            width,
+            height,
+            stride: width * 4,
+            pixel_format: PixelFormat::Bgra8,
             data: std::mem::take(dst_bgra),
         }))
     }

@@ -113,8 +113,7 @@ impl DesktopTerminalBridge {
             events: initial_events,
             clipboard_text: initial_clip,
         }));
-        let (cmd_tx, cmd_rx) =
-            mpsc::channel(nndesk_client_runtime::TERMINAL_CMD_CHANNEL_CAPACITY);
+        let (cmd_tx, cmd_rx) = mpsc::channel(nndesk_client_runtime::TERMINAL_CMD_CHANNEL_CAPACITY);
         let cancel = CancellationToken::new();
 
         spawn_terminal_io_pump(

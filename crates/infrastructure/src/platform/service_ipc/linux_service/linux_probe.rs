@@ -5,7 +5,6 @@
 //!
 //! @author kongweiguang
 
-
 use std::{ffi::CString, path::Path};
 
 use super::permissions::{LinuxDisplayEnvSnapshot, LinuxPermissionProbeSnapshot};
@@ -14,8 +13,7 @@ use super::permissions::{LinuxDisplayEnvSnapshot, LinuxPermissionProbeSnapshot};
 pub(super) fn probe_current_permissions() -> LinuxPermissionProbeSnapshot {
     let env = LinuxDisplayEnvSnapshot::from_current_env();
     let uinput_accessible = check_path_writable("/dev/uinput");
-    let pipewire_or_pulse_available =
-        check_audio_socket_available(env.xdg_runtime_dir.as_deref());
+    let pipewire_or_pulse_available = check_audio_socket_available(env.xdg_runtime_dir.as_deref());
     let (portal_screencast_available, portal_remote_desktop_available) =
         if env.dbus_session_bus_address.is_some() {
             probe_xdg_desktop_portal_interfaces()

@@ -268,12 +268,9 @@ impl AsyncUdpSocket for LeasedSocket {
     }
     /// 透传批量接收能力以匹配平台缓冲布局。
     fn max_receive_segments(&self) -> NonZeroUsize {
-        self.0
-            .lock()
-            .as_ref()
-            .map_or(NonZeroUsize::MIN, |lease| {
-                lease.socket.max_receive_segments()
-            })
+        self.0.lock().as_ref().map_or(NonZeroUsize::MIN, |lease| {
+            lease.socket.max_receive_segments()
+        })
     }
     /// 沿用真实 socket 的分片策略以支持路径 MTU 探测。
     fn may_fragment(&self) -> bool {
@@ -443,11 +440,7 @@ impl DirectQuicSidecar {
     }
     /// 仅在 QUIC 入站计数增长后读取时间，裸 UDP 数据不能单独续期。租约撤销时停止保活。
     pub(crate) fn last_receive(&self) -> Option<tokio::time::Instant> {
-        self.lease
-            .0
-            .lock()
-            .as_ref()
-            .map(|lease| lease.last_receive)
+        self.lease.0.lock().as_ref().map(|lease| lease.last_receive)
     }
     /// 返回探测与握手共同验证的对端地址。
     pub fn remote_addr(&self) -> SocketAddr {

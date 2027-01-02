@@ -8,11 +8,7 @@ mod general_tab;
 pub mod security_tab;
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, SharedString,
-    component::tooltip::Tooltip,
-    div,
-    prelude::*,
-    px,
+    AnyElement, Context, FontWeight, SharedString, component::tooltip::Tooltip, div, prelude::*, px,
 };
 
 use crate::{
@@ -382,4 +378,3 @@ pub fn auto_start_setting_description(host_service: &HostServiceStatusSnapshot) 
         t("settings.general.autostart_desc_normal")
     }
 }
-

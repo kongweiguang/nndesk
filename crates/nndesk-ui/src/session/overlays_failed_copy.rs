@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{SessionTakeoverConflict, strip_redundant_media_error_prefix};
 use super::overlays::failed::build_takeover_conflict_presentation;
+use nndesk_application::{SessionTakeoverConflict, strip_redundant_media_error_prefix};
 
 /// 构造用于一键复制的结构化连接失败诊断信息（方便用户直接粘贴反馈或排障）。
 pub fn build_failed_card_copy_text(title: &str, device_name: &str, raw_reason: &str) -> String {
@@ -60,4 +60,3 @@ pub fn build_takeover_conflict_copy_text(
         ],
     )
 }
-

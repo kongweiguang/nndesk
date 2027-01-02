@@ -164,4 +164,3 @@ fn is_host_service_restarting_message(msg: &str) -> bool {
     let lower = msg.to_ascii_lowercase();
     msg.contains("正在重启") || lower.contains("restarting")
 }
-

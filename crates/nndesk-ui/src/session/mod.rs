@@ -11,10 +11,7 @@ use std::{
 
 use gpui_kit::{
     AnyWindowHandle, Bounds, Entity, FocusHandle, Pixels, Subscription, Task,
-    component::{
-        input::InputState,
-        slider::SliderState,
-    },
+    component::{input::InputState, slider::SliderState},
     prelude::*,
 };
 use nndesk_application::{
@@ -34,17 +31,17 @@ use crate::{
 };
 
 mod ack_tracker;
+mod ack_tracker_ops;
 mod actions;
-mod init;
-mod actions_modes;
-mod actions_controls;
 mod actions_audio;
+mod actions_controls;
 mod actions_diagnostics;
 mod actions_display;
 mod actions_display_mode;
 mod actions_input;
-mod actions_security;
+mod actions_modes;
 mod actions_port_forward;
+mod actions_security;
 pub mod capabilities;
 pub mod capture_policy;
 pub mod control_center;
@@ -53,7 +50,6 @@ pub mod control_center_display;
 mod control_center_kit;
 pub mod control_center_quality;
 mod control_center_quality_pills;
-mod quality_gates;
 mod control_center_security;
 mod control_center_security_model;
 mod control_center_tools;
@@ -61,9 +57,9 @@ mod control_center_tools_debug;
 pub mod cursor_presentation;
 pub mod display_resolution_model;
 pub mod fullscreen_hud;
+mod init;
 pub mod input_bridge;
 mod input_bridge_modifiers;
-mod ack_tracker_ops;
 mod lifecycle;
 mod lifecycle_acks;
 mod lifecycle_extra;
@@ -75,6 +71,7 @@ mod overlays_waiting_card;
 pub mod paste_and_drag_out;
 pub mod path_feedback;
 mod port_forward_modal;
+mod quality_gates;
 mod render;
 mod render_view;
 pub mod security_popover;
@@ -317,5 +314,3 @@ pub struct RemoteSessionView {
     pub(super) _release_sub: Subscription,
     pub(super) _slider_subs: Vec<Subscription>,
 }
-
-

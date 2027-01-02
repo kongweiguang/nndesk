@@ -325,4 +325,3 @@ impl CustomRelayHint {
         self.merge_resolved_stun_sites(raw_pairs);
     }
 }
-

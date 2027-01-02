@@ -5,7 +5,6 @@
 //!
 //! @author kongweiguang
 
-use std::collections::HashMap;
 pub use nndesk_application::ports::system::RemoteAppCatalogEntry;
 pub use nndesk_application::{
     CursorShapeUpdate, DisplayModeDescriptor, HostPlatformCapabilities, InstalledAppDescriptor,
@@ -25,9 +24,15 @@ use nndesk_domain::{
     WakeOnLanConfig,
 };
 pub use nndesk_domain::{RegistrationError, RegistrationErrorKind};
+use std::collections::HashMap;
 use uuid::Uuid;
-mod session; mod session_types; mod types; mod types_ext;
-pub use session::{AudioDeviceItem, SessionCommandBridge, SessionPointerLockMode, ViewerCursorSnapshot};
+mod session;
+mod session_types;
+mod types;
+mod types_ext;
+pub use session::{
+    AudioDeviceItem, SessionCommandBridge, SessionPointerLockMode, ViewerCursorSnapshot,
+};
 pub use types::{
     AccountSessionSnapshot, AssistAuthMode, ConsoleLinkDiagOutcome, DeviceActionContext,
     DriverChoiceOption, DriverReadiness, FsDirectoryListing, HardwareCodecMode,
@@ -40,32 +45,60 @@ pub use types::{
 /// 主控制台窗口业务动作桥接接口，由组合根注入真实 `application` 服务实现。
 pub trait UiAppBridge: Send + Sync {
     /// 未实现专用目录时明确拒绝，避免把不可独立附着的应用展示为可选项。
-    fn list_remote_standalone_apps(&self, _device_id: DeviceId) -> Result<Vec<RemoteAppCatalogEntry>, String> {
+    fn list_remote_standalone_apps(
+        &self,
+        _device_id: DeviceId,
+    ) -> Result<Vec<RemoteAppCatalogEntry>, String> {
         Err(crate::i18n::t("common.bridge.err_remote_app_catalog_unsupported").to_owned())
     }
     /// 旧桥也能提供稳定标识，不能凭空补全窗口或运行状态。
-    fn list_remote_apps_v2(&self, device_id: DeviceId) -> Result<Vec<RemoteAppCatalogEntry>, String> {
+    fn list_remote_apps_v2(
+        &self,
+        device_id: DeviceId,
+    ) -> Result<Vec<RemoteAppCatalogEntry>, String> {
         self.list_remote_installed_apps(device_id)
             .map(|apps| apps.into_iter().map(Into::into).collect())
     }
     /// 缺少图标能力时保留语义图标，不将可选能力当作目录错误。
-    fn fetch_remote_app_icons(&self, _device_id: DeviceId, _paths: Vec<String>) -> Result<HashMap<String, Vec<u8>>, String> {
+    fn fetch_remote_app_icons(
+        &self,
+        _device_id: DeviceId,
+        _paths: Vec<String>,
+    ) -> Result<HashMap<String, Vec<u8>>, String> {
         Ok(HashMap::new())
     }
     /// 批量保存必须整体提交，旧桥不可循环单写制造部分成功。
-    fn batch_add_quick_apps(&self, _device_id: DeviceId, _mode: QuickAppLaunchMode, _apps: Vec<QuickLaunchApp>) -> Result<Device, String> {
+    fn batch_add_quick_apps(
+        &self,
+        _device_id: DeviceId,
+        _mode: QuickAppLaunchMode,
+        _apps: Vec<QuickLaunchApp>,
+    ) -> Result<Device, String> {
         Err(crate::i18n::t("common.bridge.err_batch_add_apps_unsupported").into())
     }
     /// 仅传当前模式的行主键，避免覆盖另一模式的并发修改。
-    fn reorder_quick_apps(&self, _device_id: DeviceId, _mode: QuickAppLaunchMode, _ordered_ids: Vec<Uuid>) -> Result<Device, String> {
+    fn reorder_quick_apps(
+        &self,
+        _device_id: DeviceId,
+        _mode: QuickAppLaunchMode,
+        _ordered_ids: Vec<Uuid>,
+    ) -> Result<Device, String> {
         Err(crate::i18n::t("common.bridge.err_reorder_apps_unsupported").into())
     }
     /// 设备偏好独立于应用列表，空列表也需记忆。
-    fn set_device_last_app_tab(&self, _device_id: DeviceId, _mode: QuickAppLaunchMode) -> Result<(), String> {
+    fn set_device_last_app_tab(
+        &self,
+        _device_id: DeviceId,
+        _mode: QuickAppLaunchMode,
+    ) -> Result<(), String> {
         Err(crate::i18n::t("common.bridge.err_save_app_tab_unsupported").into())
     }
     /// 单独窗口不可隐式降级成整桌面会话。
-    fn launch_standalone_app(&self, _device_id: DeviceId, _app: QuickLaunchApp) -> Result<(), String> {
+    fn launch_standalone_app(
+        &self,
+        _device_id: DeviceId,
+        _app: QuickLaunchApp,
+    ) -> Result<(), String> {
         Err(crate::i18n::t("common.bridge.err_standalone_app_unavailable").into())
     }
     /// 返回本机节点状态胶囊数据与 `EndpointIdentity`。
@@ -107,7 +140,11 @@ pub trait UiAppBridge: Send + Sync {
     /// 读取当前持久化设置模型。
     fn settings(&self) -> AppSettings;
     /// 按乐观 `expected_revision` 门禁保存设置；冲突或 I/O 失败必须返回可读中文原因。
-    fn save_settings(&self, draft: AppSettings, expected_revision: u64) -> Result<AppSettings, String>;
+    fn save_settings(
+        &self,
+        draft: AppSettings,
+        expected_revision: u64,
+    ) -> Result<AppSettings, String>;
     /// 修改本机对外显示的设备名称（同步更新设置、被控编排器、云端注册与 mDNS）。
     fn rename_local_device(&self, new_name: String) -> Result<AppSettings, String> {
         let trimmed = new_name.trim();
@@ -122,7 +159,11 @@ pub trait UiAppBridge: Send + Sync {
     /// 启动独立远程桌面会话窗口。
     fn open_session(&self, request: SessionLaunchRequest) -> Result<(), String>;
     /// 启动独立远程桌面会话窗口并可选在握手 `AuthResult { accepted: true }` 后记住无人值守密码。
-    fn open_session_with_options(&self, request: SessionLaunchRequest, _remember_password: bool) -> Result<(), String> {
+    fn open_session_with_options(
+        &self,
+        request: SessionLaunchRequest,
+        _remember_password: bool,
+    ) -> Result<(), String> {
         self.open_session(request)
     }
     /// 判断指定设备是否为本地显式保存的跨网/外部设备（不属当前云端账号同步范围）。
@@ -140,7 +181,12 @@ pub trait UiAppBridge: Send + Sync {
     /// 向离线设备发送 Wake-on-LAN 局域网唤醒魔术包。
     fn wake_device(&self, device_id: DeviceId) -> Result<(), String>;
     /// 在弹窗打开时捕获的身份上下文约束下重命名指定设备并返回更新后的聚合。
-    fn rename_device(&self, device_id: DeviceId, new_name: String, context: DeviceActionContext) -> Result<Device, String>;
+    fn rename_device(
+        &self,
+        device_id: DeviceId,
+        new_name: String,
+        context: DeviceActionContext,
+    ) -> Result<Device, String>;
     /// 切换设备收藏状态并返回更新后的设备聚合。
     fn toggle_favorite(&self, device_id: DeviceId) -> Result<Device, String>;
     /// 将「最近连接」中的票据或 `EndpointId` 加入或取消收藏设备簿。
@@ -148,21 +194,42 @@ pub trait UiAppBridge: Send + Sync {
         Ok(None)
     }
     /// 在原始身份上下文约束下从设备簿移除指定设备，禁止会话变化后回退本地同名主键。
-    fn remove_device(&self, device_id: DeviceId, context: DeviceActionContext) -> Result<(), String>;
+    fn remove_device(
+        &self,
+        device_id: DeviceId,
+        context: DeviceActionContext,
+    ) -> Result<(), String>;
     /// 在原始身份上下文约束下配置或清除 WoL，由桌面组合根严格复核目标作用域。
-    fn configure_device_wol(&self, _device_id: DeviceId, _wol: Option<WakeOnLanConfig>, _context: DeviceActionContext) -> Result<Device, String> {
+    fn configure_device_wol(
+        &self,
+        _device_id: DeviceId,
+        _wol: Option<WakeOnLanConfig>,
+        _context: DeviceActionContext,
+    ) -> Result<Device, String> {
         Err(crate::i18n::t("common.bridge.err_wol_config_unsupported").to_string())
     }
     /// 新增或更新指定设备的快速启动预设。
-    fn upsert_preset(&self, device_id: DeviceId, preset: QuickLaunchPreset) -> Result<Device, String>;
+    fn upsert_preset(
+        &self,
+        device_id: DeviceId,
+        preset: QuickLaunchPreset,
+    ) -> Result<Device, String>;
     /// 向远端设备下发电源或锁屏指令。
-    fn send_power_action(&self, device_id: DeviceId, action: RemotePowerAction) -> Result<(), String>;
+    fn send_power_action(
+        &self,
+        device_id: DeviceId,
+        action: RemotePowerAction,
+    ) -> Result<(), String>;
     /// 打开指定设备的独立原生远程终端窗口（尚未建立会话时按需建轻量通道）。
     fn open_terminal(&self, device_id: DeviceId) -> Result<(), String>;
     /// 打开指定设备的端口映射管理弹框。
     fn open_port_forward(&self, device_id: DeviceId) -> Result<(), String>;
     /// 触发向目标设备上传本地文件。
-    fn start_file_upload(&self, device_id: DeviceId, local_paths: Vec<String>) -> Result<Vec<TransferProgressItem>, String>;
+    fn start_file_upload(
+        &self,
+        device_id: DeviceId,
+        local_paths: Vec<String>,
+    ) -> Result<Vec<TransferProgressItem>, String>;
     /// 取消进行中的文件传输任务。
     fn cancel_transfer(&self, transfer_id: TransferId) -> Result<(), String>;
     /// 暂停/恢复进行中的文件传输任务。
@@ -199,11 +266,22 @@ pub trait UiAppBridge: Send + Sync {
         AccountSessionSnapshot::default()
     }
     /// 登录自建 `nndesk-server` 账号并返回最新账号会话快照。
-    fn login_account(&self, _server_url: &str, _username: &str, _password: &str) -> Result<AccountSessionSnapshot, String> {
+    fn login_account(
+        &self,
+        _server_url: &str,
+        _username: &str,
+        _password: &str,
+    ) -> Result<AccountSessionSnapshot, String> {
         Err(crate::i18n::t("common.bridge.err_server_client_unconfigured_login").to_owned())
     }
     /// 在自建 `nndesk-server` 注册新账号并登录；邀请注册时携带可选邀请码。
-    fn register_account(&self, _server_url: &str, _username: &str, _password: &str, _invite_code: Option<&str>) -> Result<AccountSessionSnapshot, RegistrationError> {
+    fn register_account(
+        &self,
+        _server_url: &str,
+        _username: &str,
+        _password: &str,
+        _invite_code: Option<&str>,
+    ) -> Result<AccountSessionSnapshot, RegistrationError> {
         Err(RegistrationError::other(crate::i18n::t(
             "common.bridge.err_server_client_unconfigured_register",
         )))
@@ -222,7 +300,10 @@ pub trait UiAppBridge: Send + Sync {
     }
     /// 只读探测自建 `nndesk-server` 注册策略（`registration_mode`）与内置中继通告；
     /// 严禁修改本地中继偏好、持久化会话或接管证书提示。
-    fn probe_server_registration_policy(&self, _server_url: &str) -> Result<ServerProbeResult, String> {
+    fn probe_server_registration_policy(
+        &self,
+        _server_url: &str,
+    ) -> Result<ServerProbeResult, String> {
         Err(crate::i18n::t("common.bridge.err_registration_policy_probe_unavailable").to_owned())
     }
     /// 读取扩展界面偏好配置。
@@ -242,7 +323,10 @@ pub trait UiAppBridge: Send + Sync {
         Ok(self.hardware_codec_status())
     }
     /// 协调持久化用户「硬件编解码加速」开关偏好并同步本机/后台系统服务；默认测试桩仅落盘偏好。
-    fn set_hardware_codec_enabled(&self, enabled: bool) -> Result<HardwareCodecStatusSnapshot, HardwareCodecSettingError> {
+    fn set_hardware_codec_enabled(
+        &self,
+        enabled: bool,
+    ) -> Result<HardwareCodecStatusSnapshot, HardwareCodecSettingError> {
         let mut prefs = self.ui_preferences();
         prefs.hardware_codec_enabled = enabled;
         self.save_ui_preferences(prefs)
@@ -259,11 +343,19 @@ pub trait UiAppBridge: Send + Sync {
     }
     /// 带操作 ID 提交无人值守密码；返回 `true` 表示已同步完成，`false` 表示等待异步回执。
     /// 默认桥接沿用同步旧接口，桌面端再覆盖为 GUI 异步、测试线程同步的实现。
-    fn set_unattended_password_with_operation(&self, _operation_id: u64, password: &str) -> Result<bool, String> {
+    fn set_unattended_password_with_operation(
+        &self,
+        _operation_id: u64,
+        password: &str,
+    ) -> Result<bool, String> {
         self.set_unattended_password(password).map(|_| true)
     }
     /// 清除无人值守密码，并在需要时于同一后端事务中将外部验证方式回退为仅临时验证码。
-    fn clear_unattended_password_with_operation(&self, operation_id: u64, _fallback_to_pin_only: bool) -> Result<bool, String> {
+    fn clear_unattended_password_with_operation(
+        &self,
+        operation_id: u64,
+        _fallback_to_pin_only: bool,
+    ) -> Result<bool, String> {
         self.set_unattended_password_with_operation(operation_id, "")
     }
     /// 读取当前全部端口映射规则及其本地监听运行态快照。
@@ -287,15 +379,33 @@ pub trait UiAppBridge: Send + Sync {
         types::recommend_nonprivileged_port(preferred, |port| self.is_local_port_available(port))
     }
     /// 新增并立即激活一条本地到远端的 TCP 端口映射规则。
-    fn add_port_forward_rule(&self, _device_id: DeviceId, _local_port: u16, _remote_host: String, _remote_port: u16) -> Result<PortForwardRuleView, String> {
+    fn add_port_forward_rule(
+        &self,
+        _device_id: DeviceId,
+        _local_port: u16,
+        _remote_host: String,
+        _remote_port: u16,
+    ) -> Result<PortForwardRuleView, String> {
         Err(crate::i18n::t("common.bridge.err_port_forward_unavailable").to_owned())
     }
     /// 新增并立即激活一条可选自定义规则名称的本地到远端 TCP 端口映射规则（默认回退 `add_port_forward_rule`）。
-    fn add_port_forward_rule_named(&self, device_id: DeviceId, _name: Option<String>, local_port: u16, remote_host: String, remote_port: u16) -> Result<PortForwardRuleView, String> {
+    fn add_port_forward_rule_named(
+        &self,
+        device_id: DeviceId,
+        _name: Option<String>,
+        local_port: u16,
+        remote_host: String,
+        remote_port: u16,
+    ) -> Result<PortForwardRuleView, String> {
         self.add_port_forward_rule(device_id, local_port, remote_host, remote_port)
     }
     /// 启停指定端口映射规则的本地监听隧道并返回最新状态快照。
-    fn toggle_port_forward_rule(&self, _device_id: DeviceId, _rule_id: Uuid, _enabled: bool) -> Result<PortForwardRuleView, String> {
+    fn toggle_port_forward_rule(
+        &self,
+        _device_id: DeviceId,
+        _rule_id: Uuid,
+        _enabled: bool,
+    ) -> Result<PortForwardRuleView, String> {
         Err(crate::i18n::t("common.bridge.err_port_forward_unavailable").to_owned())
     }
     /// 停止并删除指定端口映射规则。
@@ -329,7 +439,11 @@ pub trait UiAppBridge: Send + Sync {
         Err(crate::i18n::t("common.bridge.err_permission_settings_unavailable").to_owned())
     }
     /// 新增或更新指定设备的快速启动远端应用。
-    fn upsert_quick_app(&self, _device_id: DeviceId, _app: QuickLaunchApp) -> Result<Device, String> {
+    fn upsert_quick_app(
+        &self,
+        _device_id: DeviceId,
+        _app: QuickLaunchApp,
+    ) -> Result<Device, String> {
         Err(crate::i18n::t("common.bridge.err_quick_app_save_unavailable").to_owned())
     }
     /// 从设备簿移除指定设备的快速启动远端应用。
@@ -337,7 +451,10 @@ pub trait UiAppBridge: Send + Sync {
         Err(crate::i18n::t("common.bridge.err_quick_app_remove_unavailable").to_owned())
     }
     /// 查询目标设备已安装的桌面应用列表。
-    fn list_remote_installed_apps(&self, _device_id: DeviceId) -> Result<Vec<InstalledAppDescriptor>, String> {
+    fn list_remote_installed_apps(
+        &self,
+        _device_id: DeviceId,
+    ) -> Result<Vec<InstalledAppDescriptor>, String> {
         Ok(Vec::new())
     }
     /// 一键连接并在目标设备上启动指定的快速启动应用。
@@ -369,7 +486,11 @@ pub trait UiAppBridge: Send + Sync {
         Err(crate::i18n::t("common.bridge.err_remote_fs_browse_unavailable").to_owned())
     }
     /// 列出远端设备指定目录下的直接子条目。
-    fn list_remote_dir(&self, _device_id: DeviceId, _path: &str) -> Result<FsDirectoryListing, String> {
+    fn list_remote_dir(
+        &self,
+        _device_id: DeviceId,
+        _path: &str,
+    ) -> Result<FsDirectoryListing, String> {
         Err(crate::i18n::t("common.bridge.err_remote_fs_browse_unavailable").to_owned())
     }
     /// 读取应用内签名自更新状态快照。
@@ -417,15 +538,30 @@ pub trait UiAppBridge: Send + Sync {
         Err(crate::i18n::t("common.bridge.err_open_driver_url_unsupported").to_owned())
     }
     /// 在远端设备指定父目录下新建子文件夹。
-    fn create_remote_dir(&self, _device_id: DeviceId, _parent_path: &str, _name: &str) -> Result<String, String> {
+    fn create_remote_dir(
+        &self,
+        _device_id: DeviceId,
+        _parent_path: &str,
+        _name: &str,
+    ) -> Result<String, String> {
         Err(crate::i18n::t("common.bridge.err_remote_mkdir_unavailable").to_owned())
     }
     /// 将选中的本机文件或文件夹上传到远端指定目录。
-    fn start_file_upload_to_dir(&self, device_id: DeviceId, local_paths: Vec<String>, _remote_dir: String) -> Result<Vec<TransferProgressItem>, String> {
+    fn start_file_upload_to_dir(
+        &self,
+        device_id: DeviceId,
+        local_paths: Vec<String>,
+        _remote_dir: String,
+    ) -> Result<Vec<TransferProgressItem>, String> {
         self.start_file_upload(device_id, local_paths)
     }
     /// 将选中的远端文件或文件夹下载到本机指定目录。
-    fn start_file_download_to_dir(&self, _device_id: DeviceId, _remote_paths: Vec<String>, _local_dir: String) -> Result<Vec<TransferProgressItem>, String> {
+    fn start_file_download_to_dir(
+        &self,
+        _device_id: DeviceId,
+        _remote_paths: Vec<String>,
+        _local_dir: String,
+    ) -> Result<Vec<TransferProgressItem>, String> {
         Err(crate::i18n::t("common.bridge.err_remote_download_unavailable").to_owned())
     }
     /// 批量暂停/恢复/取消/清理传输任务。
@@ -472,8 +608,11 @@ pub trait UiAppBridge: Send + Sync {
             Ok(ConsoleLinkDiagOutcome::ActiveSession(report))
         } else {
             Ok(ConsoleLinkDiagOutcome::LocalOnly(LocalNetProbeSnapshot {
-                env: report.local_env, probed: true, probe_elapsed_ms: None,
-                reflexive_addr: None, checked_at_label: None,
+                env: report.local_env,
+                probed: true,
+                probe_elapsed_ms: None,
+                reflexive_addr: None,
+                checked_at_label: None,
             }))
         }
     }

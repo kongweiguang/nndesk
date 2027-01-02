@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-
 use gpui_kit::{Context, KeyDownEvent, Window};
 use nndesk_application::RemotePowerAction;
 use nndesk_domain::AccessMode;

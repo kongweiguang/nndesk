@@ -454,5 +454,4 @@ impl InputBridge {
             modifiers: mapped_flags,
         })
     }
-
 }

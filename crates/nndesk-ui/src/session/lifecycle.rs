@@ -11,8 +11,7 @@ use std::{sync::Arc, time::Instant};
 
 use gpui_kit::Context;
 use nndesk_application::{
-    CursorShapeUpdate, MacKeyMapping, ViewerSessionSnapshot,
-    ports::media::DecodedFrame,
+    CursorShapeUpdate, MacKeyMapping, ViewerSessionSnapshot, ports::media::DecodedFrame,
 };
 use nndesk_domain::{AccessMode, SessionPhase};
 
@@ -20,19 +19,16 @@ pub(crate) use snapshot_eq::resolve_window_local_display_spec;
 pub use snapshot_eq::viewer_snapshot_visibly_equal;
 
 use crate::session::{
-        RemoteSessionView, ResolutionPreset,
-        capabilities::{
-            BannerTone, ControlCapabilityDecision, SessionFeature,
-            evaluate_feature_capability,
-            sync_input_bridge_from_snapshot_with_overlay,
-        },
-        capture_policy::{CanvasCaptureInput, clear_all_session_overlays, resolve_canvas_capture},
-        control_center_quality::BitrateChoice,
-        display_resolution_model::{
-            DisplayResolutionMode, sync_baseline_display_resolutions,
-        },
-        topbar_tabs::reconcile_snapshot_slots,
-    };
+    RemoteSessionView, ResolutionPreset,
+    capabilities::{
+        BannerTone, ControlCapabilityDecision, SessionFeature, evaluate_feature_capability,
+        sync_input_bridge_from_snapshot_with_overlay,
+    },
+    capture_policy::{CanvasCaptureInput, clear_all_session_overlays, resolve_canvas_capture},
+    control_center_quality::BitrateChoice,
+    display_resolution_model::{DisplayResolutionMode, sync_baseline_display_resolutions},
+    topbar_tabs::reconcile_snapshot_slots,
+};
 
 /// 从当前协商原因列表中筛出此前未展示且本次重复出现的有效原因，保持首次出现顺序。
 /// 编排器会把历史原因合并进新协商，只有这里按条去重才能避免重复弹出同一降级提示。
@@ -446,4 +442,3 @@ impl RemoteSessionView {
         }
     }
 }
-

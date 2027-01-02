@@ -9,9 +9,7 @@ use std::{
 };
 
 use crate::{
-    video_delivery_feedback::{
-        DeliveryFeedbackSample, to_wire_epoch,
-    },
+    video_delivery_feedback::{DeliveryFeedbackSample, to_wire_epoch},
     video_incoming_queue::MAX_TRACKED_DISPLAYS,
 };
 
@@ -209,4 +207,3 @@ impl VideoDeliveryFeedbackTracker {
         ready
     }
 }
-

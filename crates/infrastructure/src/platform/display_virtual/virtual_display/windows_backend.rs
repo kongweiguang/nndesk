@@ -115,7 +115,9 @@ impl VirtualDisplayDriverBackend for WindowsDisplayBackend {
         &self,
     ) -> Result<Option<CcdActiveTopologySnapshot>, InfraError> {
         #[cfg(windows)]
-        return crate::platform::virtual_display_ccd_restore::capture_active_ccd_topology_snapshot().map(Some);
+        return crate::platform::virtual_display_ccd_restore::capture_active_ccd_topology_snapshot(
+        )
+        .map(Some);
         #[cfg(not(windows))]
         Ok(None)
     }

@@ -102,7 +102,12 @@ fn downscale_bgra8_into(
     }
     let dst_row = (dst_w as usize) * 4;
     dst.resize(dst_row * (dst_h as usize), 0);
-    let (sw, sh, dw, dh) = (src_w as usize, src_h as usize, dst_w as usize, dst_h as usize);
+    let (sw, sh, dw, dh) = (
+        src_w as usize,
+        src_h as usize,
+        dst_w as usize,
+        dst_h as usize,
+    );
     for y in 0..dh {
         let sy = (y * sh) / dh;
         let sy1 = (sy + 1).min(sh - 1);
@@ -143,7 +148,12 @@ fn downscale_nv12_into(
     dst.resize(dst_layout.total_len, 0);
     let (src_y, src_uv) = src.split_at(src_layout.y_len);
     let (dst_y, dst_uv) = dst.split_at_mut(dst_layout.y_len);
-    let (sw, sh, dw, dh) = (src_w as usize, src_h as usize, dst_w as usize, dst_h as usize);
+    let (sw, sh, dw, dh) = (
+        src_w as usize,
+        src_h as usize,
+        dst_w as usize,
+        dst_h as usize,
+    );
     for y in 0..dh {
         let sy = (y * sh) / dh;
         let srow = &src_y[sy * src_layout.y_stride as usize..];
@@ -185,9 +195,30 @@ fn downscale_i420_into(
     let (su_p, sv_p) = srest.split_at(src_layout.u_len);
     let (dy_p, drest) = dst.split_at_mut(dst_layout.y_len);
     let (du_p, dv_p) = drest.split_at_mut(dst_layout.u_len);
-    scale_plane(sy_p, src_w as usize, src_h as usize, dy_p, dst_w as usize, dst_h as usize);
-    scale_plane(su_p, (src_w / 2) as usize, (src_h / 2) as usize, du_p, (dst_w / 2) as usize, (dst_h / 2) as usize);
-    scale_plane(sv_p, (src_w / 2) as usize, (src_h / 2) as usize, dv_p, (dst_w / 2) as usize, (dst_h / 2) as usize);
+    scale_plane(
+        sy_p,
+        src_w as usize,
+        src_h as usize,
+        dy_p,
+        dst_w as usize,
+        dst_h as usize,
+    );
+    scale_plane(
+        su_p,
+        (src_w / 2) as usize,
+        (src_h / 2) as usize,
+        du_p,
+        (dst_w / 2) as usize,
+        (dst_h / 2) as usize,
+    );
+    scale_plane(
+        sv_p,
+        (src_w / 2) as usize,
+        (src_h / 2) as usize,
+        dv_p,
+        (dst_w / 2) as usize,
+        (dst_h / 2) as usize,
+    );
     Ok(())
 }
 

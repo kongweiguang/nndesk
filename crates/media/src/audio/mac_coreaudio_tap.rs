@@ -1014,8 +1014,7 @@ mod platform {
                             // SAFETY: 校验已确认每个平面缓冲均为单声道、非空且帧数一致。
                             planes[idx] = unsafe { std::slice::from_raw_parts(ptrs[idx], frames) };
                         }
-                        let written =
-                            push_planar_audio_to_ring(producer, &planes[..num_buffers]);
+                        let written = push_planar_audio_to_ring(producer, &planes[..num_buffers]);
                         let expected = frames * ctx.expected_channels;
                         if written != expected {
                             ctx.discontinuity.store(true, Ordering::Release);

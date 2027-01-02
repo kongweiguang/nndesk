@@ -51,15 +51,24 @@ impl AtomicJitterBufferStats {
     /// 无锁发布最新统计快照。
     #[inline]
     pub(super) fn store(&self, s: JitterBufferStats) {
-        self.received_packets.store(s.received_packets, Ordering::Relaxed);
-        self.reordered_packets.store(s.reordered_packets, Ordering::Relaxed);
-        self.late_dropped_packets.store(s.late_dropped_packets, Ordering::Relaxed);
-        self.fec_recovered_frames.store(s.fec_recovered_frames, Ordering::Relaxed);
-        self.plc_concealed_frames.store(s.plc_concealed_frames, Ordering::Relaxed);
-        self.underrun_events.store(s.underrun_events, Ordering::Relaxed);
-        self.overrun_trim_events.store(s.overrun_trim_events, Ordering::Relaxed);
-        self.sequence_resets.store(s.sequence_resets, Ordering::Relaxed);
-        self.sustained_underrun_events.store(s.sustained_underrun_events, Ordering::Relaxed);
+        self.received_packets
+            .store(s.received_packets, Ordering::Relaxed);
+        self.reordered_packets
+            .store(s.reordered_packets, Ordering::Relaxed);
+        self.late_dropped_packets
+            .store(s.late_dropped_packets, Ordering::Relaxed);
+        self.fec_recovered_frames
+            .store(s.fec_recovered_frames, Ordering::Relaxed);
+        self.plc_concealed_frames
+            .store(s.plc_concealed_frames, Ordering::Relaxed);
+        self.underrun_events
+            .store(s.underrun_events, Ordering::Relaxed);
+        self.overrun_trim_events
+            .store(s.overrun_trim_events, Ordering::Relaxed);
+        self.sequence_resets
+            .store(s.sequence_resets, Ordering::Relaxed);
+        self.sustained_underrun_events
+            .store(s.sustained_underrun_events, Ordering::Relaxed);
         self.decode_errors.store(s.decode_errors, Ordering::Relaxed);
     }
 
@@ -313,7 +322,8 @@ pub(super) fn run_playback_worker(runtime: Arc<PlayerRuntime>, mut pipeline: Pla
             runtime.worker_parked.store(true, Ordering::SeqCst);
             // Dekker 屏障：确保挂起标记对生产者可见后再复核 `write_pos` 与 `stop`。
             std::sync::atomic::fence(Ordering::SeqCst);
-            if runtime.write_pos.load(Ordering::SeqCst) == r && !runtime.stop.load(Ordering::Acquire)
+            if runtime.write_pos.load(Ordering::SeqCst) == r
+                && !runtime.stop.load(Ordering::Acquire)
             {
                 let timeout = if active {
                     Duration::from_millis(2)

@@ -13,7 +13,9 @@ use nndesk_domain::{
 };
 
 use super::helpers::InMemoryBridgeState;
-use nndesk_ui::bridge::{FsDirectoryListing, RemoteFsEntry, RemoteFsEntryKind, TransferProgressItem};
+use nndesk_ui::bridge::{
+    FsDirectoryListing, RemoteFsEntry, RemoteFsEntryKind, TransferProgressItem,
+};
 
 /// 构造内存态默认本机文件树（含「此电脑」根盘符与示例目录文件），供无磁盘测试稳定验证。
 pub(super) fn default_local_fs() -> HashMap<String, Vec<RemoteFsEntry>> {
@@ -216,13 +218,17 @@ pub(super) fn create_fs_dir(
         return Err("不能在「此电脑」根视图直接新建文件夹".to_owned());
     }
     let children = fs_tree.get_mut(&normalized_parent).ok_or_else(|| {
-        "父目录不存在：{path}".to_owned().replace("{path}", parent_path)
+        "父目录不存在：{path}"
+            .to_owned()
+            .replace("{path}", parent_path)
     })?;
     if children
         .iter()
         .any(|entry| entry.name.eq_ignore_ascii_case(trimmed))
     {
-        return Err("文件夹「{name}」已存在".to_owned().replace("{name}", trimmed));
+        return Err("文件夹「{name}」已存在"
+            .to_owned()
+            .replace("{name}", trimmed));
     }
     let created_path = join_mock_path(&normalized_parent, trimmed);
     children.push(RemoteFsEntry {

@@ -51,7 +51,12 @@ impl Drop for ManagedPtySession {
         *cancelled = true;
         cvar.notify_all();
         drop(cancelled);
-        drop(self.stdin_writer.lock().unwrap_or_else(|p| p.into_inner()).take());
+        drop(
+            self.stdin_writer
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take(),
+        );
         if let Some(mut killer) = self.killer.lock().unwrap_or_else(|p| p.into_inner()).take() {
             let _ = killer.kill();
         }

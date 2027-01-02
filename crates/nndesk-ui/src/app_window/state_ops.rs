@@ -2,12 +2,15 @@
 //!
 //! @author kongweiguang
 
-use super::{AppWindowControlState, AppWindowInputBlock, StandaloneAppWindowSnapshot, StandaloneAppWindowStatus};
 use super::state::{CanvasPressOutcome, StandaloneCapturePolicy};
+use super::{
+    AppWindowControlState, AppWindowInputBlock, StandaloneAppWindowSnapshot,
+    StandaloneAppWindowStatus,
+};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-use super::{AppWindowInputEvent, StandaloneAppWindowBridge};
 use super::state::{Presentation, WindowInteraction};
+use super::{AppWindowInputEvent, StandaloneAppWindowBridge};
 
 impl WindowInteraction {
     pub fn new(

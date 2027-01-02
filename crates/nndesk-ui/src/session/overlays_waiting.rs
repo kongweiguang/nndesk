@@ -9,9 +9,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::{
-    Context, Keystroke,
-};
+use gpui_kit::{Context, Keystroke};
 use nndesk_application::IdrReason;
 use nndesk_domain::SessionPhase;
 
@@ -313,4 +311,3 @@ impl RemoteSessionView {
         }
     }
 }
-

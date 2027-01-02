@@ -22,10 +22,7 @@ pub use crate::console::device_info_model::{
 use crate::{
     console::MainConsoleView,
     i18n::{t, tf},
-    theme::{
-        ThemeTokens,
-        ui_surface::selectable_text,
-    },
+    theme::{ThemeTokens, ui_surface::selectable_text},
 };
 
 use super::device_info_view::meta_row_shell;
@@ -217,4 +214,3 @@ pub(super) fn render_direct_addrs_section(
     .child(addr_list)
     .into_any_element()
 }
-

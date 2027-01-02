@@ -115,12 +115,9 @@ impl DeviceDirectoryService {
                     peer.discovered_at,
                 ) {
                     let identity = blake3::hash(peer.endpoint_id.as_str().as_bytes());
-                    discovered.id = DeviceId(Uuid::from_bytes(
-                        *identity
-                            .as_bytes()
-                            .first_chunk()
-                            .expect("BLAKE3 固定 32 字节"),
-                    ));
+                    let mut id_bytes = [0u8; 16];
+                    id_bytes.copy_from_slice(&identity.as_bytes()[..16]);
+                    discovered.id = DeviceId(Uuid::from_bytes(id_bytes));
                     discovered.discovery_source = DeviceDiscoverySource::LanMdns;
                     discovered.status = DeviceStatus::Online;
                     discovered.lan_addresses = peer.addresses;

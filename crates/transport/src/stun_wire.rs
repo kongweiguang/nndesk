@@ -22,7 +22,6 @@ use crate::{
     stats::{IpAddressScope, classify_ip_address_scope},
 };
 
-
 const STUN_BINDING_REQUEST: u16 = 0x0001;
 const STUN_BINDING_SUCCESS: u16 = 0x0101;
 const STUN_BINDING_ERROR: u16 = 0x0111;
@@ -40,7 +39,6 @@ const ATTR_OTHER_ADDRESS: u16 = 0x802C;
 
 const CHANGE_IP_FLAG: u8 = 0x04;
 const CHANGE_PORT_FLAG: u8 = 0x02;
-
 
 pub use crate::stun_wire_stride::detect_sequential_window;
 pub use crate::stun_wire_types::{

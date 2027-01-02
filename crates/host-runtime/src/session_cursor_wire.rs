@@ -271,12 +271,7 @@ impl HostCursorRegistry {
     }
 
     /// 传输失败或主动丢帧时只回收本帧新增项，之前已转发帧的边界保持原顺序。
-    pub fn cancel_wire_frame(
-        &self,
-        display_id: u16,
-        generation: u64,
-        runner_frame_seq: u64,
-    ) {
+    pub fn cancel_wire_frame(&self, display_id: u16, generation: u64, runner_frame_seq: u64) {
         let mut state = self.lock();
         let mut requeue = None;
         let mut removed_superseded = false;

@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-
 use gpui_kit::{Context, Window};
 
 use crate::session::{
@@ -10,7 +9,6 @@ use crate::session::{
     capabilities::{BannerTone, SessionFeature},
     capture_policy::should_auto_unmute_on_volume_change,
 };
-
 
 impl RemoteSessionView {
     pub(crate) fn set_audio_volume(&mut self, volume: f32, cx: &mut Context<Self>) {

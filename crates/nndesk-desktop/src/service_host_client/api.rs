@@ -57,8 +57,8 @@ impl ServiceHostClient {
         window_cmd_tx: crossbeam_channel::Sender<WindowCommand>,
     ) -> Arc<Self> {
         let pipe_name = ipc::default_pipe_name();
-        let fallback_ep = endpoint_id_from_ed25519_seed(&host_seed)
-            .unwrap_or_else(|_| EndpointIdentity::parse("0".repeat(64)).expect("zero hex ep"));
+        let fallback_ep =
+            endpoint_id_from_ed25519_seed(&host_seed).unwrap_or_else(|_| EndpointIdentity::zero());
         let adopt_payload = HostServiceAdoptPayload {
             node_seed_b64: encode_host_secret_b64(&host_seed),
             config: initial_patch.clone(),

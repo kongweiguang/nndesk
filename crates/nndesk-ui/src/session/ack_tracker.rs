@@ -389,6 +389,4 @@ impl SystemControlAckTracker {
     pub const fn input_lock_reconcile_required(&self) -> bool {
         self.legacy_input_lock_uncertain || self.input_lock_outcome_unknown
     }
-
 }
-

@@ -3,9 +3,7 @@
 //! @author kongweiguang
 #![cfg(feature = "desktop")]
 
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nndesk_domain::VideoCodecKind;
 use nndesk_media::{

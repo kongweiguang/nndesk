@@ -11,21 +11,21 @@ mod takeover;
 
 pub use policy::{
     EmergencyPrivacyExitOutcome, LLKHF_INJECTED_FLAG, MAX_TOPMOST_RAISES_PER_SECOND,
-    PRIVACY_CURTAIN_NOTICE_TEXT, PRIVACY_EMERGENCY_EXIT_HINT_TEXT,
-    PhysicalDisplayRecovery, PhysicalEmergencyHotkeyTracker, TopmostRaiseLimiter,
-    VK_CONTROL_CODE, VK_LCONTROL_CODE, VK_LMENU_CODE, VK_MENU_CODE, VK_P_CODE,
-    VK_RCONTROL_CODE, VK_RMENU_CODE, advance_physical_display_release_state,
-    can_disarm_ccd_watchdog, classify_physical_display_recovery,
-    execute_emergency_privacy_exit_sequence, release_takeover_with,
+    PRIVACY_CURTAIN_NOTICE_TEXT, PRIVACY_EMERGENCY_EXIT_HINT_TEXT, PhysicalDisplayRecovery,
+    PhysicalEmergencyHotkeyTracker, TopmostRaiseLimiter, VK_CONTROL_CODE, VK_LCONTROL_CODE,
+    VK_LMENU_CODE, VK_MENU_CODE, VK_P_CODE, VK_RCONTROL_CODE, VK_RMENU_CODE,
+    advance_physical_display_release_state, can_disarm_ccd_watchdog,
+    classify_physical_display_recovery, execute_emergency_privacy_exit_sequence,
+    release_takeover_with,
 };
 pub(crate) use takeover::{acquire_privacy_takeover_on_port, release_privacy_takeover_on_port};
 
+use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(windows)]
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
-use std::sync::{Arc, Mutex, OnceLock};
 
 use nndesk_domain::PrivacyScreenMode;
 

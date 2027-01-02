@@ -63,7 +63,8 @@ pub fn inject_mac_privacy_layout_epoch_for_test(initial_epoch: u64) -> u64 {
 
 /// 获取模拟 macOS 布局状态槽（供跨平台确定性热插拔回归测试读写）。
 pub(super) fn simulated_layout_slot() -> &'static std::sync::Mutex<SimulatedMacLayoutSnapshot> {
-    MAC_SIMULATED_LAYOUT.get_or_init(|| std::sync::Mutex::new(SimulatedMacLayoutSnapshot::default()))
+    MAC_SIMULATED_LAYOUT
+        .get_or_init(|| std::sync::Mutex::new(SimulatedMacLayoutSnapshot::default()))
 }
 
 /// 读取当前模拟 macOS 防窥幕布布局与覆盖状态快照。

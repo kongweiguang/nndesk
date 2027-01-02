@@ -406,7 +406,9 @@ fn run_wasapi_loopback_worker(
         } else if clock_frequency == 0
             && now.saturating_duration_since(last_audio_activity) >= frame_interval * 3
         {
-            let missed = (now.saturating_duration_since(last_audio_activity).as_micros()
+            let missed = (now
+                .saturating_duration_since(last_audio_activity)
+                .as_micros()
                 / frame_interval.as_micros().max(1))
             .clamp(1, 4) as usize;
             pending.resize(pending.len() + frame_samples * missed, 0.0);

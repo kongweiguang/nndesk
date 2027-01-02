@@ -428,4 +428,3 @@ fn append_pool_sequence(
 pub(crate) fn is_known_remote(source: SocketAddr, config: &OobPunchConfig) -> bool {
     config.remote_candidates.contains(&source)
 }
-

@@ -4,8 +4,6 @@
 
 use nndesk_domain::{DeviceOs, PrivacyScreenMode};
 
-
-
 /// 控制中心「安全」分页「启用高权限控制」常驻按钮的可用性门控结果。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RemoteElevationActionGate {
@@ -234,4 +232,3 @@ pub fn format_control_center_input_lock_subtitle(
         crate::i18n::t("session.control_center.sec_lock_idle_sub")
     }
 }
-

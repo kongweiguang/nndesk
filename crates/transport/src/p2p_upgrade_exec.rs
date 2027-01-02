@@ -17,10 +17,9 @@ use crate::{
     multiplexer_sidecar::SidecarMux,
     negotiated_traversal::RoundPermit,
     p2p_upgrade_path::{
-        CONTROL_WRITE_BUDGET, CutoverPermit, OobUpgradeTimingConfig,
-        P2pUpgradeController, RoundCompletion, Stage, Start, State, UpgradePolicy,
-        classify_active_path, evaluate_activation_checkpoint, is_relayed_now,
-        should_yield_active_oob_to_native,
+        CONTROL_WRITE_BUDGET, CutoverPermit, OobUpgradeTimingConfig, P2pUpgradeController,
+        RoundCompletion, Stage, Start, State, UpgradePolicy, classify_active_path,
+        evaluate_activation_checkpoint, is_relayed_now, should_yield_active_oob_to_native,
     },
     p2p_upgrade_round::{V3RoundTelemetry, nonce, offer_matches, receive},
     quic_adapter::QuicConn,
@@ -210,7 +209,11 @@ pub(crate) async fn wait_for_abort_nonce(
 
 /// 原生路径连续稳定两次后才考虑让位；若当前已有健康的活跃 OOB Direct QUIC 侧车，
 /// 则保持粘性（sticky healthy OOB）不盲目切断。
-pub(crate) async fn native_direct_unless_sticky_oob(session: &SidecarMux, state: &State, exercise: bool) {
+pub(crate) async fn native_direct_unless_sticky_oob(
+    session: &SidecarMux,
+    state: &State,
+    exercise: bool,
+) {
     if exercise {
         std::future::pending::<()>().await;
     }
@@ -452,4 +455,3 @@ impl IrohPeerTransport {
         stats
     }
 }
-

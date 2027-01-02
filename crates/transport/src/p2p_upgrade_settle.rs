@@ -14,8 +14,8 @@ use crate::{
     oob_quic_sidecar::DirectQuicSidecar,
     p2p_upgrade_exec::restore_primary,
     p2p_upgrade_path::{
-        CONTROL_WRITE_BUDGET, OobUpgradeTimingConfig, RoundCompletion, Stage, State,
-        UpgradePolicy, jittered_retry_delay, revoke_pending_cutover, settle_round_result,
+        CONTROL_WRITE_BUDGET, OobUpgradeTimingConfig, RoundCompletion, Stage, State, UpgradePolicy,
+        jittered_retry_delay, revoke_pending_cutover, settle_round_result,
     },
     p2p_upgrade_round::signal,
 };

@@ -7,11 +7,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight,
-    assets::IconName,
-    component::Icon, div,
-    prelude::*,
-    px,
+    AnyElement, Context, FontWeight, assets::IconName, component::Icon, div, prelude::*, px,
 };
 use nndesk_domain::{Device, DeviceOs, StreamProfile};
 
@@ -193,7 +189,6 @@ pub(super) fn render_device_command_card(
         })
         .into_any_element()
 }
-
 
 /// 生成设备指挥卡第二行精炼技术摘要：优先突出活跃远控、其次展示系统与链路/编码参数，
 /// 并明确区分「本地保存跨网可直连设备（未在局域网发现）」与「同账号心跳确认离线」。

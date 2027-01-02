@@ -16,13 +16,9 @@ use gpui_kit::{
 
 use crate::{
     bridge::{UpdatePhase, UpdateStatusSnapshot},
-    console::{
-        MainConsoleView,
-        settings_update::run_update_action,
-    },
+    console::{MainConsoleView, settings_update::run_update_action},
     i18n::t,
 };
-
 
 /// 渲染轻量更新浮层底部操作栏：左侧安静直达「更新详情」，右侧呈现当前阶段主次动作。
 pub(super) fn render_panel_footer(

@@ -137,12 +137,9 @@ pub(crate) async fn read_length_prefixed_frame(
                     actual: read,
                 })
             }
-            crate::slab_pool::IncrementalReadError::ReadError(read_err) => {
-                AppError::Transport(format!(
-                    "读取流帧载荷失败：{}",
-                    describe_read_error(&read_err)
-                ))
-            }
+            crate::slab_pool::IncrementalReadError::ReadError(read_err) => AppError::Transport(
+                format!("读取流帧载荷失败：{}", describe_read_error(&read_err)),
+            ),
         })?;
 
     Ok(Some(framed))

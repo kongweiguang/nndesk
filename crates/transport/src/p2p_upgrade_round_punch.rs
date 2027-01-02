@@ -2,11 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    net::SocketAddr,
-    sync::Arc,
-    time::Duration,
-};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use nndesk_application::AppError;
 use nndesk_domain::{PortAllocation, TraversalStrategy, predicted_ports_for_peer};
@@ -16,9 +12,7 @@ use crate::{
     multiplexer_sidecar::SidecarMux,
     oob_punch_engine::{OobPunchConfig, execute_oob_punch},
     oob_quic_sidecar::{DirectQuicSidecar, sidecar_transport_config},
-    p2p_upgrade_round_types::{
-        PunchV12Params, PunchV3Params, RoundContext,
-    },
+    p2p_upgrade_round_types::{PunchV3Params, PunchV12Params, RoundContext},
 };
 
 impl RoundContext {

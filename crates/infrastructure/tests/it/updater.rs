@@ -1255,7 +1255,8 @@ fn inno_setup_defers_optional_driver_execution_without_dropping_payload() {
 /// 锁定 Windows 冒烟脚本的驱动开关优先级、互斥校验及静默默认值观测点，防止测试自身绕过真实路径。
 #[test]
 fn windows_installer_smoke_locks_silent_driver_switch_contract() {
-    let script = include_str!("../../../../scripts/smoke-windows-installer.ps1").replace("\r\n", "\n");
+    let script =
+        include_str!("../../../../scripts/smoke-windows-installer.ps1").replace("\r\n", "\n");
     for required in [
         "[switch]$VerifySilentDefaults",
         "[switch]$ExpectBundledVdd",

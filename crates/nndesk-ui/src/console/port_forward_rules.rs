@@ -3,10 +3,7 @@
 //! @author kongweiguang
 
 use crate::bridge::{SessionCommandBridge, UiAppBridge};
-use crate::{
-    bridge::PortForwardRuleView,
-    console::NoticeKind,
-};
+use crate::{bridge::PortForwardRuleView, console::NoticeKind};
 
 /// 本地监听端口可用性评估结果：若存在特权端口受限或已占用冲突，返回可读原因与推荐空闲端口。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -81,7 +78,6 @@ pub fn evaluate_session_port_conflict(
     )
 }
 
-
 /// 根据新建端口映射规则是否已实际绑定本地监听地址生成诚实反馈等级与文案：
 /// - `active_local_addr.is_some()` 且 `rule.enabled`：`Success` 报告真实监听地址；
 /// - 尚未建链保存为停止态：`Info` 明确告知规则已持久化保存、连接后可开启监听，绝不伪造成功监听提示。
@@ -138,4 +134,3 @@ pub fn resolve_port_forward_toggle_feedback(
         crate::i18n::t("console.port_forward.cannot_start_unconnected").to_owned(),
     )
 }
-

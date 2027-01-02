@@ -113,7 +113,9 @@ fn transient_encode_failure_recovers_without_codec_change() {
 #[test]
 fn persistent_hevc_failure_advances_to_h264() {
     let _guard = GUARD_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     set_hardware_codec_user_enabled(true);
     let mut tracker = EncoderFailureTracker::new();
     let now = Instant::now();
@@ -187,7 +189,9 @@ fn persistent_hevc_failure_advances_to_h264() {
 #[test]
 fn failed_hardware_reset_advances_to_software() {
     let _guard = GUARD_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     set_hardware_codec_user_enabled(true);
     let current = EffectiveVideoFormat {
         codec: VideoCodecKind::H264,

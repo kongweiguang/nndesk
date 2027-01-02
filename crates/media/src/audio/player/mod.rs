@@ -35,7 +35,8 @@ pub use crate::audio::devices::{
 };
 use crate::audio::{
     AudioDeviceBrief, AudioHotRebindTracker, AudioRenderReferenceTap, DEFAULT_AUDIO_REBIND_BACKOFF,
-    JitterBufferStats, cpal_stream::{CpalOutputErrorSink, build_f32_output_stream_from_device},
+    JitterBufferStats,
+    cpal_stream::{CpalOutputErrorSink, build_f32_output_stream_from_device},
     default_cpal_host, default_playback_reference_tap,
     devices::{
         enumerate_audio_output_devices, normalize_device_selector, resolve_output_device,
@@ -267,7 +268,10 @@ impl CpalAudioPlayer {
 
     fn maybe_rebind_stream(&mut self) {
         let now = Instant::now();
-        if !self.rebind.should_attempt_rebind(self.session.is_none(), now) {
+        if !self
+            .rebind
+            .should_attempt_rebind(self.session.is_none(), now)
+        {
             return;
         }
         let (muted, volume, tap) = (self.muted, self.volume, self.reference_tap.clone());

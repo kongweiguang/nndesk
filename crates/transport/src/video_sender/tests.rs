@@ -23,11 +23,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::{
-    video_gop_stream::wait_for_gop_send_budget,
-    video_sender_budget::reset_active_gop_for_budget_pause,
-    video_sender_write::run_video_sender_with_slot,
-};
-use crate::{
     endpoint::{EndpointConfig, IrohTransportEndpoint},
     multiplexer_sidecar::{MediaRoute, RouteEpochOutcome, run_until_route_epoch},
     quic_adapter::QuicConn,
@@ -42,6 +37,11 @@ use crate::{
     video_sender_recovery::{
         SenderDeferredOutcome, SenderFrameSelection, SenderRecoveryCoordinator,
     },
+};
+use crate::{
+    video_gop_stream::wait_for_gop_send_budget,
+    video_sender_budget::reset_active_gop_for_budget_pause,
+    video_sender_write::run_video_sender_with_slot,
 };
 
 /// 建立一对仅绑定环回的真实 Iroh 连接并保留端点句柄直到测试结束。

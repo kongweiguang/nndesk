@@ -15,9 +15,9 @@ use nndesk_application::{
 };
 use nndesk_domain::{DeviceOs, EndpointIdentity};
 use nndesk_ui::{
-    BannerTone, DriverChoiceOption, DriverReadiness, PeripheralDriverSnapshot,
-    SessionFeature, SystemControlAck, SystemControlAckTracker, UiAppBridge,
-    VirtualAudioDriverSummary, VirtualDisplayDriverSummary,
+    BannerTone, DriverChoiceOption, DriverReadiness, PeripheralDriverSnapshot, SessionFeature,
+    SystemControlAck, SystemControlAckTracker, UiAppBridge, VirtualAudioDriverSummary,
+    VirtualDisplayDriverSummary,
     console::settings_drivers::{
         AudioDriverAction, DRIVER_AUTO_VALUE, DisplayDriverAction, DriverActionTarget,
         DriverBusyState, build_audio_driver_select_items, build_display_driver_select_items,

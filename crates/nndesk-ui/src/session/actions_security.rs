@@ -4,7 +4,6 @@
 //!
 //! @author kongweiguang
 
-
 use gpui_kit::{Context, Window};
 use nndesk_domain::{AccessMode, CursorMode, PrivacyScreenMode};
 
@@ -384,6 +383,4 @@ impl RemoteSessionView {
             cx,
         );
     }
-
 }
-

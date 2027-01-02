@@ -2,9 +2,10 @@
 //!
 //! @author kongweiguang
 
-
-use super::input_bridge::{MOD_SLOT_ALT, MOD_SLOT_CTRL, MOD_SLOT_META, MOD_SLOT_SHIFT, hid_to_wire_scancode};
 use super::input_bridge::InputBridge;
+use super::input_bridge::{
+    MOD_SLOT_ALT, MOD_SLOT_CTRL, MOD_SLOT_META, MOD_SLOT_SHIFT, hid_to_wire_scancode,
+};
 
 use gpui_kit::Modifiers;
 use nndesk_application::{KeyState, ReliableInputEvent, hid};

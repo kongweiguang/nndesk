@@ -217,5 +217,4 @@ impl RoundContext {
         let (sockets, actual_ipv4, guard) = allocated.into_parts();
         Ok((sockets, actual_ipv4, Some(guard)))
     }
-
 }

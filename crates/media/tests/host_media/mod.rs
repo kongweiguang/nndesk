@@ -32,6 +32,8 @@ mod mac_display_identity;
 mod mac_input_and_audio_policy;
 mod still_refinement;
 #[cfg(feature = "desktop")]
+mod v2_regressions;
+#[cfg(feature = "desktop")]
 mod virtual_display_capture_classify;
 #[cfg(feature = "desktop")]
 mod virtual_display_resolution_sync;
@@ -53,5 +55,3 @@ mod win_wgc;
 mod win_window_fallback;
 #[cfg(all(feature = "desktop", windows))]
 mod window_input;
-#[cfg(feature = "desktop")]
-mod v2_regressions;

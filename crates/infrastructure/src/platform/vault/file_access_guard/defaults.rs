@@ -16,9 +16,9 @@ use super::paths::{
     canonical_compare_key, is_filesystem_root, is_key_within_root, validate_raw_path_syntax,
 };
 use super::types::ConsoleIdentityProbe;
+use crate::paths::{DEV_DATA_DIR_NAME, DataDirLayout, RELEASE_DATA_DIR_NAME};
 #[cfg(feature = "desktop")]
 use crate::platform::win_session::ActiveConsoleUserDirs;
-use crate::paths::{DEV_DATA_DIR_NAME, DataDirLayout, RELEASE_DATA_DIR_NAME};
 
 /// 收集默认绝对黑名单根目录：当前 `config_root`、NNDesk 已知配置根目录及平台系统敏感目录。
 pub fn collect_default_forbidden_roots(config_root: &Path) -> Vec<PathBuf> {

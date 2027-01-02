@@ -174,13 +174,13 @@ impl LinuxSleepInhibitBackend for ZbusDualLayerInhibitBackend {
     /// 通知后台线程执行 `UnInhibit` 并回收线程。
     fn release_session_inhibit(&self) -> Result<(), InfraError> {
         let mut worker = {
-            let mut guard =
-                self.session_worker
-                    .lock()
-                    .map_err(|_| InfraError::SystemControl {
-                        action: "linux_sleep_inhibit",
-                        reason: "Session bus 工作线程锁已中毒".to_owned(),
-                    })?;
+            let mut guard = self
+                .session_worker
+                .lock()
+                .map_err(|_| InfraError::SystemControl {
+                    action: "linux_sleep_inhibit",
+                    reason: "Session bus 工作线程锁已中毒".to_owned(),
+                })?;
             guard.take()
         };
         if let Some(ref mut active) = worker {

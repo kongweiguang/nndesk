@@ -1,6 +1,9 @@
 //! 热更新与线缆候选预算的回归。@author kongweiguang
 use super::*;
-use crate::{p2p_upgrade_round_types::{append_ipv6, desired_extra_sockets}, stun::StunTopologyProbe};
+use crate::{
+    p2p_upgrade_round_types::{append_ipv6, desired_extra_sockets},
+    stun::StunTopologyProbe,
+};
 use nndesk_domain::{PunchRole, TraversalPlan};
 
 /// 同一个轮次读取器必须反映端点维护器及中继端口的热更新。

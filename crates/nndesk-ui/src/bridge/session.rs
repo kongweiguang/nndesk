@@ -2,19 +2,17 @@
 //!
 //! @author kongweiguang
 
-use nndesk_application::{
-    DisplayModeDescriptor, IdrReason, LinkDiagReport, MacKeyMapping,
-    ModifierMappingPolicy, PeerNetEnvSnapshot, ReliableInputEvent, RemotePowerAction,
-    SessionTakeoverConflict, ports::media::VirtualDisplaySpec,
-};
-use std::sync::{Arc, Mutex};
-use nndesk_domain::{
-    PrivacyScreenMode, StreamProfile,
-};
-use uuid::Uuid;
+pub use super::session_types::*;
 use super::{OfferedRemoteFilesSummary, PortForwardRuleView, SystemControlAck};
 use crate::{AckOutcome, SystemControlAckTracker, TrackedSystemControlAck};
-pub use super::session_types::*;
+use nndesk_application::{
+    DisplayModeDescriptor, IdrReason, LinkDiagReport, MacKeyMapping, ModifierMappingPolicy,
+    PeerNetEnvSnapshot, ReliableInputEvent, RemotePowerAction, SessionTakeoverConflict,
+    ports::media::VirtualDisplaySpec,
+};
+use nndesk_domain::{PrivacyScreenMode, StreamProfile};
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 /// 独立远程桌面会话窗口的命令桥接接口，面向 `ViewerSessionOrchestrator` 与媒体管线解耦。
 pub trait SessionCommandBridge: Send + Sync {
     /// 通过 Plane 0 可靠流发送按键、鼠标点击、滚轮、Unicode 文本或修饰键释放。
@@ -30,7 +28,13 @@ pub trait SessionCommandBridge: Send + Sync {
     /// 请求远端创建或激活虚拟显示器（超级屏）。
     fn request_virtual_display(&self, spec: VirtualDisplaySpec) -> Result<(), String>;
     /// 按槽位（`0..3`）在远端新建一块扩展虚拟显示器（默认回退 `request_virtual_display` 保兼容）。
-    fn attach_virtual_display(&self, slot: u8, width: u32, height: u32, refresh_hz: u32) -> Result<(), String> {
+    fn attach_virtual_display(
+        &self,
+        slot: u8,
+        width: u32,
+        height: u32,
+        refresh_hz: u32,
+    ) -> Result<(), String> {
         self.request_virtual_display(VirtualDisplaySpec::extend(
             slot,
             width,
@@ -93,7 +97,11 @@ pub trait SessionCommandBridge: Send + Sync {
         Err(crate::i18n::t("common.session_bridge.err_port_forward_unavailable").to_owned())
     }
     /// 在当前远控会话内启停指定端口映射规则。
-    fn toggle_port_forward_rule(&self, _rule_id: Uuid, _enabled: bool) -> Result<PortForwardRuleView, String> {
+    fn toggle_port_forward_rule(
+        &self,
+        _rule_id: Uuid,
+        _enabled: bool,
+    ) -> Result<PortForwardRuleView, String> {
         Err(crate::i18n::t("common.session_bridge.err_port_forward_unavailable").to_owned())
     }
     /// 在当前远控会话内停止并删除指定端口映射规则。
@@ -156,7 +164,11 @@ pub trait SessionCommandBridge: Send + Sync {
     fn upload_dropped_files(&self, paths: Vec<String>) -> Result<(), String>;
     /// 通过 Plane 3 低优先级通道上传拖拽到画布指定归一化落点 `(display_id, x_norm, y_norm)` 的本地文件，
     /// 供被控端探测光标下方桌面/资源管理器文件夹实现“拖到哪放哪”。
-    fn upload_dropped_files_at(&self, paths: Vec<String>, _drop_target: Option<(u16, u16, u16)>) -> Result<(), String> {
+    fn upload_dropped_files_at(
+        &self,
+        paths: Vec<String>,
+        _drop_target: Option<(u16, u16, u16)>,
+    ) -> Result<(), String> {
         self.upload_dropped_files(paths)
     }
     /// 打开或切换文件传输窗口/抽屉。
@@ -268,11 +280,19 @@ pub trait SessionCommandBridge: Send + Sync {
         false
     }
     /// 发送带请求序号的防窥模式请求；默认回退旧协议方法以兼容测试桩与旧实现。
-    fn set_privacy_mode_request(&self, mode: PrivacyScreenMode, _request_seq: Option<u64>) -> Result<(), String> {
+    fn set_privacy_mode_request(
+        &self,
+        mode: PrivacyScreenMode,
+        _request_seq: Option<u64>,
+    ) -> Result<(), String> {
         self.set_privacy_mode(mode)
     }
     /// 发送带请求序号的物理键鼠锁定请求；默认回退旧协议方法以兼容测试桩与旧实现。
-    fn set_lock_remote_input_request(&self, locked: bool, _request_seq: Option<u64>) -> Result<(), String> {
+    fn set_lock_remote_input_request(
+        &self,
+        locked: bool,
+        _request_seq: Option<u64>,
+    ) -> Result<(), String> {
         self.set_lock_remote_input(locked)
     }
     /// 精细切换被控端防窥模式（关闭 / 防捕获黑幕 / 关闭物理显示器）。
@@ -338,7 +358,13 @@ pub trait SessionCommandBridge: Send + Sync {
         Vec::new()
     }
     /// 动态调整被控端指定显示器的分辨率与刷新率。
-    fn set_display_mode(&self, _display_id: u16, _width: u32, _height: u32, _refresh_hz: u16) -> Result<(), String> {
+    fn set_display_mode(
+        &self,
+        _display_id: u16,
+        _width: u32,
+        _height: u32,
+        _refresh_hz: u16,
+    ) -> Result<(), String> {
         Err(crate::i18n::t("common.session_bridge.err_display_mode_unsupported").to_owned())
     }
     /// 动态调整被控端指定显示器的系统 DPI 缩放比例（如 100/125/150/175/200）。

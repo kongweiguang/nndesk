@@ -1,7 +1,6 @@
 //! `nndesk-transport` 统一集成测试二进制入口（P7：全部集成测试收敛为 1 个二进制）。
 //! @author kongweiguang
 
-mod support;
 mod abr;
 mod abr_awdl_and_draining_gop;
 mod anti_tun_and_stun_topology;
@@ -24,6 +23,7 @@ mod relay_policy;
 mod standalone_alpn;
 mod still_refinement_transport;
 mod stun_resilience_and_stride;
+mod support;
 mod telemetry_addrs;
 mod udp_socket_resilience;
 mod upgrade_environment;

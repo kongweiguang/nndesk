@@ -71,7 +71,9 @@ fn disable_token_ui_access(token: HANDLE) -> Result<(), UserLaunchError> {
     Ok(())
 }
 
-pub(in crate::platform::service_ipc::win_user_process) fn token_sid_string(token: HANDLE) -> Option<String> {
+pub(in crate::platform::service_ipc::win_user_process) fn token_sid_string(
+    token: HANDLE,
+) -> Option<String> {
     let mut needed = 0u32;
     // SAFETY: 首次空缓冲查询 `TokenUser` 所需字节数，失败信息可忽略后统一按 needed 判断。
     let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut needed) };

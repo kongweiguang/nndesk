@@ -10,9 +10,9 @@ use std::{path::Path, time::Duration};
 
 use crate::error::InfraError;
 
+use super::{ManagedWorkerProcess, WINDOWS_WINLOGON_DESKTOP};
 #[cfg(windows)]
 use super::{OwnedWinHandle, WINDOWS_DEFAULT_DESKTOP, to_wide_null};
-use super::{ManagedWorkerProcess, WINDOWS_WINLOGON_DESKTOP};
 
 /// 跨会话派生的真实 Windows 子进程句柄，退出作用域时自动 `CloseHandle` 绝不泄漏内核句柄。
 pub struct SpawnedWorkerHandle {

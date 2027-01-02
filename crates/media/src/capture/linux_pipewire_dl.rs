@@ -877,7 +877,10 @@ unsafe fn extract_bgra_frame_from_pw_buffer(
             return None;
         }
         unknown => {
-            debug!(data_type = unknown, "PipeWire 交付未知 SPA 数据类型，安全跳过");
+            debug!(
+                data_type = unknown,
+                "PipeWire 交付未知 SPA 数据类型，安全跳过"
+            );
             return None;
         }
     };

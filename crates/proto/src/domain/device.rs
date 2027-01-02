@@ -89,6 +89,11 @@ impl EndpointIdentity {
         &self.0
     }
 
+    /// 构造 64 位全零占位节点标识，供初始化回退路径零 panic 使用。
+    pub fn zero() -> Self {
+        Self("0".repeat(64))
+    }
+
     /// 生成紧凑短标签（前 6 位 + 省略号 + 后 4 位），供侧栏和胶囊徽标展示而不撑爆布局。
     pub fn short_label(&self) -> String {
         if self.0.len() <= 12 {

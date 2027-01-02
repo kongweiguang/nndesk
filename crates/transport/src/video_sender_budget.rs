@@ -207,9 +207,8 @@ impl SenderFeedbackHandle {
     }
 }
 
-
-/// 独立短命 `LOSSLESS_STILL` 无损静帧子流被抢占中止专用 `RESET_STREAM` 错误码。
-/// 接收端即使在零字节头到达前收到该错误码也静默丢弃，根绝 QUIC `RESET_STREAM` 丢弃已发帧头引发的误报 `RequestIdr`。
+// 独立短命 `LOSSLESS_STILL` 无损静帧子流被抢占中止专用 `RESET_STREAM` 错误码。
+// 接收端即使在零字节头到达前收到该错误码也静默丢弃，根绝 QUIC `RESET_STREAM` 丢弃已发帧头引发的误报 `RequestIdr`。
 
 /// 预算暂停的单调状态：暂停进入时递增 generation，恢复只清除 paused 而保留 generation。
 ///
@@ -247,7 +246,6 @@ pub(crate) struct SenderSlotHooks {
     pub(crate) target_bitrate_kbps: Arc<AtomicU32>,
     pub(crate) budget_pause_rx: watch::Receiver<BudgetPauseState>,
 }
-
 
 /// 发送操作被路由代次或预算暂停打断后的统一结果，保留原操作完成值供既有发送状态机继续处理。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -451,4 +449,3 @@ pub(crate) fn prepare_budget_resume(
         }
     }
 }
-

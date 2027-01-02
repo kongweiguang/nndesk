@@ -105,15 +105,19 @@ impl SharedViewerCounters {
         is_chroma_444: bool,
         is_hdr10: bool,
     ) {
-        self.active_codec.store(Self::codec_to_u32(codec), Ordering::Release);
-        self.decoder_hardware.store(decoder_hardware, Ordering::Release);
-        self.active_chroma.store(if is_chroma_444 { 2 } else { 1 }, Ordering::Release);
+        self.active_codec
+            .store(Self::codec_to_u32(codec), Ordering::Release);
+        self.decoder_hardware
+            .store(decoder_hardware, Ordering::Release);
+        self.active_chroma
+            .store(if is_chroma_444 { 2 } else { 1 }, Ordering::Release);
         self.active_hdr10.store(is_hdr10, Ordering::Release);
     }
 
     /// 记录当前已安装到解码线程的编码器类型。
     pub(crate) fn record_installed_codec(&self, codec: Option<VideoCodecKind>) {
-        self.installed_codec.store(codec.map_or(0, Self::codec_to_u32), Ordering::Release);
+        self.installed_codec
+            .store(codec.map_or(0, Self::codec_to_u32), Ordering::Release);
     }
 
     /// 采样一份当前时刻的无锁主控端统计快照。

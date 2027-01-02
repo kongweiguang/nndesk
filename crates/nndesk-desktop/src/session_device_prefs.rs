@@ -3,6 +3,6 @@
 //! @author kongweiguang
 
 pub use nndesk_client_runtime::device_prefs::{
-    DeviceSessionPrefs, MAX_DEVICE_MEDIA_PREFS, SESSION_DEVICE_PREFS_FILE,
-    SessionDevicePrefsStore, clamp_audio_volume, effective_prefer_hardware_codec,
+    DeviceSessionPrefs, MAX_DEVICE_MEDIA_PREFS, SESSION_DEVICE_PREFS_FILE, SessionDevicePrefsStore,
+    clamp_audio_volume, effective_prefer_hardware_codec,
 };

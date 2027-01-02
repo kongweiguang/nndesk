@@ -30,14 +30,13 @@ pub use bridge::{
     AccountSessionSnapshot, AssistAuthMode, AudioDeviceItem, ConsoleLinkDiagOutcome,
     CursorShapeUpdate, DeviceActionContext, DisplayModeDescriptor, DriverChoiceOption,
     DriverReadiness, FsDirectoryListing, HardwareCodecMode, HardwareCodecStatusSnapshot,
-    HostPlatformCapabilities, HostServiceStatusSnapshot,
-    IncomingControllerSession, InstalledAppDescriptor, LocalNetProbeSnapshot, LocalNodeStatus,
-    MacKeyMapping, MacModifierTarget, OfferedRemoteFilesSummary, PeripheralDriverSnapshot,
-    PortForwardRuleView, RegistrationError, RegistrationErrorKind, RegistrationMode, RemoteFsEntry,
-    RemoteFsEntryKind, ServerProbeResult, SessionCommandBridge, SessionLaunchRequest,
-    SessionPointerLockMode, SystemControlAck, SystemControlKind, TransferProgressItem, UiAppBridge,
-    UiExtraPreferences, UpdatePhase, UpdateStatusSnapshot, VirtualAudioDriverSummary,
-    VirtualDisplayDriverSummary,
+    HostPlatformCapabilities, HostServiceStatusSnapshot, IncomingControllerSession,
+    InstalledAppDescriptor, LocalNetProbeSnapshot, LocalNodeStatus, MacKeyMapping,
+    MacModifierTarget, OfferedRemoteFilesSummary, PeripheralDriverSnapshot, PortForwardRuleView,
+    RegistrationError, RegistrationErrorKind, RegistrationMode, RemoteFsEntry, RemoteFsEntryKind,
+    ServerProbeResult, SessionCommandBridge, SessionLaunchRequest, SessionPointerLockMode,
+    SystemControlAck, SystemControlKind, TransferProgressItem, UiAppBridge, UiExtraPreferences,
+    UpdatePhase, UpdateStatusSnapshot, VirtualAudioDriverSummary, VirtualDisplayDriverSummary,
 };
 pub use console::controlled_view::format_duration_hms;
 pub use console::{

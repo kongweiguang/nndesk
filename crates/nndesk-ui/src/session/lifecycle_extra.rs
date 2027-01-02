@@ -8,11 +8,8 @@ use gpui_kit::Context;
 use nndesk_domain::{AccessMode, SessionPhase};
 
 use crate::session::{
-        RemoteSessionView,
-        capabilities::resolve_effective_access_mode,
-        video_canvas::ScaleMode,
-    };
-
+    RemoteSessionView, capabilities::resolve_effective_access_mode, video_canvas::ScaleMode,
+};
 
 impl RemoteSessionView {
     pub fn is_streaming(&self) -> bool {

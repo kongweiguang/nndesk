@@ -17,7 +17,8 @@ use crate::{
         ActiveGopStream, DrainingGopAdjudication, DrainingGopSlot, GopStreamEstimator,
     },
     video_idr_demand::{
-        BACKPRESSURE_POLL_STEP, GopBudgetStep, GopPacingSample, VideoWriteOutcome, evaluate_gop_budget_step_with_rb,
+        BACKPRESSURE_POLL_STEP, GopBudgetStep, GopPacingSample, VideoWriteOutcome,
+        evaluate_gop_budget_step_with_rb,
     },
     video_queue::VideoFrameBacklog,
 };

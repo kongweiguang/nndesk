@@ -10,10 +10,8 @@ use std::time::Duration;
 use gpui_kit::{Context, Window};
 
 use crate::session::{
-    RemoteSessionView, TopbarPopover,
-    capabilities::SessionFeature,
-    capture_policy::can_open_session_topbar_popovers,
-    control_center::ControlCenterTab,
+    RemoteSessionView, TopbarPopover, capabilities::SessionFeature,
+    capture_policy::can_open_session_topbar_popovers, control_center::ControlCenterTab,
     video_canvas::ScaleMode,
 };
 
@@ -325,5 +323,4 @@ impl RemoteSessionView {
             self.close_control_center(cx);
         }
     }
-
 }

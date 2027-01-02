@@ -75,7 +75,12 @@ impl IrohTransportEndpoint {
     }
 
     /// 将端点策略绑定到这一代会话，后续能力消息不能解除强制中继。
-    pub(crate) fn attach_upgrade(&self, peer: &mut IrohPeerTransport, initiator: bool, force_relay: bool) {
+    pub(crate) fn attach_upgrade(
+        &self,
+        peer: &mut IrohPeerTransport,
+        initiator: bool,
+        force_relay: bool,
+    ) {
         let context = crate::p2p_upgrade_round::RoundContext {
             local: self.local_id.to_string(),
             remote: peer.remote_id.to_string(),

@@ -9,9 +9,7 @@ use std::{
 
 use nndesk_domain::MappingBehavior;
 
-use crate::stun_wire_types::{
-    StunEgressObservation, StunObservationSample, StunPortAllocationV3,
-};
+use crate::stun_wire_types::{StunEgressObservation, StunObservationSample, StunPortAllocationV3};
 
 /// 统计同一目的 IP 在不同目的端口上的映射是否变化（区分 ADM 与 APDM 的核心证据）。
 pub(crate) fn detect_same_ip_port_sensitivity(samples: &[StunObservationSample]) -> (bool, bool) {
@@ -279,4 +277,3 @@ pub(crate) fn detect_adaptive_stride(ports: &[u16]) -> Option<(i32, u8, u16)> {
         }
     }
 }
-

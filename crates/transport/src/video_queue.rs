@@ -10,13 +10,11 @@ use std::{
 
 use nndesk_domain::TransportPathKind;
 
-
-
+pub(crate) use crate::video_queue_types::PendingVideoEntry;
 pub use crate::video_queue_types::{
     DEFAULT_MAX_PENDING_VIDEO_FRAMES, DEFAULT_VIDEO_FRAME_TIMEOUT, QueuedVideoFrame,
     SenderDequeueOutcome, SenderQueueMaintenance, VideoQueueConfig, VideoQueueMetrics,
 };
-pub(crate) use crate::video_queue_types::PendingVideoEntry;
 
 /// 严格零积压的视频帧调度队列（纯内存状态机，可在单元与集成测试中确定性验证）。
 #[derive(Debug)]

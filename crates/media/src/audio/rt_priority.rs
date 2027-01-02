@@ -206,9 +206,9 @@ fn elevate_macos_time_constraint() -> AudioRtGuard {
                 .min(u64::from(u32::MAX)) as u32
         };
         let policy = ThreadTimeConstraintPolicy {
-            period: ns_to_abs(10_000_000),      // 10ms 帧周期
-            computation: ns_to_abs(2_000_000),  // 2ms 计算预算
-            constraint: ns_to_abs(5_000_000),   // 5ms 最晚截止约束
+            period: ns_to_abs(10_000_000),     // 10ms 帧周期
+            computation: ns_to_abs(2_000_000), // 2ms 计算预算
+            constraint: ns_to_abs(5_000_000),  // 5ms 最晚截止约束
             preemptible: 1,
         };
         let thread = mach_thread_self();

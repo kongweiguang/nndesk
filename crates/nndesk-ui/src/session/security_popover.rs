@@ -20,9 +20,7 @@ use nndesk_domain::{DeviceOs, PrivacyScreenMode};
 
 use crate::{
     session::{
-        RemoteSessionView,
-        ack_tracker::SystemControlAckTracker,
-        capabilities::SessionFeature,
+        RemoteSessionView, ack_tracker::SystemControlAckTracker, capabilities::SessionFeature,
         capture_policy::can_open_session_topbar_popovers,
     },
     theme::ThemeTokens,
@@ -263,7 +261,10 @@ pub fn current_security_status(view: &RemoteSessionView) -> SecurityStatusSummar
 }
 
 /// 解析安全盾牌在浅/深双主题下的语义文字前景色、柔和徽章底色与细描边色（文字严格满足 WCAG AA，零硬编码色值）。
-pub(super) fn security_badge_colors(level: SecurityStatusLevel, theme: ThemeTokens) -> (Hsla, Hsla, Hsla) {
+pub(super) fn security_badge_colors(
+    level: SecurityStatusLevel,
+    theme: ThemeTokens,
+) -> (Hsla, Hsla, Hsla) {
     let dark = theme.is_dark();
     match level {
         SecurityStatusLevel::Protected => (

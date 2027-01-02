@@ -11,11 +11,11 @@ mod upgrade_row;
 
 pub use super::network_popover_model::{NetworkPopoverInput, NetworkPopoverModel};
 pub use model::{
-    MetricSeverity, P2pUpgradeActionModel,
-    SignalQualitySummary, SignalQualityTone, build_signal_trigger_tooltip, evaluate_signal_quality,
-    format_bandwidth_label, format_capture_method_label, format_codec_accel_label,
-    format_codec_mode_label, format_encrypted_channel_label, format_local_os_label_for,
-    format_remote_os_label, format_resolution_label, resolve_capture_method_label,
+    MetricSeverity, P2pUpgradeActionModel, SignalQualitySummary, SignalQualityTone,
+    build_signal_trigger_tooltip, evaluate_signal_quality, format_bandwidth_label,
+    format_capture_method_label, format_codec_accel_label, format_codec_mode_label,
+    format_encrypted_channel_label, format_local_os_label_for, format_remote_os_label,
+    format_resolution_label, resolve_capture_method_label,
 };
 
 use gpui_kit::{

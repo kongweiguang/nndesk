@@ -27,8 +27,6 @@ use gpui_kit::{
 };
 use nndesk_application::ports::transport::RelayPolicy;
 
-
-
 use crate::{
     console::{MainConsoleView, NoticeKind, actions::relay_policy_matches_url},
     i18n::{t, tf},
@@ -294,7 +292,8 @@ pub(crate) fn render_network_tab(
         t("settings.network.relay_policy_desc_default")
     };
 
-    let relay_card = relay_card::render_relay_card(view, theme, relay_policy_desc, is_disabled_selected, cx);
+    let relay_card =
+        relay_card::render_relay_card(view, theme, relay_policy_desc, is_disabled_selected, cx);
     div()
         .flex()
         .flex_col()
@@ -303,5 +302,3 @@ pub(crate) fn render_network_tab(
         .child(relay_card)
         .into_any_element()
 }
-
-

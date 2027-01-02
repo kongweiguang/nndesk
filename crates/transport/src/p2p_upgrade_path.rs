@@ -15,12 +15,9 @@ use nndesk_protocol::{FEAT_OOB_P2P_UPGRADE, P2pUpgradeMessage as Signal};
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::{
-    multiplexer_sidecar::SidecarMux,
-    negotiated_traversal::NegotiatedTraversalState,
-    p2p_upgrade_exec::upgrade_failure_reason,
-    p2p_upgrade_round_types::V3RoundTelemetry,
-    stats::inspect_active_path_kind,
-    sync::FastMutex as Mutex,
+    multiplexer_sidecar::SidecarMux, negotiated_traversal::NegotiatedTraversalState,
+    p2p_upgrade_exec::upgrade_failure_reason, p2p_upgrade_round_types::V3RoundTelemetry,
+    stats::inspect_active_path_kind, sync::FastMutex as Mutex,
 };
 
 /// 单轮升级总预算：信令、打洞、握手、切换与回退清理全部计入同一截止时间，
@@ -334,7 +331,10 @@ pub(crate) fn reconcile_waiting_path(
 }
 
 /// 将等待期路径结果写入诊断文案：仅 NativeDirect / ReturnedToRelay 更新，且各自使用准确措辞。
-pub(crate) fn update_waiting_path_diagnostic(diagnostic: &Mutex<String>, outcome: WaitingPathOutcome) {
+pub(crate) fn update_waiting_path_diagnostic(
+    diagnostic: &Mutex<String>,
+    outcome: WaitingPathOutcome,
+) {
     if let Some(message) = outcome.diagnostic() {
         *diagnostic.lock() = message.to_owned();
     }
@@ -361,7 +361,9 @@ pub(crate) fn classify_path_event(
 }
 
 /// 拉取下一条路径事件供 `select!` 竞争；流结束返回 `None`，调用方须关闭该分支避免立即就绪空转。
-pub(crate) async fn next_path_event(stream: &mut std::pin::Pin<Box<PathEventStream>>) -> Option<PathEvent> {
+pub(crate) async fn next_path_event(
+    stream: &mut std::pin::Pin<Box<PathEventStream>>,
+) -> Option<PathEvent> {
     std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await
 }
 
@@ -422,4 +424,3 @@ pub(crate) fn settle_round_result(
         }
     }
 }
-

@@ -2,15 +2,11 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{
-    Context, Focusable as _, Window,
-};
+use gpui_kit::{Context, Focusable as _, Window};
 
 use crate::console::{
-        ConsoleNav, MainConsoleView, NoticeKind,
-        quick_assist::format_pin,
-        settings_view::SettingsTab,
-    };
+    ConsoleNav, MainConsoleView, NoticeKind, quick_assist::format_pin, settings_view::SettingsTab,
+};
 
 use super::model::*;
 
@@ -87,7 +83,10 @@ pub(super) fn copy_verified_pin(view: &mut MainConsoleView, cx: &mut Context<Mai
 }
 
 /// 校验委派服务与票据/临时验证码均就绪后组合复制分享口令，杜绝陈旧凭证混入剪贴板。
-pub(super) fn copy_verified_share_bundle(view: &mut MainConsoleView, cx: &mut Context<MainConsoleView>) {
+pub(super) fn copy_verified_share_bundle(
+    view: &mut MainConsoleView,
+    cx: &mut Context<MainConsoleView>,
+) {
     if !guard_copy_ready(view, cx) {
         return;
     }
@@ -182,7 +181,10 @@ pub(super) fn toggle_allow_incoming_assist(
 }
 
 /// 在后台线程刷新 6 位临时验证码，内置防重入与委派就绪度守卫避免无效请求或状态撕裂。
-pub(super) fn refresh_temporary_pin_async(view: &mut MainConsoleView, cx: &mut Context<MainConsoleView>) {
+pub(super) fn refresh_temporary_pin_async(
+    view: &mut MainConsoleView,
+    cx: &mut Context<MainConsoleView>,
+) {
     if view.pin_refresh_busy || !guard_copy_ready(view, cx) {
         return;
     }

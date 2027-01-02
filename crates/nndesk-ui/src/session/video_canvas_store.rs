@@ -94,13 +94,19 @@ impl CursorOverlayStore {
     }
 
     /// 返回当前光标最新 `shape_id`。
-    pub const fn shape_id(&self) -> u64 { self.shape_id }
+    pub const fn shape_id(&self) -> u64 {
+        self.shape_id
+    }
 
     /// 返回当前位图的协议副本引用，供快照同步按内容去重。
-    pub fn current_bitmap(&self) -> Option<Arc<CursorBitmap>> { self.current_bitmap.clone() }
+    pub fn current_bitmap(&self) -> Option<Arc<CursorBitmap>> {
+        self.current_bitmap.clone()
+    }
 
     /// 返回累计重建 `RenderImage` 的次数，供回归测试验证纹理复用。
-    pub const fn rebuild_count(&self) -> u64 { self.rebuild_count }
+    pub const fn rebuild_count(&self) -> u64 {
+        self.rebuild_count
+    }
 
     /// 应用协调器下发的光标位图，直接持有调用方的 `Arc<CursorBitmap>`（零拷贝）。
     ///
@@ -209,7 +215,9 @@ impl CursorOverlayStore {
 
     /// 在窗口 `render` 前回收所有已上传过的旧光标纹理。
     pub fn flush_retired(&mut self, window: &mut Window) {
-        for image in self.retired.drain(..) { let _ = window.drop_image(image); }
+        for image in self.retired.drain(..) {
+            let _ = window.drop_image(image);
+        }
     }
 
     /// 抽出所有已上传至 GPU 图集的光标纹理，供视图释放时统一交由窗口回收。
@@ -373,7 +381,9 @@ impl VideoFrameStore {
         objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
         Arc<AtomicBool>,
     )> {
-        self.current_mac_surface.as_ref().map(|(buf, flag)| (buf.clone(), Arc::clone(flag)))
+        self.current_mac_surface
+            .as_ref()
+            .map(|(buf, flag)| (buf.clone(), Arc::clone(flag)))
     }
 
     /// 流代次切换时清空上一代画面：已上传纹理进入退休队列等待回收，防止残留旧帧。

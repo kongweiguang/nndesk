@@ -10,10 +10,7 @@ use std::{
 
 use nndesk_domain::TransportPathKind;
 
-use crate::{
-    abr_config::AbrConfig,
-    stats::duration_to_ceil_millis_u32,
-};
+use crate::{abr_config::AbrConfig, stats::duration_to_ceil_millis_u32};
 
 /// 发送侧断链触发 `on_idr_needed` 回调的最小节流合并窗口（150ms），防止突发连丢时毫秒级风暴刷爆编码器。
 pub const IDR_CALLBACK_THROTTLE: Duration = Duration::from_millis(150);
@@ -416,9 +413,10 @@ impl SenderIdrDemandState {
 }
 
 pub use crate::video_idr_write::{
-    in_flight_budget_for_link,
     DisplayEpochIdrCoalescer, EncoderAdmissionDecision, EncoderBackpressureAdapter,
-    VideoWriteGuard, VideoWriteOutcome, execute_guarded_video_write,
+    VideoWriteGuard, VideoWriteOutcome, execute_guarded_video_write, in_flight_budget_for_link,
     is_read_exact_stream_reset,
 };
-pub(crate) use crate::video_idr_write::{ResolvedVideoPacing, resolve_video_pacing, sync_and_fire_idr_if_needed, wait_optional_delay};
+pub(crate) use crate::video_idr_write::{
+    ResolvedVideoPacing, resolve_video_pacing, sync_and_fire_idr_if_needed, wait_optional_delay,
+};

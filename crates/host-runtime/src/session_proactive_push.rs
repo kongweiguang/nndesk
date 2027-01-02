@@ -5,11 +5,11 @@
 use std::sync::Arc;
 
 use super::ControlContext;
+#[cfg(test)]
+use crate::proactive_push::{PendingPush, ProactiveSecuritySnapshot};
 pub(super) use crate::proactive_push::{
     ProactivePushDeps, ProactivePushTaskGuard, ProactiveSecurityMailbox, snapshot_from_port,
 };
-#[cfg(test)]
-use crate::proactive_push::{PendingPush, ProactiveSecuritySnapshot};
 #[cfg(test)]
 use nndesk_application::SystemControlKind;
 #[cfg(test)]

@@ -10,13 +10,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    collections::HashSet,
-    future::Future,
-    path::PathBuf,
-    pin::Pin,
-    sync::Arc,
-};
+use std::{collections::HashSet, future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
 use nndesk_domain::SessionId;
 use parking_lot::Mutex as FastMutex;
@@ -173,7 +167,11 @@ pub struct HeadlessServiceEnv {
 
 impl HeadlessServiceEnv {
     /// 构造无头服务被控端环境描述。
-    pub fn new(config_root: Option<PathBuf>, download_dir: PathBuf, is_system_service: bool) -> Self {
+    pub fn new(
+        config_root: Option<PathBuf>,
+        download_dir: PathBuf,
+        is_system_service: bool,
+    ) -> Self {
         Self {
             config_root,
             download_dir,

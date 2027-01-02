@@ -131,15 +131,22 @@ impl CodecProbeReport {
         is_viewer: bool,
         platform_supported: bool,
     ) -> CodecCapabilities {
-        let descriptors = if is_viewer { &self.decoders } else { &self.encoders };
+        let descriptors = if is_viewer {
+            &self.decoders
+        } else {
+            &self.encoders
+        };
         let has_audio = if is_viewer {
             crate::audio::has_audio_playback_endpoint()
         } else {
             crate::audio::has_audio_capture_endpoint()
         };
         if !is_hardware_codec_allowed() || !platform_supported {
-            let software: Vec<CodecDescriptor> =
-                descriptors.iter().filter(|e| !e.is_hardware).cloned().collect();
+            let software: Vec<CodecDescriptor> = descriptors
+                .iter()
+                .filter(|e| !e.is_hardware)
+                .cloned()
+                .collect();
             let mut sw_caps = build_role_capabilities(&software);
             if is_viewer {
                 sw_caps.prefers_constrained_baseline =
@@ -172,11 +179,18 @@ impl CodecProbeReport {
             #[cfg(target_os = "macos")]
             {
                 let vt = crate::codec::mac_vt_ffi::probe_macos_vt_codecs();
-                caps.supports_yuv444 |= if is_viewer { vt.hevc_444_decoder } else { vt.hevc_444_encoder };
+                caps.supports_yuv444 |= if is_viewer {
+                    vt.hevc_444_decoder
+                } else {
+                    vt.hevc_444_encoder
+                };
             }
         }
         #[cfg(target_os = "macos")]
-        if descriptors.iter().any(|e| e.backend == CodecBackendKind::VideoToolbox) {
+        if descriptors
+            .iter()
+            .any(|e| e.backend == CodecBackendKind::VideoToolbox)
+        {
             caps.max_width = caps.max_width.max(5120);
             caps.max_height = caps.max_height.max(2880);
         }

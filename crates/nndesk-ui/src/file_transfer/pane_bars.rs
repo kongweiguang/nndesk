@@ -12,24 +12,20 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         input::Input,
         tooltip::Tooltip,
-    }, div,
+    },
+    div,
     prelude::*,
     px,
 };
 
 use crate::{
     bridge::RemoteFsEntry,
-    file_transfer::{
-        FileTransferView,
-        pane_table::icon_for_fs_entry,
-        state::FilePaneSide,
-    },
+    file_transfer::{FileTransferView, pane_table::icon_for_fs_entry, state::FilePaneSide},
     theme::{
         ThemeTokens,
         ui_popup::{menu_item_row, popup_divider, popup_surface},
     },
 };
-
 
 /// 渲染远端系统服务隔离模式下的克制只读说明条，解释根视图仅列出用户/公共目录而非缺失磁盘。
 pub(super) fn render_remote_service_scope_hint(theme: ThemeTokens) -> AnyElement {

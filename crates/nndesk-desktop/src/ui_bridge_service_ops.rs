@@ -2,16 +2,10 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    future::Future,
-    sync::{Arc, mpsc},
-    time::{Duration, Instant},
-};
+use std::time::Duration;
 
-use nndesk_domain::DeviceId;
 use nndesk_infrastructure::{
-    CONFIG_ROOT_ENV_VAR, DriverSetupAction, HostServiceRuntimeState, NNDESK_SERVICE_NAME,
-    launch_elevated_host_driver_setup, query_windows_service_status,
+    CONFIG_ROOT_ENV_VAR, DriverSetupAction, launch_elevated_host_driver_setup,
 };
 use nndesk_ui::{
     HardwareCodecMode, HardwareCodecStatusSnapshot, HostServiceStatusSnapshot,
@@ -21,10 +15,7 @@ use nndesk_ui::{
 use tracing::warn;
 
 use super::DesktopUiBridge;
-use crate::{
-    runtime::WindowCommand, service_host_client::ServiceHostClient,
-    session_bridge::is_real_gui_thread,
-};
+use crate::runtime::WindowCommand;
 
 use super::service::{
     HARDWARE_CODEC_COORDINATION_TIMEOUT, await_off_gui, probe_host_service_snapshot_with_ipc,
@@ -225,7 +216,6 @@ impl DesktopUiBridge {
         Ok(t("desktop.service.disabled").to_owned())
     }
 }
-
 
 /// 判断当前进程是否通过 `NNDESK_CONFIG_ROOT` 运行在显式隔离目录模式（如双开测试或验收沙盒），
 /// 隔离模式下禁止自动切入机器级 SCM 系统服务或拉起自重启。

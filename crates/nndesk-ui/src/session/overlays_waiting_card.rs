@@ -6,7 +6,6 @@ use super::overlays::waiting::{
     WAITING_FIRST_FRAME_DISCONNECT_REASON, should_show_waiting_frame_elevation_button,
 };
 
-
 use gpui_kit::{
     AnyElement, Context, FontWeight,
     assets::IconName,
@@ -20,10 +19,7 @@ use gpui_kit::{
     px,
 };
 
-use crate::{
-    session::RemoteSessionView,
-    theme::ThemeTokens,
-};
+use crate::{session::RemoteSessionView, theme::ThemeTokens};
 
 /// 渲染等待首帧进度卡片：全阶段保持同一稳定卡片宽度，首帧到达由 `render_phase_overlay` 立即撤除。
 pub(super) fn render_waiting_first_frame_card(

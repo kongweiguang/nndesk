@@ -4,10 +4,7 @@
 
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
-use std::sync::{
-    Arc, Mutex, Weak,
-    atomic::Ordering,
-};
+use std::sync::{Arc, Mutex, Weak, atomic::Ordering};
 
 use nndesk_domain::PrivacyScreenMode;
 

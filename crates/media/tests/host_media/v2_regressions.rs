@@ -136,8 +136,14 @@ fn jitter_buffer_ring_handles_500_packet_wraparound_with_reordering() {
         let b = a + 1;
         // 故意每对包先到 b 再到 a，持续考验 64 槽位环形重排与回绕。
         assert!(
-            jb.push_packet_at(b, OPUS_AUDIO_FRAME_MS, &[(b & 0xFF) as u8], t_us + 10_000, &mut dec)
-                .is_ok()
+            jb.push_packet_at(
+                b,
+                OPUS_AUDIO_FRAME_MS,
+                &[(b & 0xFF) as u8],
+                t_us + 10_000,
+                &mut dec
+            )
+            .is_ok()
         );
         assert!(
             jb.push_packet_at(a, OPUS_AUDIO_FRAME_MS, &[(a & 0xFF) as u8], t_us, &mut dec)

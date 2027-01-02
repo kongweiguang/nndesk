@@ -121,7 +121,8 @@ pub fn render(
 
             // 优先级 1：macOS 零拷贝 `CVPixelBuffer` 直通 GPUI `0.3.0` 原生 `paint_surface`（Metal `CVMetalTextureCache`）。
             #[cfg(any(target_os = "macos", target_os = "ios"))]
-            let painted_zero_copy = if let Some((pixel_buffer, painted_flag)) = current_mac_surface {
+            let painted_zero_copy = if let Some((pixel_buffer, painted_flag)) = current_mac_surface
+            {
                 if width > 0.0 && height > 0.0 {
                     let image_bounds = Bounds::new(
                         point(px(origin_x + x), px(origin_y + y)),
@@ -141,7 +142,8 @@ pub fn render(
 
             // 优先级 2：Windows DirectComposition 独立硬件翻转层已激活时执行透明镂空，
             // 仅跳过 GPUI 视频图集绘制，下方 0ms 硬件光标与 HUD/浮层仍正常叠加合成。
-            if !painted_zero_copy && !native_surface_active
+            if !painted_zero_copy
+                && !native_surface_active
                 && let Some((image, painted_flag)) = current_frame
                 && width > 0.0
                 && height > 0.0

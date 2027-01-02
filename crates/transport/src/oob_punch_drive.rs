@@ -2,12 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    collections::VecDeque,
-    io,
-    net::SocketAddr,
-    time::Duration,
-};
+use std::{collections::VecDeque, io, net::SocketAddr, time::Duration};
 
 use nndesk_application::AppError;
 use tokio::{net::UdpSocket, time::Instant};
@@ -15,8 +10,7 @@ use tokio::{net::UdpSocket, time::Instant};
 use crate::{
     oob_punch_attempt::{Attempt, Pending, receive},
     oob_punch_engine::{
-        FOLLOWER, GRACE, MAX_RATE, NOMINATED, OobPunchConfig, Path,
-        TENTATIVE_DEADLINE, transport,
+        FOLLOWER, GRACE, MAX_RATE, NOMINATED, OobPunchConfig, Path, TENTATIVE_DEADLINE, transport,
     },
     oob_punch_schedule::{
         compute_timing_budget, compute_timing_budget_from_effective_v3, create_monotonic_ticker,

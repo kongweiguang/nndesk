@@ -60,24 +60,24 @@ pub(crate) fn normalize_autostart_args_for_mode(
     out
 }
 
-pub mod store;
-pub mod vault;
-#[cfg(feature = "desktop")]
-pub mod updater;
 #[cfg(feature = "desktop")]
 pub mod clipboard;
 #[cfg(feature = "desktop")]
 pub mod display_virtual;
+pub mod power;
 #[cfg(feature = "desktop")]
 pub mod privacy_curtain;
 #[cfg(feature = "desktop")]
-pub mod terminal_pty;
-pub mod power;
-#[cfg(feature = "desktop")]
 pub mod service_ipc;
+pub mod store;
+#[cfg(feature = "desktop")]
+pub mod terminal_pty;
+pub mod unsupported;
+#[cfg(feature = "desktop")]
+pub mod updater;
+pub mod vault;
 #[cfg(feature = "desktop")]
 pub mod window_host;
-pub mod unsupported;
 
 // ── 扁平兼容模块路径重导出（确保上游 `nndesk_infrastructure::platform::*` 调用方零破坏） ──
 
@@ -99,14 +99,16 @@ pub(crate) use self::display_virtual::{
     virtual_display_win, win_display_ccd_dpi, win_idd_ioctl,
 };
 #[cfg(all(feature = "desktop", windows))]
-pub(crate) use self::display_virtual::{win_display_ccd_scale, win_display_dxgi_enum, win_driver_pnp};
+pub(crate) use self::display_virtual::{
+    win_display_ccd_scale, win_display_dxgi_enum, win_driver_pnp,
+};
+pub use self::power::wol;
 #[cfg(feature = "desktop")]
 pub use self::power::{linux_power, mac_power, win_audio_endpoint, win_power};
 #[cfg(feature = "desktop")]
 pub(crate) use self::power::{win_audio_state, win_autostart_sleep, win_power_backend};
 #[cfg(all(feature = "desktop", windows))]
 pub(crate) use self::power::{win_policy_config_com, win_power_audio, win_power_win32};
-pub use self::power::wol;
 #[cfg(feature = "desktop")]
 pub use self::privacy_curtain::{
     mac_privacy_curtain, privacy_curtain_artwork, privacy_lifecycle, state_watchdog,
@@ -122,9 +124,9 @@ pub use self::service_ipc::{
     win_user_process,
 };
 #[cfg(feature = "desktop")]
-pub use self::terminal_pty::{pty_buffer, pty_session};
-#[cfg(feature = "desktop")]
 pub(crate) use self::terminal_pty::pty_reader;
+#[cfg(feature = "desktop")]
+pub use self::terminal_pty::{pty_buffer, pty_session};
 #[cfg(feature = "desktop")]
 pub use self::window_host::{
     mac_cursor, mac_window_fit, physical_input_lock, viewport_ledger, win_apps, win_dpi_awareness,
@@ -137,7 +139,6 @@ pub use self::window_host::{
 pub use self::clipboard::*;
 #[cfg(feature = "desktop")]
 pub use self::display_virtual::*;
-pub use self::power::{MAGIC_PACKET_LEN, UdpWakeOnLanPort, build_magic_packet};
 #[cfg(feature = "desktop")]
 pub use self::power::{
     AlsaMuteBaseline, DualLayerInhibitStatus, HostMuteProbe, HostMuteSupportMode,
@@ -153,6 +154,7 @@ pub use self::power::{
     sanitize_linux_inhibit_reason, sanitize_mac_assertion_reason,
     should_reprobe_mac_default_after_set_failure, win_audio_endpoint::*, win_power::*,
 };
+pub use self::power::{MAGIC_PACKET_LEN, UdpWakeOnLanPort, build_magic_packet};
 #[cfg(feature = "desktop")]
 pub use self::privacy_curtain::*;
 #[cfg(feature = "desktop")]

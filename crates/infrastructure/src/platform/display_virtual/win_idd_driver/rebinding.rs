@@ -101,7 +101,10 @@ pub(super) fn merge_rebinding_pairs(
 }
 
 /// 将 PnP 重启后旧的 `\.\DISPLAY#` 输出名重排映射同步到控制器台账与待回填队列。
-pub(super) fn apply_device_rebindings(inner: &mut ControllerInner, rebindings: &[(String, String)]) {
+pub(super) fn apply_device_rebindings(
+    inner: &mut ControllerInner,
+    rebindings: &[(String, String)],
+) {
     if rebindings.is_empty() {
         return;
     }

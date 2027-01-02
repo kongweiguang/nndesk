@@ -17,9 +17,7 @@ use nndesk_domain::{DeviceId, TransferDirection, TransferId, TransferState};
 use crate::{
     bridge::{RemoteFsEntry, TransferProgressItem, UiAppBridge},
     console::NoticeKind,
-    theme::{
-        ActiveThemePreferences, apply_theme_preference,
-    },
+    theme::{ActiveThemePreferences, apply_theme_preference},
 };
 
 mod actions;
@@ -296,4 +294,3 @@ impl FileTransferView {
         .detach();
     }
 }
-

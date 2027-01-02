@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-
 use std::sync::Arc;
 
 use gpui_kit::Context;
@@ -10,12 +9,8 @@ use nndesk_domain::TransferId;
 
 use crate::{
     console::NoticeKind,
-    file_transfer::{
-        FileTransferView,
-        state::FilePaneSide,
-    },
+    file_transfer::{FileTransferView, state::FilePaneSide},
 };
-
 
 impl FileTransferView {
     pub(crate) fn toggle_entry_selection(
@@ -296,5 +291,4 @@ impl FileTransferView {
             ),
         }
     }
-
 }

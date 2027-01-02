@@ -417,5 +417,6 @@ pub use crate::video_gop_budget::{
     wait_for_gop_send_budget, wait_for_gop_send_budget_with_rb,
 };
 pub(crate) use crate::video_gop_budget::{
-    mark_mid_write_reset_in_backlog, mark_prewrite_drop_in_backlog, park_active_gop, report_backlog_lag, wait_for_gop_send_budget_with_feedback,
+    mark_mid_write_reset_in_backlog, mark_prewrite_drop_in_backlog, park_active_gop,
+    report_backlog_lag, wait_for_gop_send_budget_with_feedback,
 };

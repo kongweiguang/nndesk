@@ -140,5 +140,4 @@ impl RemoteSessionView {
             self.show_banner_with_tone(outcome.tone, outcome.message, cx);
         }
     }
-
 }

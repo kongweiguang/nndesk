@@ -27,11 +27,6 @@ pub use mac_service::{
     mac_launch_agent_needs_reconcile, mac_permission_settings_url,
     parse_launch_agent_program_arguments, render_launch_agent_plist,
 };
-#[cfg(windows)]
-pub use win_host_ipc::{
-    create_host_control_pipe_server, verify_host_control_pipe_client,
-    verify_host_control_pipe_server,
-};
 pub use win_host_ipc::{
     HOST_CONTROL_PIPE_NAME, HOST_CONTROL_PIPE_SDDL, HostAssistAuthModeDto,
     HostCloudBindingStateDto, HostHardwareCodecDto, HostHardwareCodecModeDto,
@@ -40,6 +35,11 @@ pub use win_host_ipc::{
     decode_host_ipc_frame, decode_host_secret_b64, encode_host_ipc_frame, encode_host_secret_b64,
     endpoint_id_from_ed25519_seed, read_host_ipc_frame, send_host_control_request,
     write_host_ipc_frame,
+};
+#[cfg(windows)]
+pub use win_host_ipc::{
+    create_host_control_pipe_server, verify_host_control_pipe_client,
+    verify_host_control_pipe_server,
 };
 pub use win_service::*;
 pub use win_session::*;

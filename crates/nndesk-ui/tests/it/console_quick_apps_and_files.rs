@@ -12,8 +12,8 @@ use nndesk_domain::{
     Device, DeviceId, DeviceOs, EndpointIdentity, QuickLaunchApp, TransferDirection, TransferState,
 };
 use nndesk_ui::{
-    FsDirectoryListing, InstalledAppDescriptor, RemoteFsEntry, RemoteFsEntryKind,
-    UiAppBridge, file_transfer::FilePaneState,
+    FsDirectoryListing, InstalledAppDescriptor, RemoteFsEntry, RemoteFsEntryKind, UiAppBridge,
+    file_transfer::FilePaneState,
 };
 use uuid::Uuid;
 

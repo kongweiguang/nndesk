@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use super::{
-    IddDriverController, IddDriverProtocol, MAX_EXTENDED_VIRTUAL_DISPLAYS, PluggedIddSlot,
-    counts, rebinding::apply_device_rebindings,
+    IddDriverController, IddDriverProtocol, MAX_EXTENDED_VIRTUAL_DISPLAYS, PluggedIddSlot, counts,
+    rebinding::apply_device_rebindings,
 };
 use crate::{error::InfraError, platform::win_idd_mtt::MttVddOpError};
 

@@ -6,8 +6,8 @@ use std::{collections::HashSet, sync::Arc};
 
 use nndesk_domain::SessionId;
 use nndesk_host_runtime::{
-    BULK_SUBSTREAM_CHANNEL_CAPACITY, BoundedBulkSubstreams, BulkDispatchOutcome,
-    DesktopMediaGate, MAX_ACTIVE_BULK_SUBSTREAMS, StartingPeerGuard,
+    BULK_SUBSTREAM_CHANNEL_CAPACITY, BoundedBulkSubstreams, BulkDispatchOutcome, DesktopMediaGate,
+    MAX_ACTIVE_BULK_SUBSTREAMS, StartingPeerGuard,
 };
 use nndesk_protocol::{BulkFrame, FileBrowserFrame};
 use parking_lot::Mutex as FastMutex;

@@ -7,8 +7,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    Anchor, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
-    anchored,
+    Anchor, AnyElement, Context, FontWeight, MouseButton, SharedString, Window, anchored,
     assets::IconName,
     component::{Icon, tooltip::Tooltip},
     deferred, div,

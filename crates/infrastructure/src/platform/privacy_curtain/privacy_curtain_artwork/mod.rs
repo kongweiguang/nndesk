@@ -17,7 +17,8 @@ use nndesk_domain::PrivacyScreenMode;
 pub const CURTAIN_ARTWORK_PNG: &[u8] =
     include_bytes!("../../../../../../resources/privacy/privacy-curtain.png");
 /// 内嵌 `nnDesk` 256×256 品牌图标 PNG（含透明通道，解码为预乘 BGRA 用于平滑合成）。
-pub const BRAND_ICON_PNG: &[u8] = include_bytes!("../../../../../../resources/icons/nndesk-256.png");
+pub const BRAND_ICON_PNG: &[u8] =
+    include_bytes!("../../../../../../resources/icons/nndesk-256.png");
 /// 防窥壁纸解码失败时的深海军蓝纯色回退背景。
 pub const CURTAIN_FALLBACK_BG_RGB: (u8, u8, u8) = (0x06, 0x0D, 0x1B);
 
@@ -185,8 +186,8 @@ fn decode_png_bgra(
         .map_err(|err| format!("解码{label} PNG 失败：{err}"))?;
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
-    let capacity = checked_bgra_byte_len(width, height)
-        .map_err(|reason| format!("{label}{reason}"))?;
+    let capacity =
+        checked_bgra_byte_len(width, height).map_err(|reason| format!("{label}{reason}"))?;
     let mut bgra = Vec::with_capacity(capacity);
     for px in rgba.pixels() {
         let a = px[3];

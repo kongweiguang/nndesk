@@ -41,7 +41,12 @@ pub fn status_badge(
     mono: bool,
 ) -> Div {
     let (bg, border, fg, dot) = match tone {
-        StatusTone::Neutral => (theme.surface_subtle, theme.border, theme.muted, theme.subtle),
+        StatusTone::Neutral => (
+            theme.surface_subtle,
+            theme.border,
+            theme.muted,
+            theme.subtle,
+        ),
         StatusTone::Accent => (
             theme.accent_soft,
             theme.accent.opacity(0.28),
@@ -85,7 +90,14 @@ pub fn status_badge(
         pill = pill.font_family(ThemeTokens::mono_font_family());
     }
     pill.when(show_dot, |el| {
-        el.child(div().w(px(6.0)).h(px(6.0)).flex_shrink_0().rounded_full().bg(dot))
+        el.child(
+            div()
+                .w(px(6.0))
+                .h(px(6.0))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(dot),
+        )
     })
     .child(label.into())
 }
@@ -108,7 +120,10 @@ pub fn action_button(
     disabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    let mut btn = Button::new(id).small().label(label.into()).disabled(disabled);
+    let mut btn = Button::new(id)
+        .small()
+        .label(label.into())
+        .disabled(disabled);
     if let Some(icon) = icon {
         btn = btn.icon(Icon::new(icon).small());
     }
@@ -186,7 +201,13 @@ pub fn modal_shell(
     footer: Option<AnyElement>,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let ModalShellSpec { backdrop_id, close_btn_id, width, title, subtitle } = spec;
+    let ModalShellSpec {
+        backdrop_id,
+        close_btn_id,
+        width,
+        title,
+        subtitle,
+    } = spec;
     let header = div()
         .w_full()
         .min_w_0()

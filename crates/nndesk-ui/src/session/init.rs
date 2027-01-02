@@ -16,9 +16,7 @@ use gpui_kit::{
         slider::{SliderEvent, SliderState},
     },
 };
-use nndesk_application::{
-    IdrReason, ViewerSessionSnapshot,
-};
+use nndesk_application::{IdrReason, ViewerSessionSnapshot};
 use nndesk_domain::{AccessMode, CursorMode};
 
 use crate::{

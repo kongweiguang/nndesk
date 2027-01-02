@@ -10,7 +10,6 @@ use nndesk_domain::{
     VideoCodecKind,
 };
 
-
 /// 顶栏信号强度语义等级（按真实路径、RTT 与丢包率统一判定）。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SignalQualityTone {
@@ -334,4 +333,3 @@ impl P2pUpgradeActionModel {
         })
     }
 }
-
