@@ -16,7 +16,9 @@ pub use install::install_or_update_windows_service;
 
 use crate::error::InfraError;
 
-use super::{ScHandleGuard, to_wide_null, validate_service_name};
+use super::validate_service_name;
+#[cfg(windows)]
+use super::{ScHandleGuard, to_wide_null};
 
 /// Windows 后台系统服务（`NNDeskHostService`）当前运行状态分类。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

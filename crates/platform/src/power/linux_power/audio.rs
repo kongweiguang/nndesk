@@ -8,7 +8,7 @@ use std::{process::Command, sync::Mutex};
 use nndesk_core::AppError;
 
 #[cfg(target_os = "linux")]
-use super::linux_dbus::run_command_checked;
+use super::dbus_power::run_command_checked;
 use crate::error::InfraError;
 
 /// 解析 `wpctl get-volume @DEFAULT_AUDIO_SINK@` 输出中的 `[MUTED]` 标记（PipeWire WirePlumber）。

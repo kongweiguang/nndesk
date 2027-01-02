@@ -5,7 +5,9 @@
 #[cfg(windows)]
 use std::sync::atomic::Ordering;
 
-use nndesk_core::{AppError, ports::media::ScreenCapturer};
+use nndesk_core::AppError;
+#[cfg(windows)]
+use nndesk_core::ports::media::ScreenCapturer;
 #[cfg(windows)]
 use nndesk_proto::CursorCaptureMode;
 #[cfg(windows)]

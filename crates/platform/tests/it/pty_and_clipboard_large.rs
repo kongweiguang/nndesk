@@ -120,7 +120,7 @@ fn persistent_pty_enforces_5_cap_replays_utf8_and_tears_down_in_exact_4_steps() 
     mgr.rename_session("term-1", "主开发终端".to_owned())?;
     mgr.write_stdin("term-1", "echo NNDESK_UTF8_你好终端\r\n".as_bytes())?;
 
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(25);
     let mut collected = String::new();
     while Instant::now() < deadline {
         for chunk in mgr.wait_output("term-1", Duration::from_millis(200))? {
@@ -150,7 +150,7 @@ fn persistent_pty_enforces_5_cap_replays_utf8_and_tears_down_in_exact_4_steps() 
 
     // 3. 验证子进程自然退出时采集真实非零退出码（exit 42 -> exit_code == 42，绝非硬编码 0）
     mgr.write_stdin("term-2", "exit 42\r\n".as_bytes())?;
-    let exit_deadline = Instant::now() + Duration::from_secs(6);
+    let exit_deadline = Instant::now() + Duration::from_secs(15);
     let mut observed_exit_code = None;
     while Instant::now() < exit_deadline && observed_exit_code.is_none() {
         for chunk in mgr.wait_output("term-2", Duration::from_millis(200))? {

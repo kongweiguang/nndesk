@@ -51,11 +51,11 @@ pub use self::display_virtual::{
 #[cfg(feature = "desktop")]
 pub(crate) use self::display_virtual::{
     virtual_display_ccd, virtual_display_manager, virtual_display_state, virtual_display_topology,
-    virtual_display_win, win_display_ccd_dpi, win_idd_ioctl,
+    virtual_display_win, win_idd_ioctl,
 };
 #[cfg(all(feature = "desktop", windows))]
 pub(crate) use self::display_virtual::{
-    win_display_ccd_scale, win_display_dxgi_enum, win_driver_pnp,
+    win_display_ccd_dpi, win_display_ccd_scale, win_display_dxgi_enum, win_driver_pnp,
 };
 pub use self::power::wol;
 #[cfg(feature = "desktop")]

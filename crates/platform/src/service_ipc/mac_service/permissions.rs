@@ -14,9 +14,6 @@ use nndesk_core::{
     ports::system::{PermissionStatus, PlatformPermissionPort, PlatformPermissionState},
 };
 
-#[cfg(target_os = "macos")]
-use crate::error::InfraError;
-
 /// macOS 系统设置 - 屏幕录制权限面板深链接。
 pub const MAC_SETTINGS_SCREEN_CAPTURE_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";

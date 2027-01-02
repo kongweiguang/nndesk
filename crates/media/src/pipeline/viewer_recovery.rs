@@ -160,7 +160,10 @@ pub(crate) fn publish_decoded_surface(
     } else {
         match surface {
             DecodedSurface::CpuBgra(decoded) => latest_slot.push(decoded).map(|old| old.data),
-            _ => None,
+            #[cfg(target_os = "macos")]
+            DecodedSurface::GpuMac(_) => None,
+            #[cfg(windows)]
+            DecodedSurface::GpuWin(_) => None,
         }
     };
     if let Some(buf) = overwritten_buf {
