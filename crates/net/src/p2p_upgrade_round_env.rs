@@ -23,7 +23,7 @@ impl RoundContext {
     /// 端点缓存、中继端口与 RFC 5780 站点来自同一代配置，网卡枚举与异步探测都在解锁后执行。
     pub(crate) fn environment(&self) -> RoundEnvironment {
         let (endpoint, stun, resolved_sites, cached) = {
-            let state = self.endpoint.read().unwrap_or_else(|p| p.into_inner());
+            let state = self.endpoint.read();
             (
                 state.endpoint.clone(),
                 state.relay_hint.stun_addrs.clone(),

@@ -91,10 +91,7 @@ impl TransportEndpoint for IrohTransportEndpoint {
         }
 
         let endpoint = {
-            let active = self
-                .state
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let active = self.state.read();
             active.stun.cancel.cancel();
             active.endpoint.clone()
         };

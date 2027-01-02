@@ -238,8 +238,7 @@ impl RoundContext {
             ..Default::default()
         };
         if initiator {
-            let (remote_nat, remote_stride) =
-                *self.remote_nat.lock().unwrap_or_else(|p| p.into_inner());
+            let (remote_nat, remote_stride) = *self.remote_nat.lock();
             let mode = crate::oob_punch_wire::round_punch_mode(
                 &observed.probe,
                 remote_nat,
@@ -274,7 +273,7 @@ impl RoundContext {
             if punch_mode != mode {
                 return Err(AppError::InvalidState("升级应答模式不匹配".into()));
             }
-            *self.remote_nat.lock().unwrap_or_else(|p| p.into_inner()) = (nat_kind, port_stride);
+            *self.remote_nat.lock() = (nat_kind, port_stride);
             signal_with_permit(mux, Signal::Ready { session_nonce: id }, &round_permit).await?;
             let (sockets, actual, _guard) = self
                 .allocate_sockets(

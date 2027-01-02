@@ -84,10 +84,7 @@ impl IrohPeerTransport {
     /// 受影响屏幕通过 `recv_video_event` 的 `StreamReset { display_id }` 精确上报。
     pub fn set_on_recv_stream_reset(&self, callback: IdrNeededCallback) {
         let immediate = Arc::clone(&callback);
-        *self
-            .receiver_reset_cb
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(callback);
+        *self.receiver_reset_cb.write() = Some(callback);
         if self.incoming_video.is_awaiting_idr_after_reset() {
             immediate();
         }
@@ -214,10 +211,7 @@ impl IrohPeerTransport {
     /// 原子采样供 `AbrController::observe_with_activity` 使用的完整网络与视频队列活动指标。
     pub fn sample_abr_inputs(&self, host_in_keepalive_mode: bool) -> (AbrSample, AbrLinkActivity) {
         let (stats, rtt_ms_f32, delta_sent_packets, win_min, base_min, quic_path_id) = {
-            let mut tracker = self
-                .stats_tracker
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut tracker = self.stats_tracker.lock();
             let stats = self.sample_active(&mut tracker);
             (
                 stats,
@@ -229,11 +223,7 @@ impl IrohPeerTransport {
             )
         };
         let qm = self.video_queue_metrics();
-        let (delta_regular, delta_keepalive, delta_resets) = self
-            .abr_cursor
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .advance(&qm);
+        let (delta_regular, delta_keepalive, delta_resets) = self.abr_cursor.lock().advance(&qm);
         let (effective_regular, effective_keepalive) = if host_in_keepalive_mode {
             (0, delta_regular.saturating_add(delta_keepalive))
         } else {
@@ -261,10 +251,7 @@ impl IrohPeerTransport {
 
     /// 返回最近采样窗口的 RTT 一阶差分平滑抖动（毫秒，RFC 3550 风格 1/16 指数平滑）。
     pub fn rtt_jitter_ms(&self) -> f32 {
-        self.stats_tracker
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .last_jitter_ms()
+        self.stats_tracker.lock().last_jitter_ms()
     }
 
     /// 返回 Plane 2 全部屏幕（含已退役槽位）聚合后的连接级调度与拥塞丢帧指标，供 ABR 与测试观测。

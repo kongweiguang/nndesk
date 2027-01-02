@@ -104,10 +104,7 @@ impl IrohTransportEndpoint {
         if self.is_closed() {
             return Err(AppError::InvalidState("本地传输端点已关闭".to_owned()));
         }
-        let guard = self
-            .state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.state.read();
         Ok((guard.endpoint.clone(), guard.relay_policy.clone()))
     }
 }

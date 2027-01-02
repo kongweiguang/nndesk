@@ -22,7 +22,7 @@ async fn rounds_read_current_endpoint_state() {
     let before = context.environment();
     let new_stun = "127.0.0.1:31478".parse().unwrap();
     {
-        let mut active = endpoint.state.write().unwrap();
+        let mut active = endpoint.state.write();
         active.relay_hint.stun_addrs = vec![new_stun];
         active.stun = crate::external_addr_maintainer::ExternalAddrMaintainer::new(
             &active.endpoint,
