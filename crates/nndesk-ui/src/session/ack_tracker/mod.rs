@@ -8,15 +8,13 @@ use std::time::{Duration, Instant};
 
 use nndesk_domain::PrivacyScreenMode;
 
-#[path = "ack_tracker_apply.rs"]
 mod apply;
-#[path = "ack_tracker_tracked.rs"]
 mod tracked;
 
 #[cfg(test)]
 use nndesk_application::DisplayDescriptor;
 #[cfg(test)]
-#[path = "../../tests/session/virtual_attach.rs"]
+#[path = "../../../tests/session/virtual_attach.rs"]
 mod tests;
 
 /// 系统控制回执最长等待超时（8 秒）：若被控端未在期限内返回 Ack，则清理挂起态并提示重试。

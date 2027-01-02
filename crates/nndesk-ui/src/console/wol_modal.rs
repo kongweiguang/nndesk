@@ -10,11 +10,7 @@ use std::net::Ipv4Addr;
 use gpui_kit::{
     AnyElement, Context, Role, TestSupportExt as _, Window,
     assets::IconName,
-    component::{
-        Disableable as _, Icon, Sizable as _,
-        button::{Button, ButtonVariants as _},
-        input::Input,
-    },
+    component::{Icon, Sizable as _, input::Input},
     div,
     prelude::*,
     px,
@@ -190,43 +186,39 @@ pub(crate) fn render_wol_modal_card(
                 .justify_between()
                 .gap(px(8.0))
                 .pt(px(4.0))
-                .child(
-                    Button::new("modal-wol-clear")
-                        .small()
-                        .disabled(busy)
-                        .label(crate::i18n::t("console.wol.clear_button"))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.clear_wol_config(target_id, cx);
-                        })),
-                )
+                .child(crate::theme::action_button(
+                    "modal-wol-clear",
+                    crate::theme::ActionButtonVariant::Secondary,
+                    crate::i18n::t("console.wol.clear_button"),
+                    None,
+                    busy,
+                    cx.listener(move |view, _, _, cx| view.clear_wol_config(target_id, cx)),
+                ))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(
-                            Button::new("modal-wol-cancel")
-                                .small()
-                                .disabled(busy)
-                                .label(crate::i18n::t("console.wol.cancel"))
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.close_modal(cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("modal-wol-save")
-                                .primary()
-                                .small()
-                                .disabled(busy)
-                                .label(if busy {
-                                    crate::i18n::t("console.wol.saving")
-                                } else {
-                                    crate::i18n::t("console.wol.save_button")
-                                })
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.submit_wol_config(target_id, cx);
-                                })),
-                        ),
+                        .child(crate::theme::action_button(
+                            "modal-wol-cancel",
+                            crate::theme::ActionButtonVariant::Secondary,
+                            crate::i18n::t("console.wol.cancel"),
+                            None,
+                            busy,
+                            cx.listener(|view, _, _, cx| view.close_modal(cx)),
+                        ))
+                        .child(crate::theme::action_button(
+                            "modal-wol-save",
+                            crate::theme::ActionButtonVariant::Primary,
+                            if busy {
+                                crate::i18n::t("console.wol.saving")
+                            } else {
+                                crate::i18n::t("console.wol.save_button")
+                            },
+                            None,
+                            busy,
+                            cx.listener(move |view, _, _, cx| view.submit_wol_config(target_id, cx)),
+                        )),
                 ),
         )
         .into_any_element()

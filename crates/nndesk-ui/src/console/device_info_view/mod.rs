@@ -12,7 +12,6 @@ use gpui_kit::{
 };
 use nndesk_domain::{DeviceInfoItem, EndpointIdentity};
 
-#[path = "device_info_header.rs"]
 pub(super) mod header;
 
 pub(crate) use header::platform_badge;

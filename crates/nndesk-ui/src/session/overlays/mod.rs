@@ -18,13 +18,9 @@ use gpui_kit::{
 };
 use nndesk_domain::SessionPhase;
 
-#[path = "overlays_failed.rs"]
 pub(super) mod failed;
-#[path = "overlays_offered_files.rs"]
 mod offered_files;
-#[path = "overlays_power.rs"]
 mod power;
-#[path = "overlays_waiting.rs"]
 pub(super) mod waiting;
 
 pub use failed::{
@@ -132,7 +128,7 @@ pub fn render_uac_warning_bar(
                     div().flex_shrink_0().flex().items_center().child(
                         Icon::new(IconName::Shield)
                             .size(px(14.0))
-                            .text_color(theme.warning),
+                            .text_color(theme.warning_text),
                     ),
                 )
                 .child(

@@ -6,27 +6,21 @@
 //! @author kongweiguang
 
 use crate::support::InMemoryUiBridge;
-use chrono::Utc;
-use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::{
-    Device, DeviceId, DeviceOs, EndpointIdentity, QuickLaunchApp, TransferDirection, TransferState,
-};
+use nndesk_domain::{DeviceId, QuickLaunchApp, TransferDirection, TransferState};
 use nndesk_ui::{
     FsDirectoryListing, InstalledAppDescriptor, RemoteFsEntry, RemoteFsEntryKind, UiAppBridge,
     file_transfer::FilePaneState,
 };
 use uuid::Uuid;
 
-/// 构造含单台已保存设备的内存桥接测试夹具。
+/// 构造含单台已保存设备的内存桥接测试夹具（复用 `support::fixtures`）。
 fn make_bridge_with_device() -> (InMemoryUiBridge, DeviceId) {
-    let now = Utc::now();
-    let local_ep = EndpointIdentity::parse("nnd1local00001").expect("valid local endpoint");
-    let remote_ep = EndpointIdentity::parse("nnd1remote0001").expect("valid remote endpoint");
-    let device =
-        Device::new("办公台式机", remote_ep, DeviceOs::Windows, now).expect("valid device");
-    let device_id = device.id;
-    let bridge = InMemoryUiBridge::new(local_ep, vec![device], Vec::new(), AppSettings::default());
-    (bridge, device_id)
+    let (bridge, device) = crate::support::fixtures::make_bridge_with_device(
+        "nnd1local00001",
+        "办公台式机",
+        "nnd1remote0001",
+    );
+    (bridge, device.id)
 }
 
 #[test]

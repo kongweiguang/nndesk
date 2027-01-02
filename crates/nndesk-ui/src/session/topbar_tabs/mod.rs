@@ -20,9 +20,7 @@ use gpui_kit::{
     px,
 };
 
-#[path = "display_labels.rs"]
 mod labels;
-#[path = "topbar_tab_menu.rs"]
 mod tab_menu;
 pub use labels::{
     ResolvedDisplayLabel, display_tab_label, effective_display_tabs,

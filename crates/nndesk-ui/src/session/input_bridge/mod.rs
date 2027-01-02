@@ -13,9 +13,7 @@ use nndesk_application::{
 };
 use nndesk_domain::{AccessMode, DeviceOs};
 
-#[path = "input_gesture.rs"]
 mod gesture;
-#[path = "input_keymap.rs"]
 mod keymap;
 pub use gesture::{MAX_PINCH_STEPS_PER_EVENT, PINCH_MICRO_STEPS_PER_UNIT};
 pub use keymap::{

@@ -7,7 +7,6 @@
 //!
 //! @author kongweiguang
 
-#[path = "fullscreen_hud_state.rs"]
 mod state;
 pub use state::{
     FULLSCREEN_HOVER_LEAVE_GRACE, FULLSCREEN_INITIAL_REVEAL_DURATION,

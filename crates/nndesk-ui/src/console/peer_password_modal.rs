@@ -8,11 +8,7 @@
 use gpui_kit::{
     AnyElement, Context, Role, TestSupportExt as _, Window,
     assets::IconName,
-    component::{
-        Sizable as _,
-        button::{Button, ButtonVariants as _},
-        input::Input,
-    },
+    component::input::Input,
     div,
     prelude::*,
     px,
@@ -164,23 +160,26 @@ pub(super) fn render_peer_password_modal(
                 .justify_end()
                 .gap(px(8.0))
                 .pt(px(4.0))
-                .child(
-                    Button::new("modal-peer-password-cancel")
-                        .small()
-                        .label(crate::i18n::t("console.modal.cancel"))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.close_modal_and_clear_lan_credential(window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("modal-peer-password-submit")
-                        .primary()
-                        .small()
-                        .label(crate::i18n::t("console.lan_connect.submit"))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            submit_peer_password_modal(view, window, cx);
-                        })),
-                ),
+                .child(crate::theme::action_button(
+                    "modal-peer-password-cancel",
+                    crate::theme::ActionButtonVariant::Secondary,
+                    crate::i18n::t("console.modal.cancel"),
+                    None,
+                    false,
+                    cx.listener(|view, _, window, cx| {
+                        view.close_modal_and_clear_lan_credential(window, cx);
+                    }),
+                ))
+                .child(crate::theme::action_button(
+                    "modal-peer-password-submit",
+                    crate::theme::ActionButtonVariant::Primary,
+                    crate::i18n::t("console.lan_connect.submit"),
+                    None,
+                    false,
+                    cx.listener(|view, _, window, cx| {
+                        submit_peer_password_modal(view, window, cx);
+                    }),
+                )),
         )
         .into_any_element()
 }

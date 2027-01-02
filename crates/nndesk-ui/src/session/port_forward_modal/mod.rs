@@ -18,7 +18,6 @@ use gpui_kit::{
     px,
 };
 
-#[path = "port_forward_modal_row.rs"]
 mod row;
 use row::render_session_rule_row;
 

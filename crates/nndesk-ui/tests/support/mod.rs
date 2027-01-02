@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+pub mod fixtures;
 pub mod lan_fault_bridge;
 pub mod memory_bridge;
 
