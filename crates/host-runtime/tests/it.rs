@@ -135,3 +135,36 @@ async fn b07_desktop_media_gate_serializes_teardown_before_startup() {
     startup.await.ok();
     assert_eq!(*order.lock(), vec!["teardown", "startup"]);
 }
+
+#[tokio::test]
+async fn p2_3_bulk_substream_overflow_latches_error_instead_of_fake_eof() {
+    use std::sync::atomic::Ordering;
+
+    let mut table = BoundedBulkSubstreams::new();
+    let (outcome, opened) = table.dispatch_with_overflow(42, sample_open_frame(), true);
+    assert_eq!(outcome, BulkDispatchOutcome::Opened);
+    let Some((mut rx, overflowed)) = opened else {
+        panic!("expected receiver and overflow flag for opened substream");
+    };
+    assert!(!overflowed.load(Ordering::Acquire));
+
+    for _ in 1..BULK_SUBSTREAM_CHANNEL_CAPACITY {
+        let (step, _) = table.dispatch_with_overflow(42, sample_open_frame(), false);
+        assert_eq!(step, BulkDispatchOutcome::Delivered);
+    }
+    let (overflow, _) = table.dispatch_with_overflow(42, sample_open_frame(), false);
+    assert_eq!(
+        overflow,
+        BulkDispatchOutcome::ResetAndTombstoned("substream queue overflow")
+    );
+    assert!(overflowed.load(Ordering::Acquire));
+    assert_eq!(table.active_count(), 0);
+    assert!(table.is_tombstoned(42));
+
+    let mut drained = 0usize;
+    while rx.recv().await.is_some() {
+        drained += 1;
+    }
+    assert_eq!(drained, BULK_SUBSTREAM_CHANNEL_CAPACITY);
+    assert!(overflowed.load(Ordering::Acquire));
+}

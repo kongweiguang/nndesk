@@ -283,11 +283,19 @@ pub(in crate::session_pumps) fn spawn_abr_task(args: AbrTaskArgs) -> JoinHandle<
                         )
                     {
                         sync_state.mark_probed(now);
-                        let refreshed = tokio::task::spawn_blocking(|| {
-                            CaptureFactory::enumerate_displays().unwrap_or_default()
-                        })
-                        .await
-                        .unwrap_or_default();
+                        let refreshed = if let Some(enumerate) =
+                            drift_sync.orchestrator.display_enumerator()
+                        {
+                            tokio::task::spawn_blocking(move || enumerate())
+                                .await
+                                .unwrap_or_default()
+                        } else {
+                            tokio::task::spawn_blocking(|| {
+                                CaptureFactory::enumerate_displays().unwrap_or_default()
+                            })
+                            .await
+                            .unwrap_or_default()
+                        };
                         let descriptors = SessionTopologySyncState::probe_descriptors(&refreshed);
                         if !cancel.is_cancelled() && drifted.is_none_or(|(previous, cap_w, cap_h)| {
                             sync_state.accepts_drift_probe(previous, &descriptors, |display| {

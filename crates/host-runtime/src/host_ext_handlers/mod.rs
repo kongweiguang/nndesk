@@ -308,9 +308,9 @@ impl WebRtcSessionSlot {
                         let (outcome, maybe_rx) = substreams
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
-                            .dispatch(stream_id, frame, valid_opening);
-                        let rx = match (outcome, maybe_rx) {
-                            (BulkDispatchOutcome::Opened, Some(rx)) => rx,
+                            .dispatch_with_overflow(stream_id, frame, valid_opening);
+                        let (rx, overflowed) = match (outcome, maybe_rx) {
+                            (BulkDispatchOutcome::Opened, Some(pair)) => pair,
                             (BulkDispatchOutcome::ResetAndTombstoned(reason), _) => {
                                 warn!(
                                     session_id = %session_id,
@@ -335,6 +335,7 @@ impl WebRtcSessionSlot {
                             kind,
                             stream_id,
                             rx: AsyncMutex::new(rx),
+                            overflowed,
                             on_close: close_hook,
                         });
                         let child_cancel = cancel_in.child_token();

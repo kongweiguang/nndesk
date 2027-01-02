@@ -417,4 +417,25 @@ impl HostRuntimeService {
             false
         }
     }
+
+    /// `Drop` 兜底路径：仅当 `shutdown()` 尚未完成时尽力同步恢复系统与设备状态，避免异常退出遗留锁定或虚拟屏。
+    pub(super) fn emergency_restore_on_drop(&self) {
+        if !self
+            .shutdown_completed
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.headless_display.clear_all();
+            self.sync_sleep_inhibition(0);
+            if let Some(ref audio_ep) = self.deps.audio_endpoint {
+                let _ = audio_ep.restore_original_default_mic();
+            }
+            if let Some(port) = self.headless_display.port() {
+                use nndesk_session_core::ports::media::VirtualDisplayPort;
+                let _ = port.restore_all();
+            }
+            let _ = self.deps.system_control.force_release_input_lock();
+            let _ = self.deps.system_control.reconcile_security_resources();
+            let _ = self.deps.system_control.restore_display_settings();
+        }
+    }
 }

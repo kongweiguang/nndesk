@@ -364,11 +364,13 @@ pub(super) async fn rebuild_desktop_media_runner_with_request(
     let generation = primary_generation;
     ctx.primary_recovery_exhausted
         .store(false, std::sync::atomic::Ordering::Release);
-    drop(spawn_primary_encoder_recovery_watcher(
-        Arc::clone(ctx),
-        recovery_rx,
-        generation,
-    ));
+    let recovery_handle =
+        spawn_primary_encoder_recovery_watcher(Arc::clone(ctx), recovery_rx, generation);
+    *ctx.recovery_watcher
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = Some(
+        nndesk_host_runtime::session_control::AbortOnDrop(recovery_handle),
+    );
 
     Ok(negotiation)
 }

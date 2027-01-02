@@ -304,22 +304,48 @@ pub(crate) fn spawn_restore_displays_op(ctx: Arc<ControlRxContext>) {
         let sid = ctx.session_id;
         let in_flight = Arc::clone(&ctx.virtual_display_op_in_flight);
         let orch_for_op = Arc::clone(&orch);
-        if let Err(reason) = run_virtual_display_blocking_bounded(
+        let restore_res = run_virtual_display_blocking_bounded(
             "还原远端显示器拓扑与分辨率缩放",
             VIRTUAL_DISPLAY_OP_TIMEOUT,
             in_flight,
             orch,
             move || {
-                let vdisp_res = orch_for_op
-                    .handle_virtual_display_control(sid, &ControlMessage::RestoreDisplays);
-                let phys_res = power_guard.restore_display_settings_now();
-                vdisp_res.and(phys_res)
+                let mut errors = Vec::new();
+                if let Err(err) = orch_for_op
+                    .handle_virtual_display_control(sid, &ControlMessage::RestoreDisplays)
+                {
+                    errors.push(err.to_string());
+                }
+                if let Err(err) = power_guard.restore_display_settings_now() {
+                    errors.push(err.to_string());
+                }
+                if errors.is_empty() {
+                    Ok(())
+                } else {
+                    Err(nndesk_session_core::AppError::Internal(format!(
+                        "partial={}: {}",
+                        errors.len(),
+                        errors.join("；")
+                    )))
+                }
             },
             None::<fn() -> std::future::Ready<()>>,
         )
-        .await
-        {
-            warn!(session_id = %sid, "还原远端显示器失败：{reason}");
+        .await;
+        if let Err(reason) = restore_res {
+            warn!(session_id = %sid, "还原远端显示器存在失败：{reason}");
+            // 部分失败（errors.len() < 2）时仍须重枚举并切回存活物理屏、广播拓扑，防止运行器卡在已卸载虚拟屏（P3-3）。
+            if !reason.starts_with("partial=2:") {
+                let base_gen = ctx.orchestrator.displays_with_generation().0;
+                let refreshed = enumerate_displays_blocking(&ctx.orchestrator).await;
+                switch_runner_and_broadcast_topology(
+                    &ctx,
+                    base_gen,
+                    refreshed,
+                    SystemControlKind::RestoreDisplays,
+                )
+                .await;
+            }
             send_system_control_ack(
                 &ctx.peer_ctrl,
                 &ctx.webrtc_slot,

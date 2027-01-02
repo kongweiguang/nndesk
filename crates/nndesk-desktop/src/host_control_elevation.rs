@@ -414,6 +414,10 @@ pub(crate) fn spawn_set_display_scale_op(
                 }
                 let base_gen = ctx.orchestrator.displays_with_generation().0;
                 tokio::time::sleep(Duration::from_millis(120)).await;
+                if ctx.cancel_ctrl.is_cancelled() {
+                    restore_power_guard_bounded(ctx.power_guard.clone(), true).await;
+                    return;
+                }
                 let refreshed = enumerate_displays_blocking(&ctx.orchestrator).await;
                 switch_runner_and_broadcast_topology(
                     &ctx,

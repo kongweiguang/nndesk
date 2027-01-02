@@ -155,12 +155,17 @@ async fn bridge_tcp_and_bulk(
 
     let bulk_rx = Arc::clone(&bulk);
     let from_bulk = tokio::spawn(async move {
+        let mut clean_remote_eof = false;
         loop {
             let frame = tokio::select! {
                 _ = cancel_rx.cancelled() => break,
                 res = bulk_rx.recv_frame() => match res {
                     Ok(Some(frame)) => frame,
-                    Ok(None) | Err(_) => break,
+                    Ok(None) => {
+                        clean_remote_eof = true;
+                        break;
+                    }
+                    Err(_) => break,
                 }
             };
             match frame {
@@ -175,12 +180,16 @@ async fn bridge_tcp_and_bulk(
                 BulkFrame::PortForward(PortForwardFrame::Close { stream_id: id, .. })
                     if id == stream_id =>
                 {
+                    clean_remote_eof = true;
                     break;
                 }
                 _ => {}
             }
         }
-        let _ = tcp_write.shutdown().await;
+        // 仅在远端正常 EOF/Close 时发送 TCP FIN；子流溢出或传输错误直接丢弃 socket 避免截断数据被对端误判为完整结束。
+        if clean_remote_eof {
+            let _ = tcp_write.shutdown().await;
+        }
         stop_tx_on_remote_close.cancel();
     });
 

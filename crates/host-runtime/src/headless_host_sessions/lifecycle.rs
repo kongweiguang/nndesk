@@ -137,6 +137,25 @@ impl HeadlessHostRuntime {
             .collect();
         drain_and_join_tasks(accepted_tasks, deadline).await;
 
+        // 先收束异步回收任务并按与运行期一致的锁序获取 desktop_media_gate，
+        // 防止在旧桌面会话采集线程尚未 join/DXGI 释放时提前摘除活跃会话或析构编排器（P3-2）。
+        let reclaim_tasks: Vec<tokio::task::JoinHandle<()>> = self
+            .reclaim_tasks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain(..)
+            .collect();
+        drain_and_join_tasks(reclaim_tasks, deadline).await;
+
+        let gate_remaining = deadline.remaining();
+        let _desktop_media_guard = if gate_remaining.is_zero() {
+            None
+        } else {
+            tokio::time::timeout(gate_remaining, self.desktop_media_gate.lock())
+                .await
+                .ok()
+        };
+
         let sessions: Vec<RunningHostSession> = {
             let mut guard = self.active_sessions.lock().await;
             guard.drain().map(|(_, sess)| sess).collect()
@@ -146,15 +165,6 @@ impl HeadlessHostRuntime {
         for session in sessions {
             session.shutdown(deadline).await;
         }
-
-        // 在 orchestrator.shutdown_all 与 endpoint.shutdown 前有界收束异步回收任务，消除停机期并发析构竞态。
-        let reclaim_tasks: Vec<tokio::task::JoinHandle<()>> = self
-            .reclaim_tasks
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .drain(..)
-            .collect();
-        drain_and_join_tasks(reclaim_tasks, deadline).await;
 
         let orch_res = self.orchestrator.shutdown_all(deadline).await;
         if let Some(ref mgr) = self.cloud_sync {

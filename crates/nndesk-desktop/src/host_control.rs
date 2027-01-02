@@ -81,8 +81,11 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
     let mut webrtc_ctrl_rx = std::mem::replace(&mut args.webrtc_ctrl_rx, mpsc::channel(1).1);
     let primary_recovery_rx = args.primary_recovery_rx.take();
     let ctx = Arc::new(ControlRxContext::from(args));
-    let cursor_privacy_task =
-        (!ctx.video_free).then(|| spawn_cursor_privacy_watch(Arc::clone(&ctx)));
+    let cursor_privacy_guard = (!ctx.video_free).then(|| {
+        nndesk_host_runtime::session_control::AbortOnDrop(spawn_cursor_privacy_watch(Arc::clone(
+            &ctx,
+        )))
+    });
     let push_mailbox = ctx.proactive_push_mailbox.clone();
     let push_worker = proactive_push::spawn_proactive_security_push_worker(
         Arc::clone(&ctx),
@@ -93,23 +96,31 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
         nndesk_platform::platform::PrivacyStatePushRegistration::new(Arc::new(move || {
             push_mailbox_cb.request_sample()
         }));
-    let recovery_task = primary_recovery_rx.map(|rx| {
-        spawn_primary_encoder_recovery_watcher(
+    if let Some(rx) = primary_recovery_rx {
+        let handle = spawn_primary_encoder_recovery_watcher(
             Arc::clone(&ctx),
             rx,
             ctx.primary_runner_generation
                 .load(std::sync::atomic::Ordering::Acquire),
-        )
-    });
+        );
+        *ctx.recovery_watcher
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) =
+            Some(nndesk_host_runtime::session_control::AbortOnDrop(handle));
+    }
     tokio::spawn(async move {
         let _push_guard = push_guard;
         let _push_worker = push_worker;
+        let cursor_privacy_guard = cursor_privacy_guard;
         let mut clip_writer = if ctx.app.is_none() {
             ctx.clipboard.clone().map(|clip| {
                 let token = ctx.cancel_ctrl.child_token();
                 let writer = LatestClipboardWriter::default();
                 let handle = writer.spawn_worker(clip, token.clone());
-                (writer, handle, token)
+                (
+                    writer,
+                    nndesk_host_runtime::session_control::ClipWriterTaskGuard { handle, token },
+                )
             })
         } else {
             None
@@ -118,13 +129,14 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
         // 防止 WebRTC 控制帧到达打断半帧读取而永久破坏 QUIC 流帧边界。
         let (quic_ctrl_tx, mut quic_ctrl_rx) = mpsc::channel::<ControlMessage>(256);
         let peer_quic_reader = Arc::clone(&ctx.peer_ctrl);
-        let quic_reader_task = tokio::spawn(async move {
-            while let Ok(Some(msg)) = peer_quic_reader.recv_control().await {
-                if quic_ctrl_tx.send(msg).await.is_err() {
-                    break;
+        let quic_reader_guard =
+            nndesk_host_runtime::session_control::AbortOnDrop(tokio::spawn(async move {
+                while let Ok(Some(msg)) = peer_quic_reader.recv_control().await {
+                    if quic_ctrl_tx.send(msg).await.is_err() {
+                        break;
+                    }
                 }
-            }
-        });
+            }));
         let mut handled_closing = false;
         let mut webrtc_open = true;
         loop {
@@ -189,7 +201,7 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
             // 剪贴板写入落盘即可以严格先后次序注入粘贴，而同流 Ping/Pong 等其他消息仍保持零阻塞。
             if ctx.granted_mode == AccessMode::FullControl
                 && is_keyboard_injection_message(&msg)
-                && let Some((writer, _, _)) = clip_writer.as_ref()
+                && let Some((writer, _)) = clip_writer.as_ref()
                 && !barrier_clipboard_before_paste(
                     writer,
                     &ctx.cancel_ctrl,
@@ -251,36 +263,43 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
                     if is_uipi_recovery_candidate
                         && input_dispatched
                         && let Some(attempt_seq) = input_attempt_seq
-                        && ctx.input_uipi_blocked.record_recovered(attempt_seq)
-                    {
-                        enqueue_system_control_ack(
+                        && ctx.input_uipi_blocked.is_blocked()
+                        && ctx.webrtc_slot.try_enqueue_or_p2p(
                             &ctx.peer_ctrl,
-                            &ctx.webrtc_slot,
-                            SystemControlKind::InputElevationRequired,
-                            true,
-                            None,
-                        );
+                            ControlMessage::SystemControlAck {
+                                action: SystemControlKind::InputElevationRequired,
+                                accepted: true,
+                                detail: None,
+                            },
+                        )
+                    {
+                        let _ = ctx.input_uipi_blocked.record_recovered(attempt_seq);
                     }
                     if ctx.app.is_some() && matches!(&msg, ControlMessage::ClipboardUpdate(_)) {
                         let epoch = ctx.clip_gate.token();
                         if clip_writer
                             .as_ref()
-                            .is_some_and(|(_, _, token)| token.is_cancelled())
-                            && let Some((_, handle, _)) = clip_writer.take()
+                            .is_some_and(|(_, guard)| guard.token.is_cancelled())
                         {
-                            handle.abort();
+                            let _ = clip_writer.take();
                         }
                         if clip_writer.is_none()
                             && let (Some(token), Some(clip)) = (epoch, ctx.clipboard.clone())
                         {
                             let writer = LatestClipboardWriter::default();
                             let handle = writer.spawn_worker(clip, token.clone());
-                            clip_writer = Some((writer, handle, token));
+                            clip_writer = Some((
+                                writer,
+                                nndesk_host_runtime::session_control::ClipWriterTaskGuard {
+                                    handle,
+                                    token,
+                                },
+                            ));
                         }
                     }
                     dispatch_authorized_side_effects(
                         &ctx,
-                        clip_writer.as_ref().map(|(w, _, _)| w),
+                        clip_writer.as_ref().map(|(w, _)| w),
                         msg,
                         media_profile_transaction,
                         explicit_display_switch_revision,
@@ -292,24 +311,30 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
                         && ctx.granted_mode == AccessMode::FullControl
                         && matches!(err, nndesk_session_core::AppError::PermissionDenied(_))
                         && let Some(attempt_seq) = input_attempt_seq
-                        && ctx.input_uipi_blocked.record_blocked(attempt_seq)
-                    {
-                        enqueue_system_control_ack(
+                        && !ctx.input_uipi_blocked.is_blocked()
+                        && ctx.webrtc_slot.try_enqueue_or_p2p(
                             &ctx.peer_ctrl,
-                            &ctx.webrtc_slot,
-                            SystemControlKind::InputElevationRequired,
-                            false,
-                            Some(err.to_string()),
-                        );
-                    } else if matches!(msg, ControlMessage::MobileViewportFitRequest { .. }) {
-                        let _ = ctx.webrtc_slot.try_enqueue_or_p2p(
-                            &ctx.peer_ctrl,
-                            ControlMessage::MobileViewportFitAck {
-                                active: false,
-                                user_overridden: false,
+                            ControlMessage::SystemControlAck {
+                                action: SystemControlKind::InputElevationRequired,
+                                accepted: false,
                                 detail: Some(err.to_string()),
                             },
-                        );
+                        )
+                    {
+                        let _ = ctx.input_uipi_blocked.record_blocked(attempt_seq);
+                    } else if matches!(msg, ControlMessage::MobileViewportFitRequest { .. }) {
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            ctx.webrtc_slot.send_control_prefer_p2p(
+                                &ctx.peer_ctrl,
+                                &ControlMessage::MobileViewportFitAck {
+                                    active: false,
+                                    user_overridden: false,
+                                    detail: Some(err.to_string()),
+                                },
+                            ),
+                        )
+                        .await;
                     } else if let Some((action, request_seq)) = match &msg {
                         ControlMessage::TrackedSetPrivacyMode { request_seq, .. } => {
                             Some((SystemControlKind::PrivacyScreen, *request_seq))
@@ -336,13 +361,17 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
                         )
                         .await;
                     } else if let Some(action) = system_control_kind_for(&msg) {
-                        enqueue_system_control_ack(
-                            &ctx.peer_ctrl,
-                            &ctx.webrtc_slot,
-                            action,
-                            false,
-                            Some(err.to_string()),
-                        );
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            send_system_control_ack(
+                                &ctx.peer_ctrl,
+                                &ctx.webrtc_slot,
+                                action,
+                                false,
+                                Some(err.to_string()),
+                            ),
+                        )
+                        .await;
                     }
                 }
             }
@@ -351,14 +380,9 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
                 break;
             }
         }
-        quic_reader_task.abort();
-        if let Some(task) = cursor_privacy_task {
-            task.abort();
-        }
-        if let Some((_, handle, token)) = clip_writer {
-            token.cancel();
-            handle.abort();
-        }
+        drop(quic_reader_guard);
+        drop(cursor_privacy_guard);
+        drop(clip_writer);
         if let Some(app) = &ctx.app {
             if tokio::time::timeout(std::time::Duration::from_secs(2), app.shutdown())
                 .await
@@ -378,9 +402,16 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
                 tracing::warn!(%error,"关闭应用连接失败");
             }
             ctx.reclaim_notify.cancel();
-            if let Some(task) = recovery_task {
-                task.abort();
-            }
+            let _ = ctx
+                .recovery_watcher
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take();
+            let _ = ctx
+                .fatal_watcher
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take();
             return;
         }
         ctx.vclip_mount.withdraw();
@@ -415,8 +446,15 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
         // 严格在 `disconnect_session` 与 `restore_power_guard_bounded(handled_closing)` 按序完成后再唤醒回收器，
         // 彻底根除 `RunningHostSession::shutdown` 抢跑消费 `viewport_fit_touched` / `display_mode_modified` 的竞态。
         ctx.reclaim_notify.cancel();
-        if let Some(task) = recovery_task {
-            task.abort();
-        }
+        let _ = ctx
+            .recovery_watcher
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        let _ = ctx
+            .fatal_watcher
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
     })
 }

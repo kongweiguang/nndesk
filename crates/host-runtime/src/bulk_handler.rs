@@ -107,9 +107,13 @@ pub fn sanitize_safe_file_name(file_name: &str) -> Result<String, AppError> {
     Ok(file_name.to_owned())
 }
 
+/// 单会话 Plane 3 并发子流硬上限，避免海量并发文件/端口转发子流无界堆积任务与内存（Finding 3.4）。
+const MAX_CONCURRENT_BULK_STREAMS: usize = 16;
+
 /// 生成单会话 Plane 3 批量子流接收循环。
 pub fn spawn_bulk_rx_task(deps: BulkRxDeps) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let concurrency_gate = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_BULK_STREAMS));
         loop {
             let accepted = tokio::select! {
                 _ = deps.cancel.cancelled() => break,
@@ -119,9 +123,23 @@ pub fn spawn_bulk_rx_task(deps: BulkRxDeps) -> JoinHandle<()> {
                 }
             };
             let (kind, stream) = accepted;
+            let permit = tokio::select! {
+                _ = deps.cancel.cancelled() => {
+                    let _ = stream.close().await;
+                    break;
+                }
+                acquired = Arc::clone(&concurrency_gate).acquire_owned() => match acquired {
+                    Ok(permit) => permit,
+                    Err(_) => {
+                        let _ = stream.close().await;
+                        break;
+                    }
+                }
+            };
             let mut task_deps = deps.clone();
             task_deps.cancel = deps.cancel.child_token();
             tokio::spawn(async move {
+                let _permit = permit;
                 handle_bulk_stream(kind, stream, task_deps).await;
             });
         }

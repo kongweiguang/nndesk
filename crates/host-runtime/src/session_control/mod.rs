@@ -17,6 +17,7 @@ pub use ack::{
     TrackedSystemAckRequest, enqueue_system_control_ack, send_system_control_ack,
     send_system_control_ack_tracked, system_control_kind_for,
 };
+pub use context::{AbortOnDrop, ClipWriterTaskGuard};
 pub(crate) use context::{ControlContext, ControlRxArgs};
 #[cfg(test)]
 pub(crate) use dispatch::{ExplicitSwitchArgs, run_locked_explicit_display_switch};
