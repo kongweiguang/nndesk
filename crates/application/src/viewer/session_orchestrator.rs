@@ -146,14 +146,14 @@ impl ViewerSessionOrchestrator {
     pub fn last_takeover_conflict(&self) -> Option<nndesk_protocol::SessionTakeoverConflict> {
         self.state
             .lock()
-            .expect("viewer state mutex poisoned")
+            .unwrap_or_else(|p| p.into_inner())
             .last_takeover_conflict
             .clone()
     }
 
     /// 返回当前会话只读快照，供 GPUI 会话窗顶栏、控制中心与 HUD 消费。
     pub fn snapshot(&self) -> ViewerSessionSnapshot {
-        let guard = self.state.lock().expect("viewer state mutex poisoned");
+        let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         self.snapshot_locked(&guard)
     }
 
@@ -161,7 +161,7 @@ impl ViewerSessionOrchestrator {
     pub fn active_transport(&self) -> Option<Arc<dyn PeerTransport>> {
         self.state
             .lock()
-            .expect("viewer state mutex poisoned")
+            .unwrap_or_else(|p| p.into_inner())
             .transport
             .clone()
     }
@@ -190,7 +190,7 @@ impl ViewerSessionOrchestrator {
     ) -> Result<ViewerSessionSnapshot, AppError> {
         request.profile.validate()?;
         let expected_gen = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let now = Utc::now();
             let transition = guard.session.begin_connect(now)?;
             guard.session.update_profile(request.profile.clone(), now)?;
@@ -232,7 +232,7 @@ impl ViewerSessionOrchestrator {
     ) -> Result<ViewerSessionSnapshot, AppError> {
         request.profile.validate()?;
         let (old_transport, should_release_modifiers, next_gen) = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let now = Utc::now();
             let can_input = guard.session.can_send_input();
             let transition = guard.session.enter_reconnecting(reason, now)?;
@@ -276,7 +276,7 @@ impl ViewerSessionOrchestrator {
         }
 
         {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             self.ensure_generation(&guard.session, next_gen)?;
             guard
                 .session
@@ -293,7 +293,7 @@ impl ViewerSessionOrchestrator {
         generation: SessionGeneration,
         snapshot: TelemetrySnapshot,
     ) -> Result<(), AppError> {
-        let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         guard
             .session
             .record_telemetry(generation, snapshot, Utc::now())?;
@@ -306,7 +306,7 @@ impl ViewerSessionOrchestrator {
         generation: SessionGeneration,
         displays: Vec<DisplayDescriptor>,
     ) -> Result<(), AppError> {
-        let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         self.ensure_generation(&guard.session, generation)?;
         if let Some(active_id) = guard.active_display_id
             && !displays.is_empty()
@@ -331,7 +331,7 @@ impl ViewerSessionOrchestrator {
         generation: SessionGeneration,
         negotiated: StreamNegotiation,
     ) -> Result<(), AppError> {
-        let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         self.ensure_generation(&guard.session, generation)?;
         guard.active_display_id = Some(negotiated.display_id);
         guard.subscribed_displays.insert(negotiated.display_id);
@@ -348,7 +348,7 @@ impl ViewerSessionOrchestrator {
         deadline: ShutdownDeadline,
     ) -> Result<ViewerSessionSnapshot, AppError> {
         let (transport, should_release_modifiers, already_closing) = {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let phase = guard.session.phase();
             if phase.is_terminal() {
                 guard.last_takeover_conflict = None;
@@ -395,7 +395,7 @@ impl ViewerSessionOrchestrator {
             let _ = transport.close(reason, deadline.as_instant()).await;
         }
 
-        let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if !already_closing && guard.session.phase() == SessionPhase::Disconnecting {
             guard.session.mark_closed(Utc::now())?;
         }
@@ -467,7 +467,7 @@ impl ViewerSessionOrchestrator {
         .await;
 
         if let Some(conflict) = takeover_conflict {
-            let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if guard.session.is_generation_current(expected_gen) {
                 guard.last_takeover_conflict = Some(conflict);
             }
@@ -476,7 +476,7 @@ impl ViewerSessionOrchestrator {
         match handshake_result {
             Ok((granted_mode, bootstrap)) => {
                 let commit_result = {
-                    let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+                    let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
                     match self.ensure_generation(&guard.session, expected_gen) {
                         Ok(()) => guard
                             .session
@@ -526,7 +526,7 @@ impl ViewerSessionOrchestrator {
     }
 
     pub(crate) fn require_control_transport(&self) -> Result<Arc<dyn PeerTransport>, AppError> {
-        let guard = self.state.lock().expect("viewer state mutex poisoned");
+        let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if guard.session.access_mode() == AccessMode::ViewOnly {
             return Err(AppError::PermissionDenied(
                 "当前为观看模式，禁止向远端执行控制操作".to_owned(),
@@ -564,14 +564,14 @@ impl ViewerSessionOrchestrator {
         expected: SessionGeneration,
         next: SessionPhase,
     ) -> Result<(), AppError> {
-        let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         self.ensure_generation(&guard.session, expected)?;
         guard.session.transition_to(next, Utc::now())?;
         Ok(())
     }
 
     fn mark_failed_if_current(&self, expected: SessionGeneration, reason: String) {
-        let mut guard = self.state.lock().expect("viewer state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if guard.session.is_generation_current(expected) && !guard.session.phase().is_terminal() {
             let _ = guard.session.mark_failed(reason, Utc::now());
         }

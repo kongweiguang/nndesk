@@ -565,17 +565,20 @@ impl DesktopSessionBridge {
         let coalescer_for_pump = Arc::clone(&mouse_coalescer);
         let mouse_orch = Arc::clone(&session.orchestrator);
         session.runtime.spawn(async move {
-            while let Some(item) = coalescer_for_pump.recv().await {
+            while let Some((item, _drain_guard)) = coalescer_for_pump.recv_guarded().await {
+                let seq = mouse_orch.next_mouse_seq();
                 match item {
                     CoalescedMouseEvent::Absolute {
                         display_id,
                         x_norm,
                         y_norm,
                     } => {
-                        let _ = mouse_orch.send_mouse_move(display_id, x_norm, y_norm).await;
+                        let _ = mouse_orch
+                            .send_mouse_move_with_seq(seq, display_id, x_norm, y_norm)
+                            .await;
                     }
                     CoalescedMouseEvent::Relative { dx, dy } => {
-                        let _ = mouse_orch.send_mouse_relative(dx, dy).await;
+                        let _ = mouse_orch.send_mouse_relative_with_seq(seq, dx, dy).await;
                     }
                 }
             }
@@ -659,7 +662,9 @@ impl DesktopSessionBridge {
                 return;
             }
             sess_for_raw.record_user_interaction();
-            raw_mouse_coalescer.push_relative(dx, dy);
+            let direct_peer = sess_for_raw.direct_mouse_transport();
+            let seq = sess_for_raw.orchestrator.next_mouse_seq();
+            raw_mouse_coalescer.send_or_coalesce_relative(direct_peer.as_deref(), seq, dx, dy);
         }));
 
         let initial_ack_seq = session.latest_system_control_ack_seq();

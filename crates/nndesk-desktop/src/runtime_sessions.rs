@@ -20,8 +20,9 @@ use nndesk_application::{
         transport::{LanDiscovery, PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint},
     },
 };
+use nndesk_client_runtime::DirectViewerEndpoint;
 use nndesk_domain::{DeviceId, EndpointIdentity, QuickLaunchApp, SessionId};
-use nndesk_transport::{IrohPeerTransport, IrohTransportEndpoint, PeerConnectOptions};
+use nndesk_transport::PeerConnectOptions;
 use nndesk_ui::SessionLaunchRequest;
 use tracing::warn;
 
@@ -36,62 +37,48 @@ use crate::{
     viewer_session::{LiveViewerSession, ViewerSessionInit},
 };
 
-/// 包装 `IrohTransportEndpoint`，在 `ViewerSessionOrchestrator` 建链时透明捕获具象 `Arc<IrohPeerTransport>`，
-/// 使 `viewer_pumps` 可直接订阅 `StreamReset` 断链事件实现 0ms IDR 自愈（并支持本机协助码自回环连接）。
-struct ViewerEndpointAdapter {
-    endpoint: Arc<IrohTransportEndpoint>,
-    captured_peer: Arc<Mutex<Option<Arc<IrohPeerTransport>>>>,
-    force_relay: Arc<AtomicBool>,
-    active_transport_forced_relay: Arc<AtomicBool>,
-}
+/// 组合根过渡桥接：`ViewerSessionOrchestrator` 尚未切换 `PeerConn` 枚举前，
+/// 通过显式持有的 `Arc<DirectViewerEndpoint>` 执行拨号（彻底移除指针偷渡槽位 hack）。
+struct OrchestratorEndpointBridge(Arc<DirectViewerEndpoint>);
 
 #[async_trait::async_trait]
-impl TransportEndpoint for ViewerEndpointAdapter {
+impl TransportEndpoint for OrchestratorEndpointBridge {
     fn local_endpoint_id(&self) -> EndpointIdentity {
-        self.endpoint.local_endpoint_id()
+        self.0.local_endpoint_id()
     }
 
     fn local_direct_addrs(&self) -> Vec<String> {
-        self.endpoint.local_direct_addrs()
+        self.0.local_direct_addrs()
     }
 
     async fn apply_relay_policy(&self, policy: RelayPolicy) -> Result<(), AppError> {
-        self.endpoint.apply_relay_policy(policy).await
+        self.0.endpoint().apply_relay_policy(policy).await
     }
 
-    /// 记录成功拨号实际使用的选项，避免以易变的当前路径推断策略。
+    /// 委托 `DirectViewerEndpoint` 拨号并显式记录实际使用的中继约束。
     async fn connect(
         &self,
         target: PeerAddress,
         deadline: Instant,
     ) -> Result<Box<dyn PeerTransport>, AppError> {
-        let force_relay = self.force_relay.load(Ordering::Acquire);
-        if target.endpoint_id == self.endpoint.local_endpoint_id() && !force_relay {
+        if self.0.should_use_self_loopback(&target) {
             let (loopback_transport, peer) =
-                SelfLoopbackPeerTransport::connect_to_local(&self.endpoint, target, deadline)
+                SelfLoopbackPeerTransport::connect_to_local(self.0.endpoint(), target, deadline)
                     .await?;
-            *self.captured_peer.lock().unwrap_or_else(|p| p.into_inner()) = Some(peer);
-            self.active_transport_forced_relay
-                .store(false, Ordering::Release);
+            self.0.record_peer(peer, false);
             return Ok(Box::new(loopback_transport));
         }
-        let peer = Arc::new(
-            self.endpoint
-                .connect_peer_with_options(target, PeerConnectOptions::new(force_relay), deadline)
-                .await?,
-        );
-        *self.captured_peer.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&peer));
-        self.active_transport_forced_relay
-            .store(force_relay, Ordering::Release);
-        Ok(Box::new(SharedPeerTransport::new(peer)))
+        let outcome = self.0.dial_remote(target, deadline).await?;
+        let _ = PeerConnectOptions::new(outcome.forced_relay_applied);
+        Ok(Box::new(SharedPeerTransport::new(outcome.peer)))
     }
 
     async fn accept(&self) -> Result<Box<dyn PeerTransport>, AppError> {
-        self.endpoint.accept().await
+        self.0.endpoint().accept().await
     }
 
     async fn shutdown(&self, deadline: Instant) -> Result<(), AppError> {
-        self.endpoint.shutdown(deadline).await
+        self.0.endpoint().shutdown(deadline).await
     }
 }
 
@@ -359,15 +346,12 @@ impl DesktopRuntime {
             client_os: current_device_os(),
         };
 
-        let captured_peer = Arc::new(Mutex::new(None));
-        let force_relay_flag = Arc::new(AtomicBool::new(false));
-        let active_transport_forced_relay = Arc::new(AtomicBool::new(false));
-        let endpoint_port: Arc<dyn TransportEndpoint> = Arc::new(ViewerEndpointAdapter {
-            endpoint: Arc::clone(&self.endpoint),
-            captured_peer: Arc::clone(&captured_peer),
-            force_relay: Arc::clone(&force_relay_flag),
-            active_transport_forced_relay: active_transport_forced_relay.clone(),
-        });
+        let direct_endpoint = Arc::new(DirectViewerEndpoint::new(Arc::clone(&self.endpoint)));
+        let force_relay_flag = direct_endpoint.force_relay_flag();
+        let active_transport_forced_relay = direct_endpoint.active_transport_forced_relay_flag();
+        let captured_peer = direct_endpoint.peer_slot();
+        let endpoint_port: Arc<dyn TransportEndpoint> =
+            Arc::new(OrchestratorEndpointBridge(direct_endpoint));
         let clip_port: Option<Arc<dyn ClipboardPort>> = Some(self.clipboard.clone());
         let session = LiveViewerSession::create_with_dial_policy(
             ViewerSessionInit {

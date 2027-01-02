@@ -10,6 +10,7 @@ members = [
     "crates/media",
     "crates/infrastructure",
     "crates/host-runtime",
+    "crates/client-runtime",
     "crates/nndesk-ui",
     "crates/nndesk-host",
     "crates/nndesk-desktop",
@@ -36,6 +37,7 @@ nndesk-transport = { path = "crates/transport", version = "0.1.62" }
 nndesk-media = { path = "crates/media", version = "0.1.62" }
 nndesk-infrastructure = { path = "crates/infrastructure", version = "0.1.62" }
 nndesk-host-runtime = { path = "crates/host-runtime", version = "0.1.62" }
+nndesk-client-runtime = { path = "crates/client-runtime", version = "0.1.62" }
 nndesk-ui = { path = "crates/nndesk-ui", version = "0.1.62" }
 
 # 核心基础与序列化

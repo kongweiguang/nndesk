@@ -5,7 +5,7 @@ use nndesk_domain::{QuickLaunchApp, SessionId};
 use nndesk_protocol::RemoteAppWindowCommand;
 use nndesk_ui::{AppWindowInputEvent, AppWindowQualityPreset, StandaloneAppWindowBridge};
 use std::sync::Arc;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 
 /// 输入所有权身份独立于视频 Ticket；普通 Catalog→Bound 重绑期间可以没有新 Ticket。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,7 +47,7 @@ pub(crate) enum Intent {
 
 pub(crate) struct Bridge {
     pub shell_id: SessionId,
-    pub sender: UnboundedSender<Intent>,
+    pub sender: Sender<Intent>,
     pub ticket: Option<Ticket>,
     pub continuity: Option<InputContinuity>,
     pub candidate_request: Option<u64>,
@@ -60,7 +60,7 @@ impl Bridge {
         ticket: Option<Ticket>,
         continuity: Option<InputContinuity>,
         candidate_request: Option<u64>,
-        sender: UnboundedSender<Intent>,
+        sender: Sender<Intent>,
     ) -> Arc<Self> {
         Arc::new(Self {
             shell_id,
@@ -92,7 +92,7 @@ impl StandaloneAppWindowBridge for Bridge {
     /// 可靠输入保持原始事件顺序，真实绑定由消费端在发送前重新检查。
     /// 粘贴触发键在此标记，由串行写者在发送 `AppWindowInput(V Pressed)` 前先完成抢同步。
     fn send_input(&self, event: AppWindowInputEvent) {
-        let _ = self.sender.send(Intent::Input {
+        let _ = self.sender.try_send(Intent::Input {
             shell: self.shell_id,
             ticket: self.ticket,
             continuity: self.continuity,
@@ -102,7 +102,7 @@ impl StandaloneAppWindowBridge for Bridge {
     }
     /// 预览和最终提交沿同一队列，最终尺寸不能被合并丢失。
     fn request_resize(&self, width: u32, height: u32, commit: bool) {
-        let _ = self.sender.send(Intent::Command(
+        let _ = self.sender.try_send(Intent::Command(
             self.shell_id,
             self.ticket,
             RemoteAppWindowCommand::Resize {
@@ -114,7 +114,7 @@ impl StandaloneAppWindowBridge for Bridge {
     }
     /// 焦点请求在宿主验证窗口归属后才允许激活。
     fn request_focus(&self) {
-        let _ = self.sender.send(Intent::Command(
+        let _ = self.sender.try_send(Intent::Command(
             self.shell_id,
             self.ticket,
             RemoteAppWindowCommand::Focus,
@@ -124,11 +124,11 @@ impl StandaloneAppWindowBridge for Bridge {
     fn request_keyframe(&self) {
         let _ = self
             .sender
-            .send(Intent::RequestIdr(self.shell_id, self.ticket));
+            .try_send(Intent::RequestIdr(self.shell_id, self.ticket));
     }
     /// 最小化恢复与原始尺寸恢复使用不同协议命令。
     fn request_restore_window(&self) {
-        let _ = self.sender.send(Intent::Command(
+        let _ = self.sender.try_send(Intent::Command(
             self.shell_id,
             self.ticket,
             RemoteAppWindowCommand::Restore,
@@ -136,7 +136,7 @@ impl StandaloneAppWindowBridge for Bridge {
     }
     /// 原始位置由宿主账本持有，客户端不自行猜测坐标。
     fn request_restore_original_bounds(&self) {
-        let _ = self.sender.send(Intent::Command(
+        let _ = self.sender.try_send(Intent::Command(
             self.shell_id,
             self.ticket,
             RemoteAppWindowCommand::RestoreOriginalBounds,
@@ -144,23 +144,23 @@ impl StandaloneAppWindowBridge for Bridge {
     }
     /// 画质策略在会话层统一修改，避免多个窗口分别创建连接。
     fn set_quality_preset(&self, preset: AppWindowQualityPreset) {
-        let _ = self.sender.send(Intent::Quality(self.shell_id, preset));
+        let _ = self.sender.try_send(Intent::Quality(self.shell_id, preset));
     }
     /// 剪贴板开关为设备连接级共享状态。
     fn set_clipboard_enabled(&self, enabled: bool) {
-        let _ = self.sender.send(Intent::Clipboard(enabled));
+        let _ = self.sender.try_send(Intent::Clipboard(enabled));
     }
     /// 用户显式重试也通过单写者串行，避免并发拨号。
     fn reconnect(&self) {
-        let _ = self.sender.send(Intent::Reconnect(self.shell_id));
+        let _ = self.sender.try_send(Intent::Reconnect(self.shell_id));
     }
     /// 明确的重新打开操作允许按普通启动流程执行。
     fn relaunch(&self) {
-        let _ = self.sender.send(Intent::Relaunch(self.shell_id));
+        let _ = self.sender.try_send(Intent::Relaunch(self.shell_id));
     }
     /// 候选编号只在本次连接有效，消息消费者还需检查当前请求。
     fn select_candidate(&self, window_id: u64) {
-        let _ = self.sender.send(Intent::Select(
+        let _ = self.sender.try_send(Intent::Select(
             self.shell_id,
             self.candidate_request,
             window_id,
@@ -168,11 +168,11 @@ impl StandaloneAppWindowBridge for Bridge {
     }
     /// 取消只撤销请求，不能终止远端已经创建的进程。
     fn cancel_launch(&self) {
-        let _ = self.sender.send(Intent::Cancel(self.shell_id));
+        let _ = self.sender.try_send(Intent::Cancel(self.shell_id));
     }
     /// 用户关闭只解绑窗口，并在最后一个壳释放时回收连接。
     fn detach_and_close(&self) {
-        let _ = self.sender.send(Intent::Detach(self.shell_id));
+        let _ = self.sender.try_send(Intent::Detach(self.shell_id));
     }
     /// 返回 GUI 线程正在派发的键盘消息的物理键位。
     fn physical_key_hid(&self) -> Option<u16> {

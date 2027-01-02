@@ -439,6 +439,11 @@ impl LiveViewerSession {
         Some((cur, shape))
     }
 
+    /// 读取当前会话的 UI 外壳单调修订号（P1 零冗余快照同步门控依据）。
+    pub fn chrome_revision(&self) -> u64 {
+        self.chrome_revision.load(Ordering::Acquire)
+    }
+
     /// 原子消费一次显式 UI 快照强制刷新请求（如端口映射徽章变更、流协商更新或显示器拓扑刷新）。
     pub fn take_force_ui_refresh(&self) -> bool {
         self.force_ui_refresh.swap(false, Ordering::AcqRel)
@@ -446,6 +451,7 @@ impl LiveViewerSession {
 
     /// 标记需要立即同步会话快照并唤醒主窗口与所有已拆出副屏窗口的 UI 渲染协程（0ms 响应）。
     pub fn notify_all_session_windows(&self) {
+        self.chrome_revision.fetch_add(1, Ordering::AcqRel);
         self.force_ui_refresh.store(true, Ordering::Release);
         self.ui_wakeup.notify_one();
         let wakeups: Vec<Arc<Notify>> = self

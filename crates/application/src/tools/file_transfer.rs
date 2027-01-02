@@ -50,13 +50,13 @@ impl FileTransferService {
 
     /// 列出全部文件传输任务快照，供主控制台右侧文件传输抽屉展示。
     pub fn list_tasks(&self) -> Vec<TransferTask> {
-        let guard = self.tasks.lock().expect("transfer tasks mutex poisoned");
+        let guard = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
         guard.values().cloned().collect()
     }
 
     /// 查询单个传输任务状态。
     pub fn get_task(&self, id: TransferId) -> Option<TransferTask> {
-        let guard = self.tasks.lock().expect("transfer tasks mutex poisoned");
+        let guard = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
         guard.get(&id).cloned()
     }
 
@@ -180,7 +180,7 @@ impl FileTransferService {
 
     /// 外部将指定非终态任务标记为已取消，确保抽屉与任务表立即可见取消态。
     pub fn mark_cancelled(&self, id: TransferId) -> Result<TransferTask, AppError> {
-        let mut guard = self.tasks.lock().expect("transfer tasks mutex poisoned");
+        let mut guard = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
         let task = guard
             .get_mut(&id)
             .ok_or_else(|| AppError::NotFound(format!("未找到文件传输任务 {id}")))?;
@@ -472,7 +472,7 @@ impl FileTransferService {
 
     /// 覆盖写入任务表快照。
     fn store_task(&self, task: TransferTask) {
-        let mut guard = self.tasks.lock().expect("transfer tasks mutex poisoned");
+        let mut guard = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
         guard.insert(task.id, task);
     }
 }

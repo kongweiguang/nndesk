@@ -6208,6 +6208,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "nndesk-client-runtime"
+version = "0.1.62"
+dependencies = [
+ "bytes",
+ "chrono",
+ "nndesk-application",
+ "nndesk-domain",
+ "nndesk-infrastructure",
+ "nndesk-protocol",
+ "nndesk-transport",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "nndesk-desktop"
 version = "0.1.62"
 dependencies = [
@@ -6225,6 +6246,7 @@ dependencies = [
  "libc",
  "libloading",
  "nndesk-application",
+ "nndesk-client-runtime",
  "nndesk-domain",
  "nndesk-host-runtime",
  "nndesk-infrastructure",

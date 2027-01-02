@@ -40,14 +40,14 @@ impl PortForwardService {
 
     /// 返回当前全部端口映射规则。
     pub fn list_rules(&self) -> Vec<PortMappingRule> {
-        let guard = self.rules.lock().expect("port rules mutex poisoned");
+        let guard = self.rules.lock().unwrap_or_else(|p| p.into_inner());
         guard.values().cloned().collect()
     }
 
     /// 添加或更新端口映射规则；若校验失败或与已有启用规则监听地址冲突则拒绝。
     pub fn upsert_rule(&self, rule: PortMappingRule) -> Result<(), AppError> {
         rule.validate()?;
-        let mut guard = self.rules.lock().expect("port rules mutex poisoned");
+        let mut guard = self.rules.lock().unwrap_or_else(|p| p.into_inner());
         if rule.enabled {
             for existing in guard.values() {
                 if existing.enabled && rule.conflicts_with(existing) {
@@ -64,7 +64,7 @@ impl PortForwardService {
 
     /// 删除指定端口映射规则，返回是否存在并删除。
     pub fn remove_rule(&self, rule_id: Uuid) -> bool {
-        let mut guard = self.rules.lock().expect("port rules mutex poisoned");
+        let mut guard = self.rules.lock().unwrap_or_else(|p| p.into_inner());
         guard.remove(&rule_id).is_some()
     }
 
@@ -75,7 +75,7 @@ impl PortForwardService {
         stream: &dyn BulkStream,
     ) -> Result<u64, AppError> {
         let rule = {
-            let guard = self.rules.lock().expect("port rules mutex poisoned");
+            let guard = self.rules.lock().unwrap_or_else(|p| p.into_inner());
             guard
                 .get(&rule_id)
                 .cloned()

@@ -32,7 +32,8 @@ use crate::{
         SessionWindowSlot, TrackedSessionWindowSize, resolve_session_window_bounds,
     },
     viewer_session::{
-        LiveViewerSession, SNAPSHOT_POLL_INTERVAL_MS, should_sync_snapshot_before_frame,
+        LiveViewerSession, SNAPSHOT_POLL_INTERVAL_MS, SnapshotSyncInput,
+        should_sync_snapshot_for_event,
     },
     win_window_ops::{SessionWindowTarget, is_session_window_in_mini_mode},
 };
@@ -583,6 +584,9 @@ pub(super) fn open_remote_session_window(
             // 仅在 `(generation, uac_warning)` 变化时同步至视图，避免被动恢复已复位 UI 后被陈旧 `true` 再次弹回横幅。
             let mut last_synced_uac_warning: Option<(nndesk_domain::SessionGeneration, bool)> =
                 None;
+            // P1：记录上次已应用的 chrome 修订号与会话代次，稳态视频帧到达时跳过快照克隆与整树 `cx.notify()`。
+            let mut last_synced_chrome_revision = 0u64;
+            let mut last_synced_generation: Option<nndesk_domain::SessionGeneration> = None;
             loop {
                 let notified = ui_wakeup.notified();
                 tokio::pin!(notified);
@@ -614,12 +618,18 @@ pub(super) fn open_remote_session_window(
                 if cursor_dirty {
                     last_cursor_revision = current_cursor_revision;
                 }
-                // 任何新解码帧到达都必须先同步最新快照（阶段/代次），绝不因 240ms 窗口跳过同步。
-                let should_sync_snapshot = should_sync_snapshot_before_frame(
+                // P1：稳态视频帧不再每帧克隆 `ViewerSessionSnapshot` 或触发整棵 GPUI 树重排；
+                // 仅在强制刷新、`chrome_revision` 变更、代次变更或轮询周期到达时先同步快照。
+                let current_chrome_revision = session_for_pump.chrome_revision();
+                let current_generation = session_for_pump.orchestrator.snapshot().generation;
+                let should_sync_snapshot = should_sync_snapshot_for_event(SnapshotSyncInput {
                     force_refresh,
-                    latest_frame.is_some(),
-                    last_snapshot_at.elapsed().as_millis() as u64,
-                );
+                    chrome_revision: current_chrome_revision,
+                    last_synced_chrome_revision,
+                    current_generation,
+                    last_synced_generation,
+                    elapsed_since_last_snapshot_ms: last_snapshot_at.elapsed().as_millis() as u64,
+                });
                 if latest_frame.is_none()
                     && pending_cursor.is_none()
                     && !has_pending_acks
@@ -647,6 +657,8 @@ pub(super) fn open_remote_session_window(
                 };
                 let next_snapshot = if should_sync_snapshot {
                     last_snapshot_at = std::time::Instant::now();
+                    last_synced_chrome_revision = current_chrome_revision;
+                    last_synced_generation = Some(current_generation);
                     let mut s = session_for_pump.snapshot();
                     if let Some(did) = secondary_display_id {
                         s.active_display_id = Some(did);
