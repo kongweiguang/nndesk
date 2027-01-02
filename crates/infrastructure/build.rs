@@ -12,10 +12,10 @@ use std::{
 
 /// 候选的 macOS Objective-C 平台桥接文件列表（含虚拟屏、防窥幕布、透明光标抑制及可选剪贴板延迟承诺桥接）。
 const MACOS_OBJC_SOURCES: &[&str] = &[
-    "src/platform/mac_virtual_display.m",
-    "src/platform/mac_privacy_curtain.m",
-    "src/platform/mac_pasteboard_promise.m",
-    "src/platform/mac_cursor.m",
+    "src/platform/display_virtual/mac_virtual_display.m",
+    "src/platform/privacy_curtain/mac_privacy_curtain.m",
+    "src/platform/clipboard/mac_pasteboard_promise.m",
+    "src/platform/window_host/mac_cursor.m",
 ];
 
 /// 构建入口：注册 `.m` 源文件变更追踪，并按目标平台条件编译 Objective-C 静态库。
@@ -42,9 +42,10 @@ fn compile_macos_objc_bridges_if_needed() {
     }
 
     let manifest_dir = PathBuf::from(
-        env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set by Cargo"),
+        env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|e| panic!("CARGO_MANIFEST_DIR 未设置：{e}")),
     );
-    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR must be set by Cargo"));
+    let out_dir =
+        PathBuf::from(env::var("OUT_DIR").unwrap_or_else(|e| panic!("OUT_DIR 未设置：{e}")));
 
     let existing_sources: Vec<PathBuf> = MACOS_OBJC_SOURCES
         .iter()
@@ -65,7 +66,7 @@ fn compile_macos_objc_bridges_if_needed() {
         let stem = src
             .file_stem()
             .and_then(|s| s.to_str())
-            .expect("Objective-C bridge source must have valid UTF-8 stem");
+            .unwrap_or_else(|| panic!("Objective-C 桥接文件名必须是合法 UTF-8：{}", src.display()));
         let obj_path = out_dir.join(format!("{stem}.o"));
         compile_single_objc_file(
             &clang,
