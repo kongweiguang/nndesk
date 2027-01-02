@@ -367,7 +367,7 @@ impl MfHardwareEncoder {
             session: Some(ActiveMftEncoderSession {
                 events,
                 transform,
-                activate: guard.into_inner(),
+                activate: guard.into_inner()?,
             }),
             vp_converter: None,
             vp_scaler: None,

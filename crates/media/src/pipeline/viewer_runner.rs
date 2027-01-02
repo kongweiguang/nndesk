@@ -5,11 +5,17 @@
 //!
 //! @author kongweiguang
 
+#[path = "viewer_counters.rs"]
+pub(crate) mod counters;
+
+pub(crate) use counters::SharedViewerCounters;
+pub use counters::ViewerMediaStats;
+
 use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -20,8 +26,8 @@ use nndesk_application::{
     AppError, ShutdownDeadline,
     ports::media::{DecodedFrame, EncodedFrame, VideoDecoder},
 };
-use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_protocol::{FrameFlags, compute_frame_delay_ms};
+use nndesk_domain::VideoCodecKind;
+use nndesk_protocol::FrameFlags;
 use tracing::warn;
 
 use crate::{
@@ -49,150 +55,6 @@ pub type ViewerIdrNeededCallback = Arc<dyn Fn() + Send + Sync>;
 /// 解码器原地重建闭包签名：输入 `(codec, prefer_hardware)` 返回全新解码器实例。
 pub type DecoderRebuilder =
     Box<dyn FnMut(VideoCodecKind, bool) -> Result<Box<dyn VideoDecoder>, AppError> + Send>;
-
-/// 主控端解码管线运行统计快照（含单帧编码+解码微秒耗时，供 HUD 计算 `ms frm.`）。
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ViewerMediaStats {
-    pub decoded_frames: u64,
-    pub decode_errors: u64,
-    pub decoder_rebuilds: u64,
-    pub dropped_input_packets: u64,
-    pub overwritten_decoded_frames: u64,
-    pub last_encode_time_us: u32,
-    pub last_decode_time_us: u32,
-    /// 最近一次成功解码时实际解码器的编码标准。
-    pub active_codec: Option<VideoCodecKind>,
-    /// 当前实际解码器是否运行在硬件加速路径。
-    pub decoder_hardware: bool,
-    /// 最近一帧成功解码确认的色度抽样。
-    pub active_chroma: Option<ChromaSubsampling>,
-    /// 最近一帧成功解码确认的色深（HDR10 为 Bit10）。
-    pub active_color_depth: Option<ColorDepth>,
-    /// 当前已安装解码线程的实际编码标准（可能早于首帧成功解码更新）。
-    pub decoder_codec: Option<VideoCodecKind>,
-    /// 当前运行器启动/重建时安装的硬件解码偏好，供控制面校验偏好切换是否已真正落到该解码器。
-    pub prefer_hardware: bool,
-}
-
-impl ViewerMediaStats {
-    /// 计算最近一帧端到端编码+解码处理耗时 `ms frm.`（毫秒）。
-    pub fn frame_delay_ms(&self) -> f32 {
-        compute_frame_delay_ms(self.last_encode_time_us, self.last_decode_time_us)
-    }
-}
-
-pub(crate) struct SharedViewerCounters {
-    pub(crate) decoded_frames: AtomicU64,
-    pub(crate) decode_errors: AtomicU64,
-    pub(crate) decoder_rebuilds: AtomicU64,
-    pub(crate) dropped_input_packets: AtomicU64,
-    pub(crate) overwritten_decoded_frames: AtomicU64,
-    pub(crate) last_encode_time_us: AtomicU32,
-    pub(crate) last_decode_time_us: AtomicU32,
-    /// 0 = 未解码，1 = H.264，2 = HEVC，3 = AV1。
-    pub(crate) active_codec: AtomicU32,
-    /// 当前已安装解码器类型（用于控制面重建决策，避免与最近解码帧混淆）。
-    pub(crate) installed_codec: AtomicU32,
-    pub(crate) decoder_hardware: AtomicBool,
-    /// 0 = 未知，1 = 4:2:0，2 = 4:4:4。
-    pub(crate) active_chroma: AtomicU32,
-    pub(crate) active_hdr10: AtomicBool,
-    pub(crate) prefer_hardware: AtomicBool,
-}
-
-impl SharedViewerCounters {
-    /// 创建零初值的无锁主控端解码统计计数器集合。
-    fn new(prefer_hardware: bool) -> Self {
-        Self {
-            decoded_frames: AtomicU64::new(0),
-            decode_errors: AtomicU64::new(0),
-            decoder_rebuilds: AtomicU64::new(0),
-            dropped_input_packets: AtomicU64::new(0),
-            overwritten_decoded_frames: AtomicU64::new(0),
-            last_encode_time_us: AtomicU32::new(0),
-            last_decode_time_us: AtomicU32::new(0),
-            active_codec: AtomicU32::new(0),
-            installed_codec: AtomicU32::new(0),
-            decoder_hardware: AtomicBool::new(false),
-            active_chroma: AtomicU32::new(0),
-            active_hdr10: AtomicBool::new(false),
-            prefer_hardware: AtomicBool::new(prefer_hardware),
-        }
-    }
-
-    /// 编码标准映射为单字原子编码，供无锁跨线程读取。
-    fn codec_to_u32(codec: VideoCodecKind) -> u32 {
-        match codec {
-            VideoCodecKind::H264 => 1,
-            VideoCodecKind::Hevc => 2,
-            VideoCodecKind::Av1 => 3,
-        }
-    }
-
-    fn u32_to_codec(value: u32) -> Option<VideoCodecKind> {
-        match value {
-            1 => Some(VideoCodecKind::H264),
-            2 => Some(VideoCodecKind::Hevc),
-            3 => Some(VideoCodecKind::Av1),
-            _ => None,
-        }
-    }
-
-    /// 记录一帧实际解码成功后的编码器与帧头色彩真值。
-    pub(crate) fn record_decoded_format(
-        &self,
-        codec: VideoCodecKind,
-        decoder_hardware: bool,
-        is_chroma_444: bool,
-        is_hdr10: bool,
-    ) {
-        self.active_codec
-            .store(Self::codec_to_u32(codec), Ordering::Release);
-        self.decoder_hardware
-            .store(decoder_hardware, Ordering::Release);
-        self.active_chroma
-            .store(if is_chroma_444 { 2 } else { 1 }, Ordering::Release);
-        self.active_hdr10.store(is_hdr10, Ordering::Release);
-    }
-
-    /// 记录当前已安装到解码线程的编码器类型，供控制面判断是否需要重建解码器，
-    /// 避免仅凭最近成功解码帧的编码误拆已经完成切换的数据面。
-    pub(crate) fn record_installed_codec(&self, codec: Option<VideoCodecKind>) {
-        self.installed_codec
-            .store(codec.map_or(0, Self::codec_to_u32), Ordering::Release);
-    }
-
-    /// 采样一份当前时刻的无锁主控端统计快照。
-    fn snapshot(&self) -> ViewerMediaStats {
-        ViewerMediaStats {
-            decoded_frames: self.decoded_frames.load(Ordering::Relaxed),
-            decode_errors: self.decode_errors.load(Ordering::Relaxed),
-            decoder_rebuilds: self.decoder_rebuilds.load(Ordering::Relaxed),
-            dropped_input_packets: self.dropped_input_packets.load(Ordering::Relaxed),
-            overwritten_decoded_frames: self.overwritten_decoded_frames.load(Ordering::Relaxed),
-            last_encode_time_us: self.last_encode_time_us.load(Ordering::Relaxed),
-            last_decode_time_us: self.last_decode_time_us.load(Ordering::Relaxed),
-            active_codec: Self::u32_to_codec(self.active_codec.load(Ordering::Acquire)),
-            decoder_codec: Self::u32_to_codec(self.installed_codec.load(Ordering::Acquire)),
-            decoder_hardware: self.decoder_hardware.load(Ordering::Acquire),
-            prefer_hardware: self.prefer_hardware.load(Ordering::Acquire),
-            active_chroma: match self.active_chroma.load(Ordering::Acquire) {
-                1 => Some(ChromaSubsampling::Yuv420),
-                2 => Some(ChromaSubsampling::Yuv444),
-                _ => None,
-            },
-            active_color_depth: Self::u32_to_codec(self.active_codec.load(Ordering::Acquire)).map(
-                |_| {
-                    if self.active_hdr10.load(Ordering::Acquire) {
-                        ColorDepth::Bit10
-                    } else {
-                        ColorDepth::Bit8
-                    }
-                },
-            ),
-        }
-    }
-}
 
 /// 主控端独立解码 OS 线程运行器。
 pub struct ViewerMediaRunner {
@@ -528,19 +390,22 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
                     runtime.idr_guard.orphan_none_streak = 0;
                 }
 
+                let Some(decoder) = runtime.decoder.as_mut() else {
+                    runtime
+                        .counters
+                        .decode_errors
+                        .fetch_add(1, Ordering::Relaxed);
+                    warn!(
+                        frame_seq = packet.header.frame_seq,
+                        "解码器尚未就绪，跳过本帧并等待下一次重协商"
+                    );
+                    continue;
+                };
                 let decode_result = if let Some(pool) = &runtime.recycle_pool {
                     let mut pooled = pool.acquire_reusable_len(0);
-                    runtime
-                        .decoder
-                        .as_mut()
-                        .expect("解码器已确保匹配")
-                        .decode_into(&packet, pooled.as_vec_mut())
+                    decoder.decode_into(&packet, pooled.as_vec_mut())
                 } else {
-                    runtime
-                        .decoder
-                        .as_mut()
-                        .expect("解码器已确保匹配")
-                        .decode(&packet)
+                    decoder.decode(&packet)
                 };
                 if let Some(reason) =
                     runtime.evaluate_decode_result(decode_result, &packet, pkt_is_idr)

@@ -224,6 +224,9 @@ fn gpu_copy_texture_cache_rotates_4_distinct_slots_and_ayuv_hlsl_roundtrips_1px_
 /// 验证探测与硬解闭环、编码器先拆旧再复用设备重建、D3D11VA HEVC 4:2:0/4:4:4 回环与设备丢失自愈。
 #[test]
 fn d3d11va_hevc_420_444_loopback_device_lost_recovery_and_encoder_teardown_order() {
+    let _global_guard = crate::GLOBAL_CODEC_STATE_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     let va_probe = probe_d3d11va_hevc_support();
     let report = probe_local_codecs();
     if va_probe.main_nv12 {

@@ -298,8 +298,6 @@ impl NvencNativeEncoder {
         if enc_status != NV_ENC_SUCCESS {
             return Err(nvenc_err(api, session, "nvEncEncodePicture", enc_status));
         }
-        self.force_next_keyframe = false;
-        self.frame_index = self.frame_index.saturating_add(1);
 
         let mut lock = NvEncBuf::<1544>::with_version(NV_ENC_LOCK_BITSTREAM_VER);
         lock.write_ptr(8, self.handle.bitstream);
@@ -308,6 +306,9 @@ impl NvencNativeEncoder {
         if lock_status != NV_ENC_SUCCESS {
             return Err(nvenc_err(api, session, "nvEncLockBitstream", lock_status));
         }
+        // 仅在 `nvEncLockBitstream` 成功后清除强制关键帧与推进帧序号，避免锁失败丢失 IDR 恢复请求。
+        self.force_next_keyframe = false;
+        self.frame_index = self.frame_index.saturating_add(1);
 
         struct UnlockBitstreamGuard {
             api: &'static NvEncodeApi,

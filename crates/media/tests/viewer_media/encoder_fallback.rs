@@ -21,7 +21,7 @@ use nndesk_media::{
     set_hardware_codec_user_enabled,
 };
 
-static GUARD_LOCK: Mutex<()> = Mutex::new(());
+use crate::GLOBAL_CODEC_STATE_LOCK as GUARD_LOCK;
 
 /// 测试用编码器：记录被选配置与档次提示，并按需模拟可输出的 H.264/HEVC 帧。
 struct FakeEncoder {

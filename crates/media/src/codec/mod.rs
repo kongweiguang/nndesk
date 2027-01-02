@@ -162,6 +162,18 @@ pub(crate) fn encoder_vbv_bytes_for_half_second(bitrate_bps: u32) -> u32 {
     )
 }
 
+/// 计算 Windows 生产编码器统一码率预算三元组 `(mean_bps, max_bps, vbv_bytes)`（64 kbps／16 KiB 真源）。
+///
+/// 设计原因：消除 `win_mf_tuning`、`win_nvenc_config` 与 `win_nvenc_helpers` 中重复的码率换算逻辑，
+/// 使所有硬件编码器（NVENC/AMF/QSV/MF）共享唯一 canonical 预算真源。
+#[cfg(all(feature = "desktop", windows))]
+pub(crate) fn compute_canonical_rate_control_budget(bitrate_kbps: u32) -> (u32, u32, u32) {
+    let mean_bps = clamp_encoder_bitrate_bps(bitrate_kbps);
+    let max_bps = clamp_encoder_max_bitrate_bps(bitrate_kbps);
+    let vbv_bytes = encoder_vbv_bytes_for_half_second(mean_bps);
+    (mean_bps, max_bps, vbv_bytes)
+}
+
 pub use annex_b::{
     ANNEX_B_START_CODE, AccessUnitSummary, AnnexBNal, ParameterSetCache, ParameterSetUpdate,
     is_complete_random_access_unit,
@@ -466,5 +478,5 @@ impl DecoderFactory {
 }
 
 #[cfg(all(test, feature = "desktop"))]
-#[path = "../../tests/unit/encoder_bitrate_budget.rs"]
+#[path = "encoder_bitrate_budget_tests.rs"]
 mod encoder_bitrate_budget_tests;

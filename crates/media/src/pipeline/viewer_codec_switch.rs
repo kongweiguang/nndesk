@@ -6,11 +6,15 @@
 //!
 //! @author kongweiguang
 
+pub(crate) use crate::pipeline::viewer_runner::counters::{
+    CodecSwitchOutcome, CodecSwitchTracker, SharedCodecSwitchState, ViewerCommand,
+    coalesce_pending_viewer_commands,
+};
+
 use std::{
-    collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Instant,
 };
@@ -20,7 +24,6 @@ use nndesk_application::{
     ports::media::{DecodedFrame, EncodedFrame, VideoDecoder},
 };
 use nndesk_domain::VideoCodecKind;
-use nndesk_protocol::FrameFlags;
 use tracing::{error, info, warn};
 
 use crate::{
@@ -37,123 +40,6 @@ use crate::{
         viewer_runner::{DecoderRebuilder, SharedViewerCounters, ViewerIdrNeededCallback},
     },
 };
-
-pub(crate) enum ViewerCommand {
-    Packet(EncodedFrame),
-    Flush,
-    Stop,
-}
-
-/// 跨线程无锁暴露当前跨编解码器切换失败恢复态（`0 = 正常`，`1..=3 = 被阻断的目标编码`）。
-pub(crate) struct SharedCodecSwitchState {
-    blocked_codec: AtomicU8,
-    switch_failures: AtomicU64,
-}
-
-impl SharedCodecSwitchState {
-    /// 创建初始处于非阻断正常态的跨线程切换恢复追踪状态。
-    pub(crate) fn new() -> Self {
-        Self {
-            blocked_codec: AtomicU8::new(0),
-            switch_failures: AtomicU64::new(0),
-        }
-    }
-
-    /// 原子更新当前被显式阻断的异构目标编码类型（`None` 表示解除阻断）。
-    pub(crate) fn set_blocked(&self, codec: Option<VideoCodecKind>) {
-        let code = match codec {
-            None => 0,
-            Some(VideoCodecKind::H264) => 1,
-            Some(VideoCodecKind::Hevc) => 2,
-            Some(VideoCodecKind::Av1) => 3,
-        };
-        self.blocked_codec.store(code, Ordering::Release);
-    }
-
-    /// 记录一次跨协议热切换失败并将目标编码标记为阻断恢复态。
-    pub(crate) fn record_failure(&self, codec: VideoCodecKind) {
-        self.switch_failures.fetch_add(1, Ordering::Relaxed);
-        self.set_blocked(Some(codec));
-    }
-
-    /// 读取当前因跨协议切换失败而被阻断的目标编码类型。
-    pub(crate) fn blocked_codec(&self) -> Option<VideoCodecKind> {
-        match self.blocked_codec.load(Ordering::Acquire) {
-            1 => Some(VideoCodecKind::H264),
-            2 => Some(VideoCodecKind::Hevc),
-            3 => Some(VideoCodecKind::Av1),
-            _ => None,
-        }
-    }
-
-    /// 读取累计发生的跨编解码器切换失败次数。
-    pub(crate) fn failure_count(&self) -> u64 {
-        self.switch_failures.load(Ordering::Relaxed)
-    }
-}
-
-/// 跨编解码器一致性检查结果。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CodecSwitchOutcome {
-    /// 当前解码器与入站包协议完全一致，可安全送入解码。
-    Ready { switched: bool },
-    /// 跨编解码器切换失败处于显式恢复态：必须丢弃当前异构包并维持重协商/关键帧请求。
-    BlockedForeignPacket,
-}
-
-/// 解码线程本地跨协议切换退避追踪器，避免在切换失败期间对每个非关键帧重复初始化硬件。
-#[derive(Default)]
-pub(crate) struct CodecSwitchTracker {
-    failed_target: Option<VideoCodecKind>,
-    last_attempt_at: Option<Instant>,
-}
-
-impl CodecSwitchTracker {
-    /// 清空本地切换退避计时并同步解除跨线程阻断标志。
-    pub(crate) fn reset(&mut self, shared: &SharedCodecSwitchState) {
-        self.failed_target = None;
-        self.last_attempt_at = None;
-        shared.set_blocked(None);
-    }
-}
-
-/// 合并当前解码线程待处理指令队列，在严格不破坏 P 帧参考链的前提下实现 0ms 追平。
-pub(crate) fn coalesce_pending_viewer_commands(pending: &mut VecDeque<ViewerCommand>) {
-    if pending.len() <= 1 {
-        return;
-    }
-    if pending.iter().any(|cmd| matches!(cmd, ViewerCommand::Stop)) {
-        pending.clear();
-        pending.push_back(ViewerCommand::Stop);
-        return;
-    }
-    let start_offset = if let Some(last_flush) = pending
-        .iter()
-        .rposition(|cmd| matches!(cmd, ViewerCommand::Flush))
-    {
-        if last_flush > 0 {
-            pending.drain(..last_flush);
-        }
-        1usize
-    } else {
-        0usize
-    };
-    if let Some(last_idr) = pending
-        .iter()
-        .enumerate()
-        .skip(start_offset)
-        .rev()
-        .find_map(|(idx, cmd)| match cmd {
-            ViewerCommand::Packet(pkt) if (pkt.header.flags & FrameFlags::KEY_FRAME) != 0 => {
-                Some(idx)
-            }
-            _ => None,
-        })
-        && last_idr > start_offset
-    {
-        pending.drain(start_offset..last_idr);
-    }
-}
 
 /// 主控端解码线程运行期可变上下文与共享状态聚合体，消除长参数列表并内聚状态机转换。
 pub(crate) struct ViewerDecodeRuntime {

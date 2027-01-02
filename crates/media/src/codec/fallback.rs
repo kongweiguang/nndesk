@@ -44,33 +44,19 @@ impl EncoderFallbackReason {
 /// 单条视频流当前实际生效的编码与色彩格式。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EffectiveVideoFormat {
-    pub codec: VideoCodecKind,
-    pub chroma: ChromaSubsampling,
-    pub color_depth: ColorDepth,
-    pub hw_accelerated: bool,
-    pub fallback_reason: Option<EncoderFallbackReason>,
+    pub codec: VideoCodecKind, pub chroma: ChromaSubsampling, pub color_depth: ColorDepth,
+    pub hw_accelerated: bool, pub fallback_reason: Option<EncoderFallbackReason>,
 }
 
 impl EffectiveVideoFormat {
     /// 由编码标准与配置推导保守的生效格式；H.264 按产品策略强制 4:2:0 8-bit。
     pub fn baseline_for(codec: VideoCodecKind, config: &EncoderConfig) -> Self {
-        if codec == VideoCodecKind::H264 {
-            Self {
-                codec,
-                chroma: ChromaSubsampling::Yuv420,
-                color_depth: ColorDepth::Bit8,
-                hw_accelerated: false,
-                fallback_reason: None,
-            }
+        let (chroma, color_depth) = if codec == VideoCodecKind::H264 {
+            (ChromaSubsampling::Yuv420, ColorDepth::Bit8)
         } else {
-            Self {
-                codec,
-                chroma: config.chroma,
-                color_depth: config.color_depth,
-                hw_accelerated: false,
-                fallback_reason: None,
-            }
-        }
+            (config.chroma, config.color_depth)
+        };
+        Self { codec, chroma, color_depth, hw_accelerated: false, fallback_reason: None }
     }
 }
 
@@ -105,38 +91,18 @@ pub struct EncoderSelectionRequest {
 impl EncoderSelectionRequest {
     /// 构造常规启动/热重配请求。
     pub fn new(
-        codec: VideoCodecKind,
-        config: EncoderConfig,
-        prefer_hardware: bool,
-        peer_supported_codecs: Vec<VideoCodecKind>,
-        h264_profile_hint: H264ProfileHint,
+        codec: VideoCodecKind, config: EncoderConfig, prefer_hardware: bool,
+        peer_supported_codecs: Vec<VideoCodecKind>, h264_profile_hint: H264ProfileHint,
     ) -> Self {
-        Self {
-            codec,
-            config,
-            prefer_hardware,
-            peer_supported_codecs,
-            h264_profile_hint,
-            resume_after: None,
-        }
+        Self { codec, config, prefer_hardware, peer_supported_codecs, h264_profile_hint, resume_after: None }
     }
 
     /// 构造运行期持久失败后的下一候选恢复请求。
     pub fn for_recovery(
-        current: EffectiveVideoFormat,
-        config: EncoderConfig,
-        prefer_hardware: bool,
-        peer_supported_codecs: Vec<VideoCodecKind>,
-        h264_profile_hint: H264ProfileHint,
+        current: EffectiveVideoFormat, config: EncoderConfig, prefer_hardware: bool,
+        peer_supported_codecs: Vec<VideoCodecKind>, h264_profile_hint: H264ProfileHint,
     ) -> Self {
-        Self {
-            codec: current.codec,
-            config,
-            prefer_hardware,
-            peer_supported_codecs,
-            h264_profile_hint,
-            resume_after: Some(current),
-        }
+        Self { codec: current.codec, config, prefer_hardware, peer_supported_codecs, h264_profile_hint, resume_after: Some(current) }
     }
 }
 
@@ -413,11 +379,9 @@ pub fn select_encoder(
     }
 
     let mut saw_hardware_failure = false;
-    let saw_codec_skip = request.codec == VideoCodecKind::Av1
-        || (!request.peer_supported_codecs.is_empty()
-            && !request.peer_supported_codecs.contains(&request.codec));
     let mut last_error: Option<AppError> = None;
     let mut attempted = 0usize;
+    let req_norm = normalize_candidate_config(request.codec, &request.config, false);
 
     for candidate in &candidates {
         if cancelled.is_some_and(|is_cancelled| is_cancelled()) {
@@ -429,13 +393,11 @@ pub fn select_encoder(
         let built = match override_ctor {
             Some(ctor) => ctor(candidate),
             None => match candidate.backend {
-                EncoderBackendChoice::Hardware => {
-                    EncoderFactory::create_hardware_with_profile_hint(
-                        candidate.codec,
-                        candidate.config.clone(),
-                        candidate.profile_hint,
-                    )
-                }
+                EncoderBackendChoice::Hardware => EncoderFactory::create_hardware_with_profile_hint(
+                    candidate.codec,
+                    candidate.config.clone(),
+                    candidate.profile_hint,
+                ),
                 EncoderBackendChoice::OpenH264Software => {
                     EncoderFactory::create_software_h264(candidate.config.clone())
                 }
@@ -444,16 +406,13 @@ pub fn select_encoder(
         match built {
             Ok((backend, encoder)) => {
                 let wants_hw = candidate.backend == EncoderBackendChoice::Hardware;
-                let codec_matches = encoder.kind() == candidate.codec;
                 let accel_matches = if wants_hw {
                     backend.is_hardware() && encoder.is_hardware()
                 } else {
                     !backend.is_hardware() && !encoder.is_hardware()
                 };
-                if !codec_matches || !accel_matches {
-                    if wants_hw && !accel_matches {
-                        saw_hardware_failure = true;
-                    }
+                if encoder.kind() != candidate.codec || !accel_matches {
+                    saw_hardware_failure |= wants_hw && !accel_matches;
                     tracing::warn!(
                         requested = ?candidate.codec,
                         produced = ?encoder.kind(),
@@ -461,55 +420,35 @@ pub fn select_encoder(
                         is_hardware = encoder.is_hardware(),
                         "候选编码器返回的编码标准或硬软属性不符合策略，释放后继续下一候选"
                     );
-                    drop(encoder);
                     continue;
                 }
-                let effective_hw = backend.is_hardware() && encoder.is_hardware();
                 let mut effective =
                     EffectiveVideoFormat::baseline_for(candidate.codec, &candidate.config);
-                if let Some(negotiated) = encoder.negotiated_config()
+                let negotiated = encoder.negotiated_config();
+                if let Some(ref neg) = negotiated
                     && candidate.codec != VideoCodecKind::H264
                 {
-                    effective.chroma = negotiated.chroma;
-                    effective.color_depth = negotiated.color_depth;
+                    effective.chroma = neg.chroma;
+                    effective.color_depth = neg.color_depth;
                 }
-                effective.hw_accelerated = effective_hw;
-                let mut reason = if candidate.codec != request.codec {
-                    let _ = saw_codec_skip;
+                effective.hw_accelerated = backend.is_hardware() && encoder.is_hardware();
+                let cand_norm = normalize_candidate_config(candidate.codec, &candidate.config, false);
+                effective.fallback_reason = if candidate.codec != request.codec {
                     Some(EncoderFallbackReason::CodecUnavailable)
                 } else if candidate.backend == EncoderBackendChoice::OpenH264Software
                     && request.prefer_hardware
                     && saw_hardware_failure
                 {
                     Some(EncoderFallbackReason::HardwareUnavailable)
-                } else if let Some(negotiated) = encoder.negotiated_config()
-                    && (negotiated.chroma
-                        != normalize_candidate_config(candidate.codec, &candidate.config, false)
-                            .chroma
-                        || negotiated.color_depth
-                            != normalize_candidate_config(
-                                candidate.codec,
-                                &candidate.config,
-                                false,
-                            )
-                            .color_depth)
+                } else if negotiated.as_ref().is_some_and(|n| {
+                    n.chroma != cand_norm.chroma || n.color_depth != cand_norm.color_depth
+                }) || (effective.chroma != req_norm.chroma
+                    || effective.color_depth != req_norm.color_depth)
                 {
                     Some(EncoderFallbackReason::FormatUnavailable)
                 } else {
                     None
                 };
-                if reason.is_none()
-                    && candidate.codec == request.codec
-                    && (effective.chroma
-                        != normalize_candidate_config(request.codec, &request.config, false).chroma
-                        || effective.color_depth
-                            != normalize_candidate_config(request.codec, &request.config, false)
-                                .color_depth)
-                {
-                    reason = Some(EncoderFallbackReason::FormatUnavailable);
-                }
-                effective.fallback_reason = reason;
-                // 同步回填真实协商落地的色度与位深，防止上层缓存的 `encoder_config` 继续沿用已降级请求值。
                 let mut selected_cfg = candidate.config.clone();
                 selected_cfg.chroma = effective.chroma;
                 selected_cfg.color_depth = effective.color_depth;
@@ -522,9 +461,7 @@ pub fn select_encoder(
                 });
             }
             Err(err) => {
-                if candidate.backend == EncoderBackendChoice::Hardware {
-                    saw_hardware_failure = true;
-                }
+                saw_hardware_failure |= candidate.backend == EncoderBackendChoice::Hardware;
                 tracing::warn!(
                     codec = ?candidate.codec,
                     backend = ?candidate.backend,

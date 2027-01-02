@@ -3,11 +3,14 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    ffi::{c_int, c_void},
-    ptr,
-    sync::OnceLock,
+#[path = "win_nvenc_device.rs"]
+mod device;
+
+pub(crate) use device::{
+    create_nvidia_d3d11_device, open_nvenc_session, query_encode_cap, session_supports_codec_guid,
 };
+
+use std::{ffi::c_void, ptr, sync::OnceLock};
 
 use nndesk_application::{
     AppError,
@@ -16,48 +19,35 @@ use nndesk_application::{
 use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use windows::{
     Win32::Graphics::{
-        Direct3D::{
-            D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
-            D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
-        },
         Direct3D11::{
-            D3D11_BIND_RENDER_TARGET, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
-            D3D11_USAGE_DEFAULT, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
-            ID3D11Multithread, ID3D11RenderTargetView, ID3D11Texture2D,
+            D3D11_BIND_RENDER_TARGET, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device,
+            ID3D11RenderTargetView, ID3D11Texture2D,
         },
-        Dxgi::{
-            Common::{DXGI_FORMAT, DXGI_FORMAT_AYUV, DXGI_FORMAT_P010, DXGI_SAMPLE_DESC},
-            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND, IDXGIAdapter1,
-            IDXGIFactory1,
-        },
+        Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_AYUV, DXGI_FORMAT_P010, DXGI_SAMPLE_DESC},
     },
-    core::{GUID, Interface},
+    core::GUID,
 };
 
 use crate::codec::{
-    clamp_encoder_bitrate_bps, clamp_encoder_max_bitrate_bps, encoder_vbv_bytes_for_half_second,
+    compute_canonical_rate_control_budget as canonical_rate_budget_bytes,
     resolve_encoder_bitrate_bps, resolve_encoder_max_bitrate_bps, resolve_encoder_vbv_bits,
     win_d3d11_shader::{create_ayuv_render_target_texture, create_ayuv_rtv},
     win_mf_tuning::NegotiatedInputFormat,
     win_nvenc_ffi::{
         NV_ENC_BUFFER_FORMAT_AYUV, NV_ENC_BUFFER_FORMAT_NV12, NV_ENC_BUFFER_FORMAT_YUV420_10BIT,
-        NV_ENC_CAPS_PARAM_VER, NV_ENC_CAPS_SUPPORT_10BIT_ENCODE, NV_ENC_CAPS_SUPPORT_YUV444_ENCODE,
+        NV_ENC_CAPS_SUPPORT_10BIT_ENCODE, NV_ENC_CAPS_SUPPORT_YUV444_ENCODE,
         NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_CONFIG_VER,
-        NV_ENC_DEVICE_TYPE_DIRECTX, NV_ENC_H264_ENTROPY_CODING_MODE_CABAC,
-        NV_ENC_H264_PROFILE_HIGH_444_GUID, NV_ENC_H264_PROFILE_HIGH_GUID,
-        NV_ENC_HEVC_PROFILE_FREXT_GUID, NV_ENC_HEVC_PROFILE_MAIN_GUID,
-        NV_ENC_HEVC_PROFILE_MAIN10_GUID, NV_ENC_INITIALIZE_PARAMS_VER, NV_ENC_MULTI_PASS_DISABLED,
-        NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER, NV_ENC_PARAMS_RC_CBR, NV_ENC_PARAMS_RC_VBR,
-        NV_ENC_PRESET_CONFIG_VER, NV_ENC_PRESET_P1_GUID, NV_ENC_PRESET_P3_GUID, NV_ENC_SUCCESS,
-        NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, NV_ENC_VUI_COLOR_PRIMARIES_BT709,
-        NV_ENC_VUI_MATRIX_COEFFS_BT709, NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709, NVENCAPI_VERSION,
-        NvEncBuf, NvEncodeApi, load_nvenc_api, nvenc_err,
+        NV_ENC_H264_ENTROPY_CODING_MODE_CABAC, NV_ENC_H264_PROFILE_HIGH_444_GUID,
+        NV_ENC_H264_PROFILE_HIGH_GUID, NV_ENC_HEVC_PROFILE_FREXT_GUID,
+        NV_ENC_HEVC_PROFILE_MAIN_GUID, NV_ENC_HEVC_PROFILE_MAIN10_GUID,
+        NV_ENC_INITIALIZE_PARAMS_VER, NV_ENC_MULTI_PASS_DISABLED, NV_ENC_PARAMS_RC_CBR,
+        NV_ENC_PARAMS_RC_VBR, NV_ENC_PRESET_CONFIG_VER, NV_ENC_PRESET_P1_GUID,
+        NV_ENC_PRESET_P3_GUID, NV_ENC_SUCCESS, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
+        NV_ENC_VUI_COLOR_PRIMARIES_BT709, NV_ENC_VUI_MATRIX_COEFFS_BT709,
+        NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709, NvEncBuf, NvEncodeApi, load_nvenc_api,
+        nvenc_err,
     },
 };
-
-/// NVIDIA PCI VendorId（仅在真实 NVIDIA GPU 上激活原生 NVENC，非 NVIDIA 显卡自动透明回退）。
-const PCI_VENDOR_NVIDIA: u32 = 0x10DE;
 
 /// NVIDIA NVENC H.264 Baseline Profile GUID（`0727bcaa-78c4-4c83-8c2f-ef3dff267c6a`，无 B 帧、无 8x8 DCT、无 CABAC）。
 pub const NV_ENC_H264_PROFILE_BASELINE_GUID: GUID = GUID::from_values(
@@ -249,130 +239,6 @@ fn probe_native_nvenc_capabilities_uncached() -> Option<NativeNvencCapabilities>
     })
 }
 
-/// 在 NVIDIA 硬件适配器（PCI VendorId `0x10DE`）上创建开启视频与多线程保护的 D3D11 设备。
-pub(crate) fn create_nvidia_d3d11_device() -> Result<(ID3D11Device, ID3D11DeviceContext), AppError>
-{
-    // SAFETY: 仅枚举 DXGI 硬件适配器并精准匹配 NVIDIA VendorId。
-    unsafe {
-        let factory: IDXGIFactory1 = CreateDXGIFactory1()
-            .map_err(|err| AppError::Media(format!("CreateDXGIFactory1 失败：{err}")))?;
-        let mut idx = 0u32;
-        let mut nvidia_adapter: Option<IDXGIAdapter1> = None;
-        loop {
-            let adapter = match factory.EnumAdapters1(idx) {
-                Ok(a) => a,
-                Err(err) if err.code() == DXGI_ERROR_NOT_FOUND => break,
-                Err(_) => break,
-            };
-            if let Ok(desc) = adapter.GetDesc1()
-                && (desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) == 0
-                && desc.VendorId == PCI_VENDOR_NVIDIA
-            {
-                nvidia_adapter = Some(adapter);
-                break;
-            }
-            idx += 1;
-        }
-        let adapter = nvidia_adapter
-            .ok_or_else(|| AppError::Media("未检测到 NVIDIA 硬件 DXGI 适配器".to_owned()))?;
-        let levels = [
-            D3D_FEATURE_LEVEL_11_1,
-            D3D_FEATURE_LEVEL_11_0,
-            D3D_FEATURE_LEVEL_10_1,
-            D3D_FEATURE_LEVEL_10_0,
-        ];
-        let mut device = None;
-        let mut context = None;
-        D3D11CreateDevice(
-            &adapter,
-            D3D_DRIVER_TYPE_UNKNOWN,
-            Default::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-            Some(&levels),
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            Some(&mut context),
-        )
-        .map_err(|err| {
-            AppError::Media(format!("为原生 NVENC 创建 NVIDIA D3D11 设备失败：{err}"))
-        })?;
-        let device =
-            device.ok_or_else(|| AppError::Media("D3D11CreateDevice 未返回设备".to_owned()))?;
-        let context =
-            context.ok_or_else(|| AppError::Media("D3D11CreateDevice 未返回上下文".to_owned()))?;
-        if let Ok(mt) = device.cast::<ID3D11Multithread>() {
-            let _ = mt.SetMultithreadProtected(true);
-        }
-        Ok((device, context))
-    }
-}
-
-/// 打开绑定至 NVIDIA `ID3D11Device` 的原生 NVENC 编码会话。
-pub(crate) fn open_nvenc_session(
-    api: &NvEncodeApi,
-    device: &ID3D11Device,
-) -> Result<*mut c_void, AppError> {
-    let mut open = NvEncBuf::<1552>::with_version(NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER);
-    open.write_u32(4, NV_ENC_DEVICE_TYPE_DIRECTX);
-    open.write_ptr(8, device.as_raw());
-    open.write_u32(24, NVENCAPI_VERSION);
-    let mut session = ptr::null_mut();
-    // SAFETY: 传入有效 NVIDIA `ID3D11Device` 与精确 ABI 尺寸/版本；若被同进程 NVIDIA MFT 覆写过 DLL 版本状态则自动重刷 v12.0 重试。
-    let mut status = unsafe { (api.open_encode_session_ex)(open.as_mut_ptr(), &mut session) };
-    if status == 15 {
-        api.refresh_v12_instance();
-        session = ptr::null_mut();
-        status = unsafe { (api.open_encode_session_ex)(open.as_mut_ptr(), &mut session) };
-    }
-    if status != NV_ENC_SUCCESS || session.is_null() {
-        return Err(nvenc_err(
-            api,
-            ptr::null_mut(),
-            "nvEncOpenEncodeSessionEx",
-            status,
-        ));
-    }
-    Ok(session)
-}
-
-/// 检查当前 NVENC 会话是否支持给定编码标准 GUID。
-pub(crate) fn session_supports_codec_guid(
-    api: &NvEncodeApi,
-    session: *mut c_void,
-    target: GUID,
-) -> Result<bool, AppError> {
-    let mut count = 0u32;
-    // SAFETY: 查询编码 GUID 数量并读取列表。
-    let s1 = unsafe { (api.get_encode_guid_count)(session, &mut count) };
-    if s1 != NV_ENC_SUCCESS || count == 0 {
-        return Ok(false);
-    }
-    let mut guids = vec![GUID::zeroed(); count as usize];
-    let mut returned = 0u32;
-    let s2 = unsafe { (api.get_encode_guids)(session, guids.as_mut_ptr(), count, &mut returned) };
-    if s2 != NV_ENC_SUCCESS {
-        return Err(nvenc_err(api, session, "nvEncGetEncodeGUIDs", s2));
-    }
-    Ok(guids[..returned as usize].contains(&target))
-}
-
-/// 查询指定编码标准与能力键的整型返回值。
-pub(crate) fn query_encode_cap(
-    api: &NvEncodeApi,
-    session: *mut c_void,
-    codec_guid: GUID,
-    cap: u32,
-) -> i32 {
-    let mut param = NvEncBuf::<256>::with_version(NV_ENC_CAPS_PARAM_VER);
-    param.write_u32(4, cap);
-    let mut val: c_int = 0;
-    // SAFETY: 只读查询编码器能力。
-    let status =
-        unsafe { (api.get_encode_caps)(session, codec_guid, param.as_mut_ptr(), &mut val) };
-    if status == NV_ENC_SUCCESS { val } else { 0 }
-}
-
 /// 按请求色度/色深、H.264 档次约束与真实硬件能力协商最终 NVENC D3D11 表面格式（不虚报、不崩溃）。
 pub(crate) fn negotiate_nvenc_format(
     codec: VideoCodecKind,
@@ -433,10 +299,8 @@ pub fn compute_rate_control_budget(cfg: &EncoderConfig) -> (u32, u32, u32) {
 /// 设计原因：生产路径统一使用 64 kbps／16 KiB canonical 真源，避免公共兼容 wrapper
 /// 把低预算多屏份额抬高或把 VBV 地板改回 8 KiB；初始化与热重配均只消费此函数。
 pub(crate) fn compute_canonical_rate_control_budget(cfg: &EncoderConfig) -> (u32, u32, u32) {
-    let mean_bps = clamp_encoder_bitrate_bps(cfg.bitrate_kbps);
-    let max_bps = clamp_encoder_max_bitrate_bps(cfg.bitrate_kbps);
-    let vbv_bits = encoder_vbv_bytes_for_half_second(mean_bps).saturating_mul(8);
-    (mean_bps, max_bps, vbv_bits)
+    let (mean_bps, max_bps, vbv_bytes) = canonical_rate_budget_bytes(cfg.bitrate_kbps);
+    (mean_bps, max_bps, vbv_bytes.saturating_mul(8))
 }
 
 /// 拉取官方预设基线并构建超低延迟零 B 帧 `NV_ENC_CONFIG` + `NV_ENC_INITIALIZE_PARAMS`。

@@ -70,6 +70,7 @@ impl MacVtZeroCopyEncoder {
             shared: Box::new(AsyncZeroCopyShared {
                 clock_origin: Instant::now(),
                 mutex: Mutex::new(AsyncZeroCopyInner::new()),
+                payload_pool: Mutex::new(Vec::with_capacity(4)),
                 waker,
             }),
             codec,

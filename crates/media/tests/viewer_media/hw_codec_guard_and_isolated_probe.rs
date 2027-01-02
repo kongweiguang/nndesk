@@ -5,7 +5,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -28,7 +28,7 @@ use nndesk_media::{
     software_only_codec_probe_report,
 };
 
-static GLOBAL_GUARD_TEST_LOCK: Mutex<()> = Mutex::new(());
+use crate::GLOBAL_CODEC_STATE_LOCK as GLOBAL_GUARD_TEST_LOCK;
 
 /// 伪子进程测试显式模拟「平台支持硬件」，让 POSIX 崩溃、超时和管道排空用例在 Linux 上仍真实执行。
 /// 真实 Linux 的平台短路由 `platform_hw_codec_support.rs` 单独验证，不能在这里被测试替身绕过。

@@ -140,7 +140,10 @@ impl D3d11AyuvToBgraConverter {
             )));
         }
         self.ensure_surfaces(width, height)?;
-        let s = self.surfaces.as_ref().expect("surfaces ensured");
+        let s = self
+            .surfaces
+            .as_ref()
+            .ok_or_else(|| AppError::Media("AYUV 着色器表面池未就绪".to_owned()))?;
         let subresource = array_slice.saturating_mul(desc.MipLevels.max(1));
         let crop_box = D3D11_BOX {
             left: 0,
@@ -214,7 +217,7 @@ impl D3d11AyuvToBgraConverter {
         let staging = self
             .surfaces
             .as_ref()
-            .expect("surfaces ensured")
+            .ok_or_else(|| AppError::Media("AYUV 着色器 Staging 缓冲未就绪".to_owned()))?
             .bgra_staging_tex
             .clone();
         let row_bytes = (width as usize) * 4;
