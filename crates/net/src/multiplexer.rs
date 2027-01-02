@@ -15,9 +15,9 @@ use std::{
 
 use bytes::Bytes;
 use iroh::endpoint::Connection;
+use nndesk_core::{AppError, executor::ShutdownDeadline};
 use nndesk_proto::BulkChannelKind;
 use nndesk_proto::EndpointIdentity;
-use nndesk_session_core::{AppError, executor::ShutdownDeadline};
 use tokio::{
     sync::{Mutex, mpsc},
     task::JoinHandle,
@@ -58,7 +58,7 @@ pub struct IrohPeerTransport {
     pub(crate) bulk_rx: Mutex<
         mpsc::Receiver<(
             BulkChannelKind,
-            Box<dyn nndesk_session_core::ports::transport::BulkStream>,
+            Box<dyn nndesk_core::ports::transport::BulkStream>,
         )>,
     >,
     pub(crate) stats_tracker: FastMutex<ConnectionStatsTracker>,

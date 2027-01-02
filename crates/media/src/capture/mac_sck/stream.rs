@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::{AppError, ports::media::CursorInfo};
 use nndesk_proto::CursorCaptureMode;
-use nndesk_session_core::{AppError, ports::media::CursorInfo};
 use tracing::warn;
 
 use super::{

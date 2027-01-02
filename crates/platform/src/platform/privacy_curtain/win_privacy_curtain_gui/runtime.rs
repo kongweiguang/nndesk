@@ -98,7 +98,7 @@ impl CurtainRuntime {
     pub(super) fn apply_mode(
         &mut self,
         token: PrivacyTransitionToken,
-        ticket: Option<nndesk_session_core::SecurityCommandTicket>,
+        ticket: Option<nndesk_core::SecurityCommandTicket>,
     ) -> Result<PrivacyApplyOutcome, InfraError> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.cmd_tx
@@ -141,7 +141,7 @@ impl CurtainRuntime {
     pub(super) fn enqueue_compensation(
         &self,
         token: PrivacyTransitionToken,
-        ticket: Option<nndesk_session_core::SecurityCommandTicket>,
+        ticket: Option<nndesk_core::SecurityCommandTicket>,
     ) {
         if self
             .cmd_tx

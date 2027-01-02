@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::storage::{AppSettings, SettingsStore},
 };

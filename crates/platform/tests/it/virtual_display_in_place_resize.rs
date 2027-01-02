@@ -4,14 +4,12 @@
 
 use std::sync::{Arc, Mutex};
 
+use nndesk_core::ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec};
 use nndesk_platform::{
     DisplayAdapterInfo, IddDriverProtocol, InfraError, PluggedIddSlot, SystemVirtualDisplayPort,
     VirtualDisplayDriverBackend,
 };
 use nndesk_proto::{VirtualDisplayDriverKind, VirtualDisplayMode};
-use nndesk_session_core::ports::media::{
-    VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec,
-};
 use tempfile::tempdir;
 
 #[derive(Default)]

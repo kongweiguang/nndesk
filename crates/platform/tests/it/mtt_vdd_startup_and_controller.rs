@@ -14,6 +14,10 @@ use std::{
     time::Duration,
 };
 
+use nndesk_core::{
+    AppError,
+    ports::media::{VirtualDisplayHandle, VirtualDisplaySpec},
+};
 use nndesk_platform::{
     DisplayAdapterInfo, DisplayModeCandidate, IddDriverController, IddDriverProtocol,
     IddDriverTransport, InfraError, MttVddCcdPort, MttVddCountOutcome, MttVddDisplayEnumeratorPort,
@@ -21,10 +25,6 @@ use nndesk_platform::{
     PluggedIddSlot, SystemVirtualDisplayPort, VirtualDisplayDiagKind, VirtualDisplayDiagnostic,
     VirtualDisplayDriverBackend, VirtualDisplayDriverKind, VirtualDisplayMountMode,
     should_fallback_after_plug_diagnostic, virtual_display_state_path,
-};
-use nndesk_session_core::{
-    AppError,
-    ports::media::{VirtualDisplayHandle, VirtualDisplaySpec},
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

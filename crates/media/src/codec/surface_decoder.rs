@@ -1,7 +1,7 @@
 //! 零拷贝视频表面解码器抽象（`SurfaceVideoDecoder`）与通用 CPU 解码适配器。
 //!
 //! 设计原因与取舍：
-//! - 保持 `nndesk_session_core::ports::media::VideoDecoder` 领域端口零平台依赖；
+//! - 保持 `nndesk_core::ports::media::VideoDecoder` 领域端口零平台依赖；
 //! - 在媒体实现层引入 `SurfaceVideoDecoder` 扩展 trait，使 `ViewerMediaRunner` 在绑定
 //!   `latest_surface_slot` 时直接走 `decode_surface()`，硬解路径完全跳过 NV12 -> BGRA8 CPU 回读；
 //! - 软解（OpenH264）或任意传统 `Box<dyn VideoDecoder>` 通过 `CpuSurfaceDecoderAdapter` 自动
@@ -9,11 +9,11 @@
 //!
 //! @author kongweiguang
 
-use nndesk_proto::VideoCodecKind;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{DecodedFrame, EncodedFrame, VideoDecoder},
 };
+use nndesk_proto::VideoCodecKind;
 
 use crate::frame_pool::DecodedSurface;
 
@@ -164,8 +164,8 @@ pub(crate) fn create_surface_decoder(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nndesk_core::ports::media::PixelFormat;
     use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-    use nndesk_session_core::ports::media::PixelFormat;
 
     struct DummyCpuDecoder;
 

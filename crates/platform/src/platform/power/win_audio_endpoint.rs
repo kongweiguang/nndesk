@@ -18,8 +18,8 @@ use std::{
 };
 
 use chrono::Utc;
+use nndesk_core::{AppError, ports::audio::AudioEndpointPort};
 use nndesk_proto::AudioDeviceBrief;
-use nndesk_session_core::{AppError, ports::audio::AudioEndpointPort};
 
 pub use self::backend::{
     AudioEndpointBackend, WindowsPolicyConfigBackend, enumerate_paired_virtual_mics,

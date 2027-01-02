@@ -40,11 +40,11 @@ pub mod win_wgc;
 mod win_wgc_d3d;
 pub mod win_wgc_popup;
 
-use nndesk_proto::CursorCaptureMode;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{DisplayInfo, InputInjector, ScreenCapturer},
 };
+use nndesk_proto::CursorCaptureMode;
 
 use crate::frame_pool::FrameBufferPool;
 

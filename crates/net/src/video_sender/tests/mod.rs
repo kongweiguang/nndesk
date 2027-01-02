@@ -15,9 +15,9 @@ use iroh::{
     Endpoint, RelayMode,
     endpoint::{QuicTransportConfig, VarInt, presets},
 };
+use nndesk_core::ports::transport::TransportEndpoint;
 use nndesk_proto::domain::stream::DisplayBudgetAssignment;
 use nndesk_proto::{FrameFlags, PROTOCOL_ALPN, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::ports::transport::TransportEndpoint;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 

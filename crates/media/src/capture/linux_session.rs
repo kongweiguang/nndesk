@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nndesk_session_core::ports::media::DisplayInfo;
+use nndesk_core::ports::media::DisplayInfo;
 
 /// XDG Desktop Portal `persist_mode = 2`（持久化权限直至用户显式撤销）。
 pub const PORTAL_PERSIST_UNTIL_REVOKED: u32 = 2;

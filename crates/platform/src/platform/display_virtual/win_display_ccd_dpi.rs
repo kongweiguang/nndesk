@@ -18,7 +18,7 @@ mod win_impl {
         sync::{Mutex, MutexGuard, OnceLock},
     };
 
-    use nndesk_session_core::ports::system::DisplayModeDescriptor;
+    use nndesk_core::ports::system::DisplayModeDescriptor;
     use windows::Win32::Graphics::Gdi::DISP_CHANGE_SUCCESSFUL;
 
     use crate::{

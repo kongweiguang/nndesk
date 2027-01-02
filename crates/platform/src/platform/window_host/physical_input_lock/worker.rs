@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use nndesk_session_core::{AppError, ports::system::PlatformInputLockExecutor};
+use nndesk_core::{AppError, ports::system::PlatformInputLockExecutor};
 
 use crate::error::InfraError;
 
@@ -30,11 +30,11 @@ pub(super) struct WorkerContext {
 
 /// 校验显式票据（或未带票据时的线程局部代次）并转换为基础设施错误。
 fn ensure_input_lock_allowed(
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
 ) -> Result<(), InfraError> {
     let res = match ticket {
         Some(ticket) => ticket.check(),
-        None => nndesk_session_core::ensure_platform_security_effect_allowed(),
+        None => nndesk_core::ensure_platform_security_effect_allowed(),
     };
     res.map_err(|err| InfraError::SystemControl {
         action: "lock_remote_input",
@@ -47,7 +47,7 @@ fn ensure_input_lock_allowed(
 fn perform_block(
     context: &WorkerContext,
     locked: bool,
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
 ) -> Result<(), InfraError> {
     ensure_input_lock_allowed(ticket)?;
     if let Some(executor) = &context.executor {
@@ -195,7 +195,7 @@ pub(super) fn run_lock_worker(rx: mpsc::Receiver<InputLockCommand>, context: Wor
 fn handle_lock(
     context: &WorkerContext,
     owner: &str,
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
 ) -> Result<(), InfraError> {
     ensure_input_lock_allowed(ticket)?;
     let mut state = context.ledger.lock().unwrap_or_else(|p| p.into_inner());
@@ -223,7 +223,7 @@ fn handle_lock(
 fn handle_unlock_owner(
     context: &WorkerContext,
     owner: &str,
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
 ) -> Result<(), InfraError> {
     ensure_input_lock_allowed(ticket)?;
     enum UnlockDecision {
@@ -307,7 +307,7 @@ fn handle_unlock_all(context: &WorkerContext) -> Result<(), InfraError> {
 /// 恢复重试：若仍有有效 owner（如 A 失败后 B 正常加锁），绝不解除当前有效锁；仅无有效 owner 时重试。
 fn handle_retry_release(
     context: &WorkerContext,
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
 ) -> Result<(), InfraError> {
     ensure_input_lock_allowed(ticket)?;
     let (pending, has_active) = {

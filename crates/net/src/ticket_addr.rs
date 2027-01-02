@@ -7,12 +7,12 @@ use std::{net::SocketAddr, str::FromStr};
 
 use iroh::address_lookup::UserData;
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, Watcher as _};
-use nndesk_proto::{DeviceOs, EndpointIdentity};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     directory::{ShareTicket, device_service::SHARE_TICKET_PREFIX},
     ports::transport::{PeerAddress, RelayPolicy},
 };
+use nndesk_proto::{DeviceOs, EndpointIdentity};
 
 use crate::{
     endpoint_builder::parse_relay_policy_urls,

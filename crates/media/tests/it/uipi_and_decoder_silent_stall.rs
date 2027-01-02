@@ -10,13 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_media::ViewerMediaRunner;
-use nndesk_proto::VideoCodecKind;
-use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError, ShutdownDeadline,
     ports::media::{DecodedFrame, EncodedFrame, PixelFormat, VideoDecoder},
 };
+use nndesk_media::ViewerMediaRunner;
+use nndesk_proto::VideoCodecKind;
+use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 
 #[cfg(windows)]
 use nndesk_media::input::win_sendinput::{

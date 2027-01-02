@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_session_core::{AppError, ports::media::CaptureOutcome};
+use nndesk_core::{AppError, ports::media::CaptureOutcome};
 use tracing::error;
 
 use super::{

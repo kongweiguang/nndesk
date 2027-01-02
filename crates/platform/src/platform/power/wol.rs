@@ -7,8 +7,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+use nndesk_core::{AppError, ports::system::WakeOnLanPort};
 use nndesk_proto::{MacAddress, WakeOnLanConfig};
-use nndesk_session_core::{AppError, ports::system::WakeOnLanPort};
 use tokio::net::UdpSocket;
 
 use crate::error::InfraError;

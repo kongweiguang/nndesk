@@ -12,9 +12,9 @@ use std::{
     time::Instant,
 };
 
+use nndesk_core::ports::transport::PeerConnectionStats;
 use nndesk_proto::{ControlMessage, MAX_DIAG_PROBE_PAYLOAD_BYTES, xorshift64_payload};
 use nndesk_proto::{LinkPathMode, PeerNetEnvSnapshot, TransportPathKind};
-use nndesk_session_core::ports::transport::PeerConnectionStats;
 use tokio::sync::oneshot;
 
 const HOST_ECHO_SEED_SALT: u64 = 0xD1A6_5EED_CAFE_BABE;

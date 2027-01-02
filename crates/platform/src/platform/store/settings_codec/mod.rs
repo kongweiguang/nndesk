@@ -11,16 +11,16 @@
 mod decode;
 
 use decode::decode_settings;
-use nndesk_proto::{
-    AccessMode, BitrateMode, ChromaSubsampling, ColorDepth, CursorMode, PinRotationPolicy,
-    QualityPreset, VideoCodecKind,
-};
-use nndesk_session_core::ports::{
+use nndesk_core::ports::{
     storage::{
         AppSettings, DEFAULT_CUSTOM_RELAY_CAP_BITRATE_KBPS, LanguagePreference,
         MAX_CUSTOM_RELAY_CAP_BITRATE_KBPS, MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS, ThemePreference,
     },
     transport::RelayPolicy,
+};
+use nndesk_proto::{
+    AccessMode, BitrateMode, ChromaSubsampling, ColorDepth, CursorMode, PinRotationPolicy,
+    QualityPreset, VideoCodecKind,
 };
 use toml::{Value, map::Map};
 

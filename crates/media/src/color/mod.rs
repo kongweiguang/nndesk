@@ -6,7 +6,7 @@
 pub mod high_fidelity;
 pub mod layout;
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use yuvutils_rs::{
     BufferStoreMut, YuvBiPlanarImage, YuvBiPlanarImageMut, YuvConversionMode, YuvPlanarImage,
     YuvPlanarImageMut, bgra_to_yuv_nv12, bgra_to_yuv420, bgra_to_yuv444, yuv_nv12_to_bgra,

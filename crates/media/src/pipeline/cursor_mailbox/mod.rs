@@ -7,9 +7,9 @@ mod mode;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crossbeam_channel::Sender;
+use nndesk_core::ports::media::{CursorInfo, CursorObservation, normalize_cursor_coord};
 use nndesk_proto::CursorBitmap;
 use nndesk_proto::CursorCaptureMode;
-use nndesk_session_core::ports::media::{CursorInfo, CursorObservation, normalize_cursor_coord};
 use tokio::sync::Notify;
 
 pub(crate) use self::mode::{CursorModeControl, apply_cursor_capture_mode};

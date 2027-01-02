@@ -9,9 +9,9 @@ use std::{
 };
 
 use crate::{IpAddressScope, classify_ip_address_scope};
+use nndesk_core::AppError;
 use nndesk_proto::{EffectiveTraversalPlanV3, MAX_V3_PPS, MAX_V3_SOCKETS, PunchRole};
 use nndesk_proto::{MAX_P2P_UPGRADE_CANDIDATES, PunchMode};
-use nndesk_session_core::AppError;
 use tokio::net::UdpSocket;
 use tokio_util::sync::CancellationToken;
 

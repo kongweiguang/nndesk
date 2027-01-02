@@ -3,7 +3,7 @@
 
 use super::super::WindowRect;
 use super::*;
-use nndesk_session_core::WindowInstanceToken;
+use nndesk_core::WindowInstanceToken;
 
 impl HostViewportFitController {
     /// 兼容既有调用方；无需取消检查时沿用原有同步接管行为。

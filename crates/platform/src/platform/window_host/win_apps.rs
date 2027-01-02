@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nndesk_session_core::ports::system::InstalledAppDescriptor;
+use nndesk_core::ports::system::InstalledAppDescriptor;
 
 pub use catalog_v2::{
     AppCatalogEntryV2Info, build_windows_v2_entries, infer_windows_english_name,

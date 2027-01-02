@@ -10,6 +10,7 @@ use std::{
 };
 
 use iroh::{RelayUrl, TransportAddr};
+use nndesk_core::ports::transport::PeerAddress;
 use nndesk_net::{
     CustomRelayHint, InterfaceAddrSample, StunNatTopology, StunServerObservation,
     build_custom_relay_config, build_share_ticket, classify_ip_path_kind, classify_stun_topology,
@@ -22,7 +23,6 @@ use nndesk_net::{
     select_local_display_ip_for_remote, smooth_rtt_jitter_ms,
 };
 use nndesk_proto::{EndpointIdentity, NatTopologyKind, TransportPathKind};
-use nndesk_session_core::ports::transport::PeerAddress;
 use tokio::net::UdpSocket;
 
 /// 固定接口归属，避免默认路由或本机 VPN 影响回归结果。

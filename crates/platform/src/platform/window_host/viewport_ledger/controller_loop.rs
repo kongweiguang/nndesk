@@ -16,7 +16,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use nndesk_session_core::ports::system::MobileViewportFitParams;
+use nndesk_core::ports::system::MobileViewportFitParams;
 
 use super::{
     LedgerConfig, LedgerOwner, OwnerKind, RecoveryReport, ViewportLedger, WindowFitBackend,

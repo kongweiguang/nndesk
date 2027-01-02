@@ -11,11 +11,11 @@ use std::{
     },
 };
 
+use nndesk_core::ports::system::{ClipboardPayload, ClipboardPort};
 use nndesk_platform::{
     InfraError,
     platform::clipboard::{ClipboardBackend, MemoryClipboardBackend, SystemClipboardPort},
 };
-use nndesk_session_core::ports::system::{ClipboardPayload, ClipboardPort};
 
 /// 构造“本地复制文件”剪贴板场景：无文本/图像载荷、存在非载荷格式、含指定文件列表；`seq == 0` 表示平台无序列号。
 fn local_file_copy_port(

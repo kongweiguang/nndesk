@@ -11,12 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_proto::SessionId;
-use nndesk_proto::{KeyState, MouseButton, ReliableInputEvent};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{DisplayInfo, InputInjector},
 };
+use nndesk_proto::SessionId;
+use nndesk_proto::{KeyState, MouseButton, ReliableInputEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK,
     MOUSEEVENTF_WHEEL,

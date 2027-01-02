@@ -12,8 +12,8 @@ use std::{
 };
 
 use chrono::Utc;
+use nndesk_core::AppError;
 use nndesk_proto::{Device, DeviceId, LocalDeviceProvenance};
-use nndesk_session_core::AppError;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use tokio::task;
 use uuid::Uuid;

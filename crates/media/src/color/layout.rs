@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use yuvutils_rs::{YuvRange, YuvStandardMatrix};
 
 /// 色彩矩阵与量化范围组合，默认推荐 `Bt709Limited`（硬件编解码标准）与 `Bt709Full`（PC 全范围）。

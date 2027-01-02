@@ -5,10 +5,10 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
+use nndesk_core::AppError;
 use nndesk_proto::{
     AccountHostSnapshot, AccountScope, Device, DeviceId, EndpointIdentity, LocalDeviceProvenance,
 };
-use nndesk_session_core::AppError;
 use rusqlite::{TransactionBehavior, params};
 
 use super::{SqliteDeviceRepository, run_blocking};

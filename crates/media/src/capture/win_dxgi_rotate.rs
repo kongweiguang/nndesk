@@ -7,7 +7,7 @@
 
 use std::{mem::size_of_val, sync::OnceLock};
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use windows::{
     Win32::Graphics::{
         Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D11_SRV_DIMENSION_TEXTURE2D},

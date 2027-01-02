@@ -11,6 +11,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{
+        CaptureOutcome, CapturedFrame, DisplayInfo, EncodedFrame, EncodedPacketMeta, EncoderConfig,
+        PixelFormat, ScreenCapturer, VideoEncoder,
+    },
+};
 use nndesk_media::{
     HostMediaConfig, HostMediaRunner,
     pipeline::{host_runner::HostBudgetGate, stream_budget::StreamBudget},
@@ -18,13 +25,6 @@ use nndesk_media::{
 use nndesk_proto::domain::stream::plan_display_budgets;
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::{
-    AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DisplayInfo, EncodedFrame, EncodedPacketMeta, EncoderConfig,
-        PixelFormat, ScreenCapturer, VideoEncoder,
-    },
-};
 
 /// 构造固定格式的测试连接总预算配置，便于只观察 `apply_share` 的份额与帧率同步结果。
 fn budget_config(bitrate_kbps: u32, target_fps: u16) -> EncoderConfig {

@@ -1351,13 +1351,13 @@ async fn real_sender_receiver_feedback_adapts_on_shaped_service_rate_before_upgr
 /// 与 `Direct -> Relay -> Direct` 切换，验证无 `4 fps / 742 Kbps` 死亡螺旋、队列有界且指标独立分离。
 #[test]
 fn layer_c_2k_over_2664kbps_shared_bottleneck_avoids_death_spiral() {
+    use nndesk_core::ports::transport::PeerConnectionStats;
     use nndesk_net::{
         AbrConfig, AbrController, RelayCapPolicy,
         video_gop_stream::{DeltaAdmission, evaluate_delta_admission_with_rb},
         video_idr_demand::EncoderBackpressureAdapter,
     };
     use nndesk_proto::StreamProfile;
-    use nndesk_session_core::ports::transport::PeerConnectionStats;
 
     const VPS_BOTTLENECK_KBPS: u32 = 2_664;
     const VPS_BOTTLENECK_BPS: u64 = (VPS_BOTTLENECK_KBPS as u64) * 1_000 / 8;

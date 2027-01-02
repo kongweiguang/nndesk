@@ -4,12 +4,12 @@
 
 use std::time::{Duration, Instant};
 
+use nndesk_core::ports::transport::PeerConnectionStats;
 use nndesk_net::{
     AbrAdjustmentReason, AbrConfig, AbrController, AbrLinkActivity, AbrSample, CongestionLevel,
     aggregate_sliding_loss_pct, compute_window_loss_pct, initial_bitrate_for_path,
 };
 use nndesk_proto::{StreamProfile, TransportPathKind};
-use nndesk_session_core::ports::transport::PeerConnectionStats;
 
 /// 只注入影响码率的路径与反馈，避免让 ABR 测试依赖诊断文案。
 fn sample(

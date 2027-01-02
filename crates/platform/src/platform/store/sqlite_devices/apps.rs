@@ -1,8 +1,8 @@
 //! 设备应用子表行级事务。@author kongweiguang
 
 use chrono::Utc;
+use nndesk_core::AppError;
 use nndesk_proto::{Device, DeviceId, QuickAppLaunchMode, QuickLaunchApp};
-use nndesk_session_core::AppError;
 use rusqlite::{Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 

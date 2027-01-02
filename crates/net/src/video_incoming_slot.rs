@@ -7,8 +7,8 @@ use std::{
     time::Instant,
 };
 
+use nndesk_core::ports::transport::IncomingVideoFrame;
 use nndesk_proto::FrameFlags;
-use nndesk_session_core::ports::transport::IncomingVideoFrame;
 
 use crate::{
     video_idr_demand::IDR_STALL_REMINDER_INTERVAL, video_incoming_queue::MAX_TRACKED_DISPLAYS,

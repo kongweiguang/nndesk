@@ -24,7 +24,7 @@ pub use mute_policy::{
     restore_mac_audio_transaction, should_reprobe_mac_default_after_set_failure,
 };
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 
 use crate::error::InfraError;
 

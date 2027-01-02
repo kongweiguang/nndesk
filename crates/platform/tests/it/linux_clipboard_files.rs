@@ -14,11 +14,11 @@ use std::{
     },
 };
 
+use nndesk_core::ports::system::ClipboardPayload;
 use nndesk_platform::{
     ClipboardBackend, ClipboardFilesCursor, ClipboardFilesPoll, InfraError, MemoryClipboardBackend,
     SystemClipboardPort, canonical_file_list_digest, normalize_linux_clipboard_file_paths,
 };
-use nndesk_session_core::ports::system::ClipboardPayload;
 
 type TestResult = Result<(), Box<dyn Error>>;
 

@@ -23,13 +23,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::{
+    AppError,
+    ports::transport::{IncomingVideoFrame, PeerConnectionStats},
+};
 use nndesk_proto::{
     BulkChannelKind, BulkFrame, ControlMessage, DatagramPacket, WebRtcSignalKind,
     encode_control_frame, encode_webrtc_bulk_mux,
-};
-use nndesk_session_core::{
-    AppError,
-    ports::transport::{IncomingVideoFrame, PeerConnectionStats},
 };
 use str0m::change::SdpOffer;
 use tokio::sync::{mpsc, oneshot};

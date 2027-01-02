@@ -16,8 +16,8 @@ use iroh::{
     tls::CaTlsConfig,
 };
 use iroh_mdns_address_lookup::MdnsAddressLookup;
+use nndesk_core::AppError;
 use nndesk_proto::{APP_PROTOCOL_ALPN, PROTOCOL_ALPN};
-use nndesk_session_core::AppError;
 use tracing::{info, warn};
 
 pub use crate::relay_policy_utils::{

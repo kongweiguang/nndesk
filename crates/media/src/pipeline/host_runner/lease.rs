@@ -11,8 +11,8 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, bounded};
+use nndesk_core::AppError;
 use nndesk_proto::CursorCaptureMode;
-use nndesk_session_core::AppError;
 use tokio::sync::watch;
 use tracing::{debug, error, warn};
 

@@ -1,6 +1,7 @@
 //! NNDesk 工作区能力分层依赖 DAG、工具链版本与 GPUI 精确锁版本静态门禁。
 //!
-//! 同时授权新能力分层包与 Wave 1 过渡门面包，确保绞杀者演进期间主干始终绿灯。
+//! 强制校验单名词 `crates/*` 与 `apps/*` 拓扑、目录与包名 1:1 映射、可执行入口隔离、
+//! 单向依赖矩阵、版本锁与源码策略。
 //!
 //! @author kongweiguang
 
@@ -39,9 +40,19 @@ pub fn check(root: &Path) -> CheckResult<()> {
 
     let metadata: Value = serde_json::from_slice(&output.stdout)?;
     let packages = index_packages(&metadata)?;
+    let workspace_root = metadata
+        .get("workspace_root")
+        .and_then(Value::as_str)
+        .map(Path::new)
+        .unwrap_or(root);
     let mut violations = Vec::new();
     let mut audit_warnings = Vec::new();
-    validate_packages_with_audit(&packages, &mut violations, &mut audit_warnings);
+    validate_packages_with_layout(
+        Some(workspace_root),
+        &packages,
+        &mut violations,
+        &mut audit_warnings,
+    );
     validate_lock_graph(root, &mut violations);
 
     if !audit_warnings.is_empty() {
@@ -87,20 +98,31 @@ fn index_packages(metadata: &Value) -> CheckResult<BTreeMap<String, Value>> {
 /// 校验包集合、版本声明、依赖 DAG 与源码策略（单元测试便捷入口）。
 #[cfg(test)]
 pub fn validate_packages(packages: &BTreeMap<String, Value>) -> Vec<String> {
+    validate_packages_with_root(None, packages)
+}
+
+/// 在显式指定工作区根目录时校验包集合、目录拓扑、依赖 DAG 与源码策略。
+#[cfg(test)]
+pub fn validate_packages_with_root(
+    workspace_root: Option<&Path>,
+    packages: &BTreeMap<String, Value>,
+) -> Vec<String> {
     let mut violations = Vec::new();
     let mut audit = Vec::new();
-    validate_packages_with_audit(packages, &mut violations, &mut audit);
+    validate_packages_with_layout(workspace_root, packages, &mut violations, &mut audit);
     violations
 }
 
-/// 校验包集合、依赖方向、版本锁与源码策略，并将 Wave 1 遗留债务独立记入 `audit_warnings`。
-pub fn validate_packages_with_audit(
+/// 校验包集合、1:1 目录命名与 `apps/`/`crates/` 隔离、依赖方向、版本锁与源码策略。
+pub fn validate_packages_with_layout(
+    workspace_root: Option<&Path>,
     packages: &BTreeMap<String, Value>,
     violations: &mut Vec<String>,
     audit_warnings: &mut Vec<String>,
 ) {
     let package_names: BTreeSet<String> = packages.keys().cloned().collect();
     validate_workspace_package_set(&package_names, violations);
+    let app_packages = validate_layout_and_naming(workspace_root, packages, violations);
 
     for package in packages.values() {
         let Some(name) = package.get("name").and_then(Value::as_str) else {
@@ -121,6 +143,15 @@ pub fn validate_packages_with_audit(
             violations.push(format!("{name} must not depend on Tauri: {deps:?}"));
         }
 
+        // 任何工作区包（含 dev/build 依赖）不得反向依赖 `apps/*` 组合根。
+        for dep in all_dependency_names(package) {
+            if dep != name && app_packages.contains(&dep) {
+                violations.push(format!(
+                    "{name} must not depend on app package {dep} (apps/* are leaf composition roots)"
+                ));
+            }
+        }
+
         validate_layer_edges(name, &deps, violations);
         validate_gpui_pins(name, package, violations);
         source_policy::validate_external_tests(name, package, violations, audit_warnings);
@@ -128,6 +159,127 @@ pub fn validate_packages_with_audit(
             source_policy::validate_ui_resource_sources(package, violations);
         }
     }
+}
+
+/// 强制校验 1:1 目录-包名映射与 `apps/` vs `crates/` 二进制隔离律，并返回 `apps/*` 包名集合。
+///
+/// 设计原因：单名词目录与 `nndesk-<dir>` 一一对应可避免路径/包名双轨心智负担；
+/// 将可复用库与可执行组合根物理分离并禁止反向依赖，防止未来出现跨应用耦合。
+fn validate_layout_and_naming(
+    workspace_root: Option<&Path>,
+    packages: &BTreeMap<String, Value>,
+    violations: &mut Vec<String>,
+) -> BTreeSet<String> {
+    let mut app_packages = BTreeSet::new();
+    let norm_root = workspace_root.map(source_policy::normalize_lexical);
+
+    for (name, package) in packages {
+        let Some(manifest_str) = package.get("manifest_path").and_then(Value::as_str) else {
+            violations.push(format!("{name} metadata is missing manifest_path"));
+            continue;
+        };
+        let manifest = source_policy::normalize_lexical(Path::new(manifest_str));
+        let Some(pkg_dir) = manifest.parent() else {
+            violations.push(format!("{name} has invalid manifest_path: {manifest_str}"));
+            continue;
+        };
+        let Some(dir_name) = pkg_dir.file_name().and_then(|s| s.to_str()) else {
+            violations.push(format!(
+                "{name} has invalid package directory: {manifest_str}"
+            ));
+            continue;
+        };
+
+        if name == "xtask" {
+            let valid_root = norm_root
+                .as_deref()
+                .is_none_or(|root| pkg_dir.parent() == Some(root));
+            if dir_name != "xtask" || !valid_root {
+                violations.push(format!(
+                    "xtask must reside at <root>/xtask/Cargo.toml, found {manifest_str}"
+                ));
+            }
+            continue;
+        }
+
+        let Some(group_dir) = pkg_dir.parent() else {
+            violations.push(format!(
+                "{name} must reside under crates/<dir> or apps/<dir>, found {manifest_str}"
+            ));
+            continue;
+        };
+        let group_name = group_dir.file_name().and_then(|s| s.to_str());
+        let valid_root = norm_root
+            .as_deref()
+            .is_none_or(|root| group_dir.parent() == Some(root));
+        if !valid_root || !matches!(group_name, Some("crates" | "apps")) {
+            violations.push(format!(
+                "{name} must reside at <root>/crates/<dir>/Cargo.toml or <root>/apps/<dir>/Cargo.toml, found {manifest_str}"
+            ));
+            continue;
+        }
+
+        let expected_name = format!("nndesk-{dir_name}");
+        if name != &expected_name {
+            violations.push(format!(
+                "{name} violates 1:1 naming law for {group_name:?}/{dir_name}: expected package name {expected_name}"
+            ));
+        }
+
+        let has_bin = has_bin_target(package);
+        match group_name {
+            Some("crates") if has_bin => {
+                violations.push(format!(
+                    "{name} under crates/* must not define any \"bin\" target"
+                ));
+            }
+            Some("apps") => {
+                app_packages.insert(name.clone());
+                if !has_bin {
+                    violations.push(format!(
+                        "{name} under apps/* must define at least one \"bin\" target"
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    app_packages
+}
+
+fn has_bin_target(package: &Value) -> bool {
+    package
+        .get("targets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|target| {
+            target
+                .get("kind")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|kind| kind.as_str() == Some("bin"))
+        })
+}
+
+fn all_dependency_names(package: &Value) -> BTreeSet<String> {
+    package
+        .get("dependencies")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .flat_map(|dep| {
+            [
+                dep.get("name").and_then(Value::as_str),
+                dep.get("rename").and_then(Value::as_str),
+            ]
+            .into_iter()
+            .flatten()
+            .map(str::to_owned)
+        })
+        .collect()
 }
 
 fn validate_workspace_package_set(names: &BTreeSet<String>, violations: &mut Vec<String>) {

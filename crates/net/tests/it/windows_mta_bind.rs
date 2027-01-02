@@ -1,8 +1,8 @@
 //! 真实网络监测与短命 COM 线程并发时，Iroh 绑定必须保持可回收。
 //! @author kongweiguang
 
+use nndesk_core::ports::transport::TransportEndpoint;
 use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
-use nndesk_session_core::ports::transport::TransportEndpoint;
 use std::{
     sync::{
         Arc, Barrier,

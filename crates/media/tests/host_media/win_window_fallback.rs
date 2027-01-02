@@ -7,6 +7,11 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use nndesk_core::{
+    AppError, WindowCaptureError, WindowCaptureTarget, WindowDiscoveryPort,
+    ports::media::{EncodedPacketMeta, EncoderConfig, H264ProfileHint, VideoEncoder},
+    ports::window_capture::{DiscoveredWindow, WindowInstanceToken, WindowLifecycleSubscription},
+};
 use nndesk_media::{
     CodecBackendKind, CodecDescriptor, CodecProbeReport, EffectiveVideoFormat,
     EncoderBackendChoice, EncoderSelectionOverride, EncoderSelectionRequest,
@@ -18,11 +23,6 @@ use nndesk_media::{
     should_try_native_nvenc, update_admitted_native_nvenc_codecs_from_report,
 };
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_session_core::{
-    AppError, WindowCaptureError, WindowCaptureTarget, WindowDiscoveryPort,
-    ports::media::{EncodedPacketMeta, EncoderConfig, H264ProfileHint, VideoEncoder},
-    ports::window_capture::{DiscoveredWindow, WindowInstanceToken, WindowLifecycleSubscription},
-};
 
 struct UnusedDiscovery;
 
@@ -55,7 +55,7 @@ use crate::host_media::fakes::StubVideoEncoder;
 
 fn window_spec(override_ctor: Option<EncoderSelectionOverride>) -> WindowMediaSpec {
     let token = WindowInstanceToken {
-        handle: nndesk_session_core::ports::window_capture::NativeWindowHandle(1),
+        handle: nndesk_core::ports::window_capture::NativeWindowHandle(1),
         pid: 1,
         process_create_time_100ns: 1,
         class_name: "TestWindow".to_owned(),

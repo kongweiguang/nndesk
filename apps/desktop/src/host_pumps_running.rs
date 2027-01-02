@@ -1,0 +1,225 @@
+//! 桌面内嵌被控端单个入站会话运行句柄（`RunningHostSession`）与有界优雅回收子模块（拆离自 `host_pumps.rs`）。
+//!
+//! 设计原因与约束：
+//! - 将 `RunningHostSession` 生命周期回收逻辑独立为单一职责子模块，使 `host_pumps.rs` 保持 `< 500` 行；
+//! - 断开、同对端重连顶替或整机退出时按固定顺序回收 WebRTC、语音、输入修饰键、系统防窥/视口守卫、
+//!   从属/主媒体运行器与虚拟剪贴板挂载态，严防句柄或系统全局态泄漏。
+//!
+//! @author kongweiguang
+
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+pub use nndesk_agent::session_pumps::{
+    PublishedPeerCapabilitiesState, run_video_capabilities_publisher,
+};
+use nndesk_core::{
+    AudioEndpointPort, ShutdownDeadline,
+    ports::media::{AudioPlayer, InputInjector},
+    tools::VirtualClipboardShelf,
+};
+use nndesk_media::HostMediaRunner;
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::{AccessMode, SessionId};
+use tokio::{
+    sync::{Mutex as AsyncMutex, Notify},
+    task::JoinHandle,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::subordinate::SubordinateDisplayMap;
+use crate::{
+    host_control::{HostPowerSessionGuard, restore_power_guard_bounded},
+    host_ext_handlers::WebRtcSessionSlot,
+};
+
+/// 单个入站会话后台运行句柄，保证断开、顶替或整机退出时彻底回收主/副屏媒体线程、默认麦克风与系统安全守卫。
+pub struct RunningHostSession {
+    pub(super) app: Option<super::app::AppPump>,
+    pub(super) session_id: SessionId,
+    pub(super) granted_mode: AccessMode,
+    pub(super) video_free: bool,
+    pub(super) published_video_caps_state: Arc<Mutex<Option<PublishedPeerCapabilitiesState>>>,
+    pub(super) video_caps_notify: Option<Arc<Notify>>,
+    pub(super) peer: Arc<IrohPeerTransport>,
+    pub(super) webrtc_slot: WebRtcSessionSlot,
+    pub(super) cancel: CancellationToken,
+    pub(super) reclaim_notify: CancellationToken,
+    pub(super) media_runner: Arc<Mutex<Option<HostMediaRunner>>>,
+    pub(super) subordinate_runners: SubordinateDisplayMap,
+    pub(super) injector: Arc<Mutex<Box<dyn InputInjector>>>,
+    pub(super) power_guard: HostPowerSessionGuard,
+    pub(super) audio_endpoint: Option<Arc<dyn AudioEndpointPort>>,
+    pub(super) mic_passthrough_enabled: Arc<AtomicBool>,
+    pub(super) voice_intercom_enabled: Arc<AtomicBool>,
+    pub(super) mic_player: Arc<Mutex<Option<Box<dyn AudioPlayer>>>>,
+    pub(super) voice_op_lock: Arc<AsyncMutex<()>>,
+    pub(super) local_clip_shelf: Arc<VirtualClipboardShelf>,
+    pub(super) vclip_mount: Arc<crate::virtual_clip_bridge::DesktopVirtualClipboardMount>,
+    pub(super) tasks: Vec<JoinHandle<()>>,
+}
+
+impl RunningHostSession {
+    /// 返回当前入站会话标识。
+    pub fn session_id(&self) -> SessionId {
+        self.session_id
+    }
+
+    /// 返回本会话是否为免视频流轻量 Plane 0+3 工具会话。
+    pub fn is_video_free(&self) -> bool {
+        self.video_free
+    }
+
+    /// 判断是否为持有桌面采集管线（需串行通过 `desktop_media_gate`）的桌面视频会话。
+    ///
+    /// 设计约束：独立应用泵与免视频轻量工具会话不走桌面 DXGI/SCK 输出复制，不纳入互斥门。
+    pub(crate) fn is_desktop_video_session(&self) -> bool {
+        self.app.is_none() && !self.video_free
+    }
+
+    /// 返回底层四平面 Iroh 传输连接引用。
+    pub fn peer(&self) -> &Arc<IrohPeerTransport> {
+        &self.peer
+    }
+
+    /// 克隆会话级取消令牌。
+    pub fn cancel_token(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    /// 返回控制泵完成有序清理（释放超级屏并按 `handled_closing` 恢复账本/显示）后才触发的回收通知令牌。
+    pub fn reclaim_token(&self) -> CancellationToken {
+        self.reclaim_notify.clone()
+    }
+
+    /// 返回会话是否已进入取消状态。
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    /// 返回活跃桌面视频会话的 `PeerCapabilitiesExt` 串行发布唤醒句柄；免视频、独立应用或已取消会话返回 `None`。
+    pub(crate) fn video_caps_notify(&self) -> Option<Arc<Notify>> {
+        if self.app.is_some() || self.video_free || self.is_cancelled() {
+            return None;
+        }
+        self.video_caps_notify.clone()
+    }
+
+    /// 若插入 `active_sessions` 前宿主动态视频能力位已变更（或初始发送未确认），返回待唤醒的串行发布句柄。
+    pub(crate) fn video_caps_notify_if_stale(&self, current_bits: u64) -> Option<Arc<Notify>> {
+        let notify = self.video_caps_notify()?;
+        let stale = self
+            .published_video_caps_state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .is_none_or(|state| state.video_caps_bits != current_bits);
+        stale.then_some(notify)
+    }
+
+    /// 在给定截止时间内停止该会话的主/从属媒体线程、还原默认麦克风、释放修饰键并有界回收全部任务。
+    pub async fn shutdown(self, deadline: ShutdownDeadline) {
+        self.shutdown_inner(deadline, true).await;
+    }
+
+    /// 同对端重连顶替旧会话时回收旧管线：保留视口账本交由新会话继承并调用 `on_session_reconnected`，避免闪退还原窗口。
+    pub async fn shutdown_for_reconnect(self, deadline: ShutdownDeadline) {
+        self.power_guard.suppress_viewport_restore_for_reconnect();
+        self.shutdown_inner(deadline, false).await;
+    }
+
+    /// 供宿主 `Drop` 在同步上下文中快速终止单会话：
+    /// 取消全部子令牌并 `abort()` 全部后台任务（严禁调用 `block_on` / `block_in_place`），
+    /// 随后析构字段时由 `HostMediaRunner::drop` 回收底层采集/编码线程。
+    pub(crate) fn cancel_and_abort_for_drop(self) {
+        self.cancel.cancel();
+        self.reclaim_notify.cancel();
+        self.webrtc_slot.shutdown();
+        for handle in self.tasks {
+            handle.abort();
+        }
+    }
+
+    /// 统一内部停机序列：先取消全部协程与 WebRTC 槽位，再有序恢复音频/键鼠/防窥、媒体线程与后台任务。
+    async fn shutdown_inner(self, deadline: ShutdownDeadline, active_client_exit: bool) {
+        self.cancel.cancel();
+        self.reclaim_notify.cancel();
+        if let Some(app) = self.app {
+            if tokio::time::timeout(deadline.remaining(), app.shutdown())
+                .await
+                .is_err()
+            {
+                tracing::error!("独立应用泵关闭超过截止时间");
+            }
+            self.vclip_mount.withdraw();
+            self.local_clip_shelf.clear_and_withdraw();
+            self.webrtc_slot.shutdown();
+            for mut task in self.tasks {
+                if tokio::time::timeout(deadline.remaining(), &mut task)
+                    .await
+                    .is_err()
+                {
+                    task.abort();
+                }
+            }
+            return;
+        }
+        self.vclip_mount.withdraw();
+        self.local_clip_shelf.clear_and_withdraw();
+        self.webrtc_slot.shutdown();
+        let voice_wait = deadline.remaining().min(Duration::from_secs(2));
+        let _voice_guard = if voice_wait.is_zero() {
+            None
+        } else {
+            tokio::time::timeout(voice_wait, self.voice_op_lock.lock())
+                .await
+                .ok()
+        };
+        self.mic_passthrough_enabled.store(false, Ordering::SeqCst);
+        self.voice_intercom_enabled.store(false, Ordering::SeqCst);
+        *self.mic_player.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        if let Some(ref ep) = self.audio_endpoint {
+            let _ = ep.restore_original_default_mic();
+        }
+        drop(_voice_guard);
+        if self.granted_mode == AccessMode::FullControl {
+            let _ = self
+                .injector
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .release_all_modifiers();
+            restore_power_guard_bounded(self.power_guard.clone(), active_client_exit).await;
+        }
+        self.subordinate_runners.shutdown_all(deadline).await;
+        let runner = self
+            .media_runner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        if let Some(mut runner) = runner {
+            let remaining = deadline.remaining();
+            let stop_task = tokio::task::spawn_blocking(move || {
+                let _ = runner.shutdown(deadline);
+            });
+            if !remaining.is_zero() {
+                let _ = tokio::time::timeout(remaining, stop_task).await;
+            }
+        }
+        for mut handle in self.tasks {
+            let grace = deadline.remaining().min(Duration::from_millis(250));
+            if !grace.is_zero() && tokio::time::timeout(grace, &mut handle).await.is_ok() {
+                continue;
+            }
+            handle.abort();
+            let remaining = deadline.remaining();
+            if !remaining.is_zero() {
+                let _ = tokio::time::timeout(remaining, handle).await;
+            }
+        }
+    }
+}

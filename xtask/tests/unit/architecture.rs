@@ -6,14 +6,19 @@ use std::{collections::BTreeMap, path::Path};
 
 use serde_json::{Value, json};
 
-use super::validate_packages;
+use super::{validate_packages, validate_packages_with_root};
 use crate::source_policy::{
     MAX_SRC_FILE_LINES, detect_async_trait, detect_cross_crate_path, detect_oversized_src_file,
     detect_unbounded_channel, is_strict_policy_package, validate_source_test_policy,
     validate_ui_source_text,
 };
 
-fn make_pkg(name: &str, deps: &[(&str, &str)]) -> Value {
+fn make_pkg(
+    name: &str,
+    manifest_path: &str,
+    target_kinds: &[&str],
+    deps: &[(&str, &str)],
+) -> Value {
     let dependencies: Vec<Value> = deps
         .iter()
         .map(|(dep_name, req)| {
@@ -24,12 +29,23 @@ fn make_pkg(name: &str, deps: &[(&str, &str)]) -> Value {
             })
         })
         .collect();
+    let targets: Vec<Value> = target_kinds
+        .iter()
+        .map(|kind| {
+            json!({
+                "name": name,
+                "kind": [kind]
+            })
+        })
+        .collect();
     json!({
         "name": name,
+        "manifest_path": manifest_path,
         "edition": "2024",
         "rust_version": "1.100",
         "license": "GPL-3.0-or-later",
-        "dependencies": dependencies
+        "dependencies": dependencies,
+        "targets": targets
     })
 }
 
@@ -37,44 +53,67 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
     let mut map = BTreeMap::new();
     map.insert(
         "nndesk-proto".to_owned(),
-        make_pkg("nndesk-proto", &[("serde", "^1"), ("postcard", "^1.2")]),
+        make_pkg(
+            "nndesk-proto",
+            "/repo/crates/proto/Cargo.toml",
+            &["lib"],
+            &[("serde", "^1"), ("postcard", "^1.2")],
+        ),
     );
     map.insert(
         "nndesk-testkit".to_owned(),
-        make_pkg("nndesk-testkit", &[("nndesk-proto", "^0.1")]),
+        make_pkg(
+            "nndesk-testkit",
+            "/repo/crates/testkit/Cargo.toml",
+            &["lib"],
+            &[("nndesk-proto", "^0.1")],
+        ),
     );
     map.insert(
-        "nndesk-session-core".to_owned(),
-        make_pkg("nndesk-session-core", &[("nndesk-proto", "^0.1")]),
+        "nndesk-core".to_owned(),
+        make_pkg(
+            "nndesk-core",
+            "/repo/crates/core/Cargo.toml",
+            &["lib"],
+            &[("nndesk-proto", "^0.1")],
+        ),
     );
     map.insert(
         "nndesk-net".to_owned(),
         make_pkg(
             "nndesk-net",
-            &[("nndesk-proto", "^0.1"), ("nndesk-session-core", "^0.1")],
+            "/repo/crates/net/Cargo.toml",
+            &["lib"],
+            &[("nndesk-proto", "^0.1"), ("nndesk-core", "^0.1")],
         ),
     );
     map.insert(
         "nndesk-media".to_owned(),
         make_pkg(
             "nndesk-media",
-            &[("nndesk-proto", "^0.1"), ("nndesk-session-core", "^0.1")],
+            "/repo/crates/media/Cargo.toml",
+            &["lib"],
+            &[("nndesk-proto", "^0.1"), ("nndesk-core", "^0.1")],
         ),
     );
     map.insert(
         "nndesk-platform".to_owned(),
         make_pkg(
             "nndesk-platform",
-            &[("nndesk-proto", "^0.1"), ("nndesk-session-core", "^0.1")],
+            "/repo/crates/platform/Cargo.toml",
+            &["lib"],
+            &[("nndesk-proto", "^0.1"), ("nndesk-core", "^0.1")],
         ),
     );
     map.insert(
-        "nndesk-host-runtime".to_owned(),
+        "nndesk-agent".to_owned(),
         make_pkg(
-            "nndesk-host-runtime",
+            "nndesk-agent",
+            "/repo/crates/agent/Cargo.toml",
+            &["lib"],
             &[
                 ("nndesk-proto", "^0.1"),
-                ("nndesk-session-core", "^0.1"),
+                ("nndesk-core", "^0.1"),
                 ("nndesk-net", "^0.1"),
                 ("nndesk-media", "^0.1"),
                 ("nndesk-platform", "^0.1"),
@@ -82,12 +121,14 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
         ),
     );
     map.insert(
-        "nndesk-client-runtime".to_owned(),
+        "nndesk-client".to_owned(),
         make_pkg(
-            "nndesk-client-runtime",
+            "nndesk-client",
+            "/repo/crates/client/Cargo.toml",
+            &["lib"],
             &[
                 ("nndesk-proto", "^0.1"),
-                ("nndesk-session-core", "^0.1"),
+                ("nndesk-core", "^0.1"),
                 ("nndesk-net", "^0.1"),
                 ("nndesk-media", "^0.1"),
                 ("nndesk-platform", "^0.1"),
@@ -98,9 +139,11 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
         "nndesk-ui".to_owned(),
         make_pkg(
             "nndesk-ui",
+            "/repo/crates/ui/Cargo.toml",
+            &["lib"],
             &[
                 ("nndesk-proto", "^0.1"),
-                ("nndesk-session-core", "^0.1"),
+                ("nndesk-core", "^0.1"),
                 ("gpui-kit", "=1.2.0"),
                 ("gpui", "=0.3.0"),
             ],
@@ -108,15 +151,22 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
     );
     map.insert(
         "nndesk-host".to_owned(),
-        make_pkg("nndesk-host", &[("nndesk-host-runtime", "^0.1")]),
+        make_pkg(
+            "nndesk-host",
+            "/repo/apps/host/Cargo.toml",
+            &["lib", "bin"],
+            &[("nndesk-agent", "^0.1")],
+        ),
     );
     map.insert(
         "nndesk-desktop".to_owned(),
         make_pkg(
             "nndesk-desktop",
+            "/repo/apps/desktop/Cargo.toml",
+            &["lib", "bin"],
             &[
-                ("nndesk-client-runtime", "^0.1"),
-                ("nndesk-host-runtime", "^0.1"),
+                ("nndesk-client", "^0.1"),
+                ("nndesk-agent", "^0.1"),
                 ("nndesk-ui", "^0.1"),
                 ("gpui-kit", "=1.2.0"),
                 ("gpui", "=0.3.0"),
@@ -124,13 +174,21 @@ fn valid_v2_workspace() -> BTreeMap<String, Value> {
             ],
         ),
     );
-    map.insert("xtask".to_owned(), make_pkg("xtask", &[("regex", "^1")]));
+    map.insert(
+        "xtask".to_owned(),
+        make_pkg(
+            "xtask",
+            "/repo/xtask/Cargo.toml",
+            &["bin"],
+            &[("regex", "^1")],
+        ),
+    );
     map
 }
 
 #[test]
 fn valid_v2_capability_dag_passes_all_checks() {
-    let violations = validate_packages(&valid_v2_workspace());
+    let violations = validate_packages_with_root(Some(Path::new("/repo")), &valid_v2_workspace());
     assert!(
         violations.is_empty(),
         "unexpected violations: {violations:?}"
@@ -142,26 +200,48 @@ fn rejects_removed_legacy_crates_and_cross_layer_edges() {
     let mut packages = valid_v2_workspace();
     packages.insert(
         "nndesk-domain".to_owned(),
-        make_pkg("nndesk-domain", &[("nndesk-proto", "^0.1")]),
+        make_pkg(
+            "nndesk-domain",
+            "/repo/crates/domain/Cargo.toml",
+            &["lib"],
+            &[("nndesk-proto", "^0.1")],
+        ),
     );
     packages.insert(
         "nndesk-proto".to_owned(),
-        make_pkg("nndesk-proto", &[("serde", "^1"), ("tokio", "^1")]),
+        make_pkg(
+            "nndesk-proto",
+            "/repo/crates/proto/Cargo.toml",
+            &["lib"],
+            &[("serde", "^1"), ("tokio", "^1")],
+        ),
     );
     packages.insert(
         "nndesk-testkit".to_owned(),
-        make_pkg("nndesk-testkit", &[("gpui", "=0.3.0")]),
+        make_pkg(
+            "nndesk-testkit",
+            "/repo/crates/testkit/Cargo.toml",
+            &["lib"],
+            &[("gpui", "=0.3.0")],
+        ),
     );
     packages.insert(
         "nndesk-net".to_owned(),
-        make_pkg("nndesk-net", &[("nndesk-media", "^0.1")]),
+        make_pkg(
+            "nndesk-net",
+            "/repo/crates/net/Cargo.toml",
+            &["lib"],
+            &[("nndesk-media", "^0.1")],
+        ),
     );
     packages.insert(
         "nndesk-ui".to_owned(),
         make_pkg(
             "nndesk-ui",
+            "/repo/crates/ui/Cargo.toml",
+            &["lib"],
             &[
-                ("nndesk-client-runtime", "^0.1"),
+                ("nndesk-client", "^0.1"),
                 ("gpui-kit", "=1.2.0"),
                 ("gpui", "=0.3.0"),
             ],
@@ -192,7 +272,7 @@ fn rejects_removed_legacy_crates_and_cross_layer_edges() {
     assert!(
         violations
             .iter()
-            .any(|v| v.contains("nndesk-ui has forbidden dependency nndesk-client-runtime"))
+            .any(|v| v.contains("nndesk-ui has forbidden dependency nndesk-client"))
     );
 }
 
@@ -214,8 +294,8 @@ fn allows_inline_tests_in_pure_non_ui_but_keeps_ui_strict() {
     let mut ui_test_violations = Vec::new();
     validate_source_test_policy(
         "nndesk-ui",
-        Path::new("crates/nndesk-ui"),
-        Path::new("crates/nndesk-ui/src/lib.rs"),
+        Path::new("crates/ui"),
+        Path::new("crates/ui/src/lib.rs"),
         "#[cfg(all(test, windows))]\nmod tests {\n    #[test]\n    fn bad() {}\n}\n",
         &mut ui_test_violations,
     );
@@ -226,7 +306,7 @@ fn allows_inline_tests_in_pure_non_ui_but_keeps_ui_strict() {
 
     let mut ui_io_violations = Vec::new();
     validate_ui_source_text(
-        Path::new("crates/nndesk-ui/src/console/mod.rs"),
+        Path::new("crates/ui/src/console/mod.rs"),
         "pub fn load() { let _ = std::fs::read_to_string(\"a\"); }\n",
         &mut ui_io_violations,
     );
@@ -251,8 +331,8 @@ fn detects_async_trait_unbounded_channel_and_cross_crate_path() {
 
     v.clear();
     detect_unbounded_channel(
-        "nndesk-host-runtime",
-        Path::new("crates/host-runtime/src/ext.rs"),
+        "nndesk-agent",
+        Path::new("crates/agent/src/ext.rs"),
         "let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<u8>();\nlet _ = crossbeam_channel::unbounded();\n",
         &mut v,
     );
@@ -261,8 +341,8 @@ fn detects_async_trait_unbounded_channel_and_cross_crate_path() {
     v.clear();
     detect_cross_crate_path(
         "nndesk-desktop",
-        Path::new("crates/nndesk-desktop"),
-        Path::new("crates/nndesk-desktop/src/host_pumps.rs"),
+        Path::new("apps/desktop"),
+        Path::new("apps/desktop/src/host_pumps.rs"),
         "#[path = \"../../nndesk-host/src/standalone_clipboard_bulk.rs\"]\nmod bulk;\n#[path = \"sub/local.rs\"]\nmod local;\n",
         &mut v,
     );
@@ -282,8 +362,8 @@ fn enforces_500_line_src_limit_and_strict_package_promotions() {
     let ok_src = "// line\n".repeat(MAX_SRC_FILE_LINES);
     let mut violations = Vec::new();
     detect_oversized_src_file(
-        "nndesk-session-core",
-        Path::new("crates/session-core/src/ok.rs"),
+        "nndesk-core",
+        Path::new("crates/core/src/ok.rs"),
         &ok_src,
         &mut violations,
     );
@@ -291,11 +371,139 @@ fn enforces_500_line_src_limit_and_strict_package_promotions() {
 
     let bad_src = "// line\n".repeat(MAX_SRC_FILE_LINES + 1);
     detect_oversized_src_file(
-        "nndesk-session-core",
-        Path::new("crates/session-core/src/too_big.rs"),
+        "nndesk-core",
+        Path::new("crates/core/src/too_big.rs"),
         &bad_src,
         &mut violations,
     );
     assert_eq!(violations.len(), 1);
     assert!(violations[0].contains("500-line limit (501 lines)"));
+
+    let mut app_violations = Vec::new();
+    detect_oversized_src_file(
+        "nndesk-desktop",
+        Path::new("apps/desktop/src/too_big.rs"),
+        &bad_src,
+        &mut app_violations,
+    );
+    assert_eq!(app_violations.len(), 1);
+    assert!(app_violations[0].contains("apps/desktop/src/too_big.rs"));
+}
+
+#[test]
+fn enforces_one_to_one_naming_and_apps_crates_separation() {
+    let mut packages = valid_v2_workspace();
+    packages.insert(
+        "nndesk-ui".to_owned(),
+        make_pkg(
+            "nndesk-ui",
+            "/repo/crates/ui-legacy/Cargo.toml",
+            &["lib"],
+            &[
+                ("nndesk-proto", "^0.1"),
+                ("nndesk-core", "^0.1"),
+                ("gpui-kit", "=1.2.0"),
+                ("gpui", "=0.3.0"),
+            ],
+        ),
+    );
+    packages.insert(
+        "nndesk-net".to_owned(),
+        make_pkg(
+            "nndesk-net",
+            "/repo/crates/net/Cargo.toml",
+            &["lib", "bin"],
+            &[("nndesk-proto", "^0.1"), ("nndesk-core", "^0.1")],
+        ),
+    );
+    packages.insert(
+        "nndesk-host".to_owned(),
+        make_pkg(
+            "nndesk-host",
+            "/repo/apps/host/Cargo.toml",
+            &["lib"],
+            &[("nndesk-agent", "^0.1")],
+        ),
+    );
+    packages.insert(
+        "nndesk-desktop".to_owned(),
+        make_pkg(
+            "nndesk-desktop",
+            "/repo/apps/desktop/Cargo.toml",
+            &["lib", "bin"],
+            &[
+                ("nndesk-client", "^0.1"),
+                ("nndesk-agent", "^0.1"),
+                ("nndesk-ui", "^0.1"),
+                ("nndesk-host", "^0.1"),
+                ("gpui-kit", "=1.2.0"),
+                ("gpui", "=0.3.0"),
+                ("gpui_platform", "=0.3.0"),
+            ],
+        ),
+    );
+    let mut agent = make_pkg(
+        "nndesk-agent",
+        "/repo/crates/agent/Cargo.toml",
+        &["lib"],
+        &[("nndesk-proto", "^0.1"), ("nndesk-core", "^0.1")],
+    );
+    agent["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "name": "nndesk-desktop", "req": "^0.1", "kind": "dev" }));
+    packages.insert("nndesk-agent".to_owned(), agent);
+
+    let violations = validate_packages_with_root(Some(Path::new("/repo")), &packages);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-ui violates 1:1 naming law")),
+        "missing 1:1 naming violation: {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-net under crates/* must not define any \"bin\" target")),
+        "missing crates/* bin violation: {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-host under apps/* must define at least one \"bin\" target")),
+        "missing apps/* bin requirement violation: {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-desktop must not depend on app package nndesk-host")),
+        "missing normal app dep violation: {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-agent must not depend on app package nndesk-desktop")),
+        "missing dev app dep violation: {violations:?}"
+    );
+}
+
+#[test]
+fn rejects_manifest_outside_workspace_root() {
+    let mut packages = valid_v2_workspace();
+    packages.insert(
+        "nndesk-proto".to_owned(),
+        make_pkg(
+            "nndesk-proto",
+            "/other/crates/proto/Cargo.toml",
+            &["lib"],
+            &[("serde", "^1")],
+        ),
+    );
+    let violations = validate_packages_with_root(Some(Path::new("/repo")), &packages);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("nndesk-proto must reside at <root>/crates/<dir>/Cargo.toml")),
+        "missing root boundary violation: {violations:?}"
+    );
 }

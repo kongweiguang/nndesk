@@ -6,9 +6,9 @@
 //! @author kongweiguang
 
 use super::InputTarget;
+use nndesk_core::{AppError, DiscoveredWindowRect as Rect};
 use nndesk_proto::SessionId;
 use nndesk_proto::{AppWindowInputEvent as Event, AppWindowPauseReason as Pause, KeyState};
-use nndesk_session_core::{AppError, DiscoveredWindowRect as Rect};
 
 /// 窗口输入被阻止的软原因，不解除视频流也不销毁解码器。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

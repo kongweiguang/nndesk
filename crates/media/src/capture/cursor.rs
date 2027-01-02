@@ -254,9 +254,9 @@ pub fn convert_masked_color_pointer_to_rgba(
 /// 合并同一采集周期的旧版光标增量；新事件没有形状时保留尚未派发的位图，并同步最新可见标志。
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn merge_cursor_info_updates(
-    previous: Option<nndesk_session_core::ports::media::CursorInfo>,
-    mut latest: nndesk_session_core::ports::media::CursorInfo,
-) -> nndesk_session_core::ports::media::CursorInfo {
+    previous: Option<nndesk_core::ports::media::CursorInfo>,
+    mut latest: nndesk_core::ports::media::CursorInfo,
+) -> nndesk_core::ports::media::CursorInfo {
     if latest.shape_update.is_none()
         && let Some(previous) = previous
     {

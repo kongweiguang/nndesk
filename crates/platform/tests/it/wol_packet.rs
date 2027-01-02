@@ -4,11 +4,11 @@
 
 use std::{error::Error, sync::Arc, time::Duration};
 
+use nndesk_core::{DeviceDirectoryService, ports::system::WakeOnLanPort};
 use nndesk_platform::{
     MAGIC_PACKET_LEN, SqliteDeviceRepository, UdpWakeOnLanPort, build_magic_packet,
 };
 use nndesk_proto::{DeviceOs, EndpointIdentity, MacAddress, WakeOnLanConfig};
-use nndesk_session_core::{DeviceDirectoryService, ports::system::WakeOnLanPort};
 use tempfile::tempdir;
 use tokio::{net::UdpSocket, time::timeout};
 

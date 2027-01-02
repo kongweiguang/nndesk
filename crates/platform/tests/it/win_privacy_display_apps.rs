@@ -12,6 +12,9 @@ use std::{
     },
 };
 
+use nndesk_core::ports::system::{
+    DisplayModeDescriptor, HostPowerControlPort, InstalledAppDescriptor,
+};
 use nndesk_platform::{
     DisplayModeCandidate, DisplayRestoreTracker, MAX_DISCOVERED_APPS, SystemControlAdapter,
     compute_relative_dpi_scale, discover_apps_from_dirs, filter_and_sort_display_modes,
@@ -19,9 +22,6 @@ use nndesk_platform::{
     select_closest_physical_mode, validate_launch_path, windows_host_capabilities,
 };
 use nndesk_proto::PrivacyScreenMode;
-use nndesk_session_core::ports::system::{
-    DisplayModeDescriptor, HostPowerControlPort, InstalledAppDescriptor,
-};
 
 type TestResult = Result<(), Box<dyn Error>>;
 

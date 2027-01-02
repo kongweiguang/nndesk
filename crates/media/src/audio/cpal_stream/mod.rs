@@ -15,7 +15,7 @@ use cpal::{
     traits::{DeviceTrait, StreamTrait},
 };
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 
 pub(crate) use super::cpal_input::RawPcmCaptureChunk;
 use super::cpal_input::{CaptureFramePool, MAX_QUEUED_RAW_PCM_CHUNKS};

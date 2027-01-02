@@ -8,8 +8,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_proto::AudioDeviceBrief;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::{
         audio::AudioEndpointPort,
@@ -19,6 +18,7 @@ use nndesk_session_core::{
         },
     },
 };
+use nndesk_proto::AudioDeviceBrief;
 
 use crate::error::InfraError;
 

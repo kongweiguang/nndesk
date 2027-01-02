@@ -6,11 +6,11 @@ mod win32_query;
 
 use std::collections::HashMap;
 
+use nndesk_core::{AppError, ports::media::DisplayInfo};
 use nndesk_proto::{
     WindowsDisplayCaptureSource, WindowsDxgiOutputCandidate, WindowsGdiDisplayCandidate,
     resolve_windows_display_topology,
 };
-use nndesk_session_core::{AppError, ports::media::DisplayInfo};
 use tracing::warn;
 use windows::Win32::Graphics::{
     Dxgi::{

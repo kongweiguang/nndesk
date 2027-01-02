@@ -13,13 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::system::{ClipboardPayload, ClipboardPort};
 use nndesk_platform::{
     CLIPBOARD_LOOP_SUPPRESSION_WINDOW, ClipboardBackend, ClipboardLoopSuppressor,
     ClipboardReadDecision, InfraError, MemoryClipboardBackend, PersistentClipboardWorkerBackend,
     SingleThreadClipboardDriver, SystemClipboardPort, canonical_clipboard_digest,
     decode_png_to_rgba, encode_rgba_to_png, normalize_clipboard_line_endings,
 };
-use nndesk_session_core::ports::system::{ClipboardPayload, ClipboardPort};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -170,7 +170,7 @@ async fn clipboard_concurrent_write_and_poll_never_leaks_remote_echo() -> TestRe
             let payload = ClipboardPayload::Text(format!("remote-sync-payload-{idx}"));
             writer_port.write(&payload).await?;
         }
-        Ok::<(), nndesk_session_core::AppError>(())
+        Ok::<(), nndesk_core::AppError>(())
     });
 
     let reader_port = port.clone();
@@ -443,7 +443,7 @@ async fn clipboard_per_session_sequence_allows_two_consumers_without_starvation_
     async fn poll_session(
         port: &dyn ClipboardPort,
         last_polled_seq: &mut Option<u64>,
-    ) -> Result<Option<ClipboardPayload>, nndesk_session_core::AppError> {
+    ) -> Result<Option<ClipboardPayload>, nndesk_core::AppError> {
         let seq_before = port.change_sequence();
         if seq_before.is_some() && seq_before == *last_polled_seq {
             return Ok(None);

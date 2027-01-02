@@ -10,10 +10,10 @@ use std::{
 };
 
 #[cfg(feature = "desktop")]
-use nndesk_session_core::ports::system::AutoStartMode;
+use nndesk_core::ports::system::AutoStartMode;
 #[cfg(feature = "desktop")]
-use nndesk_session_core::ports::terminal::PersistentTerminalPort;
-use nndesk_session_core::ports::{
+use nndesk_core::ports::terminal::PersistentTerminalPort;
+use nndesk_core::ports::{
     audio::AudioEndpointPort,
     system::{AutoStartPort, HostPowerControlPort, PlatformPermissionPort, SleepInhibitPort},
 };

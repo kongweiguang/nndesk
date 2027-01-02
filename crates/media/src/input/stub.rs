@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::{AppError, ports::media::InputInjector};
 use nndesk_proto::ReliableInputEvent;
-use nndesk_session_core::{AppError, ports::media::InputInjector};
 
 /// 非 Windows 平台输入注入占位器，所有注入请求返回明确错误。
 #[derive(Clone, Debug)]

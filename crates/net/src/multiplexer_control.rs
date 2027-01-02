@@ -9,8 +9,8 @@ use std::{
 
 use bytes::Bytes;
 use iroh::endpoint::Connection;
+use nndesk_core::{AppError, ports::transport::VideoSendBackpressureToken};
 use nndesk_proto::{ControlMessage, ProtocolError, VideoFrameHeader};
-use nndesk_session_core::{AppError, ports::transport::VideoSendBackpressureToken};
 use tracing::debug;
 
 use crate::{

@@ -8,7 +8,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 
 #[cfg(windows)]
 use super::still_keepalive;

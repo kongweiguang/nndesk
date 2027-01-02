@@ -23,12 +23,12 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
-use nndesk_proto::FrameFlags;
-use nndesk_proto::VideoCodecKind;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError, ShutdownDeadline,
     ports::media::{DecodedFrame, EncodedFrame, VideoDecoder},
 };
+use nndesk_proto::FrameFlags;
+use nndesk_proto::VideoCodecKind;
 use tracing::warn;
 
 use crate::{
@@ -359,8 +359,8 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
+    use nndesk_core::ports::media::PixelFormat;
     use nndesk_proto::{VideoFrameHeader, WireVideoCodec};
-    use nndesk_session_core::ports::media::PixelFormat;
 
     struct CountingSurfaceDecoder {
         surface_calls: Arc<AtomicUsize>,

@@ -4,7 +4,7 @@
 
 use std::{collections::VecDeque, io, net::SocketAddr, time::Duration};
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use tokio::{net::UdpSocket, time::Instant};
 
 use crate::{

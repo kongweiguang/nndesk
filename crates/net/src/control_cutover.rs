@@ -12,8 +12,8 @@ use crate::{
     control_plane::ControlPlane,
     negotiated_traversal::{NegotiatedTraversalState, RoundPermit},
 };
+use nndesk_core::AppError;
 use nndesk_proto::{ControlMessage, P2pUpgradeMessage as Signal, encode_control_frame};
-use nndesk_session_core::AppError;
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicBool, Ordering},

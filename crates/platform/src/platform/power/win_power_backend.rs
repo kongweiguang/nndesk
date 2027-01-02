@@ -4,8 +4,8 @@
 
 use std::collections::HashSet;
 
+use nndesk_core::ports::system::HostPlatformCapabilities;
 use nndesk_proto::PrivacyScreenMode;
-use nndesk_session_core::ports::system::HostPlatformCapabilities;
 
 use crate::error::InfraError;
 
@@ -158,7 +158,7 @@ pub trait SystemControlBackend: Send + Sync {
         &self,
         locked: bool,
         owner: &str,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         ticket.check().map_err(ticket_generation_error)?;
         self.set_remote_input_locked_for_owner(locked, owner)
@@ -181,7 +181,7 @@ pub trait SystemControlBackend: Send + Sync {
     fn set_privacy_mode_with_ticket(
         &self,
         mode: PrivacyScreenMode,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         ticket.check().map_err(ticket_generation_error)?;
         self.set_privacy_mode(mode)
@@ -191,7 +191,7 @@ pub trait SystemControlBackend: Send + Sync {
     fn set_privacy_screen_with_ticket(
         &self,
         enabled: bool,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         ticket.check().map_err(ticket_generation_error)?;
         self.set_privacy_screen(enabled)
@@ -325,7 +325,7 @@ impl SystemControlBackend for WindowsSystemControlBackend {
         &self,
         locked: bool,
         owner: &str,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         ticket.check().map_err(ticket_generation_error)?;
         crate::platform::physical_input_lock::set_locked_for_owner_with_ticket(
@@ -352,7 +352,7 @@ impl SystemControlBackend for WindowsSystemControlBackend {
     fn set_privacy_mode_with_ticket(
         &self,
         mode: PrivacyScreenMode,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         ticket.check().map_err(ticket_generation_error)?;
         crate::platform::win_privacy_curtain::set_windows_privacy_mode_with_ticket(mode, ticket)
@@ -453,7 +453,7 @@ impl SystemControlBackend for WindowsSystemControlBackend {
 }
 
 /// 把显式票据校验失败统一映射为基础设施代次过期错误，禁止平台忽略后继续执行。
-fn ticket_generation_error(err: nndesk_session_core::AppError) -> InfraError {
+fn ticket_generation_error(err: nndesk_core::AppError) -> InfraError {
     InfraError::InvalidInput {
         field: "security_command_generation",
         reason: err.to_string(),

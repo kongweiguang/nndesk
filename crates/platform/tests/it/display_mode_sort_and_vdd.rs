@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::ports::system::DisplayModeDescriptor;
 use nndesk_platform::{
     DisplayAdapterInfo, DisplayModeCandidate, VirtualDisplayDriverKind, classify_virtual_driver,
     filter_and_sort_display_modes, probe_from_adapters, rank_usable_virtual_adapters,
@@ -12,7 +13,6 @@ use nndesk_proto::{
     WindowsDisplayCaptureSource, WindowsDxgiOutputCandidate, WindowsGdiDisplayCandidate,
     resolve_windows_display_topology, select_two_pass_dxgi_device_names,
 };
-use nndesk_session_core::ports::system::DisplayModeDescriptor;
 
 /// 根因回归：验证 `filter_and_sort_display_modes` 严格按 `width` 降序、同宽按 `height` 降序、
 /// 同分辨率按 `refresh_hz` 降序排列，彻底消除此前按像素面积排序导致的 `2240x1400 -> 2560x1080 -> 1856x1392 -> 2048x1152` 宽度乱跳。

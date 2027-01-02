@@ -2,7 +2,7 @@
 //!
 //! 设计原因：全仓历史测试中存在 70+ `impl ScreenCapturer`、48+ `impl InputInjector`、
 //! 38+ `impl VideoEncoder`、22+ `impl VirtualDisplayPort` 手抄 Mock。
-//! `nndesk-testkit` 位于 Layer 0（不依赖 `nndesk-session-core` 或任何平台/媒体运行时），
+//! `nndesk-testkit` 位于 Layer 0（不依赖 `nndesk-core` 或任何平台/媒体运行时），
 //! 此处提供零外部依赖的确定性状态录制与剧本回放构建器，供上层集成测试以 3 行薄适配器复用。
 //!
 //! @author kongweiguang

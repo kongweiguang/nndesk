@@ -21,6 +21,7 @@ use iroh::{
     Endpoint,
     endpoint::{AckFrequencyConfig, QuicTransportConfig, VarInt, presets},
 };
+use nndesk_core::ports::transport::{PeerTransport, TransportEndpoint};
 use nndesk_net::{
     EndpointConfig, IrohTransportEndpoint, VideoRecvEvent, default_congestion_controller_factory,
 };
@@ -28,7 +29,6 @@ use nndesk_proto::{
     ControlMessage, DatagramPacket, FrameFlags, KeyState, MouseButton, NormalizedCoord,
     ReliableInputEvent, SystemControlKind, VideoFrameHeader, WireVideoCodec,
 };
-use nndesk_session_core::ports::transport::{PeerTransport, TransportEndpoint};
 use noq_proto::{
     RttEstimator,
     congestion::{Controller, ControllerFactory, ControllerMetrics},

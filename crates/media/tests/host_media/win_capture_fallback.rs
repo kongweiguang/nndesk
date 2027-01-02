@@ -8,13 +8,13 @@
 use std::time::Duration;
 
 use crate::host_media::fakes::{IdleCapturer, StubVideoEncoder};
+use nndesk_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{CaptureOutcome, DisplayInfo, ScreenCapturer},
+};
 use nndesk_media::{
     CaptureBackendKind, HostMediaConfig, HostMediaRunner, is_dxgi_capture_unsupported_error,
     should_fallback_windows_dxgi_to_gdi,
-};
-use nndesk_session_core::{
-    AppError, ShutdownDeadline,
-    ports::media::{CaptureOutcome, DisplayInfo, ScreenCapturer},
 };
 
 /// 验证全平台 `CaptureBackendKind::short_label` 映射唯一且包含 Windows GDI 降级标签。

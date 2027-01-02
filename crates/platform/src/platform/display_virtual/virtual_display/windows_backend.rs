@@ -4,8 +4,8 @@
 
 use std::{sync::Arc, time::Duration};
 
+use nndesk_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 use nndesk_proto::{VirtualDisplayDriverKind, VirtualDisplayMode};
-use nndesk_session_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 
 use super::{
     CcdActiveTopologySnapshot, DisplayAdapterInfo, DisplayTopologySnapshot,

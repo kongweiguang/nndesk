@@ -181,13 +181,13 @@ pub use input::{
     CursorStateTracker, DesktopRect, HardwareScancode, InputInjectorFactory, VirtualDesktopBounds,
     decode_hardware_scancode, hid_usage_to_ps2_scancode, map_normalized_to_virtual_desktop,
 };
-pub use nndesk_proto::CursorCaptureMode;
-pub use nndesk_session_core::ports::media::{
+pub use nndesk_core::ports::media::{
     AudioCapturer, AudioFrame, AudioPlayer, CaptureOutcome, CapturedFrame, CursorInfo,
     CursorObservation, DecodedFrame, DirtyRect, DisplayInfo, EncodedFrame, EncodedPacketMeta,
     EncoderConfig, InputInjector, PixelFormat, ScreenCapturer, VideoDecoder, VideoEncoder,
     VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec,
 };
+pub use nndesk_proto::CursorCaptureMode;
 #[cfg(all(feature = "desktop", target_os = "macos"))]
 pub use pipeline::mac_vram_host::MacEncodeBackpressureProbe;
 #[cfg(feature = "desktop")]

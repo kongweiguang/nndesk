@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
-use nndesk_session_core::{AppError, ports::storage::SecretVault};
+use nndesk_core::{AppError, ports::storage::SecretVault};
 use tokio::task;
 use zeroize::Zeroizing;
 

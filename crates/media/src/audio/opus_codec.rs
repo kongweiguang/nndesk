@@ -10,7 +10,7 @@
 
 use std::num::NonZeroU32;
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use opus1::{Application, Bitrate, Channels, InbandFec, OpusDecoder, OpusEncoder, SampleRate};
 
 use crate::audio::STREAM_AUDIO_SAMPLE_RATE;

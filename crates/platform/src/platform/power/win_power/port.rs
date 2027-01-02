@@ -4,8 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_proto::PrivacyScreenMode;
-use nndesk_session_core::{
+use nndesk_core::{
     AppCatalogEntryV2, AppError, MobileViewportFitOutcome, MobileViewportFitParams,
     RemotePowerAction,
     ports::system::{
@@ -13,6 +12,7 @@ use nndesk_session_core::{
         InstalledAppDescriptor,
     },
 };
+use nndesk_proto::PrivacyScreenMode;
 
 use super::SystemControlAdapter;
 #[cfg(windows)]
@@ -71,7 +71,7 @@ impl HostPowerControlPort for SystemControlAdapter {
     fn set_privacy_screen_with_ticket(
         &self,
         enabled: bool,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), AppError> {
         SystemControlAdapter::set_privacy_screen_with_ticket(self, enabled, ticket)
             .map_err(AppError::from)
@@ -84,7 +84,7 @@ impl HostPowerControlPort for SystemControlAdapter {
     fn set_privacy_mode_with_ticket(
         &self,
         mode: PrivacyScreenMode,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), AppError> {
         SystemControlAdapter::set_privacy_mode_with_ticket(self, mode, ticket)
             .map_err(AppError::from)
@@ -181,7 +181,7 @@ impl HostPowerControlPort for SystemControlAdapter {
         &self,
         locked: bool,
         owner: &str,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), AppError> {
         SystemControlAdapter::set_remote_input_locked_for_owner_with_ticket(
             self, locked, owner, ticket,

@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use chrono::{DateTime, Utc};
+use nndesk_core::{AppError, ports::storage::DeviceRepository};
 use nndesk_proto::{
     AccountHostSnapshot, AccountScope, Device, DeviceId, EndpointIdentity, LocalDeviceProvenance,
     QuickAppLaunchMode, QuickLaunchApp, StreamProfile,
 };
-use nndesk_session_core::{AppError, ports::storage::DeviceRepository};
 use rusqlite::params;
 use uuid::Uuid;
 

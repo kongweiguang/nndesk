@@ -11,8 +11,8 @@ use std::sync::{
 
 use crate::quic_adapter::QuicConn;
 use iroh::endpoint::{ReadError, RecvStream, VarInt};
+use nndesk_core::ports::transport::IncomingVideoFrame;
 use nndesk_proto::{DatagramPacket, FrameFlags, VIDEO_FRAME_HEADER_SIZE, VideoFrameHeader};
-use nndesk_session_core::ports::transport::IncomingVideoFrame;
 use tokio::{sync::Semaphore, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, trace, warn};

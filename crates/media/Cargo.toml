@@ -28,7 +28,7 @@ desktop = [
 
 [dependencies]
 nndesk-proto.workspace = true
-nndesk-session-core.workspace = true
+nndesk-core.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 cpal = { workspace = true, optional = true }

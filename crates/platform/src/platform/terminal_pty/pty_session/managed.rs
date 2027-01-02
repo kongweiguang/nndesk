@@ -14,8 +14,8 @@ use std::{
     time::Duration,
 };
 
+use nndesk_core::AppError;
 use nndesk_proto::TerminalSessionInfo;
-use nndesk_session_core::AppError;
 use portable_pty::{ChildKiller, MasterPty, PtySize, native_pty_system};
 
 use crate::platform::{

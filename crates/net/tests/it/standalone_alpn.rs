@@ -1,7 +1,7 @@
 //! 独立应用 TLS 用途隔离回归。@author kongweiguang
 
+use nndesk_core::ports::transport::{ConnectionPurpose, TransportEndpoint};
 use nndesk_net::{EndpointConfig, IrohTransportEndpoint};
-use nndesk_session_core::ports::transport::{ConnectionPurpose, TransportEndpoint};
 use std::time::{Duration, Instant};
 
 /// 旧端点必须在建流前拒绝，连可读取桌面帧的 PeerTransport 都不能创建。
@@ -16,7 +16,7 @@ async fn app_dial_never_falls_back() {
     let deadline = Instant::now() + Duration::from_secs(5);
     tokio::select! {
         result = client.connect_with_purpose(host.local_peer_address().unwrap(), ConnectionPurpose::StandaloneApp, deadline) => {
-            assert!(matches!(result, Err(nndesk_session_core::AppError::Transport(_))));
+            assert!(matches!(result, Err(nndesk_core::AppError::Transport(_))));
         }
         _ = host.accept() => panic!("legacy host accepted app ALPN"),
     }

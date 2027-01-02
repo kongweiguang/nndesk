@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use windows::{
     Win32::Graphics::Direct3D11::{D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, ID3D11Resource},
     core::Interface,

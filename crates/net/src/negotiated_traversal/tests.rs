@@ -276,17 +276,14 @@ async fn unpermitted_upgrade_signal_is_rejected_before_stream_wait() {
     )
     .await
     .expect("许可校验必须发生在等待主流之前");
-    assert!(matches!(
-        result,
-        Err(nndesk_session_core::AppError::Cancelled(_))
-    ));
+    assert!(matches!(result, Err(nndesk_core::AppError::Cancelled(_))));
 }
 
 /// 重放占用主流锁时确认可合并，释放后仍能发送业务帧并交付最新累计确认。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn receipt_contention_preserves_latest_and_business_writer() {
     use crate::{EndpointConfig, IrohTransportEndpoint};
-    use nndesk_session_core::ports::transport::PeerTransport;
+    use nndesk_core::ports::transport::PeerTransport;
     use std::time::{Duration, Instant};
 
     let host = IrohTransportEndpoint::bind(EndpointConfig::loopback())
@@ -342,7 +339,7 @@ async fn receipt_contention_preserves_latest_and_business_writer() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn terminal_primary_failure_shuts_down_session() {
     use crate::{EndpointConfig, IrohTransportEndpoint};
-    use nndesk_session_core::ports::transport::PeerTransport;
+    use nndesk_core::ports::transport::PeerTransport;
     use std::time::{Duration, Instant};
 
     let host = IrohTransportEndpoint::bind(EndpointConfig::loopback())
@@ -383,7 +380,7 @@ async fn terminal_primary_failure_shuts_down_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn poisoned_primary_stops_writer_upgrade_and_multiplexer() {
     use crate::{EndpointConfig, IrohTransportEndpoint};
-    use nndesk_session_core::ports::transport::PeerTransport;
+    use nndesk_core::ports::transport::PeerTransport;
     use std::time::{Duration, Instant};
 
     let mut config = EndpointConfig::loopback();

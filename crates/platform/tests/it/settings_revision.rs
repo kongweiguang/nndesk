@@ -5,12 +5,7 @@
 use std::{error::Error, fs, path::PathBuf};
 
 use chrono::{SubsecRound, Utc};
-use nndesk_platform::{
-    DEV_DATA_DIR_NAME, DataDirLayout, RELEASE_DATA_DIR_NAME, SettingsRecoveryState,
-    TomlSettingsStore, supported_settings_schema_version,
-};
-use nndesk_proto::{AccessMode, EndpointIdentity, PinRotationPolicy, StreamProfile, TrustRecord};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::{
         storage::{
@@ -20,6 +15,11 @@ use nndesk_session_core::{
         transport::RelayPolicy,
     },
 };
+use nndesk_platform::{
+    DEV_DATA_DIR_NAME, DataDirLayout, RELEASE_DATA_DIR_NAME, SettingsRecoveryState,
+    TomlSettingsStore, supported_settings_schema_version,
+};
+use nndesk_proto::{AccessMode, EndpointIdentity, PinRotationPolicy, StreamProfile, TrustRecord};
 use tempfile::tempdir;
 
 type TestResult = Result<(), Box<dyn Error>>;

@@ -86,8 +86,8 @@ pub fn admit_validated_hardware_encoders(
 
 /// 按后端验证描述真实性（已由 `probe_admission` 去重调用，仅保留供旧路径或独立验证复用）。
 #[cfg(all(feature = "desktop", windows))]
-fn baseline_admission_encoder_config() -> nndesk_session_core::ports::media::EncoderConfig {
-    nndesk_session_core::ports::media::EncoderConfig {
+fn baseline_admission_encoder_config() -> nndesk_core::ports::media::EncoderConfig {
+    nndesk_core::ports::media::EncoderConfig {
         width: 1280,
         height: 720,
         target_fps: 30,
@@ -107,8 +107,8 @@ fn validate_native_nvenc_baseline_for(codec: VideoCodecKind) -> bool {
         baseline_admission_encoder_config(),
     ) {
         Ok(encoder) => {
-            let valid = nndesk_session_core::ports::media::VideoEncoder::is_hardware(&encoder)
-                && nndesk_session_core::ports::media::VideoEncoder::kind(&encoder) == codec;
+            let valid = nndesk_core::ports::media::VideoEncoder::is_hardware(&encoder)
+                && nndesk_core::ports::media::VideoEncoder::kind(&encoder) == codec;
             drop(encoder);
             valid
         }
@@ -133,8 +133,8 @@ fn probe_mf_hardware_baseline_for(codec: VideoCodecKind) -> Option<AdmittedMfEnc
         baseline_admission_encoder_config(),
     ) {
         Ok(encoder) => {
-            let valid = nndesk_session_core::ports::media::VideoEncoder::is_hardware(&encoder)
-                && nndesk_session_core::ports::media::VideoEncoder::kind(&encoder) == codec;
+            let valid = nndesk_core::ports::media::VideoEncoder::is_hardware(&encoder)
+                && nndesk_core::ports::media::VideoEncoder::kind(&encoder) == codec;
             let info = valid
                 .then(|| AdmittedMfEncoderInfo::new(encoder.backend(), encoder.friendly_name()));
             drop(encoder);

@@ -10,6 +10,7 @@
 
 use std::{f32::consts::TAU, sync::Arc};
 
+use nndesk_core::{AppError, ports::media::AudioFrame};
 use nndesk_media::audio::{
     AdaptiveJitterBuffer, JitterPacketDecoder, LockFreeAudioRingBuffer, MAX_CATCHUP_DRIFT_PPM,
     OpusAudioDecoder, OpusAudioEncoder, StatefulResampler, is_stream_device_invalidated,
@@ -22,7 +23,6 @@ use nndesk_media::audio::{
         PlaybackDriftController, PlaybackPipeline, PlaybackSharedState, RealtimeAudioRenderer,
     },
 };
-use nndesk_session_core::{AppError, ports::media::AudioFrame};
 
 /// 确定性测试解码器：每包载荷为单个 f32 值，解码为固定 10ms（480 samples/ch）常量帧；PLC 使用独立常量。
 struct ConstantDecoder {

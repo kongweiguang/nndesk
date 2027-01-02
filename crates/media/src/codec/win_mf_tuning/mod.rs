@@ -8,11 +8,11 @@
 
 mod cpu_downscale;
 
-use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{CapturedFrame, EncoderConfig, H264ProfileHint, PixelFormat},
 };
+use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use tracing::{debug, warn};
 use windows::{
     Win32::{

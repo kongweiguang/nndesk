@@ -22,13 +22,13 @@
 
 | 职责 | 唯一定义源 | 说明 |
 | --- | --- | --- |
-| 语义颜色、圆角、字号与派生表面 | `crates/nndesk-ui/src/theme/mod.rs` | `ThemeTokens`、`UI_TRANSITION_DURATION`、状态派生方法 |
-| 浅/深双套色板与对比度约束 | `crates/nndesk-ui/src/theme/palette.rs` | 全仓唯一色板字面量定义源，满足 WCAG 可读对比度 |
-| 密度与间距度量 | `crates/nndesk-ui/src/theme/metrics.rs` | `UiMetrics`（随窗口 `rem` 缩放） |
-| GPUI Kit 主题投影 | `crates/nndesk-ui/src/theme/kit.rs` | `ThemeTokens` → `gpui-kit` 主题单点映射 |
-| 面板头、正文内距、动作区容器 | `crates/nndesk-ui/src/theme/ui_surface.rs` | 纯几何与表面层级封装，不持有业务状态 |
-| 悬浮菜单与二级级联弹出层 | `crates/nndesk-ui/src/theme/ui_popup.rs` | 控制中心菜单、设备右键菜单、浮层阴影与中性 hover |
-| 短过渡与系统减动效门禁 | `crates/nndesk-ui/src/theme/ui_motion.rs` | `140ms` 统一过渡时长与 `reduce_motion` 尊重 |
+| 语义颜色、圆角、字号与派生表面 | `crates/ui/src/theme/mod.rs` | `ThemeTokens`、`UI_TRANSITION_DURATION`、状态派生方法 |
+| 浅/深双套色板与对比度约束 | `crates/ui/src/theme/palette.rs` | 全仓唯一色板字面量定义源，满足 WCAG 可读对比度 |
+| 密度与间距度量 | `crates/ui/src/theme/metrics.rs` | `UiMetrics`（随窗口 `rem` 缩放） |
+| GPUI Kit 主题投影 | `crates/ui/src/theme/kit.rs` | `ThemeTokens` → `gpui-kit` 主题单点映射 |
+| 面板头、正文内距、动作区容器 | `crates/ui/src/theme/ui_surface.rs` | 纯几何与表面层级封装，不持有业务状态 |
+| 悬浮菜单与二级级联弹出层 | `crates/ui/src/theme/ui_popup.rs` | 控制中心菜单、设备右键菜单、浮层阴影与中性 hover |
+| 短过渡与系统减动效门禁 | `crates/ui/src/theme/ui_motion.rs` | `140ms` 统一过渡时长与 `reduce_motion` 尊重 |
 
 ---
 

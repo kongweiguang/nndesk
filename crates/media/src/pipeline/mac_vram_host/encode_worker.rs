@@ -12,8 +12,8 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
+use nndesk_core::ports::media::{CapturedFrame, EncodedFrame, EncoderConfig};
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_session_core::ports::media::{CapturedFrame, EncodedFrame, EncoderConfig};
 use tracing::{debug, warn};
 
 use crate::{

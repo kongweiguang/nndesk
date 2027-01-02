@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{CaptureOutcome, CapturedFrame},
 };

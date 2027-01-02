@@ -12,7 +12,7 @@ use std::{
 use regex::Regex;
 use serde_json::Value;
 
-/// 单文件物理行数硬上限（`crates/*/src/` 与 `xtask/src/`）。
+/// 单文件物理行数硬上限（`apps/*/src/`、`crates/*/src/` 与 `xtask/src/`）。
 pub const MAX_SRC_FILE_LINES: usize = 500;
 
 /// 已清零三大编码禁令债务的包：违规立即阻断门禁；其余尚有 `#[async_trait]` 端口实现债务的包诚实记入审计告警。
@@ -22,8 +22,8 @@ pub fn is_strict_policy_package(name: &str) -> bool {
         "nndesk-proto"
             | "nndesk-testkit"
             | "nndesk-media"
-            | "nndesk-host-runtime"
-            | "nndesk-client-runtime"
+            | "nndesk-agent"
+            | "nndesk-client"
             | "nndesk-ui"
             | "nndesk-host"
             | "xtask"
@@ -283,7 +283,7 @@ pub fn validate_ui_source_text(source: &Path, contents: &str, violations: &mut V
         if let Some(found) = regex.find(&stripped) {
             let line_number = line_number_at(&stripped, found.start());
             violations.push(format!(
-                "nndesk-ui source directly uses {category} API in {}:{line_number}; route access through client-runtime/host-runtime",
+                "nndesk-ui source directly uses {category} API in {}:{line_number}; route access through client/agent",
                 source.display()
             ));
         }
@@ -309,8 +309,8 @@ fn line_number_at(text: &str, byte_offset: usize) -> usize {
     text[..byte_offset].bytes().filter(|b| *b == b'\n').count() + 1
 }
 
-/// 纯词法路径归一化（支持不存在目标路径），用于准确判定跨 crate `#[path]` 越界。
-fn normalize_lexical(path: &Path) -> PathBuf {
+/// 纯词法路径归一化（支持不存在目标路径），用于准确判定跨 crate `#[path]` 越界与拓扑校验。
+pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {

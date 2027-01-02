@@ -10,9 +10,9 @@
 #[cfg(target_os = "macos")]
 use std::{collections::HashMap, ffi::CString, os::raw::c_void, sync::Mutex};
 
+use nndesk_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 #[cfg(target_os = "macos")]
 use nndesk_proto::VirtualDisplayDriverKind;
-use nndesk_session_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 
 use crate::{
     error::InfraError,

@@ -9,7 +9,7 @@ mod surfaces;
 
 use std::{mem::ManuallyDrop, ptr};
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use windows::{
     Win32::{
         Foundation::RECT,

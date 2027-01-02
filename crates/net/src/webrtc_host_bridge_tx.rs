@@ -4,8 +4,8 @@
 
 use std::{sync::atomic::Ordering, time::Instant};
 
+use nndesk_core::AppError;
 use nndesk_proto::{DatagramPacket, FrameFlags, VIDEO_FRAME_HEADER_SIZE, VideoFrameHeader};
-use nndesk_session_core::AppError;
 use tokio::sync::oneshot;
 
 use crate::{

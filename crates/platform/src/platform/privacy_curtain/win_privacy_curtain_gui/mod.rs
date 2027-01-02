@@ -82,12 +82,12 @@ pub(crate) fn privacy_recovery_pending() -> bool {
 pub(super) enum CurtainCommand {
     ApplyMode {
         token: PrivacyTransitionToken,
-        ticket: Option<nndesk_session_core::SecurityCommandTicket>,
+        ticket: Option<nndesk_core::SecurityCommandTicket>,
         reply: mpsc::Sender<Result<PrivacyApplyOutcome, InfraError>>,
     },
     CompensateOff {
         token: PrivacyTransitionToken,
-        ticket: Option<nndesk_session_core::SecurityCommandTicket>,
+        ticket: Option<nndesk_core::SecurityCommandTicket>,
     },
     RollbackActiveMode {
         token: PrivacyTransitionToken,
@@ -170,7 +170,7 @@ pub(crate) fn set_mode(mode: PrivacyScreenMode) -> Result<(), InfraError> {
 /// 带显式凭证票据的切换入口：跨 GUI 队列传递票据并在真正调用 OS 副作用前再次原子校验。
 pub(crate) fn set_mode_with_ticket(
     mode: PrivacyScreenMode,
-    ticket: nndesk_session_core::SecurityCommandTicket,
+    ticket: nndesk_core::SecurityCommandTicket,
 ) -> Result<(), InfraError> {
     ticket.check().map_err(|err| gui_err(err.to_string()))?;
     set_mode_inner(mode, Some(ticket))
@@ -178,7 +178,7 @@ pub(crate) fn set_mode_with_ticket(
 
 fn set_mode_inner(
     mode: PrivacyScreenMode,
-    ticket: Option<nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<nndesk_core::SecurityCommandTicket>,
 ) -> Result<(), InfraError> {
     let slot = CONTROLLER.get_or_init(|| Mutex::new(None));
     let mut guard = slot
@@ -337,11 +337,11 @@ fn finalize_direct_off(
 
 /// 由当前票据派生同凭证的撤销补偿票据，只允许仍被撤销且未被新代次接管的补偿执行。
 pub(super) fn compensation_ticket(
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
-) -> Option<nndesk_session_core::SecurityCommandTicket> {
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
+) -> Option<nndesk_core::SecurityCommandTicket> {
     ticket
         .filter(|ticket| !ticket.is_conditional_privacy_release())
-        .map(|ticket| nndesk_session_core::SecurityCommandTicket::compensation(ticket.credential()))
+        .map(|ticket| nndesk_core::SecurityCommandTicket::compensation(ticket.credential()))
 }
 
 /// 关闭并释放全局防窥幕布线程与任何防窥接管状态。

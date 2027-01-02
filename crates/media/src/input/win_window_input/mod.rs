@@ -36,16 +36,16 @@ pub(super) use super::win_sendinput_worker::{
     shared_win_sendinput_worker,
 };
 #[cfg(test)]
+use nndesk_core::{
+    AppError, DiscoveredWindow as Window, DiscoveredWindowRect as Rect, WindowDiscoveryPort,
+    WindowInstanceToken,
+};
+#[cfg(test)]
 use nndesk_proto::SessionId;
 #[cfg(test)]
 use nndesk_proto::{
     AppWindowInputEvent as Event, AppWindowPauseReason as Pause, KeyState, ModifierFlags as Mods,
     MouseButton, NormalizedCoord,
-};
-#[cfg(test)]
-use nndesk_session_core::{
-    AppError, DiscoveredWindow as Window, DiscoveredWindowRect as Rect, WindowDiscoveryPort,
-    WindowInstanceToken,
 };
 #[cfg(test)]
 use std::{

@@ -7,7 +7,7 @@ use super::{
     win_wgc_d3d::{Device, timestamp},
     win_wgc_popup::{aligned_size, composite, native::*},
 };
-use nndesk_session_core::{
+use nndesk_core::{
     WindowCaptureError as Error, WindowCaptureOutcome as Outcome, WindowCaptureTarget,
     WindowCapturer, WindowDiscoveryPort, WindowInstanceToken,
     ports::media::{CapturedFrame, PixelFormat},

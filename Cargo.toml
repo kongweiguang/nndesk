@@ -3,15 +3,15 @@
 resolver = "3"
 members = [
     "crates/proto",
-    "crates/session-core",
+    "crates/core",
     "crates/net",
     "crates/media",
     "crates/platform",
-    "crates/host-runtime",
-    "crates/client-runtime",
-    "crates/nndesk-ui",
-    "crates/nndesk-host",
-    "crates/nndesk-desktop",
+    "crates/agent",
+    "crates/client",
+    "crates/ui",
+    "apps/host",
+    "apps/desktop",
     "crates/testkit",
     "xtask",
 ]
@@ -28,13 +28,13 @@ repository = "https://github.com/kongweiguang/nndesk.git"
 [workspace.dependencies]
 # 工作区内部 Crate
 nndesk-proto = { path = "crates/proto", version = "0.1.62" }
-nndesk-session-core = { path = "crates/session-core", version = "0.1.62" }
+nndesk-core = { path = "crates/core", version = "0.1.62" }
 nndesk-net = { path = "crates/net", version = "0.1.62" }
 nndesk-media = { path = "crates/media", version = "0.1.62" }
 nndesk-platform = { path = "crates/platform", version = "0.1.62" }
-nndesk-host-runtime = { path = "crates/host-runtime", version = "0.1.62" }
-nndesk-client-runtime = { path = "crates/client-runtime", version = "0.1.62" }
-nndesk-ui = { path = "crates/nndesk-ui", version = "0.1.62" }
+nndesk-agent = { path = "crates/agent", version = "0.1.62" }
+nndesk-client = { path = "crates/client", version = "0.1.62" }
+nndesk-ui = { path = "crates/ui", version = "0.1.62" }
 
 # 核心基础与序列化
 async-trait = "0.1"

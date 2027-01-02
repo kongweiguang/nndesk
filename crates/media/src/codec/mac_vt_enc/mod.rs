@@ -16,13 +16,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_proto::VideoCodecKind;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{
         CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, VideoEncoder,
     },
 };
+use nndesk_proto::VideoCodecKind;
 use tracing::{debug, info, warn};
 
 pub use mac_vt_zero_copy::{MacVtZeroCopyEncoder, ZeroCopyEncodedOutput, ZeroCopyEncoderWakeFn};

@@ -111,7 +111,7 @@ fn stats_tracker_fixture() -> ConnectionStatsTracker {
 #[tokio::test]
 async fn iroh_peer_transport_active_path_identity_does_not_mutate_stats_tracker()
 -> Result<(), Box<dyn std::error::Error>> {
-    use nndesk_session_core::ports::transport::{PeerTransport, TransportEndpoint};
+    use nndesk_core::ports::transport::{PeerTransport, TransportEndpoint};
 
     use crate::{EndpointConfig, IrohTransportEndpoint};
 

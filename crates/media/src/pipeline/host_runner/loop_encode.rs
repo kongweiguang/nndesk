@@ -11,7 +11,7 @@ use std::{
 };
 
 use crossbeam_channel::Receiver;
-use nndesk_session_core::{AppError, ports::media::CapturedFrame};
+use nndesk_core::{AppError, ports::media::CapturedFrame};
 use tracing::{debug, warn};
 
 use super::{HostPipelineCommand, loop_state::HostLoopState};

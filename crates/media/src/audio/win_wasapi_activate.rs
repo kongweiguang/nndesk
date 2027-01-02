@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use windows::{
     Win32::{
         Foundation::{E_NOINTERFACE, E_POINTER, HANDLE, S_OK},

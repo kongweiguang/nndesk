@@ -4,8 +4,8 @@
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
+use nndesk_core::AppError;
 use nndesk_proto::{PortAllocation, TraversalStrategy, predicted_ports_for_peer};
-use nndesk_session_core::AppError;
 
 use crate::{
     control_plane::{CONTROL_STREAM_PRIORITY, STREAM_TAG_CONTROL},

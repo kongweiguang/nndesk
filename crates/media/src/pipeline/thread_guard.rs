@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 #[cfg(not(windows))]
 use std::time::{Duration, Instant};
 
-use nndesk_session_core::{AppError, ShutdownDeadline};
+use nndesk_core::{AppError, ShutdownDeadline};
 
 /// Windows 高精度多媒体定时器 RAII 守卫（`timeBeginPeriod(1)` / `timeEndPeriod(1)`）：
 /// - Windows 默认调度时钟粒度为 `15.625ms`，未开启 1ms 粒度时 `thread::sleep(2..=4ms)` 实际休眠 `15.6ms`，

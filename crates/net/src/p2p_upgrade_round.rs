@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
+use nndesk_core::AppError;
 use nndesk_proto::{P2pUpgradeMessage as Signal, PunchMode};
 use nndesk_proto::{PlanV3Input, TraversalStrategy, derive_effective_plan_v3, plan_traversal_v3};
-use nndesk_session_core::AppError;
 use tokio::sync::mpsc;
 
 use crate::{

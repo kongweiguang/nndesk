@@ -1,0 +1,33 @@
+# @author kongweiguang
+[package]
+name = "nndesk-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nndesk-proto.workspace = true
+nndesk-core.workspace = true
+chrono.workspace = true
+gpui.workspace = true
+gpui_kit.workspace = true
+gpui_macros.workspace = true
+image.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2-core-foundation = { version = "=0.3.2", default-features = false }
+objc2-core-video = { version = "=0.3.2", default-features = false, features = [
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+] }
+
+[dev-dependencies]
+# 仅测试启用 GPUI 原生事件与元素查询；生产构建不引入测试支撑代码。
+gpui_kit = { workspace = true, features = ["test-support"] }

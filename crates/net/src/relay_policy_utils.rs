@@ -9,7 +9,7 @@ use crate::{
     stats::{IpAddressScope, classify_ip_address_scope},
 };
 use iroh::{Endpoint, RelayConfig, RelayUrl, Watcher as _};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::transport::{PeerAddress, RelayPolicy},
 };

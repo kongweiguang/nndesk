@@ -21,7 +21,7 @@ use std::{
 };
 
 use cpal::{Stream, StreamConfig, traits::DeviceTrait};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{AudioFrame, AudioPlayer},
 };

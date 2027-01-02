@@ -14,12 +14,12 @@ use std::{
     },
 };
 
+use nndesk_core::{AppError, RemotePowerAction, ports::system::HostPowerControlPort};
 use nndesk_platform::{
     InfraError, SystemControlAdapter, build_windows_autostart_command,
     evaluate_windows_permissions, windows_host_capabilities,
 };
 use nndesk_proto::PrivacyScreenMode;
-use nndesk_session_core::{AppError, RemotePowerAction, ports::system::HostPowerControlPort};
 
 type TestResult = Result<(), Box<dyn Error>>;
 

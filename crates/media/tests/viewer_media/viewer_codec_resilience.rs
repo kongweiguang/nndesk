@@ -8,10 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::{ShutdownDeadline, ports::media::EncodedFrame};
 use nndesk_media::{ViewerMediaRunner, ViewerMediaStats};
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::{ShutdownDeadline, ports::media::EncodedFrame};
 
 use crate::host_media::fakes::StubVideoDecoder;
 

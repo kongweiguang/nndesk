@@ -9,6 +9,10 @@ use std::{
 };
 
 use chrono::Utc;
+use nndesk_core::{
+    AppError,
+    ports::transport::{DiscoveredLanPeer, LanDiscovery, PeerAddress, TransportEndpoint},
+};
 use nndesk_net::{
     CustomRelayHint, DEFAULT_QUIC_INITIAL_RTT, EndpointConfig, IrohTransportEndpoint,
     LanDiscoveryConfig, MdnsLanDiscovery, RelayConnectionSnapshot, RelayPolicy, ValidatedRelayMode,
@@ -19,10 +23,6 @@ use nndesk_net::{
     should_probe_domestic_stun, validate_relay_policy,
 };
 use nndesk_proto::{DeviceOs, EndpointIdentity, TransportPathKind};
-use nndesk_session_core::{
-    AppError,
-    ports::transport::{DiscoveredLanPeer, LanDiscovery, PeerAddress, TransportEndpoint},
-};
 
 /// 验证三态 `RelayPolicy` 的解析、去重与非法配置拦截规则。
 #[test]

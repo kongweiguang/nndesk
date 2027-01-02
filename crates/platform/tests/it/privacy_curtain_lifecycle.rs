@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::system::HostPowerControlPort;
 use nndesk_platform::platform::privacy_lifecycle::{
     CurtainSlotInitialVisibility, decide_curtain_slot_initial_visibility,
     plan_curtain_slot_initial_visibilities,
@@ -31,7 +32,6 @@ use nndesk_platform::{
     set_simulated_mac_layout_screens_for_test, simulated_mac_layout_snapshot,
 };
 use nndesk_proto::PrivacyScreenMode;
-use nndesk_session_core::ports::system::HostPowerControlPort;
 
 static PRIVACY_PUSH_AND_LAYOUT_TEST_LOCK: Mutex<()> = Mutex::new(());
 

@@ -6,14 +6,14 @@
 
 use std::sync::atomic::Ordering;
 
-use nndesk_proto::PrivacyScreenMode;
-use nndesk_session_core::{
+use nndesk_core::{
     AppCatalogEntryV2, AppError, MobileViewportFitOutcome, MobileViewportFitParams,
     ports::system::{
         HostPlatformCapabilities, HostPowerControlPort, InstalledAppDescriptor,
         PlatformPermissionPort, RemotePowerAction,
     },
 };
+use nndesk_proto::PrivacyScreenMode;
 
 use super::{MacPowerControl, apps, mac_host_capabilities};
 #[cfg(target_os = "macos")]
@@ -160,7 +160,7 @@ impl HostPowerControlPort for MacPowerControl {
     fn set_privacy_screen_with_ticket(
         &self,
         enabled: bool,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), AppError> {
         let mode = if enabled {
             PrivacyScreenMode::BlackoutCurtain
@@ -180,7 +180,7 @@ impl HostPowerControlPort for MacPowerControl {
     fn set_privacy_mode_with_ticket(
         &self,
         mode: PrivacyScreenMode,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), AppError> {
         self.apply_two_phase_privacy_mode_with_ticket(mode, ticket)
             .map_err(AppError::from)

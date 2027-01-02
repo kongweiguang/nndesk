@@ -16,15 +16,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::system::{ClipboardPayload, ClipboardPort, MobileViewportFitParams};
 use nndesk_platform::{
     ActiveConsoleUserDirs, ClipboardLoopSuppressor, ClipboardReadDecision, ConsoleIdentityProbe,
     DisconnectOutcome, FileAccessOperation, FileSessionTrust, HostFileAccessGuard,
     HostFileAccessPolicy, HostViewportFitController, OwnerKind, SystemClipboardPort,
     VirtualFileDescriptor, VirtualFileDragOutcome, WindowRect, canonical_clipboard_digest,
     is_path_within_root, spawn_virtual_file_drag_with_runner,
-};
-use nndesk_session_core::ports::system::{
-    ClipboardPayload, ClipboardPort, MobileViewportFitParams,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

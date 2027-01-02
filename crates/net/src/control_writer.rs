@@ -11,8 +11,8 @@ use crate::{
     control_plane::ControlPlane,
     negotiated_traversal::{NegotiatedTraversal, NegotiatedTraversalState, RoundPermit},
 };
+use nndesk_core::AppError;
 use nndesk_proto::ControlMessage;
-use nndesk_session_core::AppError;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

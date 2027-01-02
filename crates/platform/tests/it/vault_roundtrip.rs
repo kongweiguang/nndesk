@@ -7,12 +7,12 @@
 
 use std::{error::Error, fs, sync::Arc};
 
+use nndesk_core::ports::storage::SecretVault;
 use nndesk_platform::{
     Argon2Params, EncryptedSecretVault, LocalSealedKeyFileProvider, MemoryMasterKeyProvider,
     NodeIdentityStore, PassphraseKeyFileProvider, UNATTENDED_PASSWORD_HASH_KEY,
     UnattendedPasswordStore, hash_password_argon2id, seed_fingerprint, verify_password_argon2id,
 };
-use nndesk_session_core::ports::storage::SecretVault;
 use tempfile::tempdir;
 
 type TestResult = Result<(), Box<dyn Error>>;

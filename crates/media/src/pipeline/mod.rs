@@ -38,10 +38,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_proto::CursorCaptureMode;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError, ports::media::EncoderConfig, ports::transport::VideoSendBackpressureToken,
 };
+use nndesk_proto::CursorCaptureMode;
 
 pub use cursor_mailbox::{
     CursorBoundaryFeed, CursorBoundaryFeedSender, CursorCaptureBoundary, CursorMailbox,

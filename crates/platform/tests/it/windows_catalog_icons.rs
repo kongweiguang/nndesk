@@ -1,11 +1,9 @@
 //! Windows 目录与 Shell 图标回归。@author kongweiguang
 
+use nndesk_core::ports::system::{HostPowerControlPort, InstalledAppDescriptor, stable_app_id};
 use nndesk_platform::{
     SystemControlAdapter, WinRunningSnapshot, build_windows_v2_entries,
     win_apps::lnk::parse_lnk_target_path,
-};
-use nndesk_session_core::ports::system::{
-    HostPowerControlPort, InstalledAppDescriptor, stable_app_id,
 };
 use windows::Win32::{
     Globalization::GetACP,

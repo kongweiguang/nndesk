@@ -5,7 +5,7 @@ use super::{
     classify::{WindowHints, eligible, relation_role},
     platform_error,
 };
-use nndesk_session_core::{
+use nndesk_core::{
     DiscoveredWindow as Window, DiscoveredWindowKind, DiscoveredWindowRect as Rect,
     ForegroundFacts, NativeWindowHandle, WindowCaptureError as Error, WindowInstanceToken,
     WindowRelationRole, is_owned_effective_foreground,

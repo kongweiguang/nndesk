@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
+use nndesk_core::ports::system::{ClipboardPayload, ClipboardPort};
 use nndesk_platform::platform::{
     clipboard::{ClipboardBackend, MemoryClipboardBackend, SystemClipboardPort},
     virtual_file_source::{
@@ -27,7 +28,6 @@ use nndesk_platform::platform::{
         },
     },
 };
-use nndesk_session_core::ports::system::{ClipboardPayload, ClipboardPort};
 use ole_async_support::{CountingMemorySource, sample_promise_tree_entries};
 use tempfile::tempdir;
 

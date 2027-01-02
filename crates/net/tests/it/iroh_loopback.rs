@@ -8,6 +8,12 @@ use std::{
 };
 
 use chrono::Utc;
+use nndesk_core::{
+    executor::ShutdownDeadline,
+    host::{DefaultHostAuthVerifier, HostSessionConfig, HostSessionOrchestrator},
+    ports::transport::{PeerTransport, TransportEndpoint},
+    viewer::{ViewerConnectRequest, ViewerSessionOrchestrator},
+};
 use nndesk_net::{EndpointConfig, IrohTransportEndpoint, protocol_alpn};
 use nndesk_proto::{
     AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, SessionPhase, StreamProfile, TransferId,
@@ -18,12 +24,6 @@ use nndesk_proto::{
     DatagramPacket, DisplayDescriptor, FileTransferFrame, FrameFlags, HandshakeHello,
     PROTOCOL_ALPN, PROTOCOL_VERSION, PortForwardFrame, ReliableInputEvent, RemoteTerminalFrame,
     StreamNegotiation, VideoFrameHeader, WireVideoCodec, protocol::bulk::compute_blake3,
-};
-use nndesk_session_core::{
-    executor::ShutdownDeadline,
-    host::{DefaultHostAuthVerifier, HostSessionConfig, HostSessionOrchestrator},
-    ports::transport::{PeerTransport, TransportEndpoint},
-    viewer::{ViewerConnectRequest, ViewerSessionOrchestrator},
 };
 use uuid::Uuid;
 
@@ -361,7 +361,7 @@ async fn plane3_bulk_streams_concurrent_isolation_with_control_and_datagram()
             }))
             .await?;
         file_stream_client.close().await?;
-        Ok::<(), nndesk_session_core::AppError>(())
+        Ok::<(), nndesk_core::AppError>(())
     });
 
     // 在大文件流发送的同时，交错走端口映射、终端流以及 Plane 0 控制与 Plane 1 Datagram。
@@ -610,7 +610,7 @@ async fn zero_budget_shutdown_still_closes_underlying_endpoint()
 
     let res = ep.shutdown(Instant::now()).await;
     assert!(
-        matches!(res, Err(nndesk_session_core::AppError::Timeout(_))),
+        matches!(res, Err(nndesk_core::AppError::Timeout(_))),
         "零预算关闭应明确返回 Timeout，实际：{res:?}"
     );
     assert!(ep.is_closed());
@@ -764,7 +764,7 @@ async fn orchestrators_deliver_auth_rejected_reason_over_real_iroh()
         let host_res = host_task.await?;
         assert!(host_res.is_err());
         match viewer_err {
-            nndesk_session_core::AppError::AuthFailed(reason) => {
+            nndesk_core::AppError::AuthFailed(reason) => {
                 assert!(
                     reason.contains("凭据错误") || reason.contains("PIN"),
                     "第 {attempt} 次拒绝应返回可读中文原因，实际：{reason}"

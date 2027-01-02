@@ -4,9 +4,9 @@
 
 use std::net::{IpAddr, SocketAddr};
 
+use nndesk_core::AppError;
 use nndesk_proto::PunchMode;
 use nndesk_proto::{NatProfileV3, PunchRole, Reachability, TraversalPlan, TraversalResourceLimit};
-use nndesk_session_core::AppError;
 use tokio::net::UdpSocket;
 
 use crate::{

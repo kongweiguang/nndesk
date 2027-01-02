@@ -16,7 +16,7 @@ use std::{
 };
 
 use image::{RgbaImage, imageops::FilterType as ResizeFilter};
-use nndesk_session_core::ports::system::ClipboardPayload;
+use nndesk_core::ports::system::ClipboardPayload;
 
 use crate::{
     error::InfraError,

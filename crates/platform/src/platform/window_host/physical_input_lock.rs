@@ -15,7 +15,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use nndesk_session_core::ports::system::PlatformInputLockExecutor;
+use nndesk_core::ports::system::PlatformInputLockExecutor;
 
 use self::worker::{WorkerContext, run_lock_worker};
 use crate::error::InfraError;
@@ -98,12 +98,12 @@ impl PhysicalInputOs for SystemBlockInputOs {
 enum InputLockCommand {
     Lock {
         owner: String,
-        ticket: Option<nndesk_session_core::SecurityCommandTicket>,
+        ticket: Option<nndesk_core::SecurityCommandTicket>,
         reply: mpsc::Sender<Result<(), InfraError>>,
     },
     UnlockOwner {
         owner: String,
-        ticket: Option<nndesk_session_core::SecurityCommandTicket>,
+        ticket: Option<nndesk_core::SecurityCommandTicket>,
         reply: mpsc::Sender<Result<(), InfraError>>,
     },
     UnlockAll {
@@ -203,7 +203,7 @@ impl PhysicalInputLockService {
     pub fn lock_with_ticket(
         &self,
         owner: &str,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         self.send_checked(|reply| InputLockCommand::Lock {
             owner: owner.to_owned(),
@@ -225,7 +225,7 @@ impl PhysicalInputLockService {
     pub fn unlock_owner_with_ticket(
         &self,
         owner: &str,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         self.send_checked(|reply| InputLockCommand::UnlockOwner {
             owner: owner.to_owned(),
@@ -339,7 +339,7 @@ pub(crate) fn set_locked_for_owner(locked: bool, owner: &str) -> Result<(), Infr
 pub(crate) fn set_locked_for_owner_with_ticket(
     locked: bool,
     owner: &str,
-    ticket: &nndesk_session_core::SecurityCommandTicket,
+    ticket: &nndesk_core::SecurityCommandTicket,
 ) -> Result<(), InfraError> {
     if locked {
         global_physical_input_lock().lock_with_ticket(owner, ticket)

@@ -18,6 +18,7 @@ use std::{
 
 use bytes::Bytes;
 use iroh::endpoint::VarInt;
+use nndesk_core::ports::transport::{PeerConnectionStats, PeerTransport, TransportEndpoint};
 use nndesk_net::{
     AbrAdjustmentReason, AbrConfig, AbrController, AbrLinkActivity, AbrSample, EndpointConfig,
     IDR_CALLBACK_THROTTLE, IDR_STALL_REMINDER_INTERVAL, IrohTransportEndpoint, QueuedVideoFrame,
@@ -26,9 +27,6 @@ use nndesk_net::{
 };
 use nndesk_proto::TransportPathKind;
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::ports::transport::{
-    PeerConnectionStats, PeerTransport, TransportEndpoint,
-};
 
 /// 隔离路径与 RTT 对发送预算的影响，不模拟与预算无关的诊断文案。
 fn make_sample(path_kind: TransportPathKind, rtt_ms: u32, sampled_at: Instant) -> AbrSample {
@@ -323,7 +321,7 @@ async fn real_iroh_receiver_surfaces_stream_reset_on_truncated_gop_stream()
 
     let accept_task = tokio::spawn(async move {
         let incoming = host_ep.accept_peer().await?;
-        Ok::<_, nndesk_session_core::AppError>((host_ep, incoming))
+        Ok::<_, nndesk_core::AppError>((host_ep, incoming))
     });
 
     let connect_deadline = Instant::now() + Duration::from_secs(5);
@@ -412,7 +410,7 @@ async fn receiver_stream_reset_late_bind_and_500ms_periodic_reminder_until_keyfr
 
     let accept_task = tokio::spawn(async move {
         let incoming = host_ep.accept_peer().await?;
-        Ok::<_, nndesk_session_core::AppError>((host_ep, incoming))
+        Ok::<_, nndesk_core::AppError>((host_ep, incoming))
     });
     let viewer_conn = viewer_ep
         .connect_peer(host_addr, Instant::now() + Duration::from_secs(5))

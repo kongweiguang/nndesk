@@ -11,8 +11,8 @@ use std::{
 };
 
 use crossbeam_channel::bounded;
+use nndesk_core::AppError;
 use nndesk_proto::CursorCaptureMode;
-use nndesk_session_core::AppError;
 use tokio::sync::watch;
 
 use super::fixtures::{NoopEncoder, RecordingCapturer, make_loop_state, make_pending};

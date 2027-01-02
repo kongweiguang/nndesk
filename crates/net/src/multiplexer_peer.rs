@@ -5,15 +5,15 @@
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::VarInt;
-use nndesk_proto::EndpointIdentity;
-use nndesk_proto::{BulkChannelKind, ControlMessage, DatagramPacket, VideoFrameHeader};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     executor::ShutdownDeadline,
     ports::transport::{
         BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerPathIdentity, PeerTransport,
     },
 };
+use nndesk_proto::EndpointIdentity;
+use nndesk_proto::{BulkChannelKind, ControlMessage, DatagramPacket, VideoFrameHeader};
 use tokio::task::JoinHandle;
 
 use crate::{
@@ -43,9 +43,9 @@ impl Drop for IrohPeerTransport {
 #[async_trait::async_trait]
 impl PeerTransport for IrohPeerTransport {
     /// 主连接的用途不受媒体链路切换影响；异常 ALPN 安全回退 `Desktop` 避免 panic（B06）。
-    fn connection_purpose(&self) -> nndesk_session_core::ports::transport::ConnectionPurpose {
+    fn connection_purpose(&self) -> nndesk_core::ports::transport::ConnectionPurpose {
         crate::quic_adapter::negotiated_purpose(&self.conn)
-            .unwrap_or(nndesk_session_core::ports::transport::ConnectionPurpose::Desktop)
+            .unwrap_or(nndesk_core::ports::transport::ConnectionPurpose::Desktop)
     }
 
     /// 手动强制中继（本机域）会撤销在途探测并使已发布的直连进入回退。

@@ -17,7 +17,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
 };
 use chrono::Utc;
-use nndesk_session_core::{AppError, ports::storage::SecretVault};
+use nndesk_core::{AppError, ports::storage::SecretVault};
 use serde::{Deserialize, Serialize};
 use tokio::task;
 use zeroize::Zeroizing;

@@ -6,8 +6,8 @@
 
 use std::{ffi::c_void, ptr};
 
+use nndesk_core::AppError;
 use nndesk_proto::VideoCodecKind;
-use nndesk_session_core::AppError;
 
 use crate::codec::{
     annex_b::{ParameterSetCache, append_vt_sample_to_annex_b},

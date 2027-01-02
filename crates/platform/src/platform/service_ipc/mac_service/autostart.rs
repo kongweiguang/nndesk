@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::system::{AutoStartMode, AutoStartPort},
 };

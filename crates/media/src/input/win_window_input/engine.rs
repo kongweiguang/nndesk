@@ -4,8 +4,8 @@
 
 use std::{collections::HashSet, sync::Arc};
 
+use nndesk_core::{AppError, host::standalone_app::WindowSession};
 use nndesk_proto::{AppWindowInputEvent as Event, KeyState, MouseButton};
-use nndesk_session_core::{AppError, host::standalone_app::WindowSession};
 use windows::Win32::UI::Input::KeyboardAndMouse::INPUT;
 
 use super::{

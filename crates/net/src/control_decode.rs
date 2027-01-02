@@ -3,11 +3,11 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::AppError;
 use nndesk_proto::{
     ControlMessage, MAX_CONTROL_MESSAGE_DISCRIMINANT, ProtocolError,
     try_decode_control_frame_tolerant,
 };
-use nndesk_session_core::AppError;
 
 const LENGTH_PREFIX_BYTES: usize = 4;
 

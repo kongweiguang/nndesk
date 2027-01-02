@@ -7,18 +7,18 @@
 
 use std::{error::Error, fs, path::Path, sync::Arc, time::Duration};
 
+use nndesk_core::ports::system::MobileViewportFitParams;
 use nndesk_platform::{
     DisconnectOutcome, HostViewportFitController, MacPowerControl, OwnerKind, WindowRect,
     resolve_shared_viewport_ledger_path_with_inputs,
 };
-use nndesk_session_core::ports::system::MobileViewportFitParams;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// 持锁期间撤销的新会话不得迟到接管、改窗或移除恢复记录。
 #[test]
 fn app_viewport_rechecks_authorization_after_waiting_for_ledger() -> TestResult {
-    use nndesk_session_core::{NativeWindowHandle, WindowInstanceToken};
+    use nndesk_core::{NativeWindowHandle, WindowInstanceToken};
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         mpsc,

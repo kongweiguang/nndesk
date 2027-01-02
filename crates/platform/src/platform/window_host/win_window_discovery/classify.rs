@@ -1,7 +1,7 @@
 //! 窗口快照归类与单个应用会话内的稳定编号。
 //! @author kongweiguang
 
-use nndesk_session_core::{
+use nndesk_core::{
     DiscoveredWindow as Window, DiscoveredWindowKind as Kind, DiscoveredWindowRect as Rect,
     NativeWindowHandle, WindowInstanceToken, WindowRelationFacts, WindowRelationRole,
     classify_window_relation,

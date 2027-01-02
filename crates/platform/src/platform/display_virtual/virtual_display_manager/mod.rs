@@ -12,11 +12,11 @@ use std::{
     time::Duration,
 };
 
-use nndesk_proto::VirtualDisplayMode;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{VirtualDisplayHandle, VirtualDisplaySpec},
 };
+use nndesk_proto::VirtualDisplayMode;
 use rebind::{apply_handle_device_rebindings, queue_device_rebindings};
 
 use crate::{
@@ -292,7 +292,7 @@ impl SystemVirtualDisplayPort {
 
     /// 按槽位号单独拔除指定虚拟屏而不影响其余活跃虚拟屏。
     pub fn detach_slot(&self, slot: u8) -> Result<(), AppError> {
-        use nndesk_session_core::ports::media::VirtualDisplayPort;
+        use nndesk_core::ports::media::VirtualDisplayPort;
 
         self.merge_persisted()?;
         let target = self

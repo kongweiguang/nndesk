@@ -121,7 +121,7 @@ async fn try_send_datagram_inline_delivers_and_uses_zero_alloc_slab() {
         .expect("inline send");
     let received = tokio::time::timeout(
         Duration::from_secs(2),
-        nndesk_session_core::ports::transport::PeerTransport::recv_datagram(host_peer.as_ref()),
+        nndesk_core::ports::transport::PeerTransport::recv_datagram(host_peer.as_ref()),
     )
     .await
     .expect("recv timeout")

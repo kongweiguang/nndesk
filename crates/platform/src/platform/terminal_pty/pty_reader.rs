@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_session_core::ports::terminal::TerminalOutputChunk;
+use nndesk_core::ports::terminal::TerminalOutputChunk;
 use portable_pty::{Child, MasterPty, PtySize};
 
 use crate::platform::pty_buffer::{

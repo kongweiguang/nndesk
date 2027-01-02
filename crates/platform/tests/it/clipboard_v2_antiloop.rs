@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::system::{ClipboardPayload, ClipboardPort};
 use nndesk_platform::{
     CLIPBOARD_FINGERPRINT_HISTORY_TTL, CLIPBOARD_FINGERPRINT_POOL_CAPACITY,
     CLIPBOARD_LOOP_SUPPRESSION_WINDOW, CLIPBOARD_PERCEPTUAL_MATCH_WINDOW,
@@ -22,7 +23,6 @@ use nndesk_platform::{
     clipboard_fingerprints, contains_privacy_marker, encode_rgba_to_png, is_privacy_marker_format,
     perceptual_image_hash,
 };
-use nndesk_session_core::ports::system::{ClipboardPayload, ClipboardPort};
 
 type TestResult = Result<(), Box<dyn Error>>;
 

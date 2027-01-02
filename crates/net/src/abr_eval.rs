@@ -5,8 +5,8 @@
 
 use std::time::{Duration, Instant};
 
+use nndesk_core::ports::transport::PeerConnectionStats;
 use nndesk_proto::TransportPathKind;
-use nndesk_session_core::ports::transport::PeerConnectionStats;
 
 use crate::{
     abr::{

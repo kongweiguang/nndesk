@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use nndesk_core::{AppError, ShutdownDeadline};
 use nndesk_media::{
     CaptureOutcome, CapturedFrame, CodecBackendKind, DecoderFactory, DisplayInfo, EncodedFrame,
     EncoderConfig, EncoderFactory, FrameBufferPool, HostMediaConfig, HostMediaRunner, PixelFormat,
@@ -18,7 +19,6 @@ use nndesk_media::{
 };
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::{AppError, ShutdownDeadline};
 
 /// 运行时探测是否存在非软件渲染器的物理 GPU 适配器：
 /// Windows 下通过 DXGI 过滤 `DXGI_ADAPTER_FLAG_SOFTWARE`（如无 GPU CI VM 的 Microsoft Basic Render Driver），
@@ -929,7 +929,7 @@ struct StaticDesktopCapturer {
     width: u32,
     height: u32,
     emitted: bool,
-    pending_cursor: Option<nndesk_session_core::ports::media::CursorInfo>,
+    pending_cursor: Option<nndesk_core::ports::media::CursorInfo>,
 }
 
 impl ScreenCapturer for StaticDesktopCapturer {
@@ -967,7 +967,7 @@ impl ScreenCapturer for StaticDesktopCapturer {
         Ok(CaptureOutcome::Unchanged)
     }
 
-    fn take_pending_cursor(&mut self) -> Option<nndesk_session_core::ports::media::CursorInfo> {
+    fn take_pending_cursor(&mut self) -> Option<nndesk_core::ports::media::CursorInfo> {
         if self.emitted {
             self.pending_cursor.take()
         } else {
@@ -999,7 +999,7 @@ fn host_runner_reencodes_idr_delivers_cursor_on_static_desktop_and_keeps_seq_mon
         width,
         height,
         emitted: false,
-        pending_cursor: Some(nndesk_session_core::ports::media::CursorInfo {
+        pending_cursor: Some(nndesk_core::ports::media::CursorInfo {
             visible: true,
             x: 120,
             y: 80,

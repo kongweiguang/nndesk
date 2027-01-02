@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use iroh::endpoint::PathId;
-use nndesk_session_core::ports::transport::PeerConnectionStats;
+use nndesk_core::ports::transport::PeerConnectionStats;
 
 /// 采样到的实时链路拥塞等级。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

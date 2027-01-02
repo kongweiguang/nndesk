@@ -18,7 +18,7 @@ use std::{
     },
 };
 
-use nndesk_session_core::ports::system::ClipboardPayload;
+use nndesk_core::ports::system::ClipboardPayload;
 
 pub use self::uri::{
     MAX_CLIPBOARD_FILES_COUNT, canonical_file_list_digest, decode_file_uri_list,

@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use super::platform_error;
-use nndesk_session_core::{
+use nndesk_core::{
     WindowCaptureError as Error, WindowLifecycleEvent as Event, WindowLifecycleSubscription,
 };
 use std::{

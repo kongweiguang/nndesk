@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_session_core::{AppError, ports::media::DisplayInfo};
+use nndesk_core::{AppError, ports::media::DisplayInfo};
 
 pub use nndesk_proto::{MS_BASIC_RENDER_DEVICE_ID, MS_BASIC_RENDER_VENDOR_ID};
 
@@ -255,7 +255,7 @@ impl VirtualDisplaySettleTracker {
 /// 或目标属于有效 `GdiOnly` 规范显示器（无 DXGI 绑定），供组合根立即短路跳过后续冗余 DXGI 重试。
 pub fn is_dxgi_capture_unsupported_error(err: &AppError) -> bool {
     is_dxgi_gdi_only_target_error(err)
-        || nndesk_session_core::is_graphics_capture_unsupported_reason(&err.to_string())
+        || nndesk_core::is_graphics_capture_unsupported_reason(&err.to_string())
 }
 
 /// 标记“目标显示器在规范拓扑中有效，但无 DXGI 输出绑定、必须走 GDI 采集”的错误特征串。

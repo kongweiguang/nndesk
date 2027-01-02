@@ -14,7 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use nndesk_session_core::ports::media::{CapturedFrame, PixelFormat};
+use nndesk_core::ports::media::{CapturedFrame, PixelFormat};
 use tracing::{debug, warn};
 
 use super::{

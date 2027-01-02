@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nndesk_session_core::ports::media::DisplayInfo;
+use nndesk_core::ports::media::DisplayInfo;
 
 /// 将画布归一化落点 `(display_id, x_norm, y_norm)` 按显示器拓扑换算为宿主机虚拟桌面像素坐标。
 ///

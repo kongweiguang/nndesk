@@ -8,9 +8,9 @@ use std::{
 };
 
 use crossbeam_channel::{Sender, TrySendError};
+use nndesk_core::ports::media::{EncodedFrame, EncodedPacketMeta, EncoderConfig};
 use nndesk_proto::VideoCodecKind;
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::ports::media::{EncodedFrame, EncodedPacketMeta, EncoderConfig};
 
 use super::counters::SharedHostCounters;
 use crate::pipeline::cursor_mailbox::CursorModeControl;

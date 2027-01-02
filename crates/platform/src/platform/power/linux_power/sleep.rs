@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_session_core::{AppError, ports::system::SleepInhibitPort};
+use nndesk_core::{AppError, ports::system::SleepInhibitPort};
 
 #[cfg(target_os = "linux")]
 use super::dbus_inhibit::ZbusDualLayerInhibitBackend;

@@ -22,7 +22,7 @@ mod sleep;
 
 use std::{collections::HashSet, fs, path::PathBuf};
 
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::system::{
         HostPlatformCapabilities, HostPowerControlPort, InstalledAppDescriptor,

@@ -4,8 +4,8 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::ports::media::{EncoderConfig, H264ProfileHint};
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_session_core::ports::media::{EncoderConfig, H264ProfileHint};
 
 use super::{
     EffectiveVideoFormat, EncoderBackendChoice, EncoderCandidate, EncoderFallbackReason,

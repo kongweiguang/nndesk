@@ -8,8 +8,8 @@
 
 use std::ptr;
 
+use nndesk_core::AppError;
 use nndesk_proto::VideoCodecKind;
-use nndesk_session_core::AppError;
 use windows::{
     Win32::Media::MediaFoundation::{
         IMF2DBuffer, IMFDXGIBuffer, IMFMediaBuffer, IMFMediaType, IMFTransform,

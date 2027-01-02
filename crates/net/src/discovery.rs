@@ -20,11 +20,11 @@ use iroh::{
     },
 };
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
-use nndesk_proto::{DeviceOs, EndpointIdentity};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::transport::{DiscoveredLanPeer, LanDiscovery},
 };
+use nndesk_proto::{DeviceOs, EndpointIdentity};
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
@@ -425,8 +425,7 @@ fn apply_discovery_event(
                 .and_then(|ud| decode_mdns_user_data(ud.as_ref()))
                 .unwrap_or_else(|| {
                     (
-                        nndesk_session_core::default_device_display_name(DeviceOs::Unknown)
-                            .to_owned(),
+                        nndesk_core::default_device_display_name(DeviceOs::Unknown).to_owned(),
                         DeviceOs::Unknown,
                     )
                 });

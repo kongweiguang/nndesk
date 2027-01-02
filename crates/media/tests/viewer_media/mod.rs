@@ -25,16 +25,16 @@ mod win_hevc_gpu_support;
 mod decoded_surface_regression {
     use std::time::Duration;
 
+    use nndesk_core::{
+        ShutdownDeadline,
+        ports::media::{DecodedFrame, EncodedFrame, PixelFormat},
+    };
     use nndesk_media::{
         frame_pool::{AtomicLatestFrameSlot, DecodedSurface, FrameBufferPool},
         pipeline::ViewerMediaRunner,
     };
     use nndesk_proto::VideoCodecKind;
     use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-    use nndesk_session_core::{
-        ShutdownDeadline,
-        ports::media::{DecodedFrame, EncodedFrame, PixelFormat},
-    };
 
     use crate::host_media::fakes::StubVideoDecoder;
 

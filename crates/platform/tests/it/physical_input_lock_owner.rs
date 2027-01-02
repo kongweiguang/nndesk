@@ -15,9 +15,9 @@ use std::{
     thread::{self, JoinHandle, ThreadId},
 };
 
+use nndesk_core::AppError;
+use nndesk_core::ports::system::PlatformInputLockExecutor;
 use nndesk_platform::{InfraError, PhysicalInputLockService, PhysicalInputOs};
-use nndesk_session_core::AppError;
-use nndesk_session_core::ports::system::PlatformInputLockExecutor;
 
 type TestResult = Result<(), Box<dyn Error>>;
 

@@ -27,7 +27,7 @@ use std::{
     time::Instant,
 };
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use tracing::{info, warn};
 use windows::{
     Win32::Graphics::{

@@ -1,0 +1,229 @@
+//! 独立 ALPN 会话的能力预检、鉴权与重连认领。
+//! @author kongweiguang
+
+use crate::{
+    runtime::DesktopRuntime,
+    shared_peer::{SharedPeerTransport, current_device_os},
+};
+use nndesk_core::{
+    AppError, ControlMessage, ShutdownDeadline, ViewerConnectRequest,
+    ports::transport::{ConnectionPurpose, PeerAddress, PeerTransport},
+    viewer::handshake::{
+        execute_viewer_auth, execute_viewer_stream_negotiation, send_control_with_deadline,
+    },
+};
+use nndesk_net::PeerConnectOptions;
+use nndesk_proto::{AccessMode, DeviceId, SessionId};
+use nndesk_proto::{
+    FEAT_BIDIR_VIRTUAL_FILE_TREE, FEAT_STANDALONE_APP, FEAT_STANDALONE_INPUT_EPOCH,
+    FEAT_STANDALONE_LIVE_PREVIEW, PeerCapabilitiesExtInfo, StreamNegotiation,
+};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// 观看端握手宣告的能力位；输入 epoch 与独立应用能力必须成对协商。
+pub(super) const VIEWER_FEATURE_BITS: u64 = FEAT_STANDALONE_APP
+    | FEAT_STANDALONE_INPUT_EPOCH
+    | FEAT_STANDALONE_LIVE_PREVIEW
+    | FEAT_BIDIR_VIRTUAL_FILE_TREE
+    | nndesk_proto::FEAT_APP_ICONS;
+
+pub(crate) struct Connected {
+    pub transport: Arc<dyn PeerTransport>,
+    pub negotiated: StreamNegotiation,
+    pub peer: Arc<nndesk_net::IrohPeerTransport>,
+    pub remote_capabilities: Option<PeerCapabilitiesExtInfo>,
+}
+
+pub(crate) enum ConnectError {
+    UpgradeRequired,
+    Failure(AppError),
+}
+
+/// 仅使用轻量通道的能力通告判断版本；无法建链和明确不支持须分开呈现。
+async fn check_capability(
+    runtime: &Arc<DesktopRuntime>,
+    device: DeviceId,
+) -> Result<(), ConnectError> {
+    let _lease = runtime.app_resource_lease(device);
+    let (endpoint, transport, lightweight) = runtime
+        .get_or_connect_file_transport(device)
+        .await
+        .map_err(|error| ConnectError::Failure(AppError::Transport(error)))?;
+    let mut receiver = if lightweight {
+        runtime
+            .file_transports
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(&endpoint)
+            .filter(|entry| Arc::ptr_eq(&entry.transport, &transport))
+            .map(|entry| entry.catalog.capabilities.subscribe())
+    } else {
+        runtime
+            .find_viewer_session_for_effective_device(device)
+            .map(|session| session.catalog.capabilities.subscribe())
+    }
+    .ok_or_else(|| ConnectError::Failure(AppError::Transport("能力查询连接已关闭".into())))?;
+    if receiver.borrow().is_none() {
+        let _ = tokio::time::timeout(Duration::from_millis(750), receiver.changed()).await;
+    }
+    let supported = *receiver.borrow();
+    match super::policy::capability(supported) {
+        super::policy::Capability::Supported => Ok(()),
+        super::policy::Capability::UpgradeRequired => Err(ConnectError::UpgradeRequired),
+        super::policy::Capability::Unknown => Err(ConnectError::Failure(AppError::Transport(
+            "无法确认远端单应用能力，请检查连接后重试".into(),
+        ))),
+    }
+}
+
+/// 连接用途由 ALPN 固定，重连沿用逻辑会话身份并递增代次，绝不退回桌面。
+pub(crate) async fn connect(
+    runtime: &Arc<DesktopRuntime>,
+    device_id: DeviceId,
+    logical_id: SessionId,
+    generation: u64,
+    profile: nndesk_proto::StreamProfile,
+) -> Result<Connected, ConnectError> {
+    check_capability(runtime, device_id).await?;
+    let device = runtime
+        .resolve_device_record(device_id)
+        .ok_or_else(|| ConnectError::Failure(AppError::InvalidState("设备不存在".into())))?;
+    if runtime.is_local_self_endpoint(&device.endpoint_id) {
+        return Err(ConnectError::Failure(AppError::InvalidState(
+            "不能向本机打开独立远程应用".into(),
+        )));
+    }
+    let mut address = PeerAddress::from_endpoint(device.endpoint_id.clone());
+    address.direct_addrs = device.lan_addresses.clone();
+    let cloud = runtime
+        .account_sync
+        .peer_address_hint(device.endpoint_id.as_str());
+    let mdns = runtime
+        .lan_discovery
+        .as_ref()
+        .and_then(|discovery| {
+            discovery
+                .discovered_peers_at(Instant::now())
+                .into_iter()
+                .find(|peer| peer.endpoint_id == device.endpoint_id)
+                .map(|peer| peer.addresses)
+        })
+        .unwrap_or_default();
+    crate::shared_peer::enrich_peer_address_with_hints(&mut address, cloud.as_ref(), &mdns);
+    let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(25));
+    let peer = runtime
+        .endpoint
+        .connect_peer_with_purpose(
+            address.clone(),
+            PeerConnectOptions::new(false),
+            ConnectionPurpose::StandaloneApp,
+            deadline.as_instant(),
+        )
+        .await
+        .map_err(ConnectError::Failure)?;
+    let peer = Arc::new(peer);
+    let transport: Arc<dyn PeerTransport> = Arc::new(SharedPeerTransport::new(peer.clone()));
+    let auth = runtime
+        .resolve_peer_auth_credentials(
+            &device.endpoint_id,
+            None,
+            runtime.is_same_account_synced_endpoint(&device.endpoint_id),
+        )
+        .await;
+    let mut request = ViewerConnectRequest {
+        target: address,
+        device_id: Some(device_id),
+        access_mode: AccessMode::FullControl,
+        profile,
+        auth_method: auth.primary_method,
+        credential: auth.primary_credential,
+        capabilities: runtime.codec_report().viewer_capabilities(),
+        client_name: runtime.cached_settings().device_name,
+        client_os: current_device_os(),
+    };
+    let outcome = async {
+        let granted = match execute_viewer_auth(&transport, &request, deadline).await {
+            Ok(granted) => granted,
+            Err(AppError::AuthFailed(first_err)) => {
+                if auth.used_saved_password {
+                    let _ = runtime
+                        .peer_credentials
+                        .delete_unattended_password(&device.endpoint_id)
+                        .await;
+                    let _ = runtime
+                        .window_cmd_tx
+                        .send(crate::runtime::WindowCommand::RefreshConsoleSnapshots);
+                    return Err(AppError::AuthFailed(
+                        "已保存的无人值守密码被拒绝并已自动清除，请重新输入密码连接".to_owned(),
+                    ));
+                }
+                if let (Some(alt_method), Some(alt_cred)) =
+                    (auth.fallback_method, auth.fallback_credential)
+                    && !deadline.is_expired()
+                {
+                    request.auth_method = alt_method;
+                    request.credential = alt_cred;
+                    match execute_viewer_auth(&transport, &request, deadline).await {
+                        Ok(granted) => granted,
+                        Err(AppError::AuthFailed(second_err)) => {
+                            if auth.fallback_uses_saved_password {
+                                let _ = runtime
+                                    .peer_credentials
+                                    .delete_unattended_password(&device.endpoint_id)
+                                    .await;
+                                let _ = runtime
+                                    .window_cmd_tx
+                                    .send(crate::runtime::WindowCommand::RefreshConsoleSnapshots);
+                            }
+                            return Err(AppError::AuthFailed(second_err));
+                        }
+                        Err(err) => return Err(err),
+                    }
+                } else {
+                    return Err(AppError::AuthFailed(first_err));
+                }
+            }
+            Err(err) => return Err(err),
+        };
+        if granted != AccessMode::FullControl {
+            return Err(AppError::PermissionDenied(
+                "独立应用需要完全控制权限".into(),
+            ));
+        }
+        send_control_with_deadline(
+            &transport,
+            &super::policy::reconnect_claim(logical_id, generation),
+            deadline,
+        )
+        .await?;
+        send_control_with_deadline(
+            &transport,
+            &ControlMessage::PeerCapabilitiesExt {
+                feature_bits: VIEWER_FEATURE_BITS,
+                hw_encode: false,
+                capture_backend: String::new(),
+            },
+            deadline,
+        )
+        .await?;
+        execute_viewer_stream_negotiation(&transport, &request, deadline).await
+    }
+    .await;
+    match outcome {
+        Ok(bootstrap) => Ok(Connected {
+            transport,
+            peer,
+            negotiated: bootstrap.negotiated,
+            remote_capabilities: bootstrap.remote_capabilities_ext,
+        }),
+        Err(error) => {
+            let _ = transport
+                .close("standalone handshake failed", deadline.as_instant())
+                .await;
+            Err(ConnectError::Failure(error))
+        }
+    }
+}

@@ -1,10 +1,10 @@
 //! @author kongweiguang
 
-use nndesk_platform::platform::win_window_discovery::classify::*;
-use nndesk_session_core::{
+use nndesk_core::{
     DiscoveredWindow as Window, DiscoveredWindowKind as Kind, DiscoveredWindowRect as Rect,
     NativeWindowHandle, WindowInstanceToken,
 };
+use nndesk_platform::platform::win_window_discovery::classify::*;
 
 /// 固定进程实例，只让各用例改变与判断有关的属性。
 fn candidate(handle: u64, class: &str, left: i32) -> (Window, WindowHints) {
@@ -136,8 +136,8 @@ fn recycled_handle_gets_new_id_and_transient_omission_keeps_grace_id() {
 #[cfg(windows)]
 #[test]
 fn hooks_start_rescan_and_join() {
+    use nndesk_core::{WindowDiscoveryPort, WindowLifecycleEvent};
     use nndesk_platform::platform::WinWindowDiscoveryAdapter;
-    use nndesk_session_core::{WindowDiscoveryPort, WindowLifecycleEvent};
     let discovery = WinWindowDiscoveryAdapter::default();
     let mut subscription = discovery.subscribe().unwrap();
     subscription.request_rescan().unwrap();
@@ -155,7 +155,7 @@ fn hooks_start_rescan_and_join() {
 /// 归属瞬态菜单命中父窗前台，模态、跨进程、隐藏/最小化及普通浮层都不得误抬父窗焦点。
 #[test]
 fn shared_foreground_policy_marks_parent_only_for_owned_transient_popup() {
-    use nndesk_session_core::{ForegroundFacts, is_owned_effective_foreground};
+    use nndesk_core::{ForegroundFacts, is_owned_effective_foreground};
     let facts = |handle, owner, pid, visible, minimized, class, popup, tool| ForegroundFacts {
         handle,
         owner,
@@ -225,7 +225,7 @@ fn shared_foreground_policy_marks_parent_only_for_owned_transient_popup() {
 /// 四类窗口关系在发现与输入授权上必须保持正交，面积重叠不能升级弱浮层。
 #[test]
 fn relationship_matrix_separates_modal_transient_weak_overlay_and_sibling() {
-    use nndesk_session_core::{WindowRelationRole, relation_allows_parent_input};
+    use nndesk_core::{WindowRelationRole, relation_allows_parent_input};
 
     let main = candidate(10, "App", 0);
     let mut modal = candidate(11, "Popup", 0);

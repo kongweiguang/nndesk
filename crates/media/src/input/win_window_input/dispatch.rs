@@ -5,11 +5,11 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::AppError;
 use nndesk_proto::{
     AppWindowInputEvent as Event, AppWindowPauseReason as Pause, KeyState, ModifierFlags as Mods,
     NormalizedCoord,
 };
-use nndesk_session_core::AppError;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE,
     MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,

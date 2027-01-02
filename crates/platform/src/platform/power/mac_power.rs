@@ -25,8 +25,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use nndesk_core::ports::system::HostPlatformCapabilities;
 use nndesk_proto::PrivacyScreenMode;
-use nndesk_session_core::ports::system::HostPlatformCapabilities;
 
 pub use apps::list_mac_installed_apps_v2;
 pub use mute::{

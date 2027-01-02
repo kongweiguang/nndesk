@@ -8,7 +8,7 @@ mod win_reg;
 
 use std::{path::PathBuf, sync::Mutex};
 
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::system::{
         AutoStartMode, AutoStartPort, PermissionStatus, PlatformPermissionPort,

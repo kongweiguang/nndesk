@@ -12,14 +12,14 @@ use std::{
 };
 
 use iroh::{Endpoint, SecretKey, endpoint::VarInt};
-use nndesk_proto::EndpointIdentity;
-use nndesk_proto::{APP_PROTOCOL_ALPN, PROTOCOL_ALPN};
-use nndesk_session_core::ports::transport::ConnectionPurpose;
-use nndesk_session_core::{
+use nndesk_core::ports::transport::ConnectionPurpose;
+use nndesk_core::{
     AppError,
     executor::ShutdownDeadline,
     ports::transport::{PeerAddress, RelayPolicy},
 };
+use nndesk_proto::EndpointIdentity;
+use nndesk_proto::{APP_PROTOCOL_ALPN, PROTOCOL_ALPN};
 use tokio::sync::Mutex as AsyncMutex;
 use tracing::{debug, info};
 

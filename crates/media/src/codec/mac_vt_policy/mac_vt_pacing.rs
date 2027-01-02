@@ -3,7 +3,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_session_core::ports::media::CursorInfo;
+use nndesk_core::ports::media::CursorInfo;
 
 /// 144Hz 等高刷屏 vblank 整数倍边界抖动容差（500 微秒），避免 `0.5~1.7us` 名义余量下误丢整拍 vblank。
 pub const FRACTIONAL_PACER_JITTER_TOLERANCE_US: u64 = 500;

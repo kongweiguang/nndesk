@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 use nndesk_proto::VirtualDisplayMode;
-use nndesk_session_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 
 use super::{
     DisplayAdapterInfo, DisplayTopologySnapshot, VirtualDisplayDriverBackend,

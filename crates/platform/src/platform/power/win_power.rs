@@ -13,8 +13,8 @@ mod privacy;
 
 use std::sync::{Arc, Mutex};
 
+use nndesk_core::RemotePowerAction;
 use nndesk_proto::PrivacyScreenMode;
-use nndesk_session_core::RemotePowerAction;
 
 use self::audio::WinHostAudioMute;
 #[cfg(windows)]
@@ -162,7 +162,7 @@ impl SystemControlAdapter {
 
     /// 按统一代次闸门校验当前安全命令是否仍活跃，阻止过期任务产生/补偿平台副作用。
     fn ensure_security_effect_generation(&self) -> Result<(), InfraError> {
-        nndesk_session_core::ensure_platform_security_effect_allowed().map_err(|err| {
+        nndesk_core::ensure_platform_security_effect_allowed().map_err(|err| {
             InfraError::SystemControl {
                 action: "security_command",
                 reason: err.to_string(),
@@ -175,7 +175,7 @@ impl SystemControlAdapter {
         self.ensure_security_effect_generation()?;
         self.backend.set_remote_input_locked(locked)?;
         self.lock_state()?.input_locked = locked;
-        nndesk_session_core::record_platform_security_effect_outcome(locked);
+        nndesk_core::record_platform_security_effect_outcome(locked);
         Ok(())
     }
 
@@ -193,7 +193,7 @@ impl SystemControlAdapter {
         drop(state);
         let still_held = self.is_remote_input_locked();
         if locked || !still_held {
-            nndesk_session_core::record_platform_security_effect_outcome(still_held);
+            nndesk_core::record_platform_security_effect_outcome(still_held);
         }
         Ok(())
     }
@@ -203,7 +203,7 @@ impl SystemControlAdapter {
         &self,
         locked: bool,
         owner: &str,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         ticket.check().map_err(|err| InfraError::SystemControl {
             action: "security_command",
@@ -242,7 +242,7 @@ impl SystemControlAdapter {
         let result = self.backend.force_release_remote_input_lock();
         if result.is_ok() {
             self.lock_state()?.input_locked = false;
-            nndesk_session_core::record_platform_security_effect_outcome(false);
+            nndesk_core::record_platform_security_effect_outcome(false);
         }
         result
     }

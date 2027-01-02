@@ -2,7 +2,7 @@
 //!
 //! 设计约束：
 //! - 传输介质采用 Windows 命名管道 `\\.\pipe\nndesk-host-ctrl-v1` + 4 字节小端长度前缀 JSON 帧（单帧上限 256 KiB）；
-//! - 严格只依赖 `nndesk-proto` 与 `nndesk-session-core` 端口类型，不引入 `nndesk-proto` 以遵守 DDD 依赖边界；
+//! - 严格只依赖 `nndesk-proto` 与 `nndesk-core` 端口类型，不引入 `nndesk-proto` 以遵守 DDD 依赖边界；
 //! - 帧编解码拆离至 `codec.rs`，Win32 管道安全描述符、`FILE_FLAG_FIRST_PIPE_INSTANCE` 防抢注与双向进程令牌核验拆离至 `win_impl.rs`。
 //!
 //! @author kongweiguang
@@ -24,8 +24,8 @@ pub use win_impl::{
 
 use std::time::Duration;
 
+use nndesk_core::ports::transport::RelayPolicy;
 use nndesk_proto::{AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, SessionId};
-use nndesk_session_core::ports::transport::RelayPolicy;
 use serde::{Deserialize, Serialize};
 
 use crate::error::InfraError;

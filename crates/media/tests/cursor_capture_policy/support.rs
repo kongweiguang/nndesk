@@ -8,16 +8,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_media::{CursorCaptureBoundary, HostMediaConfig, HostMediaRunner};
-use nndesk_proto::CursorShapeUpdate;
-use nndesk_proto::{CursorCaptureMode, VideoCodecKind};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError, ShutdownDeadline,
     ports::media::{
         CaptureOutcome, CapturedFrame, CursorInfo, DisplayInfo, EncodedFrame, EncodedPacketMeta,
         EncoderConfig, PixelFormat, ScreenCapturer, VideoEncoder,
     },
 };
+use nndesk_media::{CursorCaptureBoundary, HostMediaConfig, HostMediaRunner};
+use nndesk_proto::CursorShapeUpdate;
+use nndesk_proto::{CursorCaptureMode, VideoCodecKind};
 use tokio::sync::watch;
 
 /// 采集器共享脚本；条件变量只保护测试状态，不在持锁时执行编码或通道发送。

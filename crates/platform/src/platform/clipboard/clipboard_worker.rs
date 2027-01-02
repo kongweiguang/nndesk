@@ -11,7 +11,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use nndesk_session_core::ports::system::ClipboardPayload;
+use nndesk_core::ports::system::ClipboardPayload;
 
 use crate::{
     error::InfraError,

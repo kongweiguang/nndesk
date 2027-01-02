@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 
 use super::pulse_api::{
     PA_CONTEXT_FAILED, PA_CONTEXT_READY, PA_CONTEXT_TERMINATED, PA_SAMPLE_FLOAT32LE,

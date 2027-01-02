@@ -15,11 +15,11 @@ mod portal;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nndesk_proto::CursorCaptureMode;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{CaptureOutcome, DisplayInfo, ScreenCapturer},
 };
+use nndesk_proto::CursorCaptureMode;
 use tracing::info;
 use zbus::{Connection, zvariant::OwnedObjectPath};
 

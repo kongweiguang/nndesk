@@ -5,13 +5,13 @@
 use std::error::Error;
 
 use chrono::Utc;
+use nndesk_core::ports::storage::DeviceRepository;
 use nndesk_platform::{CURRENT_DEVICE_DB_SCHEMA_VERSION, SqliteDeviceRepository};
 use nndesk_proto::{
     AccessMode, AccountHostSnapshot, AccountScope, BitrateMode, Device, DeviceOs, DeviceStatus,
     EndpointIdentity, LocalDeviceProvenance, MacAddress, QuickLaunchApp, QuickLaunchPreset,
     StreamProfile, WakeOnLanConfig,
 };
-use nndesk_session_core::ports::storage::DeviceRepository;
 use rusqlite::{Connection, params};
 use tempfile::tempdir;
 use uuid::Uuid;

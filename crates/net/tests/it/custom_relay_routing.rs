@@ -12,13 +12,13 @@ use std::{
 };
 
 use iroh::Watcher as _;
+use nndesk_core::ports::transport::{PeerAddress, RelayPolicy, TransportEndpoint};
 use nndesk_net::{
     EndpointConfig, IrohTransportEndpoint, RelayConnectionSnapshot,
     build_peer_address_from_endpoint, build_share_ticket, diagnose_connect_failure,
     parse_share_ticket, peer_address_to_endpoint_addr, resolve_effective_dial_target,
 };
 use nndesk_proto::DeviceOs;
-use nndesk_session_core::ports::transport::{PeerAddress, RelayPolicy, TransportEndpoint};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,

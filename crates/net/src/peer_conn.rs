@@ -1,7 +1,7 @@
 //! 静态分派具象传输连接封装 `PeerConn` 与零跳零分配 Datagram 热路径。
 //!
 //! 设计原因与取舍（对应 P3 / P4）：
-//! - 在 Wave 2 移除 `nndesk-session-core` 的 `#[async_trait] PeerTransport` 之前，
+//! - 在 Wave 2 移除 `nndesk-core` 的 `#[async_trait] PeerTransport` 之前，
 //!   本模块提供向后兼容的静态分派 `PeerConn` 枚举，直接转发至 `IrohPeerTransport`
 //!   与 `BytesMutSlabPool`，避免每包 `Box<dyn Future>` 堆分配与跨线程任务唤醒；
 //! - `try_send_datagram_inline(&[u8])` 绕过 Tokio 调度器与互斥锁，直接在当前线程栈/Slab
@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
+use nndesk_core::AppError;
 use nndesk_proto::{ControlMessage, DatagramPacket, VideoFrameHeader};
-use nndesk_session_core::AppError;
 
 use crate::{multiplexer::IrohPeerTransport, quic_adapter::QuicConn};
 

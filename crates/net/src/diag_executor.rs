@@ -9,12 +9,12 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use nndesk_core::{AppError, ports::transport::PeerTransport};
 use nndesk_proto::{ControlMessage, MAX_DIAG_PROBE_PAYLOAD_BYTES, xorshift64_payload};
 use nndesk_proto::{
     LinkDiagReport, LinkPathMode, NatTopologyKind, PeerNetEnvSnapshot, compute_rtt_stats,
     throughput_mbps,
 };
-use nndesk_session_core::{AppError, ports::transport::PeerTransport};
 
 pub use crate::diag_router::{
     DiagProbeReply, DiagProbeRouter, build_diag_probe_response, classify_link_path_mode,

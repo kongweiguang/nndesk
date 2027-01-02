@@ -5,7 +5,7 @@
 #[cfg(target_os = "linux")]
 use std::{process::Command, sync::Mutex};
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 
 #[cfg(target_os = "linux")]
 use super::linux_dbus::run_command_checked;

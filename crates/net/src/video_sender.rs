@@ -14,7 +14,7 @@ use std::{
 
 use bytes::BytesMut;
 use iroh::endpoint::VarInt;
-use nndesk_session_core::ports::transport::DEFAULT_VIDEO_BACKPRESSURE_LAG_THRESHOLD;
+use nndesk_core::ports::transport::DEFAULT_VIDEO_BACKPRESSURE_LAG_THRESHOLD;
 
 pub use crate::video_delivery_feedback::DeliveryRateBounds;
 pub use crate::video_idr_demand::{

@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::{AppError, ports::media::CursorInfo};
 use nndesk_media::{
     CursorBoundaryFeed, CursorCaptureBoundary, CursorStateTracker, HostMediaConfig,
     capture::{
@@ -23,7 +24,6 @@ use nndesk_media::{
 };
 use nndesk_proto::CursorCaptureMode;
 use nndesk_proto::CursorShapeUpdate;
-use nndesk_session_core::{AppError, ports::media::CursorInfo};
 
 /// 构造单像素形状，供可见性与形状去重测试复用。
 fn shape(shape_id: u64, visible: bool) -> CursorShapeUpdate {
@@ -849,7 +849,7 @@ fn rapid_mode_commands_with_slow_first_completion_do_not_cross_acknowledge() {
     }
 
     let mut host = Arc::try_unwrap(host).unwrap_or_else(|_| panic!("runner still shared"));
-    host.shutdown(nndesk_session_core::ShutdownDeadline::from_timeout(
+    host.shutdown(nndesk_core::ShutdownDeadline::from_timeout(
         Duration::from_secs(2),
     ))
     .expect("clean rapid-command runner shutdown");

@@ -15,7 +15,7 @@ use image::{
     codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder},
     imageops::FilterType as ResizeFilter,
 };
-use nndesk_session_core::ports::system::ClipboardPayload;
+use nndesk_core::ports::system::ClipboardPayload;
 use serde::{Deserialize, Serialize};
 
 use crate::error::InfraError;

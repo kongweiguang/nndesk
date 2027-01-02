@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nndesk_session_core::{AppError, ports::media::VirtualDisplayHandle};
+use nndesk_core::{AppError, ports::media::VirtualDisplayHandle};
 use serde::{Deserialize, Serialize};
 
 use super::{

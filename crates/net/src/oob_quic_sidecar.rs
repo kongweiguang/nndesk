@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use noq::{
     AsyncUdpSocket, Runtime, UdpSender,
     crypto::rustls::{QuicClientConfig, QuicServerConfig},

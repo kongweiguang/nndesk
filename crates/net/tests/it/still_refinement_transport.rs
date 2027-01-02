@@ -8,13 +8,13 @@ use std::{
 };
 
 use iroh::endpoint::{Endpoint, VarInt, presets::Minimal};
+use nndesk_core::ports::transport::IncomingVideoFrame;
 use nndesk_net::video_sender::{STILL_REFINEMENT_RESET_ERROR_CODE, VIDEO_RESET_ERROR_CODE};
 use nndesk_net::{
     IncomingVideoQueue, VideoFrameBacklog, VideoGopStreamOutcome, VideoQueueConfig, VideoRecvEvent,
     read_video_gop_stream,
 };
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::ports::transport::IncomingVideoFrame;
 
 fn make_frame(
     seq: u64,

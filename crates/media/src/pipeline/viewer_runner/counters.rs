@@ -8,9 +8,9 @@ use std::{
     time::Instant,
 };
 
+use nndesk_core::ports::media::EncodedFrame;
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_proto::{FrameFlags, compute_frame_delay_ms};
-use nndesk_session_core::ports::media::EncodedFrame;
 
 /// 主控端解码管线运行统计快照（含单帧编码+解码微秒耗时，供 HUD 计算 `ms frm.`）。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

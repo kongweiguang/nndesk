@@ -8,6 +8,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use nndesk_core::{
+    AppError,
+    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
+};
 use nndesk_platform::{
     DisplayAdapterInfo, DisplayModeCandidate, DisplayTopologyEntry, DisplayTopologySnapshot,
     IddDriverProtocol, InfraError, OnlineIddInterfaces, PluggedIddSlot, SystemVirtualDisplayPort,
@@ -15,10 +19,6 @@ use nndesk_platform::{
     classify_virtual_driver, compute_primary_switch_shifts, evaluate_virtual_display_capability,
     pick_plugged_virtual_adapter, probe_from_adapters, select_best_display_mode,
     virtual_display_state_path,
-};
-use nndesk_session_core::{
-    AppError,
-    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

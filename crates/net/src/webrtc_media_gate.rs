@@ -8,12 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::transport::{IncomingVideoFrame, PeerConnectionStats};
 use nndesk_proto::TransportPathKind;
 use nndesk_proto::{
     DatagramPacket, FrameFlags, VIDEO_FRAME_HEADER_SIZE, VideoFrameHeader,
     WEBRTC_CHUNK_HEADER_SIZE, WebRtcChannelKind, WebRtcChunkHeader, WebRtcReassembler,
 };
-use nndesk_session_core::ports::transport::{IncomingVideoFrame, PeerConnectionStats};
 use str0m::stats::PeerStats;
 
 use crate::{

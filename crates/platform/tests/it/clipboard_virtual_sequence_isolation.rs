@@ -5,11 +5,11 @@
 use std::{error::Error, path::PathBuf, sync::Arc};
 
 use super::support::DelegatingClipboardBackend;
+use nndesk_core::ports::system::{ClipboardPayload, ClipboardPort};
 use nndesk_platform::{
     ClipboardBackend, MemoryClipboardBackend, SystemClipboardPort,
     record_virtual_clipboard_sequence,
 };
-use nndesk_session_core::ports::system::{ClipboardPayload, ClipboardPort};
 
 type TestResult = Result<(), Box<dyn Error>>;
 

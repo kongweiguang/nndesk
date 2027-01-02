@@ -227,7 +227,7 @@ pub(super) fn execute_idempotent_emergency_heal_with(
     if reasons.contains(&WatchdogGuardReason::WindowsCcdDisplayOff) {
         #[cfg(windows)]
         {
-            use nndesk_session_core::ports::media::VirtualDisplayPort;
+            use nndesk_core::ports::media::VirtualDisplayPort;
             let _ = crate::platform::win_session::sync_current_thread_to_active_input_desktop();
             let vdd_path = crate::platform::virtual_display::virtual_display_state_path(state_dir);
             let saved_ccd = crate::platform::virtual_display_state::load_persisted_state(&vdd_path)

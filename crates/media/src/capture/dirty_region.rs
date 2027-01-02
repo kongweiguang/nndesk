@@ -11,7 +11,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_session_core::ports::media::{CapturedFrame, DirtyRect, PixelFormat};
+use nndesk_core::ports::media::{CapturedFrame, DirtyRect, PixelFormat};
 
 /// 栈上内联脏矩形槽位上限。
 pub const INLINE_DIRTY_RECT_CAP: usize = 16;

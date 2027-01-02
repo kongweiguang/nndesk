@@ -7,7 +7,7 @@ use std::{
     ptr,
 };
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use windows::{
     Win32::Graphics::{
         Direct3D::{

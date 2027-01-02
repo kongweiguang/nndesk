@@ -4,13 +4,13 @@
 
 use std::sync::Mutex;
 
+use nndesk_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 use nndesk_platform::{
     CcdActiveTopologySnapshot, CcdConfigApplier, CcdLuid, CcdPathValidationEntry, CcdRouteRecord,
     CcdRouteTriple, DisplayAdapterInfo, DisplayTopologyEntry, DisplayTopologySnapshot, InfraError,
     VirtualDisplayDriverBackend,
 };
 use nndesk_proto::VirtualDisplayDriverKind;
-use nndesk_session_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 
 /// 支持按层级注入确定性失败的模拟 CCD 配置提交器。
 pub struct TieredApplier {

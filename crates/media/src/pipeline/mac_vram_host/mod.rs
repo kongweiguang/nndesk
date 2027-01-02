@@ -20,11 +20,11 @@ use std::{
 };
 
 use crossbeam_channel::bounded;
-use nndesk_proto::{ChromaSubsampling, VideoCodecKind};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{CursorInfo, EncodedFrame, EncoderConfig, H264ProfileHint, ScreenCapturer},
 };
+use nndesk_proto::{ChromaSubsampling, VideoCodecKind};
 use tokio::sync::watch;
 use tracing::info;
 

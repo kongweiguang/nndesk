@@ -451,7 +451,7 @@ const MAX_VIRTUAL_REFRESH_HZ: u16 = 240;
 
 /// 校验虚拟显示器请求规格的分辨率与刷新率范围，防非法参数透传至驱动层。
 pub(crate) fn validate_virtual_display_spec(
-    spec: nndesk_session_core::ports::media::VirtualDisplaySpec,
+    spec: nndesk_core::ports::media::VirtualDisplaySpec,
 ) -> Result<(), crate::error::InfraError> {
     if !(MIN_VIRTUAL_WIDTH..=MAX_VIRTUAL_WIDTH).contains(&spec.width)
         || !(MIN_VIRTUAL_HEIGHT..=MAX_VIRTUAL_HEIGHT).contains(&spec.height)

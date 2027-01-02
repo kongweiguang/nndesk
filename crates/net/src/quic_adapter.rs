@@ -3,8 +3,8 @@
 
 use bytes::Bytes;
 use iroh::endpoint as iroh_quic;
+use nndesk_core::ports::transport::ConnectionPurpose;
 use nndesk_proto::{APP_PROTOCOL_ALPN, PROTOCOL_ALPN};
-use nndesk_session_core::ports::transport::ConnectionPurpose;
 use noq::{
     ClosedStream, ConnectionError, ReadExactError, ReadToEndError, SendDatagramError, VarInt,
     WriteError,

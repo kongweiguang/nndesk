@@ -4,8 +4,8 @@
 
 use std::mem::size_of;
 
+use nndesk_core::ports::media::{CursorInfo, DirtyRect, DisplayInfo};
 use nndesk_proto::CursorShapeUpdate;
-use nndesk_session_core::ports::media::{CursorInfo, DirtyRect, DisplayInfo};
 use windows::Win32::{
     Foundation::RECT,
     Graphics::Dxgi::{

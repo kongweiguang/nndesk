@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use windows::Win32::{
     Media::Audio::{
         AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, IAudioClient, IAudioRenderClient,

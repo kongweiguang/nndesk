@@ -4,12 +4,12 @@
 
 use std::{sync::atomic::Ordering, time::Instant};
 
-use nndesk_proto::EndpointIdentity;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     executor::ShutdownDeadline,
     ports::transport::{PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint},
 };
+use nndesk_proto::EndpointIdentity;
 
 use crate::{
     endpoint::{CustomRelayHint, IrohTransportEndpoint},
@@ -68,7 +68,7 @@ impl TransportEndpoint for IrohTransportEndpoint {
     async fn connect_with_purpose(
         &self,
         target: PeerAddress,
-        purpose: nndesk_session_core::ports::transport::ConnectionPurpose,
+        purpose: nndesk_core::ports::transport::ConnectionPurpose,
         deadline: Instant,
     ) -> Result<Box<dyn PeerTransport>, AppError> {
         let options = crate::PeerConnectOptions::new(self.is_force_relay());

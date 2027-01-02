@@ -7,11 +7,11 @@ use std::{
     ptr,
 };
 
-use nndesk_proto::{ChromaSubsampling, ColorDepth};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{CursorInfo, DisplayInfo},
 };
+use nndesk_proto::{ChromaSubsampling, ColorDepth};
 
 use crate::{
     capture::display_identity::{is_mac_virtual_display, mac_display_name},

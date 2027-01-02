@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::ports::media::DisplayInfo;
 use nndesk_media::select_dxgi_output_index;
-use nndesk_session_core::ports::media::DisplayInfo;
 
 fn display(id: u16, name: &str, is_primary: bool) -> DisplayInfo {
     DisplayInfo {

@@ -15,6 +15,13 @@ use std::{
     },
 };
 
+use nndesk_core::{
+    AppError,
+    ports::system::{
+        AutoStartMode, AutoStartPort, HostPowerControlPort, PermissionStatus, RemotePowerAction,
+        SleepInhibitPort,
+    },
+};
 use nndesk_platform::{
     DualLayerInhibitStatus, InfraError, LINUX_AUTOSTART_DESKTOP_FILENAME,
     LINUX_SYSTEMD_IMPORT_ENV_COMMAND, LINUX_SYSTEMD_UNIT_FILENAME, LinuxAutoStart,
@@ -34,13 +41,6 @@ use nndesk_platform::{
     sanitize_linux_inhibit_reason, sanitize_mac_assertion_reason, systemd_user_unit_path,
     windows_autostart_command_for_mode, windows_autostart_needs_reconcile,
     xdg_autostart_desktop_path,
-};
-use nndesk_session_core::{
-    AppError,
-    ports::system::{
-        AutoStartMode, AutoStartPort, HostPowerControlPort, PermissionStatus, RemotePowerAction,
-        SleepInhibitPort,
-    },
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

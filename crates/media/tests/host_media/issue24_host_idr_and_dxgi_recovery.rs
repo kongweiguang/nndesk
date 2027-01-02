@@ -15,6 +15,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{
+        CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig, PixelFormat,
+        ScreenCapturer, VideoEncoder,
+    },
+};
 #[cfg(windows)]
 use nndesk_media::should_defer_dxgi_startup_recovery_for_hresult;
 use nndesk_media::{
@@ -24,13 +31,6 @@ use nndesk_media::{
     is_transient_dxgi_capture_hresult, should_fallback_windows_dxgi_to_gdi,
 };
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_session_core::{
-    AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig, PixelFormat,
-        ScreenCapturer, VideoEncoder,
-    },
-};
 
 /// 构造最小合法 BGRA 采集帧，满足 HostMediaRunner 的尺寸与内存布局校验。
 fn sample_frame(width: u32, height: u32) -> CapturedFrame {

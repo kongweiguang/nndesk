@@ -10,9 +10,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 
+use nndesk_core::{AppError, host::standalone_app::WindowSession};
 use nndesk_proto::SessionId;
 use nndesk_proto::{AppWindowInputEvent as Event, MouseButton};
-use nndesk_session_core::{AppError, host::standalone_app::WindowSession};
 
 use super::{
     InputBlockReason, InputDispatch, InputOwner, InputTarget, ResolvedWinKey, WinSendInputWorker,

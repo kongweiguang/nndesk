@@ -11,8 +11,8 @@ use crate::{
     control_decode::{ControlFrameDecode, decode_control_frame_tolerant},
     control_plane::ControlPlane,
 };
+use nndesk_core::AppError;
 use nndesk_proto::{ControlMessage, MAX_CONTROL_FRAME_BYTES, P2pUpgradeMessage as Signal};
-use nndesk_session_core::AppError;
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{Mutex, mpsc};
 

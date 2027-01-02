@@ -4,12 +4,12 @@
 
 use std::{sync::Arc, time::Duration};
 
-use nndesk_proto::P2pUpgradeMessage as Signal;
-use nndesk_proto::{P2pUpgradePhase, TransportPathKind, TraversalResourceLimit};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::transport::{PeerConnectionStats, PeerTransport},
 };
+use nndesk_proto::P2pUpgradeMessage as Signal;
+use nndesk_proto::{P2pUpgradePhase, TransportPathKind, TraversalResourceLimit};
 use tokio::sync::watch;
 
 use crate::{
@@ -63,7 +63,7 @@ impl P2pUpgradeController {
     /// 多个关闭请求共享同一次 join；预算耗尽时仍等待中止析构以保证端口已释放。
     pub(crate) async fn join(
         &self,
-        deadline: nndesk_session_core::ShutdownDeadline,
+        deadline: nndesk_core::ShutdownDeadline,
     ) -> Result<(), AppError> {
         let mut slot = self.task.lock().await;
         let Some(task) = slot.as_mut() else {

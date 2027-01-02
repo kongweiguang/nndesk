@@ -225,7 +225,7 @@ pub fn reveal_mac_privacy_curtain_effective(
 
 #[cfg(target_os = "macos")]
 struct MacRevealCancelContext<'a> {
-    ticket: &'a nndesk_session_core::SecurityCommandTicket,
+    ticket: &'a nndesk_core::SecurityCommandTicket,
 }
 
 /// AppKit 主线程真正显影/藏光标/改 Gamma 前的取消回调：显式参数原子复核票据/归属。
@@ -244,7 +244,7 @@ pub fn reveal_mac_privacy_curtain_effective_with_ticket(
     layout_epoch: u64,
     mode: PrivacyScreenMode,
     hide_cursor: bool,
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
 ) -> Result<PrivacyScreenMode, InfraError> {
     if let Some(ticket) = ticket
         && let Err(err) = ticket.check()

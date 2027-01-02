@@ -14,13 +14,13 @@ use std::{
     process::{Command, Stdio},
 };
 
+use nndesk_core::{
+    AppError,
+    ports::media::{DisplayInfo, InputInjector},
+};
 use nndesk_proto::{
     KeyState, MouseButton, ReliableInputEvent,
     protocol::hid::{evdev_to_x11_keycode, hid_to_linux_evdev, resolve_hid_usage, usage},
-};
-use nndesk_session_core::{
-    AppError,
-    ports::media::{DisplayInfo, InputInjector},
 };
 use tracing::{debug, info, warn};
 use x11rb::{

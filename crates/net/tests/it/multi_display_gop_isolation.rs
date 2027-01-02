@@ -9,6 +9,7 @@ use std::{
 };
 
 use bytes::Bytes;
+use nndesk_core::ports::transport::{IncomingVideoFrame, PeerTransport, TransportEndpoint};
 use nndesk_net::{
     EndpointConfig, IncomingVideoQueue, IrohTransportEndpoint, MAX_BUFFERED_FRAMES_PER_DISPLAY,
     VideoQueueConfig, VideoRecvEvent, video_idr_demand::compute_relay_link_pacing,
@@ -16,7 +17,6 @@ use nndesk_net::{
 use nndesk_net::{QueuedVideoFrame, VideoFrameBacklog};
 use nndesk_proto::TransportPathKind;
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::ports::transport::{IncomingVideoFrame, PeerTransport, TransportEndpoint};
 
 fn make_header(
     seq: u64,

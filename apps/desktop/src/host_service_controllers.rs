@@ -1,0 +1,361 @@
+//! 被控端入站远控会话快照投影、0ms 乐观踢出与单/全量主动断开实现（`host_service` 子模块）：
+//! - `incoming_controller_snapshots` 严格过滤免视频轻量 Plane 0+3 会话（`!supported_codecs.is_empty()`）与正在踢出的 `disconnecting_ids`，确保后台应用扫描或独立文件通道不误触发「本机被控中」；
+//! - `mark_session_disconnecting` / `mark_all_sessions_disconnecting` 支持 GPUI 主线程 0ms 乐观摘除快照，防连点报错；
+//! - `disconnect_incoming_session` / `disconnect_all_incoming_sessions` 先尽力发 `ControlMessage::SessionClosing`，再断编排器并回收采集编码泵与防休眠句柄。
+//!
+//! @author kongweiguang
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
+
+use nndesk_core::{AppError, ControlMessage, ShutdownDeadline, ports::transport::PeerTransport};
+use nndesk_net::IrohPeerTransport;
+use nndesk_proto::SessionId;
+use tracing::warn;
+
+use super::{
+    HostRuntimeService, PreHandshakeHook, ServiceAdoptPatchBuilder,
+    disconnect::is_incoming_desktop_session,
+};
+
+impl HostRuntimeService {
+    /// 注册入站握手前置钩子（用于同账号手机刚登录或刚退出吊销时按需即时同步免密信任白名单）。
+    pub fn set_pre_handshake_hook(&self, hook: PreHandshakeHook) {
+        *self
+            .pre_handshake_hook
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(hook);
+    }
+
+    /// 绑定当前实例的数据配置根目录（用于单会话 `HostFileAccessGuard` 精确保护 `vault`/`settings`/`devices.sqlite`）。
+    pub fn set_config_root(&self, root: std::path::PathBuf) {
+        *self.config_root.lock().unwrap_or_else(|p| p.into_inner()) = Some(root);
+    }
+
+    /// 绑定具象 `SystemVirtualDisplayPort`，供无头主机入站鉴权通过后按需自动挂载并 15 秒延迟回收主虚拟屏。
+    pub fn set_system_virtual_display(&self, port: Arc<nndesk_platform::SystemVirtualDisplayPort>) {
+        self.headless_display.set_port(port);
+    }
+
+    /// 仅在入站视频会话鉴权通过后核验是否存在活跃显示器；若为无头主机则自动挂载虚拟主屏并同步拓扑。
+    pub(super) async fn prepare_headless_display_after_auth(
+        &self,
+        record: &mut nndesk_core::HostSessionRecord,
+        effective_deps: &mut super::HostRuntimeDeps,
+        peer: &dyn PeerTransport,
+    ) -> Result<(), AppError> {
+        super::headless_display::prepare_headless_display_after_auth(
+            &self.headless_display,
+            &self.deps.orchestrator,
+            record,
+            effective_deps,
+            peer,
+        )
+        .await
+    }
+
+    /// 会话断开或媒体启动失败时始终释放无头虚拟主屏引用；末个会话归零后在锁内实时探测常驻开关决定是否延迟回收。
+    pub(super) fn release_headless_display_for_session(&self, session_id: SessionId) {
+        let orchestrator = Arc::clone(&self.deps.orchestrator);
+        let orchestrator_keep = Arc::clone(&self.deps.orchestrator);
+        self.headless_display.release_session_with_keep_probe(
+            session_id,
+            move || orchestrator_keep.keep_virtual_displays_on_disconnect(),
+            self.cancel.clone(),
+            move || {
+                orchestrator
+                    .active_sessions()
+                    .into_iter()
+                    .filter(|r| !r.peer_capabilities.supported_codecs.is_empty())
+                    .count()
+            },
+        );
+    }
+
+    /// 关闭「断开远控后保留虚拟显示器」后触发暂缓回收的空闲无头主虚拟屏回收检查。
+    pub fn reclaim_deferred_headless_display_if_idle(&self) -> bool {
+        let orchestrator = Arc::clone(&self.deps.orchestrator);
+        let orchestrator_keep = Arc::clone(&self.deps.orchestrator);
+        self.headless_display.schedule_deferred_reclaim_if_idle(
+            self.cancel.clone(),
+            move || {
+                orchestrator
+                    .active_sessions()
+                    .into_iter()
+                    .filter(|r| !r.peer_capabilities.supported_codecs.is_empty())
+                    .count()
+            },
+            move || orchestrator_keep.keep_virtual_displays_on_disconnect(),
+        )
+    }
+
+    /// 清理已不在编排器活跃表或已触发取消令牌的历史会话句柄。
+    pub(super) async fn reap_stale_sessions(&self) {
+        let active_sessions = self.deps.orchestrator.active_sessions();
+        let orchestrator_ids: HashSet<SessionId> =
+            active_sessions.iter().map(|rec| rec.session_id).collect();
+        let active_desktop_peers: HashSet<_> = active_sessions
+            .into_iter()
+            .filter(|rec| rec.is_desktop_video_session())
+            .map(|rec| rec.peer_endpoint)
+            .collect();
+        let (stale, desktop_count): (Vec<crate::host_pumps::RunningHostSession>, usize) = {
+            let mut guard = self.active_sessions.lock().await;
+            self.starting_peers
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .retain(|sid, _| orchestrator_ids.contains(sid));
+            let stale_ids: Vec<SessionId> = guard
+                .iter()
+                .filter(|(sid, sess)| !orchestrator_ids.contains(sid) || sess.is_cancelled())
+                .map(|(sid, _)| *sid)
+                .collect();
+            let drained = stale_ids
+                .into_iter()
+                .filter_map(|sid| guard.remove(&sid))
+                .collect();
+            let count = guard.values().filter(|s| !s.is_video_free()).count();
+            (drained, count)
+        };
+        self.sync_sleep_inhibition(desktop_count);
+        let had_stale = !stale.is_empty();
+        for session in stale {
+            let sid = session.session_id();
+            let same_peer_still_active =
+                active_desktop_peers.contains(&session.peer().remote_endpoint_id());
+            let deadline = ShutdownDeadline::from_timeout(super::SESSION_RECLAIM_TIMEOUT);
+            if same_peer_still_active {
+                session.shutdown_for_reconnect(deadline).await;
+            } else {
+                // 跨设备接管或彻底断线必须走完整停机以还原移动端视口自适应账本。
+                session.shutdown(deadline).await;
+            }
+            self.release_headless_display_for_session(sid);
+        }
+        if had_stale {
+            self.notify_sessions_changed();
+        }
+    }
+
+    /// 绑定跨进程共享视口自适应控制器（支持网络闪断 120s 宽限期与提权移交系统服务平滑续接）。
+    pub fn set_viewport_fit_controller(
+        &self,
+        ctrl: Arc<nndesk_platform::HostViewportFitController>,
+    ) {
+        *self.viewport_fit.lock().unwrap_or_else(|p| p.into_inner()) = Some(ctrl);
+    }
+
+    /// 绑定具象 `SystemClipboardPort`，供内嵌被控端检测文件剪贴板并下发 `RemoteFilesOffered`。
+    pub fn set_system_clipboard(&self, clip: Arc<nndesk_platform::SystemClipboardPort>) {
+        *self
+            .system_clipboard
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(clip);
+    }
+
+    /// 绑定主窗口控制指令发送端，供生产环境远程一键提权确认后自动调度延迟自重启并优雅退出切换至服务托管态。
+    pub fn set_window_command_sender(
+        &self,
+        tx: crossbeam_channel::Sender<crate::runtime::WindowCommand>,
+    ) {
+        *self.window_cmd_tx.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx);
+    }
+
+    /// 绑定远程提权切换托管前的完整 `HostServiceConfigPatch` 异步采集器（同步无人值守密钥、账号会话、同账号控制与局域网发现）。
+    pub fn set_service_adopt_patch_builder(&self, builder: ServiceAdoptPatchBuilder) {
+        *self
+            .service_adopt_patch_builder
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(builder);
+    }
+
+    /// 注册远控画布拖放落点目录探测回调，用于将 `/@drop/...` 精准落盘至资源管理器活动目录或桌面。
+    pub fn set_drop_target_resolver(&self, resolver: crate::host_bulk::DropTargetDirResolver) {
+        *self
+            .drop_target_resolver
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(resolver);
+    }
+
+    /// 采集单会话管线启动所需的宿主回调与并发守卫快照。
+    pub(super) fn snapshot_pump_hooks(&self) -> crate::host_pumps::SessionPumpHooks {
+        crate::host_pumps::SessionPumpHooks {
+            config_root: self
+                .config_root
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone(),
+            viewport_fit: self
+                .viewport_fit
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone(),
+            drop_target_resolver: self
+                .drop_target_resolver
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone(),
+            system_clipboard: self
+                .system_clipboard
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone(),
+            preferred_virtual_mic: Arc::clone(&self.preferred_virtual_mic),
+            custom_relay_cap_bitrate_kbps: Arc::clone(&self.custom_relay_cap_bitrate_kbps),
+            elevation_in_progress: Arc::clone(&self.elevation_in_progress),
+            window_cmd_tx: self
+                .window_cmd_tx
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone(),
+            service_adopt_patch_builder: self
+                .service_adopt_patch_builder
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone(),
+        }
+    }
+
+    /// 热更新内嵌被控端自建私有中继码率上限（kbps），活跃会话 ABR 在下一拍平滑应用且不重绑端点。
+    pub fn set_custom_relay_cap_bitrate_kbps(&self, cap_kbps: u32) {
+        let clamped = cap_kbps.clamp(
+            nndesk_core::ports::storage::MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS,
+            nndesk_core::ports::storage::MAX_CUSTOM_RELAY_CAP_BITRATE_KBPS,
+        );
+        self.custom_relay_cap_bitrate_kbps
+            .store(clamped, std::sync::atomic::Ordering::Release);
+    }
+
+    /// 设置本机用户在「设置 → 驱动」选定的默认首选虚拟麦克风标识（热更新免重启，全部在途与新会话即时可见）。
+    pub fn set_preferred_virtual_mic(&self, preferred: Option<String>) {
+        let normalized = preferred
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"));
+        *self
+            .preferred_virtual_mic
+            .write()
+            .unwrap_or_else(|p| p.into_inner()) = normalized;
+    }
+
+    /// 返回当前仍持有活跃媒体管线与后台泵的入站会话数量。
+    pub async fn active_session_count(&self) -> usize {
+        self.active_sessions.lock().await.len()
+    }
+
+    /// 向当前所有已通过握手且未取消的活跃入站会话（含刚完成握手正在初始化媒体管线的会话）有界广播一条 `ControlMessage`。
+    pub async fn broadcast_control_to_active_sessions(&self, msg: &ControlMessage) -> usize {
+        let peers: Vec<Arc<IrohPeerTransport>> = {
+            let guard = self.active_sessions.lock().await;
+            let disconnecting = self
+                .disconnecting_ids
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            let mut by_id: HashMap<SessionId, Arc<IrohPeerTransport>> = self
+                .starting_peers
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .filter(|(sid, _)| !disconnecting.contains(sid))
+                .map(|(sid, peer)| (*sid, Arc::clone(peer)))
+                .collect();
+            for (sid, sess) in guard.iter() {
+                if sess.is_cancelled() || disconnecting.contains(sid) {
+                    by_id.remove(sid);
+                } else {
+                    by_id.insert(*sid, Arc::clone(sess.peer()));
+                }
+            }
+            by_id.into_values().collect()
+        };
+        let mut sent = 0usize;
+        for peer in peers {
+            if matches!(
+                tokio::time::timeout(Duration::from_secs(2), peer.send_control(msg)).await,
+                Ok(Ok(()))
+            ) {
+                sent += 1;
+            }
+        }
+        sent
+    }
+
+    /// 向当前所有未取消的活跃入站会话热广播最新 `ControlMessage::HostInfo`，
+    /// 使已连接远控会话在被控端装完虚拟屏或启用虚拟声卡后无需重连即可立即解锁能力。
+    pub async fn broadcast_host_info(&self) -> usize {
+        let msg = ControlMessage::HostInfo {
+            host_os: crate::shared_peer::current_device_os(),
+            host_name: self.deps.orchestrator.host_name(),
+            capabilities: self.deps.orchestrator.platform_capabilities(),
+        };
+        self.broadcast_control_to_active_sessions(&msg).await
+    }
+
+    /// 依据当前非免视频桌面远控连接数自动开启或释放 `SleepInhibitPort`（空闲轻量连接不阻止系统休眠）。
+    pub(super) fn sync_sleep_inhibition(&self, active_desktop_count: usize) {
+        let Some(ref inhibitor) = self.deps.sleep_inhibitor else {
+            return;
+        };
+        let want_inhibit = active_desktop_count > 0;
+        if inhibitor.is_inhibited() == want_inhibit {
+            return;
+        }
+        let reason = if want_inhibit {
+            "nnDesk 活跃远控连接期间保持系统唤醒与屏幕点亮"
+        } else {
+            "nnDesk 全部远控会话已结束，恢复系统正常休眠策略"
+        };
+        if let Err(err) = inhibitor.set_inhibited(want_inhibit, reason) {
+            warn!(want_inhibit, "同步被控端防休眠抑制状态失败：{err}");
+        }
+    }
+
+    /// 触发入站远控会话状态变更钩子（驱动系统托盘被控提示与主控制台「本机被控中」切换）。
+    pub(super) fn notify_sessions_changed(&self) {
+        if let Some(ref cb) = self.deps.on_sessions_changed {
+            cb();
+        }
+    }
+
+    /// 在 GPUI 主线程同步将指定桌面入站会话标记为正在断开，使紧随其后的快照读取 0ms 立即将其剔除。
+    pub fn mark_session_disconnecting(&self, session_id: SessionId) -> bool {
+        let is_active_desktop = self
+            .deps
+            .orchestrator
+            .active_sessions()
+            .into_iter()
+            .any(|rec| rec.session_id == session_id && is_incoming_desktop_session(&rec));
+        if !is_active_desktop {
+            return false;
+        }
+        self.disconnecting_ids
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(session_id)
+    }
+
+    /// 在 GPUI 主线程同步将当前全部活跃桌面入站会话标记为正在断开，返回被标记的会话 ID 列表。
+    pub fn mark_all_sessions_disconnecting(&self) -> Vec<SessionId> {
+        let ids: Vec<SessionId> = self
+            .deps
+            .orchestrator
+            .active_sessions()
+            .into_iter()
+            .filter(is_incoming_desktop_session)
+            .map(|rec| rec.session_id)
+            .collect();
+        if !ids.is_empty() {
+            let mut guard = self
+                .disconnecting_ids
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            for &sid in &ids {
+                guard.insert(sid);
+            }
+        }
+        ids
+    }
+}

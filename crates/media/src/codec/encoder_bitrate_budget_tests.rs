@@ -7,10 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::media::{CapturedFrame, EncoderConfig, PixelFormat, VideoEncoder};
 #[cfg(windows)]
 use nndesk_proto::domain::stream::plan_display_budgets;
 use nndesk_proto::{ChromaSubsampling, ColorDepth};
-use nndesk_session_core::ports::media::{CapturedFrame, EncoderConfig, PixelFormat, VideoEncoder};
 
 #[cfg(windows)]
 use super::{MIN_CANONICAL_ENCODER_VBV_BYTES, encoder_vbv_bytes_for_half_second};

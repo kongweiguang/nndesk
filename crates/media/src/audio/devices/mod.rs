@@ -14,8 +14,8 @@ use cpal::{
     Device, Host,
     traits::{DeviceTrait, HostTrait},
 };
+use nndesk_core::AppError;
 pub use nndesk_proto::AudioDeviceBrief;
-use nndesk_session_core::AppError;
 
 mod virtual_mic;
 

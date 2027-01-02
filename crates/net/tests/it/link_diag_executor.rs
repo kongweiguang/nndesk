@@ -7,13 +7,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::transport::{PeerTransport, TransportEndpoint};
 use nndesk_net::{
     DiagProbeRouter, EndpointConfig, IrohTransportEndpoint, LinkDiagExecConfig,
     build_diag_probe_response, build_peer_address_from_endpoint, run_live_session_diagnostics,
     run_standalone_link_diagnostics,
 };
 use nndesk_proto::{LinkPathMode, NatTopologyKind, PeerNetEnvSnapshot, diagnose_link};
-use nndesk_session_core::ports::transport::{PeerTransport, TransportEndpoint};
 
 /// 验证 1.5s 无感双向链路诊断执行器在真实双端 `IrohTransportEndpoint` 环回会话上：
 /// - 严格在 1.5s 预算内完成 RTT/抖动、`xorshift64` 上行突发与下行突发三阶段测量；

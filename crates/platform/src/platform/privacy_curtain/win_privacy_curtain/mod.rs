@@ -386,7 +386,7 @@ pub fn set_windows_privacy_mode(mode: PrivacyScreenMode) -> Result<(), InfraErro
 /// 带显式安全命令票据的 Windows 隐私模式入口，票据随 GUI 队列传递并在 OS 副作用前复核。
 pub fn set_windows_privacy_mode_with_ticket(
     mode: PrivacyScreenMode,
-    ticket: &nndesk_session_core::SecurityCommandTicket,
+    ticket: &nndesk_core::SecurityCommandTicket,
 ) -> Result<(), InfraError> {
     #[cfg(windows)]
     {

@@ -9,9 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::AppError;
 use nndesk_proto::TransportPathKind;
 use nndesk_proto::{WEBRTC_DC_BULK, WEBRTC_DC_CTRL, WEBRTC_DC_MEDIA};
-use nndesk_session_core::AppError;
 use str0m::{
     Candidate, Rtc, RtcConfig,
     channel::{ChannelConfig, ChannelId, Reliability},

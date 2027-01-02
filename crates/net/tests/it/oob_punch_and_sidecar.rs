@@ -8,13 +8,13 @@ use std::{
 };
 
 use bytes::Bytes;
+use nndesk_core::AppError;
 use nndesk_net::{
     bind_resilient_udp_socket, oob_punch_engine::*, oob_punch_wire::*, oob_quic_sidecar::*,
     quic_adapter::QuicConn,
 };
 use nndesk_proto::NatTopologyKind::{Cone, Symmetric, Unknown};
 use nndesk_proto::PunchMode::{self, BirthdaySpray, ConeDirect, LinearStride};
-use nndesk_session_core::AppError;
 use tokio::net::UdpSocket;
 use tokio_util::sync::CancellationToken;
 

@@ -8,11 +8,11 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
+use nndesk_core::AppError;
 use nndesk_proto::{
     ControlMessage, IdrReason, WebRtcChannelKind, WebRtcReassembler, WebRtcSignalKind,
     decode_webrtc_bulk_mux, encode_control_frame, split_webrtc_message,
 };
-use nndesk_session_core::AppError;
 use str0m::{Candidate, Rtc, channel::ChannelId};
 use tracing::{debug, warn};
 

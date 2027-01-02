@@ -10,13 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::media::{
+    CapturedFrame, EncoderConfig, H264ProfileHint, PixelFormat, VideoEncoder,
+};
 use nndesk_media::codec::sw_openh264::{
     OPENH264_REBUILD_MIN_INTERVAL, OpenH264Encoder, should_rebuild_openh264,
 };
 use nndesk_proto::{ChromaSubsampling, ColorDepth};
-use nndesk_session_core::ports::media::{
-    CapturedFrame, EncoderConfig, H264ProfileHint, PixelFormat, VideoEncoder,
-};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -161,6 +161,7 @@ fn openh264_encoder_defers_rebuild_without_sleep_and_keeps_encoding() -> TestRes
 
 #[cfg(windows)]
 mod windows_tests {
+    use nndesk_core::ports::media::{DisplayInfo, H264ProfileHint, InputInjector, PixelFormat};
     use nndesk_media::{
         codec::{
             win_mf_tuning::{
@@ -186,9 +187,6 @@ mod windows_tests {
         },
     };
     use nndesk_proto::protocol::hid::usage;
-    use nndesk_session_core::ports::media::{
-        DisplayInfo, H264ProfileHint, InputInjector, PixelFormat,
-    };
 
     use super::{TestResult, synthetic_bgra_frame};
 

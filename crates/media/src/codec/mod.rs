@@ -212,12 +212,12 @@ pub use mac_vt_enc::{
 #[cfg(all(feature = "desktop", target_os = "macos"))]
 pub use mac_vt_ffi::mac_vt_ffi_pixel;
 #[cfg(feature = "desktop")]
-use nndesk_proto::VideoCodecKind;
-#[cfg(feature = "desktop")]
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{EncoderConfig, H264ProfileHint, VideoDecoder, VideoEncoder},
 };
+#[cfg(feature = "desktop")]
+use nndesk_proto::VideoCodecKind;
 #[cfg(feature = "desktop")]
 pub use probe::{
     CodecBackendKind, CodecDescriptor, CodecProbeReport, PreprobedFormatSupport,

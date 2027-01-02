@@ -5,8 +5,8 @@
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use iroh::Watcher as _;
+use nndesk_core::AppError;
 use nndesk_proto::TraversalResourceLimit;
-use nndesk_session_core::AppError;
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::{

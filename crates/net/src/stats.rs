@@ -17,8 +17,8 @@ use iroh::{
     TransportAddr,
     endpoint::{Connection, PathId, PathStats},
 };
+use nndesk_core::ports::transport::PeerConnectionStats;
 use nndesk_proto::TransportPathKind;
-use nndesk_session_core::ports::transport::PeerConnectionStats;
 
 const MIN_STATS_WINDOW_SECS: f64 = 0.05;
 const MIN_RELIABLE_LOSS_SAMPLE_PACKETS: u64 = 5;

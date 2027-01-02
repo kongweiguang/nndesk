@@ -8,18 +8,18 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+use nndesk_core::{
+    AppError,
+    ports::media::{
+        CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, PixelFormat, VideoEncoder,
+    },
+};
 use nndesk_media::{
     CodecBackendKind, EncoderBackendChoice, EncoderCandidate, EncoderSelectionOverride,
     EncoderSelectionRequest, describe_fallback_reason, plan_encoder_candidates, select_encoder,
     set_hardware_codec_user_enabled,
 };
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_session_core::{
-    AppError,
-    ports::media::{
-        CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, PixelFormat, VideoEncoder,
-    },
-};
 
 use crate::GLOBAL_CODEC_STATE_LOCK as GUARD_LOCK;
 

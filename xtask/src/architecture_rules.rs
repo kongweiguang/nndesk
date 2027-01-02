@@ -1,7 +1,7 @@
 //! NNDesk 最终能力分层依赖白名单、禁令表与层间边校验规则（11 业务包 + `xtask`）。
 //!
-//! 设计原因：Wave 3B 已移除 `nndesk-domain` / `nndesk-protocol` 薄门面，并将
-//! `transport` / `infrastructure` / `application` 重命名为 `net` / `platform` / `session-core`。
+//! 设计原因：Phase 5A 落地单名词 `crates/*` 与 `apps/*` 拓扑，将核心/宿主/客户端运行时
+//! 统一为 `core` / `agent` / `client`，并将可执行组合根迁至 `apps/host` 与 `apps/desktop`。
 //! 此处锁定干净的 12 包单向能力 DAG，严防逆向依赖与旧机械分层回流。
 //!
 //! @author kongweiguang
@@ -11,12 +11,12 @@ use std::collections::BTreeSet;
 pub(crate) const REQUIRED_WORKSPACE_PACKAGES: &[&str] = &[
     "nndesk-proto",
     "nndesk-testkit",
-    "nndesk-session-core",
+    "nndesk-core",
     "nndesk-net",
     "nndesk-media",
     "nndesk-platform",
-    "nndesk-host-runtime",
-    "nndesk-client-runtime",
+    "nndesk-agent",
+    "nndesk-client",
     "nndesk-ui",
     "nndesk-host",
     "nndesk-desktop",
@@ -59,8 +59,8 @@ const UI_FORBIDDEN_DEPENDENCIES: &[&str] = &[
     "nndesk-net",
     "nndesk-media",
     "nndesk-platform",
-    "nndesk-host-runtime",
-    "nndesk-client-runtime",
+    "nndesk-agent",
+    "nndesk-client",
     "nndesk-host",
     "nndesk-desktop",
     "arboard",
@@ -143,12 +143,12 @@ pub(crate) fn validate_layer_edges(
     }
 
     let forbidden: &[&str] = match name {
-        "nndesk-session-core" => &[
+        "nndesk-core" => &[
             "nndesk-net",
             "nndesk-media",
             "nndesk-platform",
-            "nndesk-host-runtime",
-            "nndesk-client-runtime",
+            "nndesk-agent",
+            "nndesk-client",
             "nndesk-ui",
             "nndesk-host",
             "nndesk-desktop",
@@ -169,8 +169,8 @@ pub(crate) fn validate_layer_edges(
         "nndesk-net" => &[
             "nndesk-media",
             "nndesk-platform",
-            "nndesk-host-runtime",
-            "nndesk-client-runtime",
+            "nndesk-agent",
+            "nndesk-client",
             "nndesk-ui",
             "nndesk-host",
             "nndesk-desktop",
@@ -186,8 +186,8 @@ pub(crate) fn validate_layer_edges(
         "nndesk-media" => &[
             "nndesk-net",
             "nndesk-platform",
-            "nndesk-host-runtime",
-            "nndesk-client-runtime",
+            "nndesk-agent",
+            "nndesk-client",
             "nndesk-ui",
             "nndesk-host",
             "nndesk-desktop",
@@ -200,8 +200,8 @@ pub(crate) fn validate_layer_edges(
         "nndesk-platform" => &[
             "nndesk-net",
             "nndesk-media",
-            "nndesk-host-runtime",
-            "nndesk-client-runtime",
+            "nndesk-agent",
+            "nndesk-client",
             "nndesk-ui",
             "nndesk-host",
             "nndesk-desktop",
@@ -213,29 +213,24 @@ pub(crate) fn validate_layer_edges(
             "sonora-aec3",
             "yuvutils-rs",
         ],
-        "nndesk-host-runtime" => &[
-            "nndesk-client-runtime",
+        "nndesk-agent" => &[
+            "nndesk-client",
             "nndesk-ui",
             "nndesk-host",
             "nndesk-desktop",
         ],
-        "nndesk-client-runtime" => &[
-            "nndesk-host-runtime",
-            "nndesk-ui",
-            "nndesk-host",
-            "nndesk-desktop",
-        ],
+        "nndesk-client" => &["nndesk-agent", "nndesk-ui", "nndesk-host", "nndesk-desktop"],
         "nndesk-ui" => UI_FORBIDDEN_DEPENDENCIES,
         "nndesk-host" => &["nndesk-ui", "nndesk-desktop"],
         "nndesk-desktop" => &["nndesk-host"],
         "xtask" => &[
             "nndesk-proto",
-            "nndesk-session-core",
+            "nndesk-core",
             "nndesk-net",
             "nndesk-media",
             "nndesk-platform",
-            "nndesk-host-runtime",
-            "nndesk-client-runtime",
+            "nndesk-agent",
+            "nndesk-client",
             "nndesk-ui",
             "nndesk-host",
             "nndesk-desktop",
@@ -245,12 +240,12 @@ pub(crate) fn validate_layer_edges(
 
     let forbids_gpui = matches!(
         name,
-        "nndesk-session-core"
+        "nndesk-core"
             | "nndesk-net"
             | "nndesk-media"
             | "nndesk-platform"
-            | "nndesk-host-runtime"
-            | "nndesk-client-runtime"
+            | "nndesk-agent"
+            | "nndesk-client"
             | "nndesk-host"
     );
     for dep in forbidden

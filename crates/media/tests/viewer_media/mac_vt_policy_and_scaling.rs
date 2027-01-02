@@ -6,6 +6,7 @@
 //! @author kongweiguang
 #![cfg(feature = "desktop")]
 
+use nndesk_core::ports::media::CursorInfo;
 use nndesk_media::codec::mac_vt_policy::{
     FRACTIONAL_PACER_JITTER_TOLERANCE_US, FractionalFramePacer, JitEncodeScheduler,
     JitSubmitDecision, METAL_AREA_SCALE_MAX_GRID_TAPS, MacZeroCopySubmitAction,
@@ -18,7 +19,6 @@ use nndesk_media::codec::mac_vt_policy::{
 };
 use nndesk_proto::CursorShapeUpdate;
 use nndesk_proto::VideoCodecKind;
-use nndesk_session_core::ports::media::CursorInfo;
 
 /// 验证低延迟速率控制策略矩阵：
 /// - 仅对 H.264 且像素总数 `<= 2560 * 1600` 开启 `EnableLowLatencyRateControl`；

@@ -5,8 +5,8 @@
 use std::{sync::Arc, time::Duration};
 
 use iroh::endpoint::{RecvStream, SendStream, VarInt};
+use nndesk_core::{AppError, ports::transport::BulkStream};
 use nndesk_proto::BulkChannelKind;
-use nndesk_session_core::{AppError, ports::transport::BulkStream};
 use tokio::sync::{Mutex, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
@@ -229,7 +229,7 @@ pub(crate) fn truncate_utf8_bytes(reason: &str, max_bytes: usize) -> &[u8] {
 /// 在给定 `ShutdownDeadline` 预算内优雅等待或中止后台任务组，返回是否发生超时。
 pub(crate) async fn await_or_abort_tasks(
     handles: Vec<tokio::task::JoinHandle<()>>,
-    budget: nndesk_session_core::executor::ShutdownDeadline,
+    budget: nndesk_core::executor::ShutdownDeadline,
 ) -> bool {
     let mut timed_out = false;
     for handle in handles {

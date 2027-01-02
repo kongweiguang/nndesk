@@ -7,8 +7,8 @@
 
 use std::time::{Duration, Instant};
 
+use nndesk_core::AppError;
 use nndesk_proto::MouseButton;
-use nndesk_session_core::AppError;
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,

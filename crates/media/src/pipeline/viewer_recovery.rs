@@ -10,9 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::media::{DecodedFrame, EncodedFrame, VideoDecoder};
 use nndesk_proto::VideoCodecKind;
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::ports::media::{DecodedFrame, EncodedFrame, VideoDecoder};
 
 use crate::{
     codec::annex_b::ParameterSetCache,

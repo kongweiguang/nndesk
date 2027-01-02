@@ -27,9 +27,7 @@ impl SystemControlAdapter {
         self.backend.set_privacy_mode(mode)?;
         let effective = self.backend.effective_privacy_mode(mode);
         self.lock_state()?.privacy_mode = effective;
-        nndesk_session_core::record_platform_security_effect_outcome(
-            effective != PrivacyScreenMode::Off,
-        );
+        nndesk_core::record_platform_security_effect_outcome(effective != PrivacyScreenMode::Off);
         Ok(())
     }
 
@@ -37,7 +35,7 @@ impl SystemControlAdapter {
     pub fn set_privacy_mode_with_ticket(
         &self,
         mode: PrivacyScreenMode,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         ticket.check().map_err(|err| InfraError::SystemControl {
             action: "security_command",
@@ -78,7 +76,7 @@ impl SystemControlAdapter {
     pub fn set_privacy_screen_with_ticket(
         &self,
         enabled: bool,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         let mode = if enabled {
             PrivacyScreenMode::BlackoutCurtain

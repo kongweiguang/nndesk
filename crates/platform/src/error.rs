@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use thiserror::Error;
 
 /// NNDesk 基础设施适配层统一错误类型，避免将底层驱动或文件细节以裸字符串直接穿透。

@@ -13,13 +13,13 @@ mod display_shm;
 
 use std::time::Duration;
 
-use nndesk_proto::CursorCaptureMode;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{
         CaptureOutcome, CapturedFrame, CursorInfo, DisplayInfo, PixelFormat, ScreenCapturer,
     },
 };
+use nndesk_proto::CursorCaptureMode;
 use tracing::{debug, info, warn};
 use x11rb::{
     connection::Connection,

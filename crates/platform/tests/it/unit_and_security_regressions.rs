@@ -7,6 +7,10 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use nndesk_core::ports::{
+    storage::{AppSettings, LanguagePreference, SettingsStore, ThemePreference},
+    transport::RelayPolicy,
+};
 use nndesk_platform::{
     SettingsRecoveryState, TomlSettingsStore,
     platform::{
@@ -17,10 +21,6 @@ use nndesk_platform::{
             promise_cache::{PasteboardPromiseStageCache, PasteboardPromiseTreeEntry},
         },
     },
-};
-use nndesk_session_core::ports::{
-    storage::{AppSettings, LanguagePreference, SettingsStore, ThemePreference},
-    transport::RelayPolicy,
 };
 
 struct CountingSource(AtomicUsize);

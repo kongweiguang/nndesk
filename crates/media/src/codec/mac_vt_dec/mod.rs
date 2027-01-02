@@ -11,11 +11,11 @@ mod callback;
 
 use std::{ffi::c_void, ptr, sync::atomic::Ordering, time::Instant};
 
-use nndesk_proto::VideoCodecKind;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{DecodedFrame, EncodedFrame, PixelFormat, VideoDecoder},
 };
+use nndesk_proto::VideoCodecKind;
 use tracing::{info, warn};
 
 use self::callback::{DecodeCallbackSlot, vt_decode_output_callback};

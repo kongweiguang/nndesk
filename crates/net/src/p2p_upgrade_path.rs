@@ -9,9 +9,9 @@ use iroh::{
     TransportAddr,
     endpoint::{PathEvent, PathEventStream},
 };
+use nndesk_core::AppError;
 use nndesk_proto::{FEAT_OOB_P2P_UPGRADE, P2pUpgradeMessage as Signal};
 use nndesk_proto::{TransportPathKind, TraversalResourceLimit};
-use nndesk_session_core::AppError;
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::{

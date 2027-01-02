@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use nndesk_session_core::ports::transport::{
+use nndesk_core::ports::transport::{
     DEFAULT_VIDEO_BACKPRESSURE_LAG_THRESHOLD, VideoSendBackpressureToken,
 };
 

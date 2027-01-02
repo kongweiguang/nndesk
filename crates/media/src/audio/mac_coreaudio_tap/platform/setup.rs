@@ -11,7 +11,7 @@ use std::{
     sync::atomic::Ordering,
 };
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use tracing::warn;
 
 use super::ffi::{

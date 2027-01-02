@@ -6,7 +6,7 @@
 
 use std::ptr;
 
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{CapturedFrame, PixelFormat},
 };

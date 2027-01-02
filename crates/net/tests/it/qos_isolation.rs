@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::ports::transport::{PeerTransport, TransportEndpoint};
 use nndesk_net::{BULK_WRITE_SLICE_BYTES, EndpointConfig, IrohTransportEndpoint};
 use nndesk_proto::TransferId;
 use nndesk_proto::{
@@ -17,7 +18,6 @@ use nndesk_proto::{
     KeyState, ModifierFlags, ReliableInputEvent, VideoFrameHeader, WireVideoCodec,
     protocol::bulk::compute_blake3,
 };
-use nndesk_session_core::ports::transport::{PeerTransport, TransportEndpoint};
 use uuid::Uuid;
 
 const BULK_TOTAL_BYTES: usize = 32 * 1024 * 1024;
@@ -224,15 +224,13 @@ async fn plane3_heavy_file_transfer_preserves_control_datagram_and_video_qos()
                 .await?;
             let reply = tokio::time::timeout(Duration::from_secs(3), viewer_ctrl.recv_control())
                 .await
-                .map_err(|_| {
-                    nndesk_session_core::AppError::Timeout("Plane 0 Ping 超时".to_owned())
-                })??;
+                .map_err(|_| nndesk_core::AppError::Timeout("Plane 0 Ping 超时".to_owned()))??;
             match reply {
                 Some(ControlMessage::Pong { seq: got_seq, .. }) if got_seq == seq => {
                     rtts_ms.push(started.elapsed().as_secs_f64() * 1000.0);
                 }
                 other => {
-                    return Err(nndesk_session_core::AppError::Transport(format!(
+                    return Err(nndesk_core::AppError::Transport(format!(
                         "Plane 0 控制面收到非预期回包：{other:?}"
                     )));
                 }
@@ -240,7 +238,7 @@ async fn plane3_heavy_file_transfer_preserves_control_datagram_and_video_qos()
             seq += 1;
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        Ok::<Vec<f64>, nndesk_session_core::AppError>(rtts_ms)
+        Ok::<Vec<f64>, nndesk_core::AppError>(rtts_ms)
     });
 
     // 7) Plane 3 满速 32 MiB 文件收发并发任务。
@@ -261,14 +259,14 @@ async fn plane3_heavy_file_transfer_preserves_control_datagram_and_video_qos()
                     break;
                 }
                 other => {
-                    return Err(nndesk_session_core::AppError::Transport(format!(
+                    return Err(nndesk_core::AppError::Transport(format!(
                         "Plane 3 收到非预期文件帧：{other:?}"
                     )));
                 }
             }
         }
         let actual_hash = *hasher.finalize().as_bytes();
-        Ok::<(usize, [u8; 32], Option<[u8; 32]>), nndesk_session_core::AppError>((
+        Ok::<(usize, [u8; 32], Option<[u8; 32]>), nndesk_core::AppError>((
             total_rx,
             actual_hash,
             completed_hash,

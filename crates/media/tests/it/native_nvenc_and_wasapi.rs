@@ -59,6 +59,10 @@ fn audio_hot_rebind_state_machine_handles_invalidation_backoff_and_recovery() {
 mod win_wave5_tests {
     use super::*;
 
+    use nndesk_core::ports::media::{
+        AudioCapturer, AudioPlayer, CapturedFrame, EncodedFrame, EncoderConfig, PixelFormat,
+        VideoEncoder,
+    };
     use nndesk_media::{
         CpalAudioCapturer, CpalAudioPlayer, D3d11Yuv444ShaderConverter, DecoderFactory,
         NvencNativeEncoder, WasapiDefaultDeviceWatcher, build_pcm_audio_frame,
@@ -67,10 +71,6 @@ mod win_wave5_tests {
     };
     use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
     use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-    use nndesk_session_core::ports::media::{
-        AudioCapturer, AudioPlayer, CapturedFrame, EncodedFrame, EncoderConfig, PixelFormat,
-        VideoEncoder,
-    };
     use windows::{
         Win32::{
             Graphics::{

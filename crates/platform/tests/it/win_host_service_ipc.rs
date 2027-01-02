@@ -608,7 +608,7 @@ async fn create_host_control_pipe_server_rejects_duplicate_first_instance_withou
 fn custom_relay_cap_ipc_patch_omits_none_and_keeps_legacy_snapshot_complete() {
     let legacy_complete = HostServiceConfigPatch {
         device_name: Some("Legacy-PC".to_owned()),
-        relay_policy: Some(nndesk_session_core::ports::transport::RelayPolicy::DefaultN0),
+        relay_policy: Some(nndesk_core::ports::transport::RelayPolicy::DefaultN0),
         access_policy: Some(nndesk_proto::AccessPolicy::default()),
         enable_lan_discovery: Some(true),
         assist_auth_mode: Some(HostAssistAuthModeDto::Both),

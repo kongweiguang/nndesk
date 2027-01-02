@@ -3,6 +3,10 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::{
+    AppError,
+    ports::media::{CapturedFrame, DirtyRect, PixelFormat},
+};
 use nndesk_media::{
     audio::{
         AdaptiveJitterBuffer, JitterPacketDecoder, OPUS_AUDIO_FRAME_MS,
@@ -12,10 +16,6 @@ use nndesk_media::{
         DirtyRegion, INLINE_DIRTY_RECT_CAP, InlineDirtyRects, frames_visually_identical_fast,
     },
     input::coalesce_ring::{CoalescedMouseEvent, create_coalescing_input_ring},
-};
-use nndesk_session_core::{
-    AppError,
-    ports::media::{CapturedFrame, DirtyRect, PixelFormat},
 };
 
 /// 确定性裸样本测试解码器，用于长周期 64 槽位环形回绕与乱序测试。

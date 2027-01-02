@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use nndesk_core::ports::system::{InstalledAppDescriptor, SleepInhibitPort};
 use nndesk_platform::platform::{
     mac_power::{self, app_names, app_running, apps},
     win_apps::{
@@ -22,7 +23,6 @@ use nndesk_platform::platform::{
     },
     win_session::ActiveConsoleUserDirs,
 };
-use nndesk_session_core::ports::system::{InstalledAppDescriptor, SleepInhibitPort};
 
 type TestResult = Result<(), Box<dyn Error>>;
 

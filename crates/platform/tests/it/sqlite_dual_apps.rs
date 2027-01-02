@@ -3,13 +3,13 @@
 use std::{error::Error, sync::Arc};
 
 use chrono::Utc;
+use nndesk_core::{DeviceDirectoryService, ports::storage::DeviceRepository};
 use nndesk_platform::{InfraError, SqliteDeviceRepository};
 use nndesk_proto::{
     Device, DeviceDiscoverySource, DeviceOs, EndpointIdentity,
     QuickAppLaunchMode::{self, DesktopQuick, StandaloneApp},
     QuickLaunchApp,
 };
-use nndesk_session_core::{DeviceDirectoryService, ports::storage::DeviceRepository};
 use rusqlite::Connection;
 use uuid::Uuid;
 

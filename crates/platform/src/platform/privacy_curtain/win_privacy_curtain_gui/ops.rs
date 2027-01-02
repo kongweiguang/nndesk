@@ -151,7 +151,7 @@ pub(super) fn apply_mode_step(
     pending_reclaim: &mut Vec<HWND>,
     topology_rebuild_pending: &mut bool,
     token: PrivacyTransitionToken,
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
 ) -> Result<PrivacyApplyOutcome, InfraError> {
     if let Some(ticket) = ticket {
         ticket.check().map_err(|err| gui_err(err.to_string()))?;
@@ -334,7 +334,7 @@ pub(super) fn compensate_off_on_gui_thread(
     curtain_hwnds: &mut Vec<HWND>,
     pending_reclaim: &mut Vec<HWND>,
     token: PrivacyTransitionToken,
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
 ) {
     if let Some(ticket) = ticket {
         if let Err(err) = ticket.check() {

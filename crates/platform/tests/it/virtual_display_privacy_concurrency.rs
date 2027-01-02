@@ -12,13 +12,13 @@ use std::{
     time::Duration,
 };
 
+use nndesk_core::{
+    AppError,
+    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
+};
 use nndesk_platform::{
     DisplayAdapterInfo, DisplayTopologyEntry, DisplayTopologySnapshot, InfraError,
     SystemVirtualDisplayPort, VirtualDisplayDriverBackend, VirtualDisplayDriverKind,
-};
-use nndesk_session_core::{
-    AppError,
-    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
 };
 
 const LIMIT: Duration = Duration::from_secs(5);

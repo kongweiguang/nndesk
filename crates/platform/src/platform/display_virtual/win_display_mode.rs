@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nndesk_session_core::ports::system::DisplayModeDescriptor;
+use nndesk_core::ports::system::DisplayModeDescriptor;
 use serde::{Deserialize, Serialize};
 
 pub use crate::platform::{

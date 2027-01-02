@@ -4,7 +4,7 @@
 
 use std::sync::Mutex;
 
-use nndesk_session_core::{AppError, ports::media::VirtualDisplayHandle};
+use nndesk_core::{AppError, ports::media::VirtualDisplayHandle};
 
 use super::SystemVirtualDisplayPort;
 use crate::{

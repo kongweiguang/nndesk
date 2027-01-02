@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use nndesk_core::ports::media::DisplayInfo;
 use nndesk_media::{
     audio::mac_coreaudio_tap::{
         LockFreeAudioRingBuffer, parse_macos_product_version, push_planar_audio_to_ring,
@@ -22,7 +23,6 @@ use nndesk_media::{
     },
 };
 use nndesk_proto::{ModifierFlags, MouseButton, protocol::hid::usage};
-use nndesk_session_core::ports::media::DisplayInfo;
 
 /// 验证 Retina 2x / 1.5x / 多屏负坐标下逻辑点坐标换算精确且绝不越界。
 #[test]

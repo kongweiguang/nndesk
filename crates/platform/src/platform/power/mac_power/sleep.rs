@@ -7,7 +7,7 @@
 
 use std::sync::Mutex;
 
-use nndesk_session_core::{AppError, ports::system::SleepInhibitPort};
+use nndesk_core::{AppError, ports::system::SleepInhibitPort};
 
 use crate::error::InfraError;
 #[cfg(target_os = "macos")]

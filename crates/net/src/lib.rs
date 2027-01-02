@@ -155,7 +155,7 @@ pub use net_env::{
     probe_proxy_ports_with_timeout, probe_relay_disables_qad, rank_global_ipv6_from_samples,
     rank_private_ipv4_from_samples, sanitize_direct_socket_addrs, shares_ipv4_lan_subnet,
 };
-pub use nndesk_session_core::ports::transport::{
+pub use nndesk_core::ports::transport::{
     BulkStream, DEFAULT_VIDEO_BACKPRESSURE_LAG_THRESHOLD, DiscoveredLanPeer, IncomingVideoFrame,
     LanDiscovery, PeerAddress, PeerConnectionStats, PeerTransport, RelayPolicy, TransportEndpoint,
     VideoSendBackpressureToken,

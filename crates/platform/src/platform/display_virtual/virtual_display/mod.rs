@@ -8,9 +8,9 @@ mod windows_backend;
 pub use destroy::{
     execute_windows_virtual_display_destroy, should_try_preattached_preferred_first,
 };
+use nndesk_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 use nndesk_proto::VirtualDisplayMode;
 pub use nndesk_proto::{VirtualDisplayDriverKind, classify_virtual_driver};
-use nndesk_session_core::ports::media::{VirtualDisplayHandle, VirtualDisplaySpec};
 use serde::{Deserialize, Serialize};
 pub use windows_backend::WindowsDisplayBackend;
 

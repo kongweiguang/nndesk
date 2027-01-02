@@ -7,13 +7,13 @@
 
 use std::sync::Arc;
 
+use nndesk_core::{
+    DiscoveredWindow as Window, DiscoveredWindowRect as Rect, WindowDiscoveryPort,
+    WindowInstanceToken,
+};
 use nndesk_proto::{
     AppWindowInputEvent as Event, AppWindowPauseReason as Pause, ModifierFlags as Mods,
     NormalizedCoord,
-};
-use nndesk_session_core::{
-    DiscoveredWindow as Window, DiscoveredWindowRect as Rect, WindowDiscoveryPort,
-    WindowInstanceToken,
 };
 use windows::Win32::{
     Foundation::{HWND, POINT},

@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use nndesk_core::{AppError, ports::media::EncoderConfig};
 use nndesk_media::{
     CODEC_PROBE_CLI_FLAG, CODEC_PROBE_STAGE_PREFIX, CodecBackendKind, CodecDescriptor,
     CodecProbeReport, DecoderFactory, EncoderFactory, EncoderSelectionOverride,
@@ -25,7 +26,6 @@ use nndesk_media::{
     should_reuse_driver_fault_record, software_only_codec_probe_report,
 };
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
-use nndesk_session_core::{AppError, ports::media::EncoderConfig};
 
 use crate::GLOBAL_CODEC_STATE_LOCK as GLOBAL_GUARD_TEST_LOCK;
 
@@ -1013,7 +1013,7 @@ fn runtime_session_exhaustion_does_not_trip_driver_fault_guard() {
         },
         true,
         vec![VideoCodecKind::H264],
-        nndesk_session_core::ports::media::H264ProfileHint::High,
+        nndesk_core::ports::media::H264ProfileHint::High,
     );
     let err = select_encoder(&request, Some(&ctor), None)
         .err()

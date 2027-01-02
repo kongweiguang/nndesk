@@ -4,7 +4,7 @@
 
 use std::{mem::size_of, ptr};
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use windows::{
     Win32::Media::MediaFoundation::{
         IMFAttributes, IMFMediaType, IMFSample, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,

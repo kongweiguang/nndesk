@@ -1,5 +1,6 @@
 //! @author kongweiguang
 
+use nndesk_core::DiscoveredWindowRect as Rect;
 use nndesk_media::input::{
     VirtualDesktopBounds,
     win_sendinput::resolve_win_key,
@@ -11,7 +12,6 @@ use nndesk_proto::{
     AppWindowInputEvent as Event, AppWindowPauseReason as Pause, KeyState, ModifierFlags as Mods,
     MouseButton, NormalizedCoord,
 };
-use nndesk_session_core::DiscoveredWindowRect as Rect;
 
 /// 物理外框已经计入 DPI，不能因为屏幕缩放再乘一次。
 #[test]
@@ -215,12 +215,12 @@ fn outcome_wire_mapping_separates_integrity_from_secure_desktop() {
 /// 输入授权矩阵直接验证 InputTarget 会实时消费强归属校验，而不是只信任实例有效。
 #[test]
 fn input_target_relationship_matrix_rejects_weak_modal_and_sibling_windows() {
-    use nndesk_media::input::win_window_input::{InputTarget, Win32InputSystem};
-    use nndesk_session_core::{
+    use nndesk_core::{
         DiscoveredWindow, DiscoveredWindowKind, NativeWindowHandle, WindowCaptureError,
         WindowDiscoveryPort, WindowInstanceToken, WindowLifecycleSubscription, WindowRelationRole,
         relation_allows_parent_input,
     };
+    use nndesk_media::input::win_window_input::{InputTarget, Win32InputSystem};
     use std::sync::Arc;
     use windows::Win32::Foundation::HWND;
 
@@ -331,7 +331,7 @@ impl nndesk_media::input::win_window_input::WindowInputSystem for TestWindowSyst
     fn foreground_window(&self) -> u64 {
         self.foreground.load(std::sync::atomic::Ordering::Acquire)
     }
-    fn bounds(&self, _: &nndesk_session_core::WindowInstanceToken, _: bool) -> Option<Rect> {
+    fn bounds(&self, _: &nndesk_core::WindowInstanceToken, _: bool) -> Option<Rect> {
         Some(self.rect)
     }
     fn check_foreground_integrity(&self) -> Result<(), WindowInputOutcome> {
@@ -355,32 +355,28 @@ impl nndesk_media::input::win_window_input::WindowInputSystem for TestWindowSyst
 
 struct TestDiscovery;
 
-impl nndesk_session_core::WindowDiscoveryPort for TestDiscovery {
+impl nndesk_core::WindowDiscoveryPort for TestDiscovery {
     fn enumerate(
         &self,
         _: &str,
         _: u32,
-    ) -> Result<Vec<nndesk_session_core::DiscoveredWindow>, nndesk_session_core::WindowCaptureError>
-    {
-        Err(nndesk_session_core::WindowCaptureError::Unsupported)
+    ) -> Result<Vec<nndesk_core::DiscoveredWindow>, nndesk_core::WindowCaptureError> {
+        Err(nndesk_core::WindowCaptureError::Unsupported)
     }
-    fn validate(&self, _: &nndesk_session_core::WindowInstanceToken) -> bool {
+    fn validate(&self, _: &nndesk_core::WindowInstanceToken) -> bool {
         true
     }
     fn owned_popups(
         &self,
-        _: &nndesk_session_core::WindowInstanceToken,
-    ) -> Result<Vec<nndesk_session_core::DiscoveredWindow>, nndesk_session_core::WindowCaptureError>
-    {
+        _: &nndesk_core::WindowInstanceToken,
+    ) -> Result<Vec<nndesk_core::DiscoveredWindow>, nndesk_core::WindowCaptureError> {
         Ok(Vec::new())
     }
     fn subscribe(
         &self,
-    ) -> Result<
-        Box<dyn nndesk_session_core::WindowLifecycleSubscription>,
-        nndesk_session_core::WindowCaptureError,
-    > {
-        Err(nndesk_session_core::WindowCaptureError::Unsupported)
+    ) -> Result<Box<dyn nndesk_core::WindowLifecycleSubscription>, nndesk_core::WindowCaptureError>
+    {
+        Err(nndesk_core::WindowCaptureError::Unsupported)
     }
 }
 
@@ -388,25 +384,25 @@ fn test_discovered_window(
     window_id: u64,
     handle: u64,
     width: i32,
-) -> nndesk_session_core::DiscoveredWindow {
+) -> nndesk_core::DiscoveredWindow {
     let rect = Rect {
         x: 0,
         y: 0,
         width,
         height: 600,
     };
-    nndesk_session_core::DiscoveredWindow {
+    nndesk_core::DiscoveredWindow {
         window_id,
         parent_window_id: None,
-        token: nndesk_session_core::WindowInstanceToken {
-            handle: nndesk_session_core::NativeWindowHandle(handle),
+        token: nndesk_core::WindowInstanceToken {
+            handle: nndesk_core::NativeWindowHandle(handle),
             pid: 42,
             process_create_time_100ns: 123,
             class_name: "App".into(),
         },
         app_id: "app".into(),
         title: format!("Win{window_id}"),
-        kind: nndesk_session_core::DiscoveredWindowKind::Main,
+        kind: nndesk_core::DiscoveredWindowKind::Main,
         rect,
         client_rect: rect,
         dpi_scale_percent: 100,
@@ -418,7 +414,7 @@ fn test_discovered_window(
 }
 
 fn test_input_target(
-    window: nndesk_session_core::DiscoveredWindow,
+    window: nndesk_core::DiscoveredWindow,
     system: std::sync::Arc<TestWindowSystem>,
 ) -> nndesk_media::input::win_window_input::InputTarget {
     nndesk_media::input::win_window_input::InputTarget {
@@ -434,11 +430,11 @@ fn test_input_target(
 /// 仅非零且一致的 `input_epoch` 允许迁移保留持键。
 #[test]
 fn legacy_zero_epoch_rebind_rejects_migration_and_releases_held_keys() {
+    use nndesk_core::host::standalone_app::WindowSession;
     use nndesk_media::input::win_window_input::{
         InputCoordinator, InputDispatch, InputOwner, WindowInputRebind,
     };
     use nndesk_proto::SessionId;
-    use nndesk_session_core::host::standalone_app::WindowSession;
     use std::sync::Arc;
 
     let session_id = SessionId::new();
@@ -524,9 +520,9 @@ fn legacy_zero_epoch_rebind_rejects_migration_and_releases_held_keys() {
 /// 桌面锁屏会话级屏障立即释放 A。
 #[test]
 fn single_window_pause_never_releases_sibling_held_inputs_in_same_session() {
+    use nndesk_core::host::standalone_app::WindowSession;
     use nndesk_media::input::win_window_input::{InputCoordinator, InputDispatch, InputOwner};
     use nndesk_proto::SessionId;
-    use nndesk_session_core::host::standalone_app::WindowSession;
     use std::sync::Arc;
 
     let session_id = SessionId::new();
@@ -606,9 +602,9 @@ fn single_window_pause_never_releases_sibling_held_inputs_in_same_session() {
 /// 跨归属接管时若目标窗口缓存几何略滞后于系统实时外框，应先刷新外框再校验，避免首次接管误退回 `GeometryChanged`。
 #[test]
 fn takeover_refreshes_stale_target_geometry_before_check() {
+    use nndesk_core::host::standalone_app::WindowSession;
     use nndesk_media::input::win_window_input::{InputCoordinator, InputDispatch, InputOwner};
     use nndesk_proto::SessionId;
-    use nndesk_session_core::host::standalone_app::WindowSession;
     use std::sync::Arc;
 
     let session_id = SessionId::new();

@@ -11,7 +11,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
 

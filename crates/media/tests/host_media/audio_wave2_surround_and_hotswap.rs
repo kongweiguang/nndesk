@@ -11,11 +11,11 @@ use std::{
     sync::Arc,
 };
 
+use nndesk_core::AppError;
 use nndesk_media::audio::{
     AudioRenderReferenceTap, MicrophoneAecProcessor, OPUS_FRAME_SAMPLES_PER_CHANNEL,
     STREAM_AUDIO_SAMPLE_RATE, StatefulResampler, try_open_with_default_fallback,
 };
-use nndesk_session_core::AppError;
 
 /// 计算浮点音频切片均方根（RMS）。
 fn rms(samples: &[f32]) -> f32 {
@@ -311,13 +311,13 @@ fn microphone_aec3_resets_and_reconverges_cleanly_after_speaker_device_hotswap()
 #[cfg(windows)]
 #[test]
 fn windows_live_audio_hotswap_cleanly_rebinds_player_and_capturer_streams() {
+    use nndesk_core::ports::media::{AudioCapturer, AudioPlayer};
     use nndesk_media::{
         CpalAudioCapturer, CpalAudioPlayer,
         audio::{
             enumerate_audio_output_devices, has_audio_capture_endpoint, has_audio_playback_endpoint,
         },
     };
-    use nndesk_session_core::ports::media::{AudioCapturer, AudioPlayer};
 
     if !has_audio_playback_endpoint() || !has_audio_capture_endpoint() {
         eprintln!("skip: 当前 Windows 主机无可用音频输出端点，跳过真机热切换冒烟测试");

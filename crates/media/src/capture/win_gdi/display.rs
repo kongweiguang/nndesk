@@ -6,7 +6,7 @@
 
 use std::{ffi::c_void, mem::size_of, ptr};
 
-use nndesk_session_core::{AppError, ports::media::DisplayInfo};
+use nndesk_core::{AppError, ports::media::DisplayInfo};
 use windows::{
     Win32::{
         Foundation::RECT,

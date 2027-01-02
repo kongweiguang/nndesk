@@ -4,8 +4,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_platform::UnsupportedHostPlatformAdapter;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::{
         audio::AudioEndpointPort,
@@ -15,6 +14,7 @@ use nndesk_session_core::{
         },
     },
 };
+use nndesk_platform::UnsupportedHostPlatformAdapter;
 
 #[test]
 fn unsupported_host_platform_adapter_reports_honest_capabilities_and_fails_closed() {

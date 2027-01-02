@@ -7,7 +7,7 @@ mod enumerate;
 #[cfg(windows)]
 mod events;
 
-use nndesk_session_core::{
+use nndesk_core::{
     DiscoveredWindow, WindowCaptureError as Error, WindowDiscoveryPort, WindowInstanceToken,
     WindowLifecycleSubscription,
 };
@@ -81,8 +81,8 @@ impl WindowDiscoveryPort for WinWindowDiscoveryAdapter {
             .filter(|window| {
                 matches!(
                     window.kind,
-                    nndesk_session_core::DiscoveredWindowKind::TransientPopup
-                        | nndesk_session_core::DiscoveredWindowKind::WeaklyAssociatedOverlay
+                    nndesk_core::DiscoveredWindowKind::TransientPopup
+                        | nndesk_core::DiscoveredWindowKind::WeaklyAssociatedOverlay
                 ) && window.parent_window_id == Some(target.window_id)
                     && window.app_id == target.app_id
                     && window.token.pid == parent.pid

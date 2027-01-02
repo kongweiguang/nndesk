@@ -14,6 +14,10 @@ use std::{
     time::Duration,
 };
 
+use nndesk_core::{
+    AppError,
+    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
+};
 use nndesk_platform::{
     DisplayAdapterInfo, DisplayModeCandidate, DisplayTopologyEntry, DisplayTopologySnapshot,
     DriverHealthProbeInputs, DriverSetupAction, HOST_SETUP_STEAM_AUDIO_ARG, HOST_SETUP_VDD_ARG,
@@ -31,10 +35,6 @@ use nndesk_platform::{
     render_mtt_vdd_settings_xml, requires_virtual_display_fallback, resolve_host_exe_path_from,
     select_closest_physical_mode, select_preferred_encode_gpu,
     should_try_preattached_preferred_first, summarize_driver_health, virtual_display_state_path,
-};
-use nndesk_session_core::{
-    AppError,
-    ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

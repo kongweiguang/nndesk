@@ -14,7 +14,7 @@
 
 use std::{collections::VecDeque, time::Duration};
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use str0m::{Rtc, channel::ChannelId};
 use tokio::sync::{mpsc, oneshot};
 

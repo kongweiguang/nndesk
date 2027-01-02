@@ -102,6 +102,9 @@ fn benchmark_300_frames_simd_and_pool_reuse() {
 mod win_vram_perf {
     use super::*;
 
+    use nndesk_core::ports::media::{
+        DecodedFrame, EncodedFrame, EncoderConfig, PixelFormat, VideoEncoder,
+    };
     use nndesk_media::{
         CodecBackendKind, D3d11VideoColorConverter, DecoderFactory, GpuCaptureOutcome,
         MfHardwareEncoder, capture::win_dxgi::DxgiScreenCapturer, nv12_to_bgra_into,
@@ -109,9 +112,6 @@ mod win_vram_perf {
     };
     use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
     use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-    use nndesk_session_core::ports::media::{
-        DecodedFrame, EncodedFrame, EncoderConfig, PixelFormat, VideoEncoder,
-    };
     use windows::{
         Win32::Graphics::{
             Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1},
@@ -661,7 +661,7 @@ mod win_vram_perf {
         let width = 640u32;
         let height = 360u32;
         let bgra = make_motion_pattern_bgra(width, height, 1);
-        let cpu_frame = nndesk_session_core::ports::media::CapturedFrame {
+        let cpu_frame = nndesk_core::ports::media::CapturedFrame {
             display_id: 0,
             width,
             height,

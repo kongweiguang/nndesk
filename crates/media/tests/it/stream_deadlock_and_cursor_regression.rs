@@ -10,6 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{
+        CaptureOutcome, CapturedFrame, DecodedFrame, DisplayInfo, EncodedFrame, EncoderConfig,
+        PixelFormat, ScreenCapturer, VideoDecoder,
+    },
+};
 use nndesk_media::{
     DECODER_REBUILD_ERROR_THRESHOLD, EncoderFactory, HostMediaConfig, HostMediaRunner,
     MS_BASIC_RENDER_DEVICE_ID, MS_BASIC_RENDER_VENDOR_ID, ViewerMediaRunner,
@@ -23,13 +30,6 @@ use nndesk_media::{
 };
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::{
-    AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DecodedFrame, DisplayInfo, EncodedFrame, EncoderConfig,
-        PixelFormat, ScreenCapturer, VideoDecoder,
-    },
-};
 
 /// 模拟连接瞬间桌面完全静止（首帧起永远返回 `Unchanged` / `WAIT_TIMEOUT`）的采集器。
 struct AlwaysTimeoutCapturer {

@@ -1,8 +1,8 @@
 //! 真实控制流触发、耗尽与重置自动重试预算。@author kongweiguang
+use nndesk_core::ports::transport::PeerTransport;
 use nndesk_net::{EndpointConfig, IrohPeerTransport, IrohTransportEndpoint};
 use nndesk_proto::P2pUpgradePhase;
 use nndesk_proto::{ControlMessage, FEAT_OOB_P2P_UPGRADE, P2pUpgradeMessage as Signal, PunchMode};
-use nndesk_session_core::ports::transport::PeerTransport;
 use std::{
     sync::Arc,
     time::{Duration, Instant},

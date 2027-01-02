@@ -27,7 +27,7 @@ desktop = [
 
 [dependencies]
 nndesk-proto.workspace = true
-nndesk-session-core.workspace = true
+nndesk-core.workspace = true
 arboard = { workspace = true, optional = true }
 argon2.workspace = true
 async-trait.workspace = true

@@ -4,11 +4,11 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::AppError;
 use nndesk_media::{
     audio::jitter_buffer::{AdaptiveJitterBuffer, JitterPacketDecoder},
     input::coalesce_ring::{CoalescedMouseEvent, create_coalescing_input_ring},
 };
-use nndesk_session_core::AppError;
 
 /// 零分配测试解码器：直接将预热好的固定 10ms 立体声正弦帧写入调用方复用的 `out` 缓冲。
 struct ZeroAllocStubDecoder {

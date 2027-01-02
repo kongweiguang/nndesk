@@ -3,7 +3,7 @@
 
 use std::{cell::RefCell, sync::mpsc, thread, time::Duration};
 
-use nndesk_session_core::{AppError, ShutdownDeadline};
+use nndesk_core::{AppError, ShutdownDeadline};
 
 use super::join_with_deadline;
 

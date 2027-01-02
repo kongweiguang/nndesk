@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use nndesk_session_core::ports::transport::RelayPolicy;
+use nndesk_core::ports::transport::RelayPolicy;
 
 use crate::{endpoint_builder::CustomRelayHint, video_queue::VideoQueueConfig};
 

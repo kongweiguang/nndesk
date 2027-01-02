@@ -15,8 +15,8 @@ use std::{
 };
 
 use crate::multiplexer_sidecar::MediaRoute;
+use nndesk_core::ports::transport::VideoSendBackpressureToken;
 use nndesk_proto::domain::stream::DisplayBudgetAssignment;
-use nndesk_session_core::ports::transport::VideoSendBackpressureToken;
 use tokio::{
     runtime::Handle,
     sync::{Notify, watch},

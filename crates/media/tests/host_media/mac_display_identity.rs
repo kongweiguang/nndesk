@@ -6,13 +6,13 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::{
+    SessionTopologySyncState,
+    ports::media::{DisplayInfo, VirtualDisplayHandle},
+};
 use nndesk_media::capture::display_identity::{
     MAC_DISPLAY_DEVICE_PREFIX, MAC_VIRTUAL_DISPLAY_VENDOR_ID, is_mac_virtual_display,
     mac_display_name, parse_mac_virtual_display_name,
-};
-use nndesk_session_core::{
-    SessionTopologySyncState,
-    ports::media::{DisplayInfo, VirtualDisplayHandle},
 };
 
 /// 真实 `CGDirectDisplayID`（视作 `CGVirtualDisplay` 分配的 32 位编号）用于身份往返验证。

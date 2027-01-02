@@ -15,8 +15,8 @@ use crate::{
     video_sender::IdrNeededCallback,
 };
 use iroh::endpoint::Connection;
+use nndesk_core::AppError;
 use nndesk_proto::{BulkChannelKind, DatagramPacket, FEAT_VIDEO_DELIVERY_FEEDBACK};
-use nndesk_session_core::AppError;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -196,7 +196,7 @@ pub(crate) struct SidecarMux {
     pub reset: IdrNeededCallback,
     pub bulk: mpsc::Sender<(
         BulkChannelKind,
-        Box<dyn nndesk_session_core::ports::transport::BulkStream>,
+        Box<dyn nndesk_core::ports::transport::BulkStream>,
     )>,
     pub datagrams: mpsc::Sender<DatagramItem>,
     pub cancel: CancellationToken,

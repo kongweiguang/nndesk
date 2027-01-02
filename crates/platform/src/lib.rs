@@ -15,7 +15,7 @@ pub mod storage;
 pub mod updater;
 
 pub use error::InfraError;
-pub use nndesk_session_core::ports::{
+pub use nndesk_core::ports::{
     audio::AudioEndpointPort,
     media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
     storage::{AppSettings, DeviceRepository, SecretVault, SettingsStore, ThemePreference},

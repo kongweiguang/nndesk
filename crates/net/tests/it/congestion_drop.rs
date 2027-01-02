@@ -8,6 +8,7 @@ use std::{
 };
 
 use bytes::Bytes;
+use nndesk_core::ports::transport::{PeerTransport, TransportEndpoint};
 use nndesk_net::{
     EndpointConfig, IrohTransportEndpoint, QueuedVideoFrame, VideoFrameBacklog, VideoQueueConfig,
     video_plane::{
@@ -16,7 +17,6 @@ use nndesk_net::{
 };
 use nndesk_proto::TransportPathKind;
 use nndesk_proto::{ControlMessage, FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::ports::transport::{PeerTransport, TransportEndpoint};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 

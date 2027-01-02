@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use nndesk_session_core::ports::system::InstalledAppDescriptor;
+use nndesk_core::ports::system::InstalledAppDescriptor;
 
 use super::{
     lnk::read_lnk_target_path,
@@ -99,7 +99,7 @@ pub fn build_windows_v2_entries(
                 snapshot,
             );
             AppCatalogEntryV2Info {
-                app_id: nndesk_session_core::ports::system::stable_app_id(&app.executable_path),
+                app_id: nndesk_core::ports::system::stable_app_id(&app.executable_path),
                 name: app.name,
                 english_name,
                 executable_path: app.executable_path,

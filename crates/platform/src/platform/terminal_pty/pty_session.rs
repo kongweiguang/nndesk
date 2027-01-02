@@ -17,12 +17,12 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_proto::{
-    MAX_PERSISTENT_TERMINAL_SESSIONS, TerminalSessionInfo, validate_terminal_dimensions,
-};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::terminal::{PersistentTerminalPort, TerminalOutputChunk},
+};
+use nndesk_proto::{
+    MAX_PERSISTENT_TERMINAL_SESSIONS, TerminalSessionInfo, validate_terminal_dimensions,
 };
 use portable_pty::PtySize;
 

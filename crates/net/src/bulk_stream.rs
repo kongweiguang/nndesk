@@ -7,10 +7,10 @@
 
 use crate::quic_adapter::{QuicRecvStream, QuicSendStream};
 use iroh::endpoint::{ReadError, ReadExactError, RecvStream};
+use nndesk_core::{AppError, ports::transport::BulkStream};
 use nndesk_proto::{
     BulkFrame, MAX_BULK_FRAME_BYTES, ProtocolError, decode_bulk_frame, encode_bulk_frame,
 };
-use nndesk_session_core::{AppError, ports::transport::BulkStream};
 use tokio::sync::Mutex;
 
 const LENGTH_PREFIX_BYTES: usize = 4;

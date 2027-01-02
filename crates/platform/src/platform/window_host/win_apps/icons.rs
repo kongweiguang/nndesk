@@ -7,7 +7,7 @@ use image::{
     codecs::png::PngEncoder,
     imageops::{FilterType, resize},
 };
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 use windows::{
     Win32::{
         Graphics::Gdi::{

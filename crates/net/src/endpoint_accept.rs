@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use iroh::{Endpoint, endpoint::VarInt};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::transport::{ConnectionPurpose, RelayPolicy},
 };

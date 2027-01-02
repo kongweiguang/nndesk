@@ -18,15 +18,15 @@ use std::{
 };
 
 use headless_ccd_support::{OwnershipBackend, TieredApplier, mk_path, mk_route, mk_topo};
-use nndesk_platform::*;
-use nndesk_proto::{PrivacyScreenMode, VirtualDisplayDriverKind};
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::{
         media::{VirtualDisplayPort, VirtualDisplaySpec},
         system::HostPowerControlPort,
     },
 };
+use nndesk_platform::*;
+use nndesk_proto::{PrivacyScreenMode, VirtualDisplayDriverKind};
 
 type TestResult = Result<(), Box<dyn Error>>;
 

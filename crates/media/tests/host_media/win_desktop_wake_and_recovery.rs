@@ -12,13 +12,13 @@ use std::{
 };
 
 use crate::host_media::fakes::{IdleCapturer, StubVideoEncoder};
+use nndesk_core::{AppError, ShutdownDeadline};
 use nndesk_media::{
     HRESULT_DXGI_ERROR_ACCESS_LOST, HRESULT_DXGI_ERROR_INVALID_CALL,
     HRESULT_DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, HRESULT_DXGI_ERROR_SESSION_DISCONNECTED,
     HRESULT_DXGI_ERROR_UNSUPPORTED, HRESULT_E_ACCESSDENIED, HostMediaConfig, HostMediaRunner,
     is_recoverable_dxgi_capture_hresult, should_trigger_wake_pulse, startup_capture_retry_budget,
 };
-use nndesk_session_core::{AppError, ShutdownDeadline};
 
 /// 验证熄屏/锁屏/桌面切换对应的全部 DXGI `HRESULT` 均被判定为可自愈，非桌面类致命错误不误判。
 #[test]

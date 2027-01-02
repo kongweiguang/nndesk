@@ -11,7 +11,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender};
-use nndesk_session_core::ports::media::CursorInfo;
+use nndesk_core::ports::media::CursorInfo;
 use tracing::{debug, warn};
 use windows::{
     Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D},

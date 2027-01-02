@@ -10,6 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::{
+    AppError, ShutdownDeadline,
+    ports::media::{
+        CaptureOutcome, CapturedFrame, DecodedFrame, DisplayInfo, EncodedFrame, EncoderConfig,
+        PixelFormat, ScreenCapturer, VideoDecoder,
+    },
+};
 #[cfg(windows)]
 use nndesk_media::probe_local_codecs;
 use nndesk_media::{
@@ -18,13 +25,6 @@ use nndesk_media::{
 };
 use nndesk_proto::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_proto::{FrameFlags, VideoFrameHeader, WireVideoCodec};
-use nndesk_session_core::{
-    AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DecodedFrame, DisplayInfo, EncodedFrame, EncoderConfig,
-        PixelFormat, ScreenCapturer, VideoDecoder,
-    },
-};
 
 fn make_encoder_cfg(width: u32, height: u32, bitrate_kbps: u32) -> EncoderConfig {
     EncoderConfig {

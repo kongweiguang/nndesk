@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use nndesk_session_core::ports::system::AutoStartMode;
+use nndesk_core::ports::system::AutoStartMode;
 
 use crate::{
     error::InfraError,

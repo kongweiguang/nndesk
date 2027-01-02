@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use nndesk_session_core::AppError;
+use nndesk_core::AppError;
 
 use super::super::opus_codec::MAX_OPUS_PACKET_BYTES;
 

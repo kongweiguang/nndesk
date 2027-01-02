@@ -10,8 +10,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use nndesk_core::{AppError, ports::media::DisplayInfo};
 use nndesk_proto::CursorShapeUpdate;
-use nndesk_session_core::{AppError, ports::media::DisplayInfo};
 use x11rb::{
     connection::Connection,
     protocol::{

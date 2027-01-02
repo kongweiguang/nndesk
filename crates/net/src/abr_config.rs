@@ -5,14 +5,14 @@
 use std::time::Duration;
 
 use crate::relay_policy_utils::parse_relay_policy_urls;
-use nndesk_proto::{StreamProfile, TransportPathKind};
-use nndesk_session_core::ports::{
+use nndesk_core::ports::{
     storage::{
         MAX_CUSTOM_RELAY_CAP_BITRATE_KBPS, MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS,
         PUBLIC_RELAY_CAP_BITRATE_KBPS,
     },
     transport::RelayPolicy,
 };
+use nndesk_proto::{StreamProfile, TransportPathKind};
 
 /// 自建私有中继冷启动保守种子上限（kbps）：避免在低 RTT 受限带宽 VPS 上以 8–16 Mbps 突刺打爆发送队列。
 pub const CUSTOM_RELAY_COLD_START_MAX_KBPS: u32 = 1_800;

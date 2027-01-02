@@ -6188,15 +6188,39 @@ dependencies = [
 ]
 
 [[package]]
-name = "nndesk-client-runtime"
+name = "nndesk-agent"
+version = "0.1.62"
+dependencies = [
+ "blake3",
+ "bytes",
+ "chrono",
+ "getrandom 0.4.3",
+ "nndesk-core",
+ "nndesk-media",
+ "nndesk-net",
+ "nndesk-platform",
+ "nndesk-proto",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nndesk-client"
 version = "0.1.62"
 dependencies = [
  "bytes",
  "chrono",
+ "nndesk-core",
  "nndesk-net",
  "nndesk-platform",
  "nndesk-proto",
- "nndesk-session-core",
  "serde",
  "serde_json",
  "tempfile",
@@ -6205,6 +6229,26 @@ dependencies = [
  "tracing",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "nndesk-core"
+version = "0.1.62"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "blake3",
+ "chrono",
+ "nndesk-proto",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "vte",
 ]
 
 [[package]]
@@ -6224,13 +6268,13 @@ dependencies = [
  "image",
  "libc",
  "libloading",
- "nndesk-client-runtime",
- "nndesk-host-runtime",
+ "nndesk-agent",
+ "nndesk-client",
+ "nndesk-core",
  "nndesk-media",
  "nndesk-net",
  "nndesk-platform",
  "nndesk-proto",
- "nndesk-session-core",
  "nndesk-ui",
  "raw-window-handle",
  "reqwest 0.13.5",
@@ -6259,12 +6303,12 @@ dependencies = [
  "bytes",
  "chrono",
  "getrandom 0.4.3",
- "nndesk-host-runtime",
+ "nndesk-agent",
+ "nndesk-core",
  "nndesk-media",
  "nndesk-net",
  "nndesk-platform",
  "nndesk-proto",
- "nndesk-session-core",
  "serde",
  "serde_json",
  "tempfile",
@@ -6272,30 +6316,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
- "uuid",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "nndesk-host-runtime"
-version = "0.1.62"
-dependencies = [
- "blake3",
- "bytes",
- "chrono",
- "getrandom 0.4.3",
- "nndesk-media",
- "nndesk-net",
- "nndesk-platform",
- "nndesk-proto",
- "nndesk-session-core",
- "parking_lot",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
  "uuid",
  "windows-sys 0.61.2",
 ]
@@ -6313,8 +6333,8 @@ dependencies = [
  "image",
  "libc",
  "libloading",
+ "nndesk-core",
  "nndesk-proto",
- "nndesk-session-core",
  "objc2-core-foundation",
  "objc2-core-video",
  "openh264",
@@ -6345,8 +6365,8 @@ dependencies = [
  "if-addrs",
  "iroh",
  "iroh-mdns-address-lookup",
+ "nndesk-core",
  "nndesk-proto",
- "nndesk-session-core",
  "noq",
  "noq-proto",
  "rcgen",
@@ -6381,8 +6401,8 @@ dependencies = [
  "image",
  "keyring",
  "libc",
+ "nndesk-core",
  "nndesk-proto",
- "nndesk-session-core",
  "portable-pty",
  "reqwest 0.13.5",
  "roxmltree 0.20.0",
@@ -6420,26 +6440,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nndesk-session-core"
-version = "0.1.62"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "blake3",
- "chrono",
- "nndesk-proto",
- "parking_lot",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "vte",
-]
-
-[[package]]
 name = "nndesk-testkit"
 version = "0.1.62"
 dependencies = [
@@ -6456,8 +6456,8 @@ dependencies = [
  "gpui-kit",
  "gpui-macros",
  "image",
+ "nndesk-core",
  "nndesk-proto",
- "nndesk-session-core",
  "objc2-core-foundation",
  "objc2-core-video",
  "serde_json",

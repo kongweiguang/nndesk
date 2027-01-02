@@ -6,8 +6,8 @@
 
 use std::{thread, time::Instant};
 
+use nndesk_core::{AppError, ports::media::DisplayInfo};
 use nndesk_proto::CursorCaptureMode;
-use nndesk_session_core::{AppError, ports::media::DisplayInfo};
 use tracing::{debug, warn};
 use windows::Win32::Graphics::{
     Direct3D11::ID3D11Device,

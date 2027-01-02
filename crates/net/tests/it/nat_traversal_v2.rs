@@ -122,8 +122,8 @@ async fn run_punch(
     left_cfg: OobPunchConfig,
     right_cfg: OobPunchConfig,
 ) -> (
-    Result<OobPunchSuccess, nndesk_session_core::AppError>,
-    Result<OobPunchSuccess, nndesk_session_core::AppError>,
+    Result<OobPunchSuccess, nndesk_core::AppError>,
+    Result<OobPunchSuccess, nndesk_core::AppError>,
 ) {
     let lg = left_gateway.clone();
     let rg = right_gateway.clone();

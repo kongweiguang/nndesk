@@ -33,16 +33,16 @@ pub fn mac_privacy_command_revoked(
 }
 
 fn record_mac_privacy_effect_outcome(
-    ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+    ticket: Option<&nndesk_core::SecurityCommandTicket>,
     active: bool,
 ) {
     match ticket {
         Some(ticket) => ticket.record_outcome(active),
-        None => nndesk_session_core::record_platform_security_effect_outcome(active),
+        None => nndesk_core::record_platform_security_effect_outcome(active),
     }
 }
 
-fn mac_privacy_ticket_error(err: nndesk_session_core::AppError) -> InfraError {
+fn mac_privacy_ticket_error(err: nndesk_core::AppError) -> InfraError {
     InfraError::SystemControl {
         action: "privacy_screen",
         reason: err.to_string(),
@@ -59,7 +59,7 @@ impl MacPowerControl {
     pub fn apply_two_phase_privacy_mode_with_ticket(
         &self,
         mode: PrivacyScreenMode,
-        ticket: &nndesk_session_core::SecurityCommandTicket,
+        ticket: &nndesk_core::SecurityCommandTicket,
     ) -> Result<(), InfraError> {
         self.apply_two_phase_privacy_mode_inner(mode, Some(ticket))
     }
@@ -67,21 +67,19 @@ impl MacPowerControl {
     fn apply_two_phase_privacy_mode_inner(
         &self,
         mode: PrivacyScreenMode,
-        ticket: Option<&nndesk_session_core::SecurityCommandTicket>,
+        ticket: Option<&nndesk_core::SecurityCommandTicket>,
     ) -> Result<(), InfraError> {
         match ticket {
             Some(ticket) => ticket.check().map_err(|err| InfraError::SystemControl {
                 action: "privacy_screen",
                 reason: err.to_string(),
             })?,
-            None => {
-                nndesk_session_core::ensure_platform_security_effect_allowed().map_err(|err| {
-                    InfraError::SystemControl {
-                        action: "privacy_screen",
-                        reason: err.to_string(),
-                    }
-                })?
-            }
+            None => nndesk_core::ensure_platform_security_effect_allowed().map_err(|err| {
+                InfraError::SystemControl {
+                    action: "privacy_screen",
+                    reason: err.to_string(),
+                }
+            })?,
         }
         if mode == PrivacyScreenMode::Off {
             self.resync_coordinator.cancel();
@@ -381,7 +379,7 @@ impl MacPowerControl {
                     prior_mode,
                 );
                 return Err(mac_privacy_ticket_error(
-                    nndesk_session_core::AppError::InvalidState(
+                    nndesk_core::AppError::InvalidState(
                         "安全命令提交前票据已失效，已本地回滚原 macOS 防窥模式".to_owned(),
                     ),
                 ));

@@ -3,13 +3,13 @@
 //! @author kongweiguang
 
 use chrono::{DateTime, Utc};
+use nndesk_core::AppError;
 use nndesk_proto::{
     AccessMode, Device, DeviceDiscoverySource, DeviceId, DeviceOs, DeviceStatus, EndpointIdentity,
     MacAddress, QuickAppLaunchMode, QuickLaunchApp, QuickLaunchPreset, StreamProfile,
     WakeOnLanConfig,
     device::{MAX_QUICK_LAUNCH_APPS, MAX_QUICK_LAUNCH_PRESETS},
 };
-use nndesk_session_core::AppError;
 use rusqlite::{Connection, ErrorCode, params};
 use uuid::Uuid;
 

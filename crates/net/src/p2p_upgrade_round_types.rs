@@ -8,13 +8,13 @@ use std::{
     time::Duration,
 };
 
+use nndesk_core::AppError;
 use nndesk_proto::{ControlMessage, P2pUpgradeMessage as Signal, PunchMode};
 use nndesk_proto::{
     EffectiveTraversalPlanV3, EgressBehavior, EgressNatProfile, MAX_V3_EGRESS_PROFILES, NatProfile,
     NatProfileV3, PortAllocationV3, PunchRole, Reachability, TraversalPlan, TraversalResourceLimit,
     TraversalStrategy,
 };
-use nndesk_session_core::AppError;
 use tokio::{net::UdpSocket, sync::mpsc};
 
 use crate::{

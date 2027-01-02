@@ -1,13 +1,13 @@
 //! 真实双端点与临时双向 TLS 直连的四平面交接回归。@author kongweiguang
 
 use crate::support::punch_proxy;
+use nndesk_core::ports::transport::{PeerConnectionStats, PeerTransport};
 use nndesk_net::{EndpointConfig, IrohPeerTransport, IrohTransportEndpoint};
 use nndesk_proto::P2pUpgradePhase;
 use nndesk_proto::{
     BulkChannelKind, BulkFrame, ControlMessage, DatagramPacket, FrameFlags, KNOWN_FEATURE_BITS,
     PortForwardFrame, VideoFrameHeader, WireVideoCodec,
 };
-use nndesk_session_core::ports::transport::{PeerConnectionStats, PeerTransport};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -351,8 +351,7 @@ async fn automatic_round_survives_silent_udp_blackhole() {
     config.oob_timing.direct_blackhole_timeout = Duration::from_millis(75);
     let relay = std::env::var("NNDESK_TEST_RELAY_URL").ok();
     if let Some(url) = &relay {
-        config.relay_policy =
-            nndesk_session_core::ports::transport::RelayPolicy::Custom(vec![url.clone()]);
+        config.relay_policy = nndesk_core::ports::transport::RelayPolicy::Custom(vec![url.clone()]);
         config.custom_relay_hint.set_qad_disabled(url);
         config.online_timeout = Duration::from_secs(3);
         config.strict_online_check = true;

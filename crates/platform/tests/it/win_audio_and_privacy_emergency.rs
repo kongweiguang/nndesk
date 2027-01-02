@@ -10,6 +10,7 @@ use std::{
 
 use super::support::RecordingControlBackend;
 
+use nndesk_core::ports::audio::AudioEndpointPort;
 use nndesk_platform::{
     AudioEndpointBackend, CaptureEndpointInfo, DefaultCaptureSnapshot, InfraError,
     LLKHF_INJECTED_FLAG, PhysicalEmergencyHotkeyTracker, SystemControlAdapter, VK_LCONTROL_CODE,
@@ -19,7 +20,6 @@ use nndesk_platform::{
     resolve_paired_virtual_mic_devices, select_best_virtual_microphone,
 };
 use nndesk_proto::{AudioDeviceBrief, PrivacyScreenMode};
-use nndesk_session_core::ports::audio::AudioEndpointPort;
 
 type TestResult = Result<(), Box<dyn Error>>;
 

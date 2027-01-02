@@ -47,7 +47,7 @@ pub(super) fn restore_record(
         {
             return RestoreOutcome::Failed("交互桌面暂不可用".to_owned());
         }
-        use nndesk_session_core::{NativeWindowHandle, WindowDiscoveryPort, WindowInstanceToken};
+        use nndesk_core::{NativeWindowHandle, WindowDiscoveryPort, WindowInstanceToken};
         let discovery = crate::platform::win_window_discovery::WinWindowDiscoveryAdapter::default();
         if !discovery.validate(&WindowInstanceToken {
             handle: NativeWindowHandle(record.window_id),

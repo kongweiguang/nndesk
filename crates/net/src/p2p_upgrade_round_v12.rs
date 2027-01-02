@@ -2,9 +2,9 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::AppError;
 use nndesk_proto::P2pUpgradeMessage as Signal;
 use nndesk_proto::{NatProfile, PunchRole, plan_traversal};
-use nndesk_session_core::AppError;
 use tokio::sync::mpsc;
 
 use crate::{

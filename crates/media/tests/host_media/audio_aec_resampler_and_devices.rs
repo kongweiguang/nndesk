@@ -528,8 +528,8 @@ fn paired_virtual_mic_resolver_prevents_cross_family_mute_and_single_sided_false
 #[cfg(windows)]
 #[test]
 fn windows_wasapi_loopback_emits_continuous_10ms_opus_frames_even_when_silent() {
+    use nndesk_core::ports::media::AudioCapturer;
     use nndesk_media::{CpalAudioCapturer, audio::has_audio_capture_endpoint};
-    use nndesk_session_core::ports::media::AudioCapturer;
 
     if !has_audio_capture_endpoint() {
         eprintln!(

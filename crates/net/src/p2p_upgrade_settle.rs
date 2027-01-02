@@ -4,8 +4,8 @@
 
 use std::{sync::Arc, time::Duration};
 
+use nndesk_core::AppError;
 use nndesk_proto::P2pUpgradeMessage as Signal;
-use nndesk_session_core::AppError;
 use tokio::{sync::watch, time::Instant};
 
 use crate::{

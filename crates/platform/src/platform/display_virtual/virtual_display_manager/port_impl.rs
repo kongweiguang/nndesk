@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use nndesk_proto::VirtualDisplayMode;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
 };
+use nndesk_proto::VirtualDisplayMode;
 
 use super::{
     SystemVirtualDisplayPort,

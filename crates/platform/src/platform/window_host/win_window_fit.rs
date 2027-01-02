@@ -177,7 +177,7 @@ impl WindowsWindowFitBackend {
                         Default::default()
                     },
                     time: 0,
-                    dwExtraInfo: nndesk_session_core::ports::media::NNDESK_INJECTED_EXTRA_INFO,
+                    dwExtraInfo: nndesk_core::ports::media::NNDESK_INJECTED_EXTRA_INFO,
                 },
             },
         }

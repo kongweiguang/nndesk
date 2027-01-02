@@ -9,6 +9,7 @@ use std::{
 };
 
 use iroh::{Endpoint, RelayMode, TransportAddr, endpoint::presets::Minimal};
+use nndesk_core::ports::transport::{PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint};
 use nndesk_net::{
     ControlFrameDecode, EndpointConfig, IrohPeerTransport, IrohTransportEndpoint,
     PeerConnectOptions, VideoQueueConfig, build_force_relay_connect_options,
@@ -19,9 +20,6 @@ use nndesk_net::{
 use nndesk_proto::{
     ControlMessage, MAX_CONTROL_FRAME_BYTES, MAX_CONTROL_MESSAGE_DISCRIMINANT, PROTOCOL_ALPN,
     encode_control_frame,
-};
-use nndesk_session_core::ports::transport::{
-    PeerAddress, PeerTransport, RelayPolicy, TransportEndpoint,
 };
 
 /// 构造一条带 4B 大端长度前缀的未知高判别值扩展控制帧（模拟对端新版本追加的 `ControlMessage` 变体）。

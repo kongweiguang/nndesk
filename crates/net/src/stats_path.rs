@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
+use nndesk_core::ports::transport::PeerPathIdentity;
 use nndesk_proto::TransportPathKind;
-use nndesk_session_core::ports::transport::PeerPathIdentity;
 
 use crate::{
     path_addr::{classify_ip_path_kind, format_display_ip},

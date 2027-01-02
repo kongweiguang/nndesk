@@ -13,8 +13,8 @@ pub use matching::{
     rank_usable_virtual_adapters, rank_usable_virtual_adapters_with_preference,
     select_best_display_mode,
 };
+use nndesk_core::ports::media::VirtualDisplayHandle;
 pub use nndesk_proto::{VirtualDisplayDriverKind, classify_virtual_driver};
-use nndesk_session_core::ports::media::VirtualDisplayHandle;
 pub(crate) use recovery::verify_idd_recovery_without_relight;
 pub use recovery::virtual_display_state_path;
 pub(crate) use recovery::{

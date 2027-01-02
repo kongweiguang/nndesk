@@ -10,15 +10,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nndesk_core::{
+    AppError, TerminalScreenGrid,
+    ports::terminal::{PersistentTerminalPort, TerminalOutputChunk},
+};
 use nndesk_platform::{
     ClipboardChunkAssembler, ConhostHandshakeFilter, MemoryClipboardBackend, PersistentPtyManager,
     PtyReplayRingBuffer, PtyTeardownPhase, SAFE_SINGLE_FRAME_PNG_BUDGET_BYTES, SystemClipboardPort,
     Utf8ChunkAccumulator, decode_file_uri_list, encode_file_uri_list, encode_rgba_to_png,
     encode_rgba_to_png_fitting_budget, split_clipboard_image_chunks,
-};
-use nndesk_session_core::{
-    AppError, TerminalScreenGrid,
-    ports::terminal::{PersistentTerminalPort, TerminalOutputChunk},
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

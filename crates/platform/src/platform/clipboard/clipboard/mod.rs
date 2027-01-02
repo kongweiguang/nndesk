@@ -19,7 +19,7 @@ use std::{
 };
 
 pub use clipboard_arboard::ArboardClipboardBackend;
-use nndesk_session_core::{
+use nndesk_core::{
     AppError,
     ports::system::{ClipboardPayload, ClipboardPort},
 };

@@ -258,8 +258,8 @@ fn relay_or_connecting_high_floor_profiles_recover_immediately_on_direct_upgrade
 /// 对 `DefaultN0`、`Disabled` 与空白/纯空格自定义列表均安全回退为 `PublicDefault`。
 #[test]
 fn custom_relay_cap_policy_resolution_and_public_default_guard() {
+    use nndesk_core::ports::transport::RelayPolicy;
     use nndesk_net::{RelayCapPolicy, resolve_relay_cap_policy};
-    use nndesk_session_core::ports::transport::RelayPolicy;
 
     assert_eq!(
         resolve_relay_cap_policy(&RelayPolicy::DefaultN0, 50_000),
@@ -311,8 +311,8 @@ fn custom_relay_cap_policy_resolution_and_public_default_guard() {
 /// 回归测试：已知公共 Iroh/N0 中继域名、混填列表及畸形/歧义 URL 均不得绕过 4 Mbps 保护。
 #[test]
 fn resolve_relay_cap_policy_blocks_public_n0_mixed_and_invalid_urls() {
+    use nndesk_core::ports::transport::RelayPolicy;
     use nndesk_net::{RelayCapPolicy, resolve_relay_cap_policy};
-    use nndesk_session_core::ports::transport::RelayPolicy;
 
     for blocked in [
         vec!["https://iroh.link"],

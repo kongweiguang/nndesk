@@ -4,7 +4,7 @@
 
 use std::{borrow::Cow, path::PathBuf, time::Duration};
 
-use nndesk_session_core::ports::system::ClipboardPayload;
+use nndesk_core::ports::system::ClipboardPayload;
 
 #[cfg(target_os = "linux")]
 use crate::platform::clipboard_files::normalize_linux_clipboard_file_paths;

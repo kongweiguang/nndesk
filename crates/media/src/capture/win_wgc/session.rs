@@ -2,9 +2,7 @@
 //! @author kongweiguang
 
 use super::{Device, WgcGpuFrame, hwnd};
-use nndesk_session_core::{
-    WindowCaptureOutcome as Outcome, WindowDiscoveryPort, WindowInstanceToken,
-};
+use nndesk_core::{WindowCaptureOutcome as Outcome, WindowDiscoveryPort, WindowInstanceToken};
 use std::{
     marker::PhantomData,
     rc::Rc,

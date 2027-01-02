@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nndesk_session_core::ports::system::InstalledAppDescriptor;
+use nndesk_core::ports::system::InstalledAppDescriptor;
 
 use super::{
     app_names::read_app_english_name,
@@ -85,7 +85,7 @@ pub fn build_mac_v2_entries(
         .map(|app| {
             let (is_running, window_titles) = match_running_app(&app.executable_path, snapshot);
             AppCatalogEntryV2Info {
-                app_id: nndesk_session_core::ports::system::stable_app_id(&app.executable_path),
+                app_id: nndesk_core::ports::system::stable_app_id(&app.executable_path),
                 english_name: english_name(Path::new(&app.executable_path)),
                 name: app.name,
                 executable_path: app.executable_path,

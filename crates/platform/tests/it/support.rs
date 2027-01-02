@@ -12,12 +12,12 @@ use std::{
     },
 };
 
+use nndesk_core::ports::system::ClipboardPayload;
 use nndesk_platform::{
     ClipboardBackend, HostAudioMuteBaseline, InfraError, MemoryClipboardBackend,
     SystemControlBackend,
 };
 use nndesk_proto::PrivacyScreenMode;
-use nndesk_session_core::ports::system::ClipboardPayload;
 
 /// 通用观测型 `SystemControlBackend` 测试替身：按配置记录操作序列、注入单类故障并模拟端点基线。
 #[derive(Default)]
