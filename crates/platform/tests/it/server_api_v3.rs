@@ -129,12 +129,11 @@ fn device_unbound_error_uses_structured_marker() {
     assert!(!is_device_unbound_error("设备未绑定"));
 }
 
-/// 验证 `ServerApiClient::new_with_tls_config` 先校验 URL 合法性并正确构建预配置 TLS 客户端。
+/// 验证 `ServerApiClient::new_with_tls_config` 与 `new_with_extra_certs` 先校验 URL 合法性并正确构建客户端。
 #[cfg(feature = "cloud-client")]
 #[test]
 fn server_api_client_new_with_tls_config_validates_url_and_builds() {
-    use nndesk_platform::cloud::ServerApiClient;
-    use nndesk_session_core::AppError;
+    use nndesk_platform::cloud::{ServerApiClient, ServerApiError};
 
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let make_tls = || {
@@ -149,15 +148,246 @@ fn server_api_client_new_with_tls_config_validates_url_and_builds() {
     // 空地址与非 http/https 地址必须在构建客户端前直接报错。
     assert!(matches!(
         ServerApiClient::new_with_tls_config("", make_tls()),
-        Err(AppError::InvalidState(_))
+        Err(ServerApiError::InvalidUrl(_))
     ));
     assert!(matches!(
         ServerApiClient::new_with_tls_config("ftp://desk.example.com", make_tls()),
-        Err(AppError::InvalidState(_))
+        Err(ServerApiError::InvalidUrl(_))
+    ));
+    assert!(matches!(
+        ServerApiClient::new_with_extra_certs("ftp://desk.example.com", &[]),
+        Err(ServerApiError::InvalidUrl(_))
     ));
 
     // 合法 HTTPS 地址构建成功且自动剥离尾部斜杠。
     let client = ServerApiClient::new_with_tls_config("https://desk.example.com/", make_tls())
         .expect("valid preconfigured TLS client");
     assert_eq!(client.base_url(), Some("https://desk.example.com"));
+
+    let extra_client = ServerApiClient::new_with_extra_certs("https://desk.example.com/", &[])
+        .expect("valid extra-certs TLS client");
+    assert_eq!(extra_client.base_url(), Some("https://desk.example.com"));
+}
+
+/// 验证 `#[serde(default)]` 与 `normalized_registration_mode` 对旧版缺失字段的兼容。
+#[test]
+fn server_models_default_optional_legacy_fields() {
+    use nndesk_platform::cloud::{ServerHealthResponse, ServerMeResponse};
+
+    let health: ServerHealthResponse = serde_json::from_value(json!({
+        "status": "ok",
+        "version": "0.1.0",
+        "relay_url": null,
+        "embedded_relay_enabled": false
+    }))
+    .expect("deserialize legacy health without registration_mode");
+    assert_eq!(health.registration_mode, "");
+    assert_eq!(health.normalized_registration_mode(), "unknown");
+
+    let health_ws: ServerHealthResponse = serde_json::from_value(json!({
+        "status": "ok",
+        "version": "0.1.0",
+        "relay_url": null,
+        "embedded_relay_enabled": false,
+        "registration_mode": "  invite_only  "
+    }))
+    .expect("deserialize health with whitespace registration_mode");
+    assert_eq!(health_ws.normalized_registration_mode(), "invite_only");
+
+    let view: ServerDeviceView = serde_json::from_value(json!({
+        "endpoint_id": "host-legacy-01",
+        "name": "Legacy",
+        "os": "linux",
+        "favorite": false,
+        "relay_url": null,
+        "last_seen_at": "2026-10-27T12:00:00Z",
+        "online": false
+    }))
+    .expect("deserialize legacy device view without wol_mac");
+    assert_eq!(view.wol_mac, None);
+
+    let me: ServerMeResponse = serde_json::from_value(json!({
+        "id": "u-1",
+        "username": "alice",
+        "created_at": "2026-10-27T12:00:00Z"
+    }))
+    .expect("deserialize legacy me without device_count");
+    assert_eq!(me.device_count, 0);
+}
+
+/// 验证 `ServerApiError` 强类型谓词在纯文本代理 401/404 与结构化错误码下的语义准确性，
+/// 且 403 中文文案缺乏结构化 `code` 时不得误判为 `InviteCodeInvalid` / `RegistrationClosed`。
+#[test]
+fn server_api_error_predicates_and_code_only_registration_kind() {
+    use nndesk_platform::cloud::ServerApiError;
+    use nndesk_proto::RegistrationErrorKind;
+
+    let proxy_401 = ServerApiError::Http {
+        status: 401,
+        code: None,
+        message: "自建服务器返回异常状态 HTTP 401".to_owned(),
+        retry_after_secs: None,
+        registration_kind: None,
+    };
+    assert!(proxy_401.is_unauthorized());
+    assert!(!proxy_401.is_not_found());
+    assert!(!proxy_401.to_string().contains("unauthorized"));
+
+    let proxy_404 = ServerApiError::Http {
+        status: 404,
+        code: None,
+        message: "自建服务器返回异常状态 HTTP 404".to_owned(),
+        retry_after_secs: None,
+        registration_kind: None,
+    };
+    assert!(proxy_404.is_not_found());
+    assert!(!proxy_404.is_unauthorized());
+
+    let unbound = ServerApiError::Http {
+        status: 409,
+        code: Some("device_unbound".to_owned()),
+        message: "device unbound".to_owned(),
+        retry_after_secs: None,
+        registration_kind: None,
+    };
+    assert!(unbound.is_device_unbound());
+    assert!(unbound.is_conflict());
+    assert!(unbound.to_string().contains("[device_unbound]"));
+
+    let bad_req = ServerApiError::Http {
+        status: 400,
+        code: None,
+        message: "bad input".to_owned(),
+        retry_after_secs: None,
+        registration_kind: None,
+    };
+    assert!(bad_req.is_invalid_argument());
+
+    let timeout = ServerApiError::Timeout("请求超时".to_owned());
+    assert!(timeout.is_timeout());
+    let gw_timeout = ServerApiError::Http {
+        status: 504,
+        code: None,
+        message: "gateway timeout".to_owned(),
+        retry_after_secs: None,
+        registration_kind: None,
+    };
+    assert!(gw_timeout.is_timeout());
+
+    let chinese_403 = ServerApiError::Http {
+        status: 403,
+        code: Some("forbidden".to_owned()),
+        message: "邀请码无效，注册已关闭".to_owned(),
+        retry_after_secs: None,
+        registration_kind: None,
+    };
+    assert_eq!(
+        chinese_403.registration_error().kind,
+        RegistrationErrorKind::Other
+    );
+}
+
+/// 启停极简本地 HTTP 回环服务，验证 204 空体、404 幂等删除、纯文本 401/404 与 `register_device_optional`。
+#[cfg(feature = "cloud-client")]
+#[tokio::test]
+async fn server_api_client_empty_204_register_optional_and_proxy_errors() {
+    use nndesk_platform::cloud::{ServerApiClient, ServerApiError};
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind loopback mock server");
+    let addr = listener.local_addr().expect("mock server addr");
+    let responses = Arc::new(Mutex::new(std::collections::VecDeque::from([
+        ("204 No Content", "text/plain", ""),
+        ("200 OK", "application/json", ""),
+        ("404 Not Found", "text/plain", "not found by proxy"),
+        ("401 Unauthorized", "text/plain", "proxy auth required"),
+        ("200 OK", "application/json", "{}"),
+        ("200 OK", "application/json", "null"),
+        ("200 OK", "application/json", ""),
+        ("200 OK", "application/json", "{malformed"),
+    ])));
+    let queue = Arc::clone(&responses);
+    let server = tokio::spawn(async move {
+        for _ in 0..8 {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let (status, ctype, body) = queue
+                .lock()
+                .expect("queue lock")
+                .pop_front()
+                .expect("queued mock response");
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let base_url = format!("http://{addr}");
+    let client = ServerApiClient::new().expect("default client");
+    // 1. 204 logout
+    client
+        .logout(&base_url, "tok")
+        .await
+        .expect("204 logout succeeds");
+    // 2. empty 200 delete_device
+    client
+        .delete_device(&base_url, "tok", "ep-1")
+        .await
+        .expect("empty 200 delete succeeds");
+    // 3. 404 delete_device_idempotent -> Ok(())
+    client
+        .delete_device_idempotent(&base_url, "tok", "ep-1")
+        .await
+        .expect("404 idempotent delete succeeds");
+    // 4. plain-text 401 -> is_unauthorized()
+    let err_401 = client
+        .logout(&base_url, "tok")
+        .await
+        .expect_err("plain-text 401 fails");
+    assert!(err_401.is_unauthorized());
+    // 5-7. register_device_optional handles `{}`, `null`, empty body -> Ok(None)
+    let reg_req = RegisterDeviceRequest {
+        endpoint_id: "ep-1".to_owned(),
+        name: "Host".to_owned(),
+        os: "windows".to_owned(),
+        ..RegisterDeviceRequest::default()
+    };
+    assert!(
+        client
+            .register_device_optional(&base_url, "tok", &reg_req)
+            .await
+            .expect("empty object ok")
+            .is_none()
+    );
+    assert!(
+        client
+            .register_device_optional(&base_url, "tok", &reg_req)
+            .await
+            .expect("null ok")
+            .is_none()
+    );
+    assert!(
+        client
+            .register_device_optional(&base_url, "tok", &reg_req)
+            .await
+            .expect("empty body ok")
+            .is_none()
+    );
+    // 8. malformed JSON -> Err(Protocol)
+    let err_bad = client
+        .register_device_optional(&base_url, "tok", &reg_req)
+        .await
+        .expect_err("malformed json errors");
+    assert!(matches!(err_bad, ServerApiError::Protocol(_)));
+
+    server.await.expect("mock server joins cleanly");
 }

@@ -160,9 +160,9 @@ impl HostCloudSyncManager {
         };
         let me = match self.api.me(&sess.server_url, &sess.token).await {
             Ok(me) => me,
-            Err(err) if err.contains("unauthorized") => {
+            Err(err) if err.is_unauthorized() => {
                 let _ = self.clear_session_if_generation(expected_gen).await;
-                return Err(err);
+                return Err(err.to_string());
             }
             Err(err) => {
                 return Err(format!("账号身份尚未确认，请联网同步后重试：{err}"));
@@ -329,9 +329,9 @@ impl HostCloudSyncManager {
                 Ok(count) => {
                     info!(username = %stored.username, devices = count, "系统服务已恢复云端账号登录态并完成本机上线注册")
                 }
-                Err(err) if err.contains("unauthorized") => {
-                    warn!("服务已保存的云端令牌失效，自动清理：{err}");
-                    let _ = self.clear_session_if_generation(initial_gen).await;
+                Err(err) if !self.session_generation_matches(initial_gen) => {
+                    // `recover_account_identity` 已在 `is_unauthorized()` 时清理会话并推进代次。
+                    warn!("服务已保存的云端令牌失效或已切换，停止启动恢复：{err}");
                     return;
                 }
                 Err(err) => {

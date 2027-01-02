@@ -1,5 +1,7 @@
 //! `nndesk-platform` 统一集成测试入口（P7：将原 56 个独立测试二进制收敛为单一 `it` 产物）。
-//! 说明：`headless_ccd_and_watchdog` 需在 `libtest` 之前拦截原始 `--state-watchdog` 参数以验证真实强杀自愈，故保留独立 `harness = false` 目标。
+//! 说明：
+//! - `headless_ccd_and_watchdog` 需在 `libtest` 之前拦截原始 `--state-watchdog` 参数以验证真实强杀自愈，故保留独立 `harness = false` 目标；
+//! - `win_session_desktop_attach` 断言进程级 `GetProcessHandleCount`，需独立进程避免并发测试线程干扰计数。
 //!
 //! @author kongweiguang
 
@@ -63,8 +65,6 @@ mod it {
     mod win_service_lifecycle;
     #[cfg(feature = "desktop")]
     mod win_service_setup_diagnostics;
-    #[cfg(windows)]
-    mod win_session_desktop_attach;
     #[cfg(feature = "desktop")]
     mod win_window_discovery;
     #[cfg(all(windows, feature = "desktop"))]

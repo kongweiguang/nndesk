@@ -4,9 +4,8 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_platform::cloud::{
-    is_device_unbound_error,
-    server_client::{RegisterDeviceRequest, device_os_to_api, is_host_device_view_for_endpoint},
+use nndesk_platform::cloud::server_client::{
+    RegisterDeviceRequest, device_os_to_api, is_host_device_view_for_endpoint,
 };
 use nndesk_proto::EndpointIdentity;
 use nndesk_session_core::ports::transport::TransportEndpoint;
@@ -93,7 +92,7 @@ impl HostCloudSyncManager {
                     warn!("服务入站预检后发布有效访问策略失败：{err}");
                 }
             }
-            Ok(Err(err)) if err.contains("unauthorized") => {
+            Ok(Err(err)) if err.is_unauthorized() => {
                 drop(_sync_guard);
                 let _ = self.clear_session_if_generation(expected_gen).await;
             }
@@ -231,7 +230,7 @@ impl HostCloudSyncManager {
                     }
                     self.apply_pulled_host_name_if_generation(&view.name, expected_gen);
                 }
-                Err(err) if is_device_unbound_error(&err) => {
+                Err(err) if err.is_device_unbound() => {
                     let still_current = self.session_generation_matches(expected_gen);
                     if still_current {
                         self.set_local_host_unbound_if_generation(expected_gen, true)?;
@@ -244,11 +243,11 @@ impl HostCloudSyncManager {
                     }
                 }
                 Err(err) => {
-                    if err.contains("unauthorized") {
+                    if err.is_unauthorized() {
                         drop(_guard);
                         let _ = self.clear_session_if_generation(expected_gen).await;
                     }
-                    return Err(err);
+                    return Err(err.to_string());
                 }
             }
         }
@@ -262,11 +261,11 @@ impl HostCloudSyncManager {
         {
             Ok(list) => list,
             Err(err) => {
-                if err.contains("unauthorized") {
+                if err.is_unauthorized() {
                     drop(_guard);
                     let _ = self.clear_session_if_generation(expected_gen).await;
                 }
-                return Err(err);
+                return Err(err.to_string());
             }
         };
         if rebind_confirmed {
@@ -354,7 +353,7 @@ impl HostCloudSyncManager {
     }
 
     /// 核验当前登录会话仍存在且代次等于 `expected_gen`，避免旧账号响应污染新会话。
-    fn session_generation_matches(&self, expected_gen: u64) -> bool {
+    pub(super) fn session_generation_matches(&self, expected_gen: u64) -> bool {
         let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         self.session_generation.load(Ordering::SeqCst) == expected_gen && guard.session.is_some()
     }

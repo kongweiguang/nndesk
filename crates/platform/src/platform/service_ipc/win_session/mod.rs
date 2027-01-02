@@ -15,7 +15,10 @@ pub use console_dirs::{
     ActiveConsoleUserDirs, current_process_non_system_user_sid,
     resolve_active_console_user_identity, resolve_active_console_user_known_dirs,
 };
-pub use desktop::{detect_input_desktop, sync_current_thread_to_active_input_desktop};
+pub use desktop::{
+    detach_current_thread_input_desktop, detect_input_desktop,
+    sync_current_thread_to_active_input_desktop,
+};
 pub use spawn::{
     SpawnedWorkerHandle, build_worker_command_line, quote_windows_command_arg,
     should_use_system_token_for_desktop, spawn_worker_in_session,

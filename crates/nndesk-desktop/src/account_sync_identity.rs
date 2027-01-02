@@ -32,11 +32,11 @@ impl AccountSyncManager {
         };
         let me = match self.api.me(&sess.server_url, &sess.token).await {
             Ok(me) => me,
-            Err(err) if err.contains("unauthorized") => {
+            Err(err) if err.is_unauthorized() => {
                 if let Err(clear_err) = self.clear_local_session_if_generation(expected_gen).await {
                     warn!("身份校验发现失效令牌，但清理本地会话失败：{clear_err}");
                 }
-                return Err(err);
+                return Err(err.to_string());
             }
             Err(err) => {
                 return Err(format!("账号身份尚未确认，请联网同步后重试：{err}"));

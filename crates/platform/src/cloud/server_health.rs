@@ -65,6 +65,7 @@ pub struct ServerHealthResponse {
     pub version: String,
     pub relay_url: Option<String>,
     pub embedded_relay_enabled: bool,
+    #[serde(default)]
     pub registration_mode: String,
     #[serde(default)]
     pub relay_quic_port: Option<u16>,
@@ -77,6 +78,16 @@ pub struct ServerHealthResponse {
 }
 
 impl ServerHealthResponse {
+    /// 规范化健康响应中的注册模式；旧版服务端缺失字段或空白值统一归一为 `"unknown"`。
+    pub fn normalized_registration_mode(&self) -> &str {
+        let trimmed = self.registration_mode.trim();
+        if trimmed.is_empty() {
+            "unknown"
+        } else {
+            trimmed
+        }
+    }
+
     /// 解析目标中继有效 QAD UDP 端口，v2 QAD 优先于 legacy 字段。
     pub fn effective_qad_port_for(&self, relay_url: &str) -> Option<u16> {
         self.nat_discovery

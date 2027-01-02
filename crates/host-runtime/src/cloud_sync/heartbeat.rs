@@ -11,11 +11,8 @@ use chrono::Utc;
 use nndesk_net::CustomRelayHint;
 use nndesk_platform::{
     HostCloudBindingStateDto,
-    cloud::{
-        is_device_unbound_error,
-        server_client::{
-            HeartbeatDeviceRequest, ServerDevicesListResponse, is_controller_device_view,
-        },
+    cloud::server_client::{
+        HeartbeatDeviceRequest, ServerDevicesListResponse, is_controller_device_view,
     },
 };
 use nndesk_proto::{
@@ -180,7 +177,7 @@ impl HostCloudSyncManager {
                             };
                             match mgr.api.heartbeat_device(&sess.server_url, &sess.token, &hb_req).await {
                                 Ok(_) => {}
-                                Err(err) if err.contains("unauthorized") => {
+                                Err(err) if err.is_unauthorized() => {
                                     warn!("服务 30s 心跳检测到账号令牌失效，清理会话：{err}");
                                     if mgr.clear_session_if_generation(expected_gen).await.unwrap_or(false)
                                         || !mgr.has_session()
@@ -189,7 +186,7 @@ impl HostCloudSyncManager {
                                     }
                                     continue;
                                 }
-                                Err(err) if is_device_unbound_error(&err) => {
+                                Err(err) if err.is_device_unbound() => {
                                     warn!("服务心跳发现本机主机已被账号解绑，停止自动重绑：{err}");
                                     if let Err(policy_err) =
                                         mgr.set_local_host_unbound_if_generation(expected_gen, true)
@@ -197,7 +194,7 @@ impl HostCloudSyncManager {
                                         warn!("服务解绑后立即撤销动态信任失败：{policy_err}");
                                     }
                                 }
-                                Err(err) if err.contains("not_found") => {
+                                Err(err) if err.is_not_found() => {
                                     if mgr.session_generation.load(Ordering::SeqCst) == expected_gen {
                                         let _ = mgr.register_and_sync_once().await;
                                     }
@@ -229,7 +226,7 @@ impl HostCloudSyncManager {
                                     warn!("服务心跳后发布有效访问策略失败：{err}");
                                 }
                             }
-                            Err(err) if err.contains("unauthorized") => {
+                            Err(err) if err.is_unauthorized() => {
                                 drop(_guard);
                                 if mgr.clear_session_if_generation(expected_gen).await.unwrap_or(false)
                                     || !mgr.has_session()

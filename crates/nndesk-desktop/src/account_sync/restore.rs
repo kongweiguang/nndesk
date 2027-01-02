@@ -109,11 +109,9 @@ impl AccountSyncManager {
                     }
                 }
             }
-            Err(err) if err.contains("unauthorized") => {
-                warn!("已保存的账号令牌已失效，自动切回未登录状态：{err}");
-                if let Err(clear_err) = self.clear_local_session_if_generation(expected_gen).await {
-                    warn!("失效账号会话清理本地凭据失败：{clear_err}");
-                }
+            Err(err) if !self.session_generation_matches(expected_gen) => {
+                // `recover_account_identity` 已针对 `is_unauthorized()` 完成清理并推进代次，或已切号。
+                warn!("启动恢复会话已失效或被新会话替代：{err}");
             }
             Err(err) => {
                 if self.session_generation.load(Ordering::SeqCst) != expected_gen {

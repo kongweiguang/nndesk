@@ -119,27 +119,85 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// 读取指定 `HDESK` 句柄对应的桌面名称（`UOI_NAME`），失败返回 `None`。
+#[cfg(windows)]
+fn query_desktop_name(hdesk: isize) -> Option<String> {
+    const UOI_NAME: i32 = 2;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetUserObjectInformationW(
+            h_obj: isize,
+            n_index: i32,
+            pv_info: *mut core::ffi::c_void,
+            n_length: u32,
+            lpn_length_needed: *mut u32,
+        ) -> i32;
+    }
+
+    if hdesk == 0 {
+        return None;
+    }
+    let mut name_buf = [0u16; 128];
+    let mut needed = 0u32;
+    let byte_len = u32::try_from(std::mem::size_of_val(&name_buf)).unwrap_or(256);
+    // SAFETY: `name_buf` 栈上有效，`byte_len` 为其字节容量。
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            hdesk,
+            UOI_NAME,
+            name_buf.as_mut_ptr().cast(),
+            byte_len,
+            &mut needed,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let end = name_buf
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(name_buf.len());
+    Some(String::from_utf16_lossy(&name_buf[..end]))
+}
+
 /// 将当前调用 OS 线程动态附着至最新活动输入桌面（`OpenInputDesktop` + `SetThreadDesktop`），
 /// 供剪贴板工作线程、隐私幕布线程等长期存活线程在 `Winlogon` ↔ `Default` 切换后实时跟随当前桌面。
 ///
-/// 通过线程局部守卫延迟关闭此前打开的 `HDESK`：新桌面附着成功后才关闭旧句柄（此时旧句柄已
-/// 脱离线程，`CloseDesktop` 才能成功），线程退出时先切回原始桌面再关闭最后持有的句柄。
+/// 优化与句柄约束（Finding 4.3）：
+/// - 若当前 `GetThreadDesktop` 名称已与输入桌面名称一致，直接复用并立即关闭临时查询句柄，
+///   避免高频调用反复执行 `SetThreadDesktop` 与 `HDESK` 替换 churn；
+/// - 通过线程局部守卫延迟关闭此前打开的 `HDESK`：新桌面附着成功后才关闭旧句柄，
+///   线程退出时先切回原始桌面再关闭最后持有的句柄。
 #[cfg(windows)]
 pub fn sync_current_thread_to_active_input_desktop() -> bool {
     const GENERIC_ALL_ACCESS: u32 = 0x1000_0000;
 
-    // SAFETY: 打开当前活动输入桌面句柄；所有权随后转移至线程局部守卫或失败时立即关闭。
+    // SAFETY: 打开当前活动输入桌面句柄；所有权随后转移至线程局部守卫或早退分支立即关闭。
     let hdesk = unsafe { OpenInputDesktop(0, 0, GENERIC_ALL_ACCESS) };
     if hdesk == 0 {
         return false;
+    }
+
+    // 快速路径：当前线程桌面名称已匹配活动输入桌面时跳过 SetThreadDesktop。
+    // SAFETY: `GetThreadDesktop` 返回系统拥有句柄，只读查询名称，不关闭。
+    let current_hdesk = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    if let (Some(cur_name), Some(input_name)) =
+        (query_desktop_name(current_hdesk), query_desktop_name(hdesk))
+        && cur_name.eq_ignore_ascii_case(&input_name)
+    {
+        // SAFETY: `hdesk` 从未附着，立即关闭避免句柄泄漏。
+        unsafe {
+            let _ = CloseDesktop(hdesk);
+        }
+        return true;
     }
 
     THREAD_INPUT_DESKTOP.with(|slot| {
         let mut guard = slot.borrow_mut();
         let original = match guard.as_ref() {
             Some(existing) => existing.original,
-            // SAFETY: `GetThreadDesktop` 返回系统拥有的桌面句柄，仅记录用于线程退出时切回。
-            None => unsafe { GetThreadDesktop(GetCurrentThreadId()) },
+            None => current_hdesk,
         };
         // SAFETY: 新线程桌面无窗口/钩子，附着失败时由下方立即关闭 `hdesk`。
         let attached = unsafe { SetThreadDesktop(hdesk) } != 0;
@@ -175,8 +233,20 @@ pub fn sync_current_thread_to_active_input_desktop() -> bool {
     })
 }
 
+/// 主动将当前线程切回初始桌面并释放缓存的自打开 `HDESK` 句柄。
+#[cfg(windows)]
+pub fn detach_current_thread_input_desktop() {
+    THREAD_INPUT_DESKTOP.with(|slot| {
+        let _ = slot.borrow_mut().take();
+    });
+}
+
 /// 非 Windows 平台空操作返回 `false`。
 #[cfg(not(windows))]
 pub fn sync_current_thread_to_active_input_desktop() -> bool {
     false
 }
+
+/// 非 Windows 平台空操作。
+#[cfg(not(windows))]
+pub fn detach_current_thread_input_desktop() {}
