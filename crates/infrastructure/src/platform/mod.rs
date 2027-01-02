@@ -27,6 +27,13 @@ pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
+/// 将 Rust UTF-8 字符串编码为以 NUL 结尾的 UTF-16 宽字符缓冲区，供全部 Win32 `*W` API 复用。
+#[cfg(all(feature = "desktop", windows))]
+#[allow(dead_code)]
+pub(crate) fn to_wide_null(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
 /// 开机自启动静默到托盘的标准 CLI 参数。
 #[cfg(feature = "desktop")]
 pub const AUTOSTART_MINIMIZED_ARG: &str = "--minimized";

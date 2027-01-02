@@ -10,15 +10,15 @@ repository.workspace = true
 
 [features]
 default = ["desktop"]
+cloud-client = ["dep:reqwest", "dep:rustls"]
 desktop = [
+    "cloud-client",
     "dep:arboard",
     "dep:ed25519-dalek",
     "dep:image",
     "dep:keyring",
     "dep:portable-pty",
-    "dep:reqwest",
     "dep:roxmltree",
-    "dep:rustls",
     "dep:semver",
     "dep:sha2",
     "dep:windows",

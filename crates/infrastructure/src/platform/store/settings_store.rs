@@ -202,14 +202,9 @@ impl TomlSettingsStore {
         Ok(Some(parsed))
     }
 
-    /// 获取进程内串行写锁，避免并发保存竞态跳过 CAS 检查。
+    /// 获取进程内串行写锁，避免并发保存竞态跳过 CAS 检查（无中毒恐慌恢复）。
     fn lock_write_gate(&self) -> Result<std::sync::MutexGuard<'_, ()>, InfraError> {
-        self.write_lock
-            .lock()
-            .map_err(|_| InfraError::InvalidInput {
-                field: "write_lock",
-                reason: "配置存储互斥锁已中毒".to_owned(),
-            })
+        Ok(crate::platform::lock_unpoisoned(&self.write_lock))
     }
 }
 

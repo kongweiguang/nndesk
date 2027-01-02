@@ -261,8 +261,5 @@ impl Drop for ScHandleGuard {
     }
 }
 
-/// 将 Rust 字符串编码为以 NUL 结尾的 UTF-16 宽字符缓冲区。
 #[cfg(windows)]
-pub(super) fn to_wide_null(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
-}
+pub(super) use crate::platform::to_wide_null;

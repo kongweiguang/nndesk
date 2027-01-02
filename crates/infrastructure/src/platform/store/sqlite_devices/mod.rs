@@ -179,11 +179,9 @@ impl SqliteDeviceRepository {
         .await
     }
 
-    /// 获取底层 SQLite 连接互斥锁，锁中毒时显式报错而不是继续读脏状态。
+    /// 获取底层 SQLite 连接互斥锁（无中毒恐慌恢复，避免单次异常级联阻塞全部设备读写）。
     fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, InfraError> {
-        self.conn
-            .lock()
-            .map_err(|_| InfraError::database("锁定 SQLite 连接", "连接互斥锁已中毒"))
+        Ok(crate::platform::lock_unpoisoned(&self.conn))
     }
 }
 

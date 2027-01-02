@@ -240,11 +240,9 @@ impl EncryptedSecretVault {
         parse_vault_document(&raw)
     }
 
-    /// 获取进程内保险库写锁，串行化同一 Vault 文件的并发更新。
+    /// 获取进程内保险库写锁，串行化同一 Vault 文件的并发更新（无中毒恐慌恢复）。
     fn lock_io(&self) -> Result<std::sync::MutexGuard<'_, ()>, InfraError> {
-        self.io_lock.lock().map_err(|_| InfraError::VaultCorrupt {
-            reason: "保险库互斥锁已中毒".to_owned(),
-        })
+        Ok(crate::platform::lock_unpoisoned(&self.io_lock))
     }
 }
 

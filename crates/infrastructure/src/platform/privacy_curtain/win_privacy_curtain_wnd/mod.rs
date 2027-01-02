@@ -404,7 +404,4 @@ fn sync_curtain_rect_to_monitor(hwnd: HWND) -> Result<(), InfraError> {
     })
 }
 
-/// 将 UTF-8 字符串编码为以 NUL 结尾的宽字符数组供 Win32 W 系列 API 使用。
-fn to_wide_null(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use crate::platform::to_wide_null;

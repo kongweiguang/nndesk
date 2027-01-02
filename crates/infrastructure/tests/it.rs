@@ -6,6 +6,7 @@
 mod ole_async_support;
 
 mod it {
+    mod support;
     mod account_device_sync;
     mod apps_catalog_v2;
     mod audit_hardening_regression;

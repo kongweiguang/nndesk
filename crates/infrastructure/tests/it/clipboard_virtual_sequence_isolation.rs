@@ -5,72 +5,17 @@
 use std::{
     error::Error,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
 };
 
+use super::support::DelegatingClipboardBackend;
 use nndesk_application::ports::system::{ClipboardPayload, ClipboardPort};
 use nndesk_infrastructure::{
-    ClipboardBackend, InfraError, MemoryClipboardBackend, SystemClipboardPort,
+    ClipboardBackend, MemoryClipboardBackend, SystemClipboardPort,
     record_virtual_clipboard_sequence,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
-
-/// 显式开启 `is_own_virtual_sequence` 的隔离测试后端，用于模拟真实 OS 后端报告自有虚拟文件序列。
-struct OwnVirtualSeqBackend {
-    inner: MemoryClipboardBackend,
-    own_virtual_seq: AtomicU64,
-}
-
-impl OwnVirtualSeqBackend {
-    fn new(own_seq: u64) -> Self {
-        Self {
-            inner: MemoryClipboardBackend::new(),
-            own_virtual_seq: AtomicU64::new(own_seq),
-        }
-    }
-}
-
-impl ClipboardBackend for OwnVirtualSeqBackend {
-    fn read_raw(&self) -> Result<Option<ClipboardPayload>, InfraError> {
-        self.inner.read_raw()
-    }
-
-    fn write_raw(&self, payload: &ClipboardPayload) -> Result<(), InfraError> {
-        self.inner.write_raw(payload)
-    }
-
-    fn change_sequence(&self) -> Option<u64> {
-        self.inner.change_sequence()
-    }
-
-    fn read_files_raw(&self) -> Result<Vec<PathBuf>, InfraError> {
-        self.inner.read_files_raw()
-    }
-
-    fn write_files_raw(&self, paths: &[PathBuf]) -> Result<(), InfraError> {
-        self.inner.write_files_raw(paths)
-    }
-
-    fn is_privacy_marked(&self) -> bool {
-        self.inner.is_privacy_marked()
-    }
-
-    fn has_non_empty_non_payload_format(&self) -> bool {
-        self.inner.has_non_empty_non_payload_format()
-    }
-
-    fn is_virtual_clipboard_origin(&self) -> bool {
-        self.inner.is_virtual_clipboard_origin()
-    }
-
-    fn is_own_virtual_sequence(&self, seq: u64) -> bool {
-        seq == self.own_virtual_seq.load(Ordering::Acquire)
-    }
-}
 
 /// 验证默认 `ClipboardBackend`（如 `MemoryClipboardBackend`）不会被进程全局真实 OS 虚拟序列历史污染。
 #[tokio::test]
@@ -132,7 +77,7 @@ async fn read_without_dedup_still_honors_per_port_and_backend_virtual_guards() -
     assert_eq!(mem_port.peek_last_polled_sequence(), Some(PER_PORT_SEQ));
 
     // 2. 后端显式覆盖 `is_own_virtual_sequence(seq)` 时，`read()` 未经 `note_external_clipboard_write` 也必须拦截。
-    let own_backend = Arc::new(OwnVirtualSeqBackend::new(BACKEND_OWN_SEQ));
+    let own_backend = Arc::new(DelegatingClipboardBackend::with_own_virtual_seq(BACKEND_OWN_SEQ));
     let own_port =
         SystemClipboardPort::with_backend(Arc::clone(&own_backend) as Arc<dyn ClipboardBackend>);
     own_backend.inner.simulate_change_sequence(BACKEND_OWN_SEQ);

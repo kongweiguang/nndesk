@@ -415,8 +415,5 @@ pub(crate) fn utf16_null_terminated(buffer: &[u16]) -> String {
     String::from_utf16_lossy(&buffer[..end])
 }
 
-/// 将 Rust 字符串编码为以 NUL 结尾的 UTF-16 宽字符缓冲区。
 #[cfg(windows)]
-pub(crate) fn to_wide_null(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
-}
+pub(crate) use crate::platform::to_wide_null;
