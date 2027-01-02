@@ -201,6 +201,13 @@ impl SessionCommandBridge for DesktopSessionBridge {
     fn reconnect_with_takeover(&self) -> Result<(), String> {
         self.reconnect_with_takeover_cmd()
     }
+    fn reconnect_with_credential(
+        &self,
+        secret: String,
+        remember_password: bool,
+    ) -> Result<(), String> {
+        self.reconnect_with_credential_inner(secret, remember_password)
+    }
     fn take_reconnect_error(&self) -> Option<String> {
         self.reconnect_error
             .lock()

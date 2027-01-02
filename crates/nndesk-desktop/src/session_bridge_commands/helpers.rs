@@ -281,7 +281,7 @@ impl DesktopSessionBridge {
     ) -> Result<(), String> {
         let trimmed = secret.trim().to_owned();
         if trimmed.is_empty() {
-            return Err("请输入有效的无人值守密码".to_owned());
+            return Err(nndesk_ui::i18n::t("session.overlays.failed_auth_placeholder").to_owned());
         }
         {
             let mut req = self
