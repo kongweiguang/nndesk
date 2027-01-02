@@ -12,6 +12,18 @@ impl SubordinateDisplayMap {
         session_cancel: &CancellationToken,
         req: SubscribeDisplayRequest<'_>,
     ) -> Result<(), AppError> {
+        self.subscribe_display_with_ops(ops_from_session_deps(deps), peer, session_cancel, req)
+            .await
+    }
+
+    /// 供桌面内嵌宿主与无头服务宿主复用的统一副屏订阅入口。
+    pub async fn subscribe_display_with_ops(
+        &self,
+        ops: Arc<dyn SubordinateHostOps>,
+        peer: &Arc<IrohPeerTransport>,
+        session_cancel: &CancellationToken,
+        req: SubscribeDisplayRequest<'_>,
+    ) -> Result<(), AppError> {
         let SubscribeDisplayRequest {
             display_id,
             codec,
@@ -20,7 +32,7 @@ impl SubordinateDisplayMap {
             displays,
             prefer_hw,
         } = req;
-        self.bind_rebuild_runtime(deps, peer, session_cancel);
+        self.bind_rebuild_runtime(&ops, peer, session_cancel);
         if self.request_idr_for(display_id) {
             return Ok(());
         }
@@ -37,23 +49,21 @@ impl SubordinateDisplayMap {
         let streams = self.inner.lock().unwrap_or_else(|p| p.into_inner()).len() + 2;
         self.budget.apply_share(&mut enc_cfg, streams);
 
-        let mut effective_deps = deps.clone();
-        effective_deps.prefer_hardware_encoder = prefer_hw;
-        effective_deps.prefer_vram_zero_copy = effective_deps.prefer_vram_zero_copy && prefer_hw;
-
+        let effective_prefer_hw = ops.resolve_effective_prefer_hw(prefer_hw);
         let media_config = self.subordinate_media_config(display_id, enc_cfg.target_fps, peer);
         let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
         // 异步构建前先保留唯一代次，任何后续订阅/退订都能以代次拒绝过期发布者。
         let generation = self.next_generation.fetch_add(1, Ordering::AcqRel);
-        let started = start_host_media_runner_with_meta(
-            &effective_deps,
-            codec,
-            enc_cfg.clone(),
-            media_config,
-            pool,
-            peer_caps,
-        )
-        .await?;
+        let started = ops
+            .start_with_meta(
+                effective_prefer_hw,
+                codec,
+                enc_cfg.clone(),
+                peer_caps.clone(),
+                media_config,
+                pool,
+            )
+            .await?;
         if session_cancel.is_cancelled() {
             let deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
             let mut runner = started.runner;
@@ -88,7 +98,7 @@ impl SubordinateDisplayMap {
             requested_color_depth: base_cfg.color_depth,
             codec: effective_codec,
             effective,
-            prefer_hw,
+            prefer_hw: effective_prefer_hw,
             enc_cfg: effective_cfg,
             pending_sync: None,
             generation,
@@ -139,7 +149,7 @@ impl SubordinateDisplayMap {
                 generation,
                 sub_cancel,
                 SubordinateRecoveryRuntime {
-                    deps: deps.clone(),
+                    ops: Arc::clone(&ops),
                     peer: Arc::clone(peer),
                     session_cancel: session_cancel.clone(),
                 },
@@ -160,7 +170,19 @@ impl SubordinateDisplayMap {
         session_cancel: &CancellationToken,
         req: SyncSubordinatesRequest<'_>,
     ) {
-        self.bind_rebuild_runtime(deps, peer, session_cancel);
+        self.sync_all_runners_with_ops(ops_from_session_deps(deps), peer, session_cancel, req)
+            .await
+    }
+
+    /// 供桌面内嵌宿主与无头服务宿主复用的统一副屏全量同步入口。
+    pub async fn sync_all_runners_with_ops(
+        &self,
+        ops: Arc<dyn SubordinateHostOps>,
+        peer: &Arc<IrohPeerTransport>,
+        session_cancel: &CancellationToken,
+        req: SyncSubordinatesRequest<'_>,
+    ) {
+        self.bind_rebuild_runtime(&ops, peer, session_cancel);
         let mut display_ids: Vec<u16> = self
             .inner
             .lock()
@@ -174,11 +196,12 @@ impl SubordinateDisplayMap {
             display_ids.len() + 1,
             req.base_cfg.target_fps,
         );
+        // 整批副屏共用同一次宿主实时准入快照，避免多屏同步途中发生主副屏硬编分叉。
+        let sync_prefer_hw = ops.resolve_effective_prefer_hw(req.prefer_hw);
         for (index, display_id) in display_ids.into_iter().enumerate() {
             let active_secondary = index < plan.active_secondary_count;
             // 显式用户请求是唯一目标来源；旧 pending 只允许后台重试，不得覆写本次 req。
             let sync_codec = req.codec;
-            let sync_prefer_hw = req.prefer_hw;
             let sync_peer_caps = req.peer_caps.clone();
             let sync_displays = req.displays.to_vec();
             let mut next_cfg = req.base_cfg.clone();
@@ -304,10 +327,6 @@ impl SubordinateDisplayMap {
             };
             // 显式编码/软硬偏好变更时先构建替代运行器，失败则完整保留原健康副屏，
             // 不再先退订破坏既有画面；成功后再原子切换并回收旧实例。
-            let mut effective_deps = deps.clone();
-            effective_deps.prefer_hardware_encoder = sync_prefer_hw;
-            effective_deps.prefer_vram_zero_copy =
-                effective_deps.prefer_vram_zero_copy && sync_prefer_hw;
             let request = EncoderSelectionRequest::new(
                 sync_codec,
                 next_cfg.clone(),
@@ -317,10 +336,8 @@ impl SubordinateDisplayMap {
             );
             let media_config = self.subordinate_media_config(display_id, next_cfg.target_fps, peer);
             #[cfg(target_os = "macos")]
-            let media_config = media_config.with_mac_capture_capabilities(
-                &deps.orchestrator.host_capabilities(),
-                &sync_peer_caps,
-            );
+            let media_config = media_config
+                .with_mac_capture_capabilities(&ops.host_capabilities(), &sync_peer_caps);
             let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
             match self
                 .prepare_suspend_and_spawn_subordinate(SubordinateHandoffRequest {
@@ -328,7 +345,8 @@ impl SubordinateDisplayMap {
                     expected_runner_generation: previous_generation,
                     expected_config_generation,
                     task_id,
-                    deps: &effective_deps,
+                    ops: ops.as_ref(),
+                    effective_prefer_hw: sync_prefer_hw,
                     request,
                     media_config,
                     pool,
@@ -380,7 +398,7 @@ impl SubordinateDisplayMap {
                         new_cancel,
                         reg_tx,
                         runtime: SubordinateRecoveryRuntime {
-                            deps: deps.clone(),
+                            ops: Arc::clone(&ops),
                             peer: Arc::clone(peer),
                             session_cancel: session_cancel.clone(),
                         },
@@ -408,81 +426,5 @@ impl SubordinateDisplayMap {
             }
         }
         self.rebalance();
-    }
-
-    /// 拔除虚拟屏或恢复物理拓扑后自动清理已移除显示器的从属运行器。
-    /// 拔屏后立即归还连接带宽，无需等待线程退出。
-    pub(crate) async fn prune_removed_displays(&self, active_ids: &HashSet<u16>) {
-        self.cursor.prune_displays_not_in(active_ids);
-        let stale: Vec<(u16, SubordinateEntry)> = {
-            let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-            let keys: Vec<u16> = guard
-                .keys()
-                .copied()
-                .filter(|id| !active_ids.contains(id))
-                .collect();
-            keys.into_iter()
-                .filter_map(|id| guard.remove(&id).map(|entry| (id, entry)))
-                .collect()
-        };
-        self.rebalance();
-        for (display_id, entry) in stale {
-            self.cursor.remove_display(display_id);
-            stop_entry(
-                entry,
-                ShutdownDeadline::from_timeout(Duration::from_secs(2)),
-            )
-            .await;
-        }
-    }
-
-    /// 覆盖主动退订、切屏以及虚拟屏移除三条归还路径。
-    pub(crate) async fn unsubscribe_display(&self, display_id: u16) {
-        let removed = self
-            .inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&display_id);
-        // 即使媒体运行器从未安装，也必须无条件回收预登记副屏，避免幽灵项永久阻塞收敛。
-        self.cursor.remove_display(display_id);
-        if let Some(entry) = removed {
-            self.rebalance();
-            stop_entry(
-                entry,
-                ShutdownDeadline::from_timeout(Duration::from_secs(2)),
-            )
-            .await;
-        }
-    }
-
-    pub(crate) async fn shutdown_all(&self, deadline: ShutdownDeadline) {
-        let entries: Vec<(u16, SubordinateEntry)> = self
-            .inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .drain()
-            .collect();
-        for (display_id, entry) in entries {
-            self.cursor.remove_display(display_id);
-            stop_entry(entry, deadline).await;
-        }
-    }
-}
-
-pub(super) async fn stop_entry(mut entry: SubordinateEntry, deadline: ShutdownDeadline) {
-    entry.cancel.cancel();
-    let remaining = deadline.remaining();
-    let stop_runner = tokio::task::spawn_blocking(move || {
-        let _ = entry.runner.shutdown(deadline);
-    });
-    if !remaining.is_zero() {
-        let _ = tokio::time::timeout(remaining, stop_runner).await;
-    }
-    for mut handle in entry.tasks {
-        let grace = deadline.remaining().min(Duration::from_millis(200));
-        if !grace.is_zero() && tokio::time::timeout(grace, &mut handle).await.is_ok() {
-            continue;
-        }
-        handle.abort();
     }
 }

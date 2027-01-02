@@ -293,4 +293,80 @@ impl SubordinateDisplayMap {
         }
         tokio::time::sleep(backoff).await;
     }
+
+    /// 拔除虚拟屏或恢复物理拓扑后自动清理已移除显示器的从属运行器。
+    /// 拔屏后立即归还连接带宽，无需等待线程退出。
+    pub async fn prune_removed_displays(&self, active_ids: &HashSet<u16>) {
+        self.cursor.prune_displays_not_in(active_ids);
+        let stale: Vec<(u16, SubordinateEntry)> = {
+            let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            let keys: Vec<u16> = guard
+                .keys()
+                .copied()
+                .filter(|id| !active_ids.contains(id))
+                .collect();
+            keys.into_iter()
+                .filter_map(|id| guard.remove(&id).map(|entry| (id, entry)))
+                .collect()
+        };
+        self.rebalance();
+        for (display_id, entry) in stale {
+            self.cursor.remove_display(display_id);
+            stop_entry(
+                entry,
+                ShutdownDeadline::from_timeout(Duration::from_secs(2)),
+            )
+            .await;
+        }
+    }
+
+    /// 覆盖主动退订、切屏以及虚拟屏移除三条归还路径。
+    pub async fn unsubscribe_display(&self, display_id: u16) {
+        let removed = self
+            .inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&display_id);
+        // 即使媒体运行器从未安装，也必须无条件回收预登记副屏，避免幽灵项永久阻塞收敛。
+        self.cursor.remove_display(display_id);
+        if let Some(entry) = removed {
+            self.rebalance();
+            stop_entry(
+                entry,
+                ShutdownDeadline::from_timeout(Duration::from_secs(2)),
+            )
+            .await;
+        }
+    }
+
+    pub async fn shutdown_all(&self, deadline: ShutdownDeadline) {
+        let entries: Vec<(u16, SubordinateEntry)> = self
+            .inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain()
+            .collect();
+        for (display_id, entry) in entries {
+            self.cursor.remove_display(display_id);
+            stop_entry(entry, deadline).await;
+        }
+    }
+}
+
+pub(super) async fn stop_entry(mut entry: SubordinateEntry, deadline: ShutdownDeadline) {
+    entry.cancel.cancel();
+    let remaining = deadline.remaining();
+    let stop_runner = tokio::task::spawn_blocking(move || {
+        let _ = entry.runner.shutdown(deadline);
+    });
+    if !remaining.is_zero() {
+        let _ = tokio::time::timeout(remaining, stop_runner).await;
+    }
+    for mut handle in entry.tasks {
+        let grace = deadline.remaining().min(Duration::from_millis(200));
+        if !grace.is_zero() && tokio::time::timeout(grace, &mut handle).await.is_ok() {
+            continue;
+        }
+        handle.abort();
+    }
 }

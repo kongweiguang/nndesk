@@ -1110,10 +1110,6 @@ fn session_bridge_hook_sender_applies_modifier_mapping_policy() {
     );
 }
 
-/// 注册表测试串行锁：`hook_processing_required()` 等标志是进程级全局状态，
-/// 并行执行会互相污染断言。
-static HOOK_REGISTRY_TEST_LOCK: Mutex<()> = Mutex::new(());
-
 /// 测试接收器捕获的事件列表。
 type HookEventLog = Arc<Mutex<Vec<ReliableInputEvent>>>;
 /// 与 `register_keyboard_capture_hook` 对齐的钩子发送器回调类型。
@@ -1135,7 +1131,7 @@ fn recording_sender() -> (HookEventLog, HookInputSender) {
 /// 否则回到 nnDesk 后第一次 `Ctrl+V` 会被陈旧抑制吞掉。
 #[test]
 fn unfocused_physical_release_clears_suppression_before_reactivation() {
-    let _serial = HOOK_REGISTRY_TEST_LOCK
+    let _serial = crate::HOOK_REGISTRY_TEST_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     let (events, sender) = recording_sender();
@@ -1259,7 +1255,7 @@ fn unfocused_physical_release_clears_suppression_before_reactivation() {
 /// 否则异常窗口销毁时释放事件会因找不到发送器而全部丢弃，远端永久卡键。
 #[test]
 fn dropped_handle_dispatches_pending_release_before_unregistering() {
-    let _serial = HOOK_REGISTRY_TEST_LOCK
+    let _serial = crate::HOOK_REGISTRY_TEST_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     let (events, sender) = recording_sender();

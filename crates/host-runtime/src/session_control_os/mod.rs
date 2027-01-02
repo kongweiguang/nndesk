@@ -39,7 +39,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::session_control::{ControlContext, SessionControlState};
 
-pub(crate) const OS_CONTROL_OP_TIMEOUT: Duration = Duration::from_secs(6);
+pub const OS_CONTROL_OP_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// 虚拟显示器驱动创建/切换/卸载独立超时预算（20s），覆盖真实 Windows IddCx/CCD 热插拔与模式协商耗时。
 pub const VIRTUAL_DISPLAY_OP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -105,7 +105,7 @@ pub(super) const PHYSICAL_DISPLAY_FALLBACK_USER_HINT: &str =
     "被控端物理屏不支持该分辨率，请在被控端「设置 → 驱动」启用虚拟屏驱动后使用超高分或窗口自适应";
 
 /// 在阻塞线程池中有界执行同步 OS 操作。
-pub(crate) async fn run_blocking_bounded<T, F>(op_label: &'static str, op: F) -> Result<T, String>
+pub async fn run_blocking_bounded<T, F>(op_label: &'static str, op: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, AppError> + Send + 'static,

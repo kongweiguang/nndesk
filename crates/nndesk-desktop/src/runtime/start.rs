@@ -1,31 +1,7 @@
-//! NNDesk 桌面端唯一组合根（`DesktopRuntime`）：
-//! 统一装配存储、加密身份、账号云同步、Iroh 传输、mDNS 局域网发现、硬件编解码探针、
-//! 被控端宿主服务、主控端单连接多屏会话管理器、文件传输追踪器、端口映射与持久化 PTY 池。
+//! `DesktopRuntime` 启动装配实现：串联基础持久化、系统服务委派探测、媒体能力探针、
+//! 传输与目录服务、宿主服务、账号云同步及后台守卫任务。
 //!
 //! @author kongweiguang
-
-#[path = "runtime_bootstrap/mod.rs"]
-mod bootstrap;
-#[path = "runtime_hw_codec.rs"]
-mod hw_codec;
-#[path = "runtime_lightweight/mod.rs"]
-mod lightweight;
-#[path = "service_host_codec.rs"]
-pub mod service_host_codec;
-#[path = "runtime_session_address.rs"]
-mod session_address;
-#[path = "runtime_sessions/mod.rs"]
-mod sessions;
-#[path = "runtime_types/mod.rs"]
-mod types;
-
-pub use bootstrap::{LoadedVaultServiceSecrets, load_vault_service_secrets};
-pub(crate) use types::PendingSettingsSave;
-pub use types::{
-    WindowCommand, initialize_lan_advertising, map_ui_assist_auth_mode, primary_local_display_spec,
-    resolve_launch_auth_strategy, select_auth_method_for_challenge, should_advertise_lan,
-    sync_lan_advertising,
-};
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -33,154 +9,50 @@ use std::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU64},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use chrono::Utc;
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::unbounded;
 use nndesk_application::{
-    AppError, DefaultHostAuthVerifier, DeviceDirectoryService, FileTransferService,
-    HostSessionConfig, HostSessionOrchestrator, PortForwardService, TokioTaskExecutor,
+    AppError, DefaultHostAuthVerifier, DeviceDirectoryService, HostSessionConfig,
+    HostSessionOrchestrator, TokioTaskExecutor,
     ports::{
-        audio::AudioEndpointPort,
-        media::{DisplayInfo, VirtualDisplayPort},
-        storage::{AppSettings, DeviceRepository, SecretVault, SettingsStore},
-        system::{AutoStartMode, HostPowerControlPort, PlatformPermissionPort, WakeOnLanPort},
-        terminal::PersistentTerminalPort,
-        transport::{LanDiscovery, PeerTransport},
+        media::VirtualDisplayPort, storage::DeviceRepository, system::WakeOnLanPort,
+        transport::LanDiscovery,
     },
 };
-use nndesk_domain::{DeviceId, EndpointIdentity};
+use nndesk_domain::EndpointIdentity;
 use nndesk_infrastructure::{
-    DataDirLayout, DriverHealthReport, EncryptedSecretVault, LocalSealedKeyFileProvider,
-    NodeIdentityStore, SqliteDeviceRepository, SystemClipboardPort, SystemVirtualDisplayPort,
-    TomlSettingsStore, UdpWakeOnLanPort, UnattendedPasswordStore, create_audio_endpoint_port,
-    create_permission_checker, create_persistent_terminal_port, virtual_display_state_path,
+    DataDirLayout, SqliteDeviceRepository, SystemClipboardPort, SystemVirtualDisplayPort,
+    TomlSettingsStore, UdpWakeOnLanPort, create_audio_endpoint_port, create_permission_checker,
+    create_persistent_terminal_port, virtual_display_state_path,
 };
-use nndesk_media::{CaptureFactory, CodecProbeReport};
-use nndesk_transport::{IrohTransportEndpoint, MdnsLanDiscovery};
-use nndesk_ui::{HardwareCodecStatusSnapshot, HostServiceStatusSnapshot, PeripheralDriverSnapshot};
+use nndesk_transport::IrohTransportEndpoint;
+use nndesk_ui::HostServiceStatusSnapshot;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
-use uuid::Uuid;
 
-use bootstrap::{
-    HostServiceStartParams, ServiceHostBootstrapArgs, build_and_start_host_service,
-    build_startup_endpoint_config, connect_service_host_and_select_seed, init_lan_discovery,
-    init_transfer_and_port_forward, probe_drivers_and_apply_host_capabilities,
-    spawn_temporary_pin_watchdog,
+use super::{
+    DesktopRuntime,
+    bootstrap::{
+        self, HostServiceStartParams, ServiceHostBootstrapArgs, build_and_start_host_service,
+        build_startup_endpoint_config, connect_service_host_and_select_seed, init_lan_discovery,
+        init_transfer_and_port_forward, probe_drivers_and_apply_host_capabilities,
+        spawn_temporary_pin_watchdog,
+    },
+    map_ui_assist_auth_mode,
+    start_support::{
+        LoadedStartupFoundation, load_startup_foundation, probe_local_media_and_displays,
+    },
+    types,
 };
-
 use crate::{
     account_sync::{AccountSyncInit, AccountSyncManager},
-    desktop_prefs::DesktopPrefsManager,
-    host_service::HostRuntimeService,
-    port_forward_runtime::PortForwardRuntime,
     service_host_client::ServiceHostClient,
-    shared_peer::{
-        current_device_os, display_infos_to_descriptors, generate_pin_entropy,
-        resolve_effective_device_name,
-    },
-    transfer_manager::TransferManager,
+    shared_peer::{current_device_os, display_infos_to_descriptors, generate_pin_entropy},
     update_manager::UpdateManager,
-    viewer_session::LiveViewerSession,
 };
-
-pub(crate) const VIEWER_CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
-pub(super) const PIN_WATCHDOG_INTERVAL: Duration = Duration::from_secs(10);
-
-/// 读取操作系统当前区域设置标签（优先 `sys-locale`，缺失或为空白时回退 POSIX `LC_ALL` / `LANG`）。
-///
-/// 仅返回裁剪后的原始标签，不在此耦合 UI 文案表，由 `nndesk_ui::i18n` 统一解析并回退语言包。
-pub fn detect_system_locale_tag() -> Option<String> {
-    sys_locale::get_locale()
-        .into_iter()
-        .chain(std::env::var("LC_ALL").ok())
-        .chain(std::env::var("LANG").ok())
-        .map(|raw| raw.trim().to_owned())
-        .find(|tag| !tag.is_empty())
-}
-
-/// 加密 Vault 中持久化无人值守挑战响应密钥的命名键。
-pub const UNATTENDED_CHALLENGE_SECRET_VAULT_KEY: &str = "nndesk/unattended/challenge-secret/v1";
-/// 系统服务委派模式下桌面端作为独立主控端使用的持久化 Ed25519 种子键名（避免与系统服务复用同一 `EndpointId`）。
-pub const VIEWER_IDENTITY_SEED_VAULT_KEY: &str = "nndesk/identity/viewer-ed25519-seed/v1";
-
-/// 未打开远程桌面窗口时按设备缓存的免视频轻量 Plane 0+3 连接句柄。
-pub(crate) struct CachedFileTransport {
-    pub(crate) generation: u64,
-    pub(crate) device_id: DeviceId,
-    pub(crate) transport: Arc<dyn PeerTransport>,
-    pub(crate) cancel: CancellationToken,
-    pub(crate) catalog: Arc<crate::app_catalog::AppCatalog>,
-}
-
-/// 桌面端唯一组合根：持有全部六层真实适配实例、共享执行器与活跃主控会话注册表。
-pub struct DesktopRuntime {
-    pub layout: DataDirLayout,
-    pub runtime_handle: tokio::runtime::Handle,
-    pub executor: Arc<TokioTaskExecutor>,
-    pub(crate) isolated_env: bool,
-    pub(crate) codec_report: RwLock<CodecProbeReport>,
-    pub(crate) hardware_codec_status: Mutex<HardwareCodecStatusSnapshot>,
-    pub displays: Vec<DisplayInfo>,
-    pub device_repo: Arc<SqliteDeviceRepository>,
-    pub settings_store: Arc<TomlSettingsStore>,
-    pub vault: Arc<EncryptedSecretVault>,
-    pub peer_credentials: Arc<crate::peer_credentials::PeerCredentialStore>,
-    pub identity_store: NodeIdentityStore,
-    pub password_store: UnattendedPasswordStore,
-    pub prefs: Arc<DesktopPrefsManager>,
-    pub permission_checker: Arc<dyn PlatformPermissionPort>,
-    pub power_control: Arc<dyn HostPowerControlPort>,
-    pub clipboard: Arc<SystemClipboardPort>,
-    pub wol: Arc<UdpWakeOnLanPort>,
-    pub virtual_display: Arc<SystemVirtualDisplayPort>,
-    pub audio_endpoint: Arc<dyn AudioEndpointPort>,
-    pub terminal_port: Arc<dyn PersistentTerminalPort>,
-    pub endpoint: Arc<IrohTransportEndpoint>,
-    pub lan_discovery: Option<Arc<MdnsLanDiscovery>>,
-    pub directory: Arc<DeviceDirectoryService>,
-    pub file_transfer: Arc<FileTransferService>,
-    pub transfer_manager: Arc<TransferManager>,
-    pub port_forward: Arc<PortForwardService>,
-    pub port_forward_runtime: Arc<PortForwardRuntime>,
-    pub host_orchestrator: Arc<HostSessionOrchestrator>,
-    pub host_service: Arc<HostRuntimeService>,
-    pub service_host: Option<Arc<ServiceHostClient>>,
-    pub account_sync: Arc<AccountSyncManager>,
-    pub update_manager: Arc<UpdateManager>,
-    allow_file_transfer: Arc<AtomicBool>,
-    pub(crate) current_pin: Arc<Mutex<String>>,
-    pub(crate) pin_watchdog_cancel: CancellationToken,
-    pub(super) cached_settings: Arc<Mutex<AppSettings>>,
-    /// 串行化 GUI 与后台设置持久化，避免并发 `save_if_revision_matches` 乱序竞态与假冲突。
-    pub(super) settings_save_lock: Arc<tokio::sync::Mutex<()>>,
-    /// 按提交顺序保存待落盘草稿的 FIFO 队列，确保连续修改按提交先后逐修订落盘。
-    pub(super) settings_save_queue: Arc<Mutex<VecDeque<types::PendingSettingsSave>>>,
-    /// 串行化无人值守密码写入/清除与关联模式偏好更新，防止并发回执覆盖与状态撕裂。
-    pub(crate) unattended_password_lock: Arc<tokio::sync::Mutex<()>>,
-    pub(crate) cached_driver_report: Mutex<Option<DriverHealthReport>>,
-    pub(crate) cached_peripheral_drivers: Mutex<PeripheralDriverSnapshot>,
-    pub(crate) cached_host_service_status: Mutex<HostServiceStatusSnapshot>,
-    pub(crate) host_service_status_refreshed_at: Mutex<Instant>,
-    pub(crate) cached_devices: RwLock<types::AccountDeviceCacheSnapshot>,
-    /// 设备数据修订号：每次权威设备变更提交后单调递增，供后台读取拒绝过期快照。
-    pub(crate) devices_data_version: AtomicU64,
-    pub(crate) app_edit_lock: tokio::sync::Mutex<()>,
-    pub(crate) app_resources: crate::app_catalog::AppResources,
-    pub(crate) devices_refreshed_at: Mutex<Instant>,
-    pub(crate) port_forward_owners: Mutex<HashMap<Uuid, DeviceId>>,
-    pub(crate) active_terminal_devices: Mutex<HashSet<DeviceId>>,
-    pub(crate) active_transfer_devices: Mutex<HashSet<DeviceId>>,
-    pub(crate) viewer_sessions: Mutex<Vec<Arc<LiveViewerSession>>>,
-    pub(crate) standalone_sessions:
-        Mutex<HashMap<DeviceId, Arc<crate::standalone_viewer::Session>>>,
-    pub(crate) file_transports: Mutex<HashMap<EndpointIdentity, CachedFileTransport>>,
-    pub(crate) file_transport_generation: AtomicU64,
-    pub(crate) window_cmd_tx: Sender<WindowCommand>,
-    pub(super) window_cmd_rx: Mutex<Option<Receiver<WindowCommand>>>,
-}
 
 impl DesktopRuntime {
     /// 启动完整桌面组合根：加载身份、设置、音频端点崩溃自愈、虚拟屏自愈、编解码探针、Iroh、mDNS 与被控服务。
@@ -239,75 +111,14 @@ impl DesktopRuntime {
         let executor = Arc::new(TokioTaskExecutor::new(runtime_handle.clone()));
         let device_repo = Arc::new(SqliteDeviceRepository::open(layout.devices_db_path())?);
         let settings_store = Arc::new(TomlSettingsStore::from_layout(&layout));
-        let mut settings = settings_store.load().await?;
-        if !isolated_env {
-            // 在投影驱动/系统服务/更新管理器等包含本地化文案的初始快照之前先行锁定系统与用户语言，
-            // 消除非中文环境冷启动时缓存快照先按默认中文生成的竞态。
-            let os_locale = detect_system_locale_tag();
-            nndesk_ui::i18n::init_system_locale(os_locale.as_deref());
-            nndesk_ui::i18n::apply_language_preference(settings.language);
-        }
-        let effective_name = resolve_effective_device_name(&settings.device_name);
-        if settings.revision > 0 && settings.device_name != effective_name {
-            let expected_rev = settings.revision;
-            settings.device_name = effective_name.clone();
-            if let Ok(saved) = settings_store
-                .save_if_revision_matches(&settings, expected_rev)
-                .await
-            {
-                settings = saved;
-            }
-        } else {
-            settings.device_name = effective_name;
-        }
-        let vault = if isolated_env {
-            let local_provider = Arc::new(LocalSealedKeyFileProvider::new(
-                layout.local_vault_key_path(),
-            ));
-            Arc::new(EncryptedSecretVault::new(
-                layout.vault_path(),
-                local_provider,
-            ))
-        } else {
-            Arc::new(EncryptedSecretVault::with_keyring_and_fallback(&layout))
-        };
-        let vault_port: Arc<dyn SecretVault> = vault.clone();
-        let identity_store = NodeIdentityStore::new(Arc::clone(&vault_port));
-        let password_store = UnattendedPasswordStore::new(Arc::clone(&vault_port));
+        let LoadedStartupFoundation {
+            settings,
+            vault,
+            identity_store,
+            password_store,
+            prefs,
+        } = load_startup_foundation(&layout, &settings_store, isolated_env).await?;
         let host_seed = identity_store.load_or_create_seed().await?;
-        let prefs = Arc::new(DesktopPrefsManager::load_with_isolation(
-            layout.root(),
-            isolated_env,
-        ));
-        if !isolated_env && let Ok(actual_mode) = prefs.current_auto_start_mode() {
-            if !actual_mode.is_enabled() && settings.launch_on_startup {
-                // 用户已在系统设置/注册表中手工禁用自启：保持 OS 现实状态，绝不强行重新注册。
-                settings.launch_on_startup = false;
-            } else if actual_mode.is_enabled() && settings.launch_on_startup {
-                let desired = AutoStartMode::from_flags(
-                    settings.launch_on_startup,
-                    settings.launch_minimized_on_startup,
-                );
-                if prefs.auto_start_needs_reconcile(desired).unwrap_or(false)
-                    && let Err(err) = prefs.apply_auto_start_mode(desired)
-                {
-                    warn!("启动对账更新开机自启命令行失败：{err}");
-                }
-            } else if actual_mode.is_enabled() && !settings.launch_on_startup {
-                settings.launch_on_startup = true;
-                // 存量用户升级后默认保持静默驻留托盘（不因旧注册表为 Interactive 而降级为 false），
-                // 并把 OS 自启命令行同步对账为当前期望模式。
-                let desired = AutoStartMode::from_flags(
-                    settings.launch_on_startup,
-                    settings.launch_minimized_on_startup,
-                );
-                if prefs.auto_start_needs_reconcile(desired).unwrap_or(false)
-                    && let Err(err) = prefs.apply_auto_start_mode(desired)
-                {
-                    warn!("启动对账更新开机自启命令行失败：{err}");
-                }
-            }
-        }
         let ui_prefs = prefs.ui_preferences();
         let (window_cmd_tx, window_cmd_rx) = unbounded();
 
@@ -360,28 +171,9 @@ impl DesktopRuntime {
         }
         let terminal_port = create_persistent_terminal_port();
 
-        let probe_root = layout.root().to_path_buf();
-        let hw_user_pref = ui_prefs.hardware_codec_enabled;
-        let (codec_outcome, displays, use_acceptance_capturer) =
-            tokio::task::spawn_blocking(move || {
-                let outcome = hw_codec::run_runtime_codec_probe(
-                    &probe_root,
-                    isolated_env,
-                    hw_user_pref,
-                    false,
-                );
-                let raw_displays = CaptureFactory::enumerate_displays().unwrap_or_default();
-                let (displays, fallback) =
-                    Self::probe_acceptance_host_capture_fallback(raw_displays);
-                (outcome, displays, fallback)
-            })
-            .await
-            .map_err(|err| AppError::Internal(format!("后台探测本机媒体能力失败：{err}")))?;
-        let codec_report = codec_outcome.report;
-        let initial_hw_codec_status = hw_codec::map_guard_state_to_ui_snapshot(
-            &codec_outcome.guard_state,
-            codec_outcome.freshly_tripped_fault,
-        );
+        let (codec_report, initial_hw_codec_status, displays, use_acceptance_capturer) =
+            probe_local_media_and_displays(&layout, isolated_env, ui_prefs.hardware_codec_enabled)
+                .await?;
         let display_descriptors = display_infos_to_descriptors(&displays);
         info!(
             hw_encoder = codec_report.has_hardware_encoder(),

@@ -19,18 +19,18 @@ pub use running::{
     PublishedPeerCapabilitiesState, RunningHostSession, run_video_capabilities_publisher,
 };
 
-/// 待重试的运行期显示恢复协商状态：绑定运行器实例、恢复代次、设备身份、拓扑代际与显式切屏修订号，
-/// 防止发送失败后拓扑将同一数字 ID 改绑他屏时误发错误几何参数。
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct PendingRecoveryNegotiation {
-    pub(crate) runner_instance_id: u64,
-    pub(crate) recovery_generation: u64,
-    pub(crate) display_id: u16,
-    pub(crate) device_name: String,
-    pub(crate) validated_topology_gen: u64,
-    pub(crate) explicit_selection_revision: u64,
-}
-
+#[path = "host_pumps_guards.rs"]
+mod guards;
+#[path = "host_pumps_media_init.rs"]
+mod media_init;
+use guards::{build_session_power_and_file_guards, maybe_start_standalone_app_pump};
+pub(crate) use media_init::PendingRecoveryNegotiation;
+pub use media_init::SessionPumpHooks;
+use media_init::{
+    PrimaryMediaInitInput, PrimaryMediaInitOutput, init_primary_media_pipeline,
+    is_loopback_endpoint, maybe_spawn_video_caps_publisher, plan_initial_encoding,
+    publish_initial_capabilities_ext, reconcile_startup_target_and_notify,
+};
 use std::{
     path::PathBuf,
     sync::{
@@ -80,47 +80,6 @@ use crate::{
     },
 };
 
-impl crate::host_service::HostRuntimeService {
-    /// 同步发出会话与监听取消信号；调用方可随后异步等待有界资源回收。
-    pub fn request_shutdown(&self) {
-        self.cancel.cancel();
-    }
-
-    /// 查询停止信号是否已发出，供托管者确认 Drop 兜底路径立即生效。
-    pub fn is_shutdown_requested(&self) -> bool {
-        self.cancel.is_cancelled()
-    }
-}
-
-/// 单会话入站管线共享的桌面宿主回调与跨会话并发守卫参数包（避免超长参数列表并保持调用点自解释）。
-pub struct SessionPumpHooks {
-    pub config_root: Option<PathBuf>,
-    pub viewport_fit: Option<Arc<nndesk_infrastructure::HostViewportFitController>>,
-    pub drop_target_resolver: Option<DropTargetDirResolver>,
-    pub system_clipboard: Option<Arc<nndesk_infrastructure::SystemClipboardPort>>,
-    pub preferred_virtual_mic: Arc<std::sync::RwLock<Option<String>>>,
-    pub custom_relay_cap_bitrate_kbps: Arc<AtomicU32>,
-    pub elevation_in_progress: Arc<AtomicBool>,
-    pub window_cmd_tx: Option<crossbeam_channel::Sender<crate::runtime::WindowCommand>>,
-    pub service_adopt_patch_builder: Option<crate::host_service::ServiceAdoptPatchBuilder>,
-}
-
-/// 判定端点是否处于禁用中继且仅绑定本机环回地址的隔离模式，
-/// 避免环回测试会话在后台拉起公网 DNS 与 STUN 探测；生产局域网或中继模式保持原有预热行为。
-fn is_loopback_endpoint(endpoint: &nndesk_transport::IrohTransportEndpoint) -> bool {
-    matches!(
-        endpoint.relay_policy(),
-        nndesk_application::ports::transport::RelayPolicy::Disabled
-    ) && endpoint.local_peer_address().is_ok_and(|addr| {
-        addr.relay_url.is_none()
-            && !addr.direct_addrs.is_empty()
-            && addr.direct_addrs.iter().all(|raw| {
-                raw.parse::<std::net::SocketAddr>()
-                    .is_ok_and(|sock| sock.ip().is_loopback())
-            })
-    })
-}
-
 /// 为通过鉴权的单个入站会话拉起受管任务（自动识别免视频流轻量 Plane 0+3 会话与全量多屏桌面会话）。
 /// 主副屏共用连接配置并由共享预算分配器驱动；应用连接仅挂控制与剪贴板，不启用桌面编码、全局输入或通用批量通道。
 pub async fn spawn_session_pumps(
@@ -142,32 +101,7 @@ pub async fn spawn_session_pumps(
         service_adopt_patch_builder,
     } = hooks;
     // 以拓扑刷新后的权威记录启动；若目标编号或几何改变，先让对端更新协商再启动首帧。
-    let previous_target = (
-        record.negotiated.display_id,
-        record.negotiated.width,
-        record.negotiated.height,
-    );
-    let current_record = deps
-        .orchestrator
-        .reconcile_startup_capture_target(record.session_id, None)
-        .ok_or_else(|| AppError::NotFound("入站会话已在媒体启动前结束".to_owned()))?;
-    if previous_target
-        != (
-            current_record.negotiated.display_id,
-            current_record.negotiated.width,
-            current_record.negotiated.height,
-        )
-    {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            peer.send_control(&ControlMessage::NegotiateStream(
-                current_record.negotiated.clone(),
-            )),
-        )
-        .await
-        .map_err(|_| AppError::Timeout("同步刷新后的采集目标协商超时".to_owned()))??;
-    }
-    record = current_record;
+    record = reconcile_startup_target_and_notify(deps, &peer, record).await?;
     let session_cancel = parent_cancel.child_token();
     // 严格分离“原始请求偏好”与“启动时刻实时生效能力”：
     // 本轮协商钳制与启动运行器使用 `effective_deps`（消除虚假降级提示）；
@@ -212,38 +146,13 @@ pub async fn spawn_session_pumps(
                 cap_for_provider.load(Ordering::Acquire),
             )
         });
-    let relay_cap_policy = relay_cap_policy_provider();
-    peer.set_video_relay_cap_policy(relay_cap_policy);
-    let path_kbps = initial_bitrate_for_path_with_relay(
+    let (abr_cfg, initial_fps, enc_cfg) = plan_initial_encoding(
+        &record,
         &clamped_profile,
-        st.path_kind,
-        st.rtt_ms,
-        relay_cap_policy,
+        &st,
+        &peer,
+        &relay_cap_policy_provider,
     );
-    let mut abr_cfg = AbrConfig::from_profile_with_relay(&clamped_profile, relay_cap_policy);
-    // 按真实路径与 RTT 的有效边界钳位首帧码率与帧率：Relay/Connecting 绝不能被 profile 的
-    // `min_bitrate_kbps`（2~10 Mbps）反向抬升或从首帧起就跑满 60/120fps，避免启动瞬间撑爆中继缓冲区。
-    let (path_floor_kbps, path_cap_kbps) =
-        abr_cfg.effective_path_bitrate_bounds(st.path_kind, st.rtt_ms);
-    let initial_bitrate_kbps = path_kbps
-        .min(record.negotiated.initial_bitrate_kbps)
-        .clamp(path_floor_kbps, path_cap_kbps);
-    let (path_min_fps, path_max_fps) = abr_cfg.effective_path_fps_bounds(st.path_kind, st.rtt_ms);
-    let initial_fps = record
-        .negotiated
-        .target_fps
-        .clamp(path_min_fps, path_max_fps);
-    abr_cfg.initial_bitrate_kbps = initial_bitrate_kbps;
-
-    let enc_cfg = EncoderConfig {
-        width: record.negotiated.width,
-        height: record.negotiated.height,
-        target_fps: initial_fps,
-        bitrate_kbps: initial_bitrate_kbps,
-        chroma: record.negotiated.chroma,
-        color_depth: record.negotiated.color_depth,
-        intra_refresh: true,
-    };
     let requested_negotiation = record.negotiated.clone();
     let active_enc_cfg = Arc::new(Mutex::new(enc_cfg.clone()));
     let media_runner = Arc::new(Mutex::new(None));
@@ -252,176 +161,47 @@ pub async fn spawn_session_pumps(
     let mut primary_recovery_rx = None;
     let mut tasks = Vec::new();
 
-    let (encoded_rx_slot, injector, initial_hw_encode, initial_runner_hw_allowed, capture_backend) =
-        if video_free {
-            let (_etx, erx) = bounded(1);
-            (
-                Arc::new(Mutex::new((erx, 0))),
-                Arc::new(Mutex::new(
-                    Box::new(NoopInputInjector) as Box<dyn InputInjector>
-                )),
-                deps.prefer_hardware_encoder,
-                deps.prefer_hardware_encoder,
-                default_platform_capture_backend_label(),
-            )
-        } else {
-            let planned_cursor_mode =
-                subordinate_runners.configure_primary_cursor(PrimaryCursorConfig {
-                    display_id: record.negotiated.display_id,
-                    binding_generation: record.session_generation,
-                    requested_mode: record.current_profile.cursor_mode,
-                    backend_label: default_platform_capture_backend_label(),
-                    view_only: record.granted_mode == AccessMode::ViewOnly,
-                    peer_supported: deps
-                        .orchestrator
-                        .peer_capabilities_ext(record.session_id)
-                        .is_some_and(|caps| {
-                            caps.supports(nndesk_protocol::FEAT_CURSOR_PRESENTATION)
-                        }),
-                    privacy_active: deps.system_control.effective_privacy_mode()
-                        != PrivacyScreenMode::Off,
-                });
-            let still_refinement_enabled = deps
-                .orchestrator
-                .peer_capabilities_ext(record.session_id)
-                .is_some_and(|caps| caps.supports(nndesk_protocol::FEAT_STILL_REFINEMENT));
-            subordinate_runners.set_still_refinement_enabled(still_refinement_enabled);
-            let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
-            let media_config = HostMediaConfig {
-                initial_display_id: record.negotiated.display_id,
-                target_fps: initial_fps,
-                capture_timeout_ms: 16,
-                encoded_queue_depth: 4,
-                cursor_queue_depth: 16,
-                ..HostMediaConfig::default()
-            }
-            .with_cursor_capture_mode(planned_cursor_mode)
-            .with_backpressure_token(
-                peer.video_send_backpressure_token(record.negotiated.display_id),
-            )
-            .with_still_refinement_flag(
-                subordinate_runners.still_refinement_enabled_flag(),
-                crate::host_service::build_still_refinement_link_probe(
-                    Arc::clone(&peer),
-                    record.negotiated.display_id,
-                    Arc::clone(&active_enc_cfg),
-                ),
-            );
-            let started = start_host_media_runner_with_meta(
-                deps,
-                record.negotiated.selected_codec,
-                enc_cfg.clone(),
-                &record.peer_capabilities,
-                media_config,
-                pool,
-                true,
-            )
-            .await?;
-            let primary_generation = subordinate_runners
-                .attach_primary_runner(&started.runner, record.negotiated.display_id)
-                .ok_or_else(|| AppError::InvalidState("主屏光标 runner 挂载失败".to_owned()))?;
-            let effective = started.effective;
-            let encoder_config = started.encoder_config.clone();
-            let next_negotiation = nndesk_media::apply_effective_format_to_negotiation(
-                &record.negotiated,
-                requested_negotiation.selected_codec,
-                requested_negotiation.chroma,
-                requested_negotiation.color_depth,
-                &effective,
-                false,
-            );
-            let negotiation_changed = next_negotiation.selected_codec
-                != record.negotiated.selected_codec
-                || next_negotiation.chroma != record.negotiated.chroma
-                || next_negotiation.color_depth != record.negotiated.color_depth
-                || next_negotiation.adjustment_reasons != record.negotiated.adjustment_reasons;
-            record.negotiated = next_negotiation.clone();
-            *active_enc_cfg.lock().unwrap_or_else(|p| p.into_inner()) = encoder_config;
-            let _ = deps.orchestrator.commit_effective_stream(
-                record.session_id,
-                record.session_generation,
-                next_negotiation.clone(),
-            );
-            if negotiation_changed && !session_cancel.is_cancelled() {
-                let _ = peer
-                    .send_control(&ControlMessage::NegotiateStream(next_negotiation))
-                    .await;
-            }
-            primary_recovery_rx = Some(started.runner.encoder_recovery_receiver());
-            if let Some(requested) = started.runner.validated_startup_request() {
-                subordinate_runners
-                    .cursor_registry()
-                    .confirm_initial_fallback(
-                        record.negotiated.display_id,
-                        primary_generation,
-                        started.runner.runner_id(),
-                        requested,
-                    );
-            }
-            // 光标回退已确认也不能保证接收端拿到首图，保留原有的启动刷新。
-            started.runner.request_idr();
-            tasks.push(spawn_host_media_fatal_watcher(
-                started.runner.fatal_exit_receiver(),
-                Arc::clone(&peer),
-                Arc::clone(&deps.orchestrator),
-                record.session_id,
-                session_cancel.clone(),
-            ));
-            let erx = Arc::new(Mutex::new((
-                started.runner.encoded_receiver().clone(),
-                primary_generation,
-            )));
-            let mut inj_box = match started.paired_injector {
-                Some(paired) => paired,
-                None => (deps.injector_builder)(deps.displays.clone())?,
-            };
-            inj_box.set_input_owner_session(record.session_id, record.session_generation);
-            *media_runner.lock().unwrap_or_else(|p| p.into_inner()) = Some(started.runner);
-            let current_privacy =
-                deps.system_control.effective_privacy_mode() != PrivacyScreenMode::Off;
-            let _ = subordinate_runners.set_cursor_privacy_active(current_privacy);
-            subordinate_runners.reconcile_cursor_capture_modes().await;
-            (
-                erx,
-                Arc::new(Mutex::new(inj_box)),
-                started.hw_encode,
-                started.effective_hw_allowed,
-                started.capture_backend,
-            )
-        };
+    let PrimaryMediaInitOutput {
+        encoded_rx_slot,
+        injector,
+        initial_hw_encode,
+        initial_runner_hw_allowed,
+        capture_backend,
+    } = init_primary_media_pipeline(PrimaryMediaInitInput {
+        deps,
+        record: &mut record,
+        requested_negotiation: &requested_negotiation,
+        enc_cfg: &enc_cfg,
+        initial_fps,
+        video_free,
+        peer: &peer,
+        media_runner: &media_runner,
+        active_enc_cfg: &active_enc_cfg,
+        subordinate_runners: &mut subordinate_runners,
+        primary_recovery_rx: &mut primary_recovery_rx,
+        session_cancel: &session_cancel,
+        tasks: &mut tasks,
+    })
+    .await?;
 
     let active_hw_encode = Arc::new(AtomicBool::new(initial_hw_encode));
     // 使用运行器启动边界最终真实采用的硬编准入值初始化，杜绝外层二次采样漂移或文案判定。
     let active_runner_hw_allowed = Arc::new(AtomicBool::new(initial_runner_hw_allowed));
-    // 音视频会话或对端握手中已发送 PeerCapabilitiesExt 的 v3 轻量池立即回发扩展能力；纯单发 RPC 保持静默按需回包。
     let push_initial_ext = interactive
         || deps
             .orchestrator
             .peer_capabilities_ext(record.session_id)
             .is_some();
-    let mut initial_published_state = None;
-    if push_initial_ext && !session_cancel.is_cancelled() {
-        let host_caps = deps.orchestrator.host_capabilities();
-        let sent_bits = nndesk_protocol::encode_host_video_capability_bits(&host_caps);
-        if peer
-            .send_control(&build_host_peer_capabilities_ext(
-                initial_hw_encode,
-                capture_backend,
-                &host_caps,
-            ))
-            .await
-            .is_ok()
-            && nndesk_protocol::encode_host_video_capability_bits(
-                &deps.orchestrator.host_capabilities(),
-            ) == sent_bits
-        {
-            initial_published_state = Some(PublishedPeerCapabilitiesState {
-                video_caps_bits: sent_bits,
-                hw_encode: initial_hw_encode,
-                capture_backend,
-            });
-        }
-    }
+    let initial_published_state = publish_initial_capabilities_ext(
+        deps,
+        &record,
+        interactive,
+        &peer,
+        initial_hw_encode,
+        capture_backend,
+        &session_cancel,
+    )
+    .await;
     let active_capture_backend = Arc::new(Mutex::new(capture_backend));
     let published_video_caps_state = Arc::new(Mutex::new(initial_published_state));
 
@@ -466,29 +246,12 @@ pub async fn spawn_session_pumps(
     ));
     // 出站去重与入站覆写共享同一代次：远端写入本机剪贴板后必须作废旧出站摘要。
     let clipboard_outbound = nndesk_infrastructure::ClipboardOutboundGuard::new();
-    let mut inherit_viewport_fit = false;
-    if !video_free
-        && record.granted_mode == AccessMode::FullControl
-        && let Some(ref vf) = viewport_fit
-    {
-        let _ = vf.on_session_reconnected();
-        inherit_viewport_fit = vf.active_record_count() > 0;
-    }
-    let power_guard = HostPowerSessionGuard::new(Arc::clone(&deps.system_control))
-        .with_input_lock_owner(format!("host-session:{}", record.session_id.0))
-        .with_viewport_fit(viewport_fit.clone());
-    if inherit_viewport_fit {
-        power_guard.mark_viewport_fit_touched();
-    }
-    let file_guard = Arc::new(
-        (*crate::host_file_security::build_desktop_file_access_guard(
-            config_root.as_deref(),
-            &(deps.download_dir_resolver)(),
-            record.auth_method,
-            deps.allow_file_transfer.load(Ordering::Relaxed),
-        ))
-        .clone()
-        .with_dynamic_assist_toggle(Arc::clone(&deps.allow_file_transfer)),
+    let (power_guard, file_guard) = build_session_power_and_file_guards(
+        deps,
+        &record,
+        config_root.as_deref(),
+        viewport_fit.as_ref(),
+        video_free,
     );
     let mic_passthrough_enabled = Arc::new(AtomicBool::new(false));
     let voice_intercom_enabled = Arc::new(AtomicBool::new(false));
@@ -516,27 +279,19 @@ pub async fn spawn_session_pumps(
     ));
     let vclip_mount = Arc::new(crate::virtual_clip_bridge::DesktopVirtualClipboardMount::new());
     let reclaim_notify = CancellationToken::new();
-    let app = standalone.then(|| {
-        let shelf = local_clip_shelf.clone();
-        let mount = vclip_mount.clone();
-        app::AppPump::start(app::Start {
-            peer: peer.clone(),
-            record: record.clone(),
-            orchestrator: Arc::clone(&deps.orchestrator),
-            system: deps.system_control.clone(),
-            viewport: viewport_fit,
-            hardware: deps.prefer_hardware_encoder,
-            vram: deps.prefer_vram_zero_copy,
-            config: enc_cfg,
-            abr: abr_cfg,
-            relay_cap_policy_provider: Arc::clone(&relay_cap_policy_provider),
-            cancel: session_cancel.clone(),
-            withdraw: Box::new(move || {
-                mount.withdraw();
-                shelf.clear_and_withdraw();
-            }),
-        })
-    });
+    let app = maybe_start_standalone_app_pump(
+        standalone,
+        &peer,
+        &record,
+        deps,
+        viewport_fit.clone(),
+        enc_cfg,
+        abr_cfg,
+        &relay_cap_policy_provider,
+        &local_clip_shelf,
+        &vclip_mount,
+        &session_cancel,
+    );
     let runner_op_lock = Arc::new(tokio::sync::Mutex::new(()));
     let video_caps_notify = (!video_free && app.is_none()).then(|| Arc::new(Notify::new()));
     let video_caps_force_publish =
@@ -696,44 +451,18 @@ pub async fn spawn_session_pumps(
 
     // 每个桌面视频会话仅派生一个串行能力发布任务并纳入 `tasks` 统一取消与回收，
     // 消除异步广播、热重建与对端能力回复之间的乱序覆盖，并确保首次发送完成后才允许后续重通告。
-    if let (Some(notify), Some(force_publish)) = (
-        video_caps_notify.as_ref(),
-        video_caps_force_publish.as_ref(),
-    ) {
-        let orch_pub = Arc::clone(&deps.orchestrator);
-        let peer_pub = Arc::clone(&peer);
-        let webrtc_slot_pub = webrtc_slot.clone();
-        let hw_encode_pub = Arc::clone(&active_hw_encode);
-        let backend_pub = Arc::clone(&active_capture_backend);
-        let published_pub = Arc::clone(&published_video_caps_state);
-        let notify_pub = Arc::clone(notify);
-        let force_pub = Arc::clone(force_publish);
-        let cancel_pub = session_cancel.clone();
-        tasks.push(tokio::spawn(run_video_capabilities_publisher(
-            notify_pub,
-            force_pub,
-            published_pub,
-            cancel_pub,
-            move || {
-                (
-                    orch_pub.host_capabilities(),
-                    hw_encode_pub.load(Ordering::Acquire),
-                    *backend_pub.lock().unwrap_or_else(|p| p.into_inner()),
-                )
-            },
-            move |host_caps, hw_encode, capture_backend| {
-                let msg = build_host_peer_capabilities_ext(hw_encode, capture_backend, &host_caps);
-                let webrtc_slot = webrtc_slot_pub.clone();
-                let peer = Arc::clone(&peer_pub);
-                async move {
-                    webrtc_slot
-                        .send_control_prefer_p2p(&peer, &msg)
-                        .await
-                        .is_ok()
-                }
-            },
-        )));
-    }
+    maybe_spawn_video_caps_publisher(
+        &video_caps_notify,
+        &video_caps_force_publish,
+        deps,
+        &peer,
+        &webrtc_slot,
+        &active_hw_encode,
+        &active_capture_backend,
+        &published_video_caps_state,
+        &session_cancel,
+        &mut tasks,
+    );
 
     Ok(RunningHostSession {
         app,

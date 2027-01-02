@@ -5,6 +5,7 @@
 use std::{
     io::SeekFrom,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use nndesk_application::{AppError, ports::transport::BulkStream};
@@ -25,10 +26,36 @@ use crate::{
     streaming_blake3::StreamingBlake3Hasher,
 };
 
-/// 64 KiB 分块流式接收上传文件：尊重 `Offer.remote_path`、经 `HostFileAccessGuard` 校验边界、支持断点续传与增量 BLAKE3 终验。
+/// 根据远端画布落点 `(display_id, x_norm, y_norm)` 与兜底目录探测真实宿主机文件夹的回调类型。
+pub type DropTargetDirResolver = Arc<dyn Fn(u16, u16, u16, &Path) -> PathBuf + Send + Sync>;
+
+/// 64 KiB 分块流式接收上传文件：默认使用宿主交互桌面落点探测解析 `/@drop/` 标记。
 pub(crate) async fn receive_file_from_offer(
     stream: &dyn BulkStream,
     download_dir: &Path,
+    file_guard: Option<&HostFileAccessGuard>,
+    offer: IncomingFileOffer,
+    report_resolved_path: bool,
+    cancel: CancellationToken,
+) -> Result<PathBuf, AppError> {
+    receive_file_from_offer_with_resolver(
+        stream,
+        download_dir,
+        None,
+        file_guard,
+        offer,
+        report_resolved_path,
+        cancel,
+    )
+    .await
+}
+
+/// 64 KiB 分块流式接收上传文件（可注入自定义 `/@drop/` 落点解析器）：
+/// 尊重 `Offer.remote_path`、经 `HostFileAccessGuard` 校验边界、支持断点续传与增量 BLAKE3 终验。
+pub async fn receive_file_from_offer_with_resolver(
+    stream: &dyn BulkStream,
+    download_dir: &Path,
+    drop_target_resolver: Option<DropTargetDirResolver>,
     file_guard: Option<&HostFileAccessGuard>,
     offer: IncomingFileOffer,
     report_resolved_path: bool,
@@ -45,8 +72,17 @@ pub(crate) async fn receive_file_from_offer(
             return Err(err);
         }
     };
-    let effective_download_dir = match parse_drop_target_remote_path(&offer.remote_path) {
-        Some((display_id, x_norm, y_norm))
+    let effective_download_dir = match (
+        parse_drop_target_remote_path(&offer.remote_path),
+        drop_target_resolver,
+    ) {
+        (Some((display_id, x_norm, y_norm)), Some(resolver)) => {
+            let fallback = download_dir.to_path_buf();
+            tokio::task::spawn_blocking(move || resolver(display_id, x_norm, y_norm, &fallback))
+                .await
+                .unwrap_or_else(|_| download_dir.to_path_buf())
+        }
+        (Some((display_id, x_norm, y_norm)), None)
             if !cfg!(windows)
                 || crate::session_vclip_bridge::is_windows_interactive_desktop_session() =>
         {

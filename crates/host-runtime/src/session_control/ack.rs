@@ -13,7 +13,7 @@ use super::proactive_push;
 use crate::host_ext_handlers::WebRtcSessionSlot;
 
 /// 将需要回执的 `ControlMessage` 映射到对应的 `SystemControlKind`。
-pub(super) fn system_control_kind_for(msg: &ControlMessage) -> Option<SystemControlKind> {
+pub fn system_control_kind_for(msg: &ControlMessage) -> Option<SystemControlKind> {
     match msg {
         ControlMessage::PrivacyScreen { .. }
         | ControlMessage::SetPrivacyMode { .. }
@@ -43,16 +43,16 @@ pub(super) fn system_control_kind_for(msg: &ControlMessage) -> Option<SystemCont
 }
 
 /// 带请求序号的权威系统控制回执请求参数（合并 action/owner/序号/结果）。
-pub(crate) struct TrackedSystemAckRequest<'a> {
-    pub(crate) action: SystemControlKind,
-    pub(crate) owner: Option<&'a str>,
-    pub(crate) request_seq: u64,
-    pub(crate) accepted: bool,
-    pub(crate) detail: Option<String>,
+pub struct TrackedSystemAckRequest<'a> {
+    pub action: SystemControlKind,
+    pub owner: Option<&'a str>,
+    pub request_seq: u64,
+    pub accepted: bool,
+    pub detail: Option<String>,
 }
 
 /// 发送带请求序号的权威系统控制回执，携带被控端账本中的真实生效模式与恢复责任。
-pub(crate) async fn send_system_control_ack_tracked(
+pub async fn send_system_control_ack_tracked(
     peer: &IrohPeerTransport,
     webrtc_slot: &WebRtcSessionSlot,
     system_control: &Arc<dyn HostPowerControlPort>,
@@ -93,7 +93,7 @@ pub(crate) async fn send_system_control_ack_tracked(
 }
 
 /// 非阻塞有序入队 `ControlMessage::SystemControlAck`（WebRTC P2P 就绪时优先走 `nndesk-ctrl`）。
-pub(crate) fn enqueue_system_control_ack(
+pub fn enqueue_system_control_ack(
     peer: &IrohPeerTransport,
     webrtc_slot: &WebRtcSessionSlot,
     action: SystemControlKind,
@@ -110,7 +110,7 @@ pub(crate) fn enqueue_system_control_ack(
     );
 }
 
-pub(crate) async fn send_system_control_ack(
+pub async fn send_system_control_ack(
     peer: &IrohPeerTransport,
     webrtc_slot: &WebRtcSessionSlot,
     action: SystemControlKind,

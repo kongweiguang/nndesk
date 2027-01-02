@@ -1,6 +1,6 @@
 //! 两种宿主共用的单应用目录权限门禁回归。@author kongweiguang
 
-#[path = "../src/host_standalone_catalog_permission.rs"]
+#[path = "../../src/host_standalone_catalog_permission.rs"]
 mod permission;
 
 use nndesk_application::AppError;

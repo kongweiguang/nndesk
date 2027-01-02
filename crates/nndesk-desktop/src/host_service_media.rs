@@ -14,54 +14,17 @@ use nndesk_application::{
 };
 use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
-    CaptureFactory, EffectiveVideoFormat, EncoderSelectionRequest, FrameBufferPool,
-    HostMediaConfig, HostMediaRunner, SelectedEncoder,
+    EffectiveVideoFormat, EncoderSelectionRequest, FrameBufferPool, HostMediaConfig,
+    HostMediaRunner, SelectedEncoder,
 };
 #[cfg(any(windows, target_os = "macos"))]
 use tracing::info;
 #[cfg(windows)]
 use tracing::warn;
 
-use super::HostRuntimeDeps;
-use crate::host_net_diag::{capture_backend_short_label, default_platform_capture_backend_label};
+use super::{HostRuntimeDeps, media_standard::spawn_standard_runner};
 
-/// 构造绑定到指定显示槽位的 Wave B 静止无损补帧链路健康探测钩子。
-pub(crate) fn build_still_refinement_link_probe(
-    peer: Arc<nndesk_transport::IrohPeerTransport>,
-    display_id: u16,
-    active_enc_cfg: Arc<std::sync::Mutex<EncoderConfig>>,
-) -> nndesk_media::StillRefinementLinkProbe {
-    let bp = peer.video_send_backpressure_token(display_id);
-    let weak_peer = Arc::downgrade(&peer);
-    nndesk_media::StillRefinementLinkProbe::new(move || {
-        use nndesk_application::ports::transport::PeerTransport;
-        let Some(peer) = weak_peer.upgrade() else {
-            return nndesk_media::StillRefinementLinkHealth {
-                is_direct_p2p: false,
-                rtt_ms: u32::MAX,
-                packet_loss_pct: 100.0,
-                backpressured: true,
-                target_bitrate_kbps: 0,
-            };
-        };
-        let stats = peer.stats();
-        let target_bitrate_kbps = active_enc_cfg
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .bitrate_kbps;
-        nndesk_media::StillRefinementLinkHealth {
-            is_direct_p2p: matches!(
-                stats.path_kind,
-                nndesk_domain::TransportPathKind::DirectLan
-                    | nndesk_domain::TransportPathKind::DirectWan
-            ),
-            rtt_ms: stats.rtt_ms,
-            packet_loss_pct: stats.packet_loss_pct,
-            backpressured: bp.is_backpressured(),
-            target_bitrate_kbps,
-        }
-    })
-}
+pub(crate) use nndesk_host_runtime::session_pumps::build_still_refinement_link_probe;
 
 /// 被控端媒体运行器启动结果：同时携带权威生效编码格式、归一化配置、启动边界最终硬编准入值与采集后端标签。
 pub(crate) struct StartedHostMedia {
@@ -115,76 +78,6 @@ fn vram_effective_format(
     let mut effective = EffectiveVideoFormat::baseline_for(codec, actual_cfg);
     effective.hw_accelerated = true;
     effective
-}
-
-/// 启动普通采集路径，保留运行器跨屏复用的协商上限。
-fn spawn_standard_runner(
-    selected: SelectedEncoder,
-    media_config: HostMediaConfig,
-    pool: FrameBufferPool,
-    capturer_builder: super::CapturerBuilder,
-    use_paired: bool,
-    use_default_capture_factory: bool,
-    effective_hw_allowed: bool,
-) -> Result<StartedHostMedia, AppError> {
-    let effective = selected.effective;
-    let encoder_config = selected.config;
-    let hw_encode = effective.hw_accelerated;
-    let encoder = selected.encoder;
-    if use_paired && !cfg!(windows) {
-        let paired = CaptureFactory::create_host_capture_and_input_with_cursor_mode(
-            Some(media_config.initial_display_id),
-            pool.clone(),
-            media_config.cursor_capture_mode,
-        )?;
-        let capture_backend = capture_backend_short_label(paired.backend);
-        let runner =
-            HostMediaRunner::spawn_validated(paired.capturer, encoder, media_config, Some(pool))?;
-        Ok(StartedHostMedia {
-            runner,
-            paired_injector: Some(paired.injector),
-            effective,
-            encoder_config,
-            hw_encode,
-            effective_hw_allowed,
-            capture_backend,
-        })
-    } else {
-        let display_id = media_config.initial_display_id;
-        let requested_cursor_mode = media_config.cursor_capture_mode;
-        let runner = if use_default_capture_factory {
-            let (_, capturer) = CaptureFactory::create_with_cursor_mode(
-                Some(display_id),
-                pool.clone(),
-                requested_cursor_mode,
-            )?;
-            HostMediaRunner::spawn_validated(capturer, encoder, media_config, Some(pool))?
-        } else {
-            let pool_for_cap = pool.clone();
-            HostMediaRunner::spawn_validated_with_capturer_builder(
-                move || {
-                    let mut capturer = (capturer_builder)(display_id, pool_for_cap)?;
-                    capturer.set_cursor_capture_mode(requested_cursor_mode)?;
-                    Ok(capturer)
-                },
-                encoder,
-                media_config,
-                Some(pool),
-            )?
-        };
-        let capture_backend = runner
-            .capture_backend_label()
-            .unwrap_or_else(default_platform_capture_backend_label);
-        Ok(StartedHostMedia {
-            runner,
-            paired_injector: None,
-            effective,
-            encoder_config,
-            hw_encode,
-            effective_hw_allowed,
-            capture_backend,
-        })
-    }
 }
 
 /// Stage 1：在阻塞线程内预构造候选编码器，绝不打开 DXGI 输出复制或接触旧运行器租约。

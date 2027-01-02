@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::ControlRxContext as ControlContext;
 pub(super) use nndesk_host_runtime::proactive_push::{
-    ProactivePushDeps, ProactivePushTaskGuard, ProactiveSecurityMailbox, snapshot_from_port,
+    ProactivePushDeps, ProactivePushTaskGuard, ProactiveSecurityMailbox,
 };
 
 /// 启动桌面内嵌被控端主动安全状态推送工作器，复用 `nndesk_host_runtime::proactive_push`。

@@ -1914,7 +1914,7 @@ fn start_controlled_recovery_watcher_on_display(
         generation,
         entry_cancel,
         SubordinateRecoveryRuntime {
-            deps: deps.clone(),
+            ops: Arc::new(deps.clone()),
             peer: Arc::clone(peer),
             session_cancel: cancel.clone(),
         },
@@ -2790,7 +2790,11 @@ async fn backoff_rebalance_preserves_pause_and_watcher_commits_once() {
         entry.runner.set_budget_paused(true);
         entry.generation
     };
-    map.bind_rebuild_runtime(&deps, &peers.host, &session_cancel);
+    map.bind_rebuild_runtime(
+        &(Arc::new(deps.clone()) as Arc<dyn crate::session_pumps::subordinate::SubordinateHostOps>),
+        &peers.host,
+        &session_cancel,
+    );
     let (watched_generation, recovery_tx) =
         start_controlled_recovery_watcher(&map, &deps, &peers.host, &session_cancel);
     assert_eq!(watched_generation, initial_generation);

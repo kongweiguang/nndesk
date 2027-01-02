@@ -31,6 +31,40 @@ use crate::host_net_diag::{
     build_host_peer_capabilities_ext, default_platform_capture_backend_label,
 };
 
+/// 以拓扑刷新后的权威记录启动；若目标编号或几何改变，先让对端更新协商再启动首帧。
+pub(super) async fn reconcile_startup_target_and_notify(
+    deps: &SessionPumpDeps,
+    peer: &Arc<IrohPeerTransport>,
+    record: HostSessionRecord,
+) -> Result<HostSessionRecord, AppError> {
+    let previous_target = (
+        record.negotiated.display_id,
+        record.negotiated.width,
+        record.negotiated.height,
+    );
+    let current_record = deps
+        .orchestrator
+        .reconcile_startup_capture_target(record.session_id, None)
+        .ok_or_else(|| AppError::NotFound("入站会话已在媒体启动前结束".to_owned()))?;
+    if previous_target
+        != (
+            current_record.negotiated.display_id,
+            current_record.negotiated.width,
+            current_record.negotiated.height,
+        )
+    {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            peer.send_control(&ControlMessage::NegotiateStream(
+                current_record.negotiated.clone(),
+            )),
+        )
+        .await
+        .map_err(|_| AppError::Timeout("同步刷新后的采集目标协商超时".to_owned()))??;
+    }
+    Ok(current_record)
+}
+
 /// 主屏媒体运行器初始化输入参数包。
 pub(super) struct PrimaryMediaInitArgs<'a> {
     pub deps: &'a SessionPumpDeps,

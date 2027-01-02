@@ -2,8 +2,6 @@
 //!
 //! @author kongweiguang
 
-#![cfg(windows)]
-
 use std::time::Duration;
 
 use crossbeam_channel::unbounded;

@@ -34,10 +34,13 @@ use bridge::run_headless_primary_video_bridge_loop;
 pub(super) use bridge::spawn_cursor_publisher;
 pub(crate) use bridge::spawn_runner_bridges;
 pub(crate) use encoder_start::{
-    StartedHostMedia, build_still_refinement_link_probe, prepare_host_media_encoder,
-    spawn_prepared_host_media_runner, start_host_media_runner_with_meta,
+    StartedHostMedia, prepare_host_media_encoder, spawn_prepared_host_media_runner,
+    start_host_media_runner_with_meta,
 };
-pub use encoder_start::{build_negotiated_abr_controller, build_negotiated_stream_profile};
+pub use encoder_start::{
+    build_negotiated_abr_controller, build_negotiated_stream_profile,
+    build_still_refinement_link_probe,
+};
 #[cfg(test)]
 pub(crate) use recovery_reconcile::{
     PendingRecoveryNegotiation, RuntimeDisplayRecoveryReconcileArgs,

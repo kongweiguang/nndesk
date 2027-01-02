@@ -5,11 +5,9 @@
 use std::sync::{Arc, atomic::Ordering};
 
 use nndesk_application::{
-    ControlMessage, HostMediaProfileTransaction, SystemControlKind,
-    ports::system::HostPowerControlPort, ports::transport::PeerTransport,
+    ControlMessage, HostMediaProfileTransaction, SystemControlKind, ports::transport::PeerTransport,
 };
 use nndesk_domain::AccessMode;
-use nndesk_transport::IrohPeerTransport;
 
 use super::{
     ControlRxContext,
@@ -27,258 +25,19 @@ use crate::{
         spawn_tracked_lock_remote_input_op, spawn_tracked_privacy_mode_op,
     },
     host_ext_handlers::{
-        WebRtcOfferDeps, WebRtcSessionSlot, spawn_list_apps_catalog_v2_op,
-        spawn_mobile_viewport_fit_op,
+        WebRtcOfferDeps, spawn_list_apps_catalog_v2_op, spawn_mobile_viewport_fit_op,
     },
     viewer_pumps::LatestClipboardWriter,
 };
 
-/// 将被编排器拒绝或需要统一回执的 `ControlMessage` 映射到对应的 `SystemControlKind`。
-pub(super) fn system_control_kind_for(msg: &ControlMessage) -> Option<SystemControlKind> {
-    match msg {
-        ControlMessage::PrivacyScreen { .. }
-        | ControlMessage::SetPrivacyMode { .. }
-        | ControlMessage::TrackedSetPrivacyMode { .. } => Some(SystemControlKind::PrivacyScreen),
-        ControlMessage::LockRemoteInput { .. } | ControlMessage::TrackedLockRemoteInput { .. } => {
-            Some(SystemControlKind::LockRemoteInput)
-        }
-        ControlMessage::MuteHostAudio { .. } => Some(SystemControlKind::MuteHostAudio),
-        ControlMessage::RequestVirtualDisplay { .. }
-        | ControlMessage::AttachVirtualDisplay { .. } => Some(SystemControlKind::VirtualDisplay),
-        ControlMessage::DetachVirtualDisplay { .. } => {
-            Some(SystemControlKind::DetachVirtualDisplay)
-        }
-        ControlMessage::RestoreDisplays => Some(SystemControlKind::RestoreDisplays),
-        ControlMessage::PowerAction(action) => Some(SystemControlKind::PowerAction(*action)),
-        ControlMessage::SetMicPassthrough { .. } => Some(SystemControlKind::MicPassthrough),
-        ControlMessage::SetVoiceIntercom { .. } => Some(SystemControlKind::VoiceIntercom),
-        ControlMessage::SetDisplayMode { .. } => Some(SystemControlKind::DisplayMode),
-        ControlMessage::SetDisplayScale { .. } | ControlMessage::SetDisplayDpiScale { .. } => {
-            Some(SystemControlKind::DisplayScale)
-        }
-        ControlMessage::LaunchRemoteApp { .. } => Some(SystemControlKind::LaunchApp),
-        ControlMessage::SetHardwareCodec { .. } => Some(SystemControlKind::HardwareCodec),
-        ControlMessage::RequestInputElevation => Some(SystemControlKind::EnableHostService),
-        _ => None,
-    }
-}
+pub(crate) use nndesk_host_runtime::session_control::{
+    TrackedSystemAckRequest, enqueue_system_control_ack, send_system_control_ack,
+    send_system_control_ack_tracked, system_control_kind_for,
+};
 
-/// 非阻塞有序入队 `ControlMessage::SystemControlAck`（WebRTC P2P 就绪时优先走 `nndesk-ctrl`，否则走 QUIC Plane 0），
-/// 杜绝 Plane 0 接收主循环背压死锁、状态边沿乱序与并发无界任务堆积。
-pub(crate) fn enqueue_system_control_ack(
-    peer: &IrohPeerTransport,
-    webrtc_slot: &WebRtcSessionSlot,
-    action: SystemControlKind,
-    accepted: bool,
-    detail: Option<String>,
-) {
-    let _ = webrtc_slot.try_enqueue_or_p2p(
-        peer,
-        ControlMessage::SystemControlAck {
-            action,
-            accepted,
-            detail,
-        },
-    );
-}
-
-/// 带请求序号的权威系统控制回执请求参数（合并 action/owner/序号/结果，避免跨层散落长参数表）。
-pub(crate) struct TrackedSystemAckRequest<'a> {
-    pub(crate) action: SystemControlKind,
-    pub(crate) owner: Option<&'a str>,
-    pub(crate) request_seq: u64,
-    pub(crate) accepted: bool,
-    pub(crate) detail: Option<String>,
-}
-
-/// 发送带请求序号的权威系统控制回执，附带被控端账本中的真实生效模式、输入锁状态与恢复责任。
-pub(crate) async fn send_system_control_ack_tracked(
-    peer: &IrohPeerTransport,
-    webrtc_slot: &WebRtcSessionSlot,
-    system_control: &Arc<dyn HostPowerControlPort>,
-    mailbox: &super::proactive_push::ProactiveSecurityMailbox,
-    ack_tx_lock: &Arc<tokio::sync::Mutex<()>>,
-    reply: TrackedSystemAckRequest<'_>,
-) {
-    // 与主动推送重试任务共享每会话发射锁：采样快照、发送正常 ACK、清理陈旧脏标记原子串行，
-    // 防止序号 0 主动推送插队重发早于正常 ACK 的旧快照。
-    let _tx_guard = ack_tx_lock.lock().await;
-    let action = reply.action;
-    let observed_generation = mailbox.sample_generation_for(action);
-    let live_snapshot = super::proactive_push::snapshot_from_port(system_control.as_ref());
-    let recovery_pending = match action {
-        SystemControlKind::PrivacyScreen => live_snapshot.privacy_recovery_pending,
-        SystemControlKind::LockRemoteInput => match reply.owner {
-            Some(owner) => system_control.input_lock_recovery_pending_for_owner(owner),
-            None => live_snapshot.input_lock_recovery_pending,
-        },
-        _ => false,
-    };
-    let message = ControlMessage::SystemControlAckTracked {
-        action,
-        request_seq: reply.request_seq,
-        accepted: reply.accepted,
-        effective_privacy_mode: live_snapshot.effective_privacy_mode,
-        input_locked: live_snapshot.input_locked,
-        recovery_pending,
-        detail: reply.detail,
-    };
-    let sent = webrtc_slot
-        .send_control_prefer_p2p(peer, &message)
-        .await
-        .is_ok();
-    if sent {
-        mailbox.acknowledge_tracked_ack(action, live_snapshot, observed_generation);
-    }
-}
-
-/// 向主控端异步发送权威 `ControlMessage::SystemControlAck`（优先走活跃 WebRTC P2P `nndesk-ctrl`）。
-pub(crate) async fn send_system_control_ack(
-    peer: &IrohPeerTransport,
-    webrtc_slot: &WebRtcSessionSlot,
-    action: SystemControlKind,
-    accepted: bool,
-    detail: Option<String>,
-) {
-    let _ = webrtc_slot
-        .send_control_prefer_p2p(
-            peer,
-            &ControlMessage::SystemControlAck {
-                action,
-                accepted,
-                detail,
-            },
-        )
-        .await;
-}
-
-/// 桌面被控端显式主屏切屏在持有 `runner_op_lock` 下的最小执行依赖包，供控制面与回归测试复用同一套生产锁序。
-pub(crate) struct ExplicitSwitchArgs<'a> {
-    pub(crate) runner_op_lock: &'a tokio::sync::Mutex<()>,
-    pub(crate) orchestrator: &'a nndesk_application::HostSessionOrchestrator,
-    pub(crate) session_id: nndesk_domain::SessionId,
-    pub(crate) subordinate_runners: &'a crate::host_pumps::subordinate::SubordinateDisplayMap,
-    pub(crate) media_runner: &'a std::sync::Mutex<Option<nndesk_media::HostMediaRunner>>,
-    pub(crate) capture_backend: &'static str,
-    pub(crate) webrtc_slot: &'a WebRtcSessionSlot,
-    pub(crate) peer: &'a Arc<IrohPeerTransport>,
-}
-
-/// 在持有 `runner_op_lock` 下执行桌面被控端显式主屏切屏：先按 `(display_id, expected_revision)` 复核编排器逻辑目标，
-/// 退订副屏后二次复核，再消费真实确认的 `actual_display_id` 原子提交并推送权威 `NegotiateStream`。
-pub(crate) async fn run_locked_explicit_display_switch(
-    args: ExplicitSwitchArgs<'_>,
-    display_id: u16,
-    expected_revision: u64,
-) {
-    let _runner_guard = args.runner_op_lock.lock().await;
-    if args
-        .orchestrator
-        .session_negotiated_if_explicit_display_selection(
-            args.session_id,
-            display_id,
-            expected_revision,
-        )
-        .is_none()
-    {
-        tracing::debug!(
-            session_id = %args.session_id,
-            display_id,
-            expected_revision,
-            "桌面被控端显式切屏获得 runner_op_lock 前已被更新目标取代或会话已结束，跳过物理切屏"
-        );
-        return;
-    }
-    args.subordinate_runners
-        .unsubscribe_display(display_id)
-        .await;
-    // 退订副屏的异步关闭窗口内可能已被更新切屏目标取代或会话结束，必须二次复核后再发起物理切屏。
-    if args
-        .orchestrator
-        .session_negotiated_if_explicit_display_selection(
-            args.session_id,
-            display_id,
-            expected_revision,
-        )
-        .is_none()
-    {
-        tracing::debug!(
-            session_id = %args.session_id,
-            display_id,
-            expected_revision,
-            "桌面被控端显式切屏退订副屏后已被更新目标取代或会话已结束，跳过物理切屏"
-        );
-        return;
-    }
-    match args
-        .subordinate_runners
-        .confirm_primary_display_switch(display_id, args.capture_backend)
-        .await
-    {
-        Ok(actual_display_id) => {
-            if let Some(latest_neg) = args
-                .orchestrator
-                .confirm_explicit_display_switch_if_matches(
-                    args.session_id,
-                    display_id,
-                    expected_revision,
-                    actual_display_id,
-                )
-            {
-                let msg = ControlMessage::NegotiateStream(latest_neg);
-                let _ = args
-                    .webrtc_slot
-                    .send_control_prefer_p2p(args.peer, &msg)
-                    .await;
-            }
-        }
-        Err(err) => {
-            let actual_id = args
-                .media_runner
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
-                .map(|runner| runner.active_display_id());
-            if actual_id.is_none() {
-                // 物理运行器在切屏失败结算前已消失，仅当逻辑目标与修订号仍为本次请求时清理排队标记。
-                args.orchestrator
-                    .clear_pending_explicit_display_selection_if_revision(
-                        args.session_id,
-                        display_id,
-                        expected_revision,
-                    );
-            }
-            if let Some(actual_display_id) = actual_id
-                && let Some(restored_neg) = args
-                    .orchestrator
-                    .reconcile_explicit_display_switch_if_matches(
-                        args.session_id,
-                        display_id,
-                        expected_revision,
-                        actual_display_id,
-                    )
-            {
-                if let Some(latest_neg) = args
-                    .orchestrator
-                    .session_negotiated_if_explicit_display_selection(
-                        args.session_id,
-                        restored_neg.display_id,
-                        expected_revision,
-                    )
-                {
-                    let msg = ControlMessage::NegotiateStream(latest_neg);
-                    let _ = args
-                        .webrtc_slot
-                        .send_control_prefer_p2p(args.peer, &msg)
-                        .await;
-                }
-                tracing::warn!(%err, display_id, expected_revision, actual_display_id, "确认主屏切屏失败，已回退逻辑目标至实际采集屏");
-            } else {
-                tracing::warn!(%err, display_id, expected_revision, actual_id = ?actual_id, "确认主屏切屏失败，跳过回退（可能已被更新切屏取代或无活跃运行器）");
-            }
-        }
-    }
-}
+#[path = "host_control_switch.rs"]
+mod display_switch;
+pub(crate) use display_switch::{ExplicitSwitchArgs, run_locked_explicit_display_switch};
 
 /// 分发通过编排器权限校验后的控制消息异步 OS/媒体副作用；所有耗时操作均下沉至独立后台任务以保持 Plane 0 零阻塞。
 /// 应用质量和窗口命令不得复用桌面媒体管线，仅共享剪贴板处理。

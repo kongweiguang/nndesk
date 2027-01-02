@@ -98,7 +98,7 @@ impl SubordinateDisplayMap {
         handoff: SubordinateHandoffRequest<'_>,
     ) -> Result<
         (
-            super::super::media::StartedHostMedia,
+            StartedSubordinateMedia,
             Option<nndesk_media::HostCaptureLeaseHandle>,
         ),
         AppError,
@@ -108,12 +108,13 @@ impl SubordinateDisplayMap {
             expected_runner_generation,
             expected_config_generation,
             task_id,
-            deps,
+            ops,
+            effective_prefer_hw,
             request,
             media_config,
             pool,
         } = handoff;
-        let prepared = prepare_host_media_encoder(deps, request, false).await?;
+        let prepared = ops.prepare_encoder(effective_prefer_hw, request).await?;
         let old_lease = {
             let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             let Some(entry) = guard.get(&display_id) else {
@@ -160,7 +161,10 @@ impl SubordinateDisplayMap {
                 }
             }
         }
-        match spawn_prepared_host_media_runner(deps, prepared, media_config, pool).await {
+        match ops
+            .spawn_prepared(effective_prefer_hw, prepared, media_config, pool)
+            .await
+        {
             Ok(started) => Ok((started, old_lease)),
             Err(err) => {
                 self.resume_subordinate_lease_if_current(
@@ -306,12 +310,12 @@ impl SubordinateDisplayMap {
             entry_cancel,
         } = job;
         let SubordinateRebuildRuntime {
-            deps,
+            ops,
             session_cancel,
             ..
         } = rebuild_runtime;
         let runtime = SubordinateRecoveryRuntime {
-            deps,
+            ops,
             peer,
             session_cancel,
         };
@@ -319,24 +323,19 @@ impl SubordinateDisplayMap {
             self.clear_rebuild_owner(display_id, task_id);
             return Ok(CandidateCommitOutcome::SupersededOrRemoved);
         }
-        let mut effective_deps = runtime.deps.clone();
-        effective_deps.prefer_hardware_encoder = target.prefer_hw;
-        effective_deps.prefer_vram_zero_copy =
-            effective_deps.prefer_vram_zero_copy && target.prefer_hw;
+        let effective_prefer_hw = runtime.ops.resolve_effective_prefer_hw(target.prefer_hw);
         let request = EncoderSelectionRequest::new(
             target.codec,
             target.enc_cfg.clone(),
-            target.prefer_hw,
+            effective_prefer_hw,
             target.peer_caps.supported_codecs.clone(),
             resolve_h264_profile_hint(&target.peer_caps),
         );
         let media_config =
             self.subordinate_media_config(display_id, target.enc_cfg.target_fps, &runtime.peer);
         #[cfg(target_os = "macos")]
-        let media_config = media_config.with_mac_capture_capabilities(
-            &runtime.deps.orchestrator.host_capabilities(),
-            &target.peer_caps,
-        );
+        let media_config = media_config
+            .with_mac_capture_capabilities(&runtime.ops.host_capabilities(), &target.peer_caps);
         let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
         let (started, suspended_old_lease) = match self
             .prepare_suspend_and_spawn_subordinate(SubordinateHandoffRequest {
@@ -344,7 +343,8 @@ impl SubordinateDisplayMap {
                 expected_runner_generation: previous_generation,
                 expected_config_generation,
                 task_id,
-                deps: &effective_deps,
+                ops: runtime.ops.as_ref(),
+                effective_prefer_hw,
                 request,
                 media_config,
                 pool,
@@ -397,7 +397,7 @@ impl SubordinateDisplayMap {
             requested_color_depth: target.enc_cfg.color_depth,
             codec: new_effective.codec,
             effective: new_effective,
-            prefer_hw: target.prefer_hw,
+            prefer_hw: effective_prefer_hw,
             enc_cfg: started.encoder_config,
             pending_sync: None,
             generation: new_generation,
