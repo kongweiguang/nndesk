@@ -57,6 +57,8 @@
   "desktop.device.wol_mac_missing": "This device has no WoL MAC address configured",
   "desktop.dialog.app_save_failed_title": "Failed to Save App",
   "desktop.dialog.ok": "OK",
+  "desktop.dialog.startup_failed_body": "{error}\n\nData directory: {data_dir}\nDiagnostic log: {log_path}",
+  "desktop.dialog.startup_failed_title": "nnDesk Failed to Start",
   "desktop.drivers.active_label": "Active · {name}",
   "desktop.drivers.audio_active_detail": "Active · {family} ({capture})",
   "desktop.drivers.audio_fallback_offline": "Preferred audio device offline; fell back to {family} ({capture})",

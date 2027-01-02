@@ -53,8 +53,13 @@ pub mod win_window_icon;
 pub mod win_window_ops;
 pub mod windowing;
 
-use std::time::Duration;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
+use chrono::Utc;
 use nndesk_application::ShutdownDeadline;
 use nndesk_infrastructure::DataDirLayout;
 use nndesk_transport::TransportEndpoint;
@@ -126,10 +131,9 @@ pub fn run_with_launch_mode(launch_mode: LaunchMode) {
     let layout = match DataDirLayout::resolve_default() {
         Ok(layout) => layout,
         Err(err) => {
-            eprintln!(
-                "{}",
-                nndesk_ui::i18n::tf("desktop.cli.data_dir_error", &[("error", &err.to_string())])
-            );
+            let msg =
+                nndesk_ui::i18n::tf("desktop.cli.data_dir_error", &[("error", &err.to_string())]);
+            report_fatal_startup_error(launch_mode, None, &msg);
             std::process::exit(1);
         }
     };
@@ -189,6 +193,7 @@ fn run_as_primary(
     let _installer_mutex_guard =
         nndesk_infrastructure::updater::acquire_windows_installer_app_mutex();
 
+    let data_root = layout.root().to_path_buf();
     let tokio_rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("nndesk-tokio")
@@ -196,13 +201,11 @@ fn run_as_primary(
     {
         Ok(rt) => rt,
         Err(err) => {
-            eprintln!(
-                "{}",
-                nndesk_ui::i18n::tf(
-                    "desktop.cli.tokio_init_error",
-                    &[("error", &err.to_string())]
-                )
+            let msg = nndesk_ui::i18n::tf(
+                "desktop.cli.tokio_init_error",
+                &[("error", &err.to_string())],
             );
+            report_fatal_startup_error(launch_mode, Some(&data_root), &msg);
             return false;
         }
     };
@@ -213,24 +216,22 @@ fn run_as_primary(
         tokio_rt
             .spawn(async move { runtime::DesktopRuntime::start(rt_handle, layout, false).await }),
     ) {
-        Ok(Ok(rt)) => rt,
+        Ok(Ok(rt)) => {
+            clear_startup_error_log(&data_root);
+            rt
+        }
         Ok(Err(err)) => {
-            error!("NNDesk 桌面端组合根启动失败：{err}");
-            eprintln!(
-                "{}",
-                nndesk_ui::i18n::tf("desktop.cli.startup_failed", &[("error", &err.to_string())])
-            );
+            let msg =
+                nndesk_ui::i18n::tf("desktop.cli.startup_failed", &[("error", &err.to_string())]);
+            report_fatal_startup_error(launch_mode, Some(&data_root), &msg);
             return false;
         }
         Err(err) => {
-            error!("NNDesk 桌面端组合根初始化任务异常终止：{err}");
-            eprintln!(
-                "{}",
-                nndesk_ui::i18n::tf(
-                    "desktop.cli.startup_panicked",
-                    &[("error", &err.to_string())]
-                )
+            let msg = nndesk_ui::i18n::tf(
+                "desktop.cli.startup_panicked",
+                &[("error", &err.to_string())],
             );
+            report_fatal_startup_error(launch_mode, Some(&data_root), &msg);
             return false;
         }
     };
@@ -274,6 +275,110 @@ fn run_as_primary(
     tokio_rt.shutdown_timeout(Duration::from_secs(2));
     drop(single_instance);
     true
+}
+
+/// 返回桌面端启动致命错误诊断日志路径（置于数据根目录，便于双击无控制台启动后排查）。
+pub fn startup_error_log_path(data_root: &Path) -> PathBuf {
+    data_root.join("startup-error.log")
+}
+
+/// 覆盖写入最近一次致命启动错误诊断日志，避免多次重试导致文件无限膨胀。
+pub fn write_startup_error_log(data_root: &Path, message: &str) -> Option<PathBuf> {
+    if fs::create_dir_all(data_root).is_err() {
+        return None;
+    }
+    let path = startup_error_log_path(data_root);
+    let content = format!(
+        "time: {}\nversion: {}\nerror: {message}\n",
+        Utc::now().to_rfc3339(),
+        env!("CARGO_PKG_VERSION"),
+    );
+    fs::write(&path, content).ok()?;
+    Some(path)
+}
+
+/// 在启动成功后尽力清理历史 `startup-error.log`，避免遗留过期告警误导后续排查。
+pub fn clear_startup_error_log(data_root: &Path) {
+    let path = startup_error_log_path(data_root);
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// 组装启动失败弹窗正文；存在数据目录与诊断日志路径时附带可复制的排查位置。
+pub fn format_startup_error_dialog_body(
+    message: &str,
+    data_root: Option<&Path>,
+    log_path: Option<&Path>,
+) -> String {
+    match (data_root, log_path) {
+        (Some(dir), Some(log)) => nndesk_ui::i18n::tf(
+            "desktop.dialog.startup_failed_body",
+            &[
+                ("error", message),
+                ("data_dir", &dir.display().to_string()),
+                ("log_path", &log.display().to_string()),
+            ],
+        ),
+        _ => message.to_owned(),
+    }
+}
+
+/// 统一上报启动阶段致命错误：记录结构化日志、stderr、诊断日志，并在 Windows 无控制台双击场景弹窗。
+fn report_fatal_startup_error(launch_mode: LaunchMode, data_root: Option<&Path>, message: &str) {
+    error!("{message}");
+    eprintln!("{message}");
+    let log_path = data_root.and_then(|dir| write_startup_error_log(dir, message));
+    #[cfg(target_os = "windows")]
+    {
+        let body = format_startup_error_dialog_body(message, data_root, log_path.as_deref());
+        maybe_show_windows_startup_error_dialog(launch_mode, &body);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (launch_mode, log_path);
+}
+
+/// 仅在交互式启动且 stderr 未绑定控制台/管道/文件（如资源管理器双击 GUI 程序）时弹出错误框，
+/// 避免终端运行或 CI/E2E 自动化测试被模态 `MessageBoxW` 阻塞。
+#[cfg(target_os = "windows")]
+fn maybe_show_windows_startup_error_dialog(launch_mode: LaunchMode, body: &str) {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr::null_mut};
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType},
+        System::Console::{GetStdHandle, STD_ERROR_HANDLE},
+        UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW},
+    };
+
+    if launch_mode != LaunchMode::Interactive
+        || std::env::var_os("NNDESK_DISABLE_STARTUP_DIALOG").is_some()
+        || std::env::var_os("CI").is_some()
+    {
+        return;
+    }
+    let forced = std::env::var_os("NNDESK_FORCE_STARTUP_DIALOG").is_some();
+    let detached_stderr = unsafe {
+        let handle = GetStdHandle(STD_ERROR_HANDLE);
+        handle.is_null()
+            || handle == INVALID_HANDLE_VALUE
+            || GetFileType(handle) == FILE_TYPE_UNKNOWN
+    };
+    if !forced && !detached_stderr {
+        return;
+    }
+    let title = nndesk_ui::i18n::t("desktop.dialog.startup_failed_title");
+    let to_wide =
+        |text: &str| -> Vec<u16> { OsStr::new(text).encode_wide().chain(Some(0)).collect() };
+    let title_wide = to_wide(title);
+    let body_wide = to_wide(body);
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            body_wide.as_ptr(),
+            title_wide.as_ptr(),
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+        );
+    }
 }
 
 /// 初始化默认 `tracing-subscriber` 环境日志过滤（优先读取 `RUST_LOG`，默认 `info`）。

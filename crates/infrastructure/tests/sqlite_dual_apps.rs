@@ -9,7 +9,7 @@ use nndesk_domain::{
     QuickAppLaunchMode::{self, DesktopQuick, StandaloneApp},
     QuickLaunchApp,
 };
-use nndesk_infrastructure::{InfraError, SqliteDeviceRepository};
+use nndesk_infrastructure::{CURRENT_DEVICE_DB_SCHEMA_VERSION, InfraError, SqliteDeviceRepository};
 use rusqlite::Connection;
 use uuid::Uuid;
 
@@ -39,7 +39,7 @@ fn device() -> Device {
     .unwrap()
 }
 
-/// 校验规范 Schema v1 拒绝高于当前支持版本的库文件，且双列表重开后保持完整。
+/// 校验规范 Schema v5 拒绝高于当前支持版本的库文件，且双列表重开后保持完整。
 #[tokio::test]
 async fn rejects_future_schema_and_persists_dual_app_lists() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -55,7 +55,10 @@ async fn rejects_future_schema_and_persists_dual_app_lists() -> TestResult {
     drop(repo);
 
     let repo = SqliteDeviceRepository::open(&path)?;
-    assert_eq!(repo.schema_version().await?, 1);
+    assert_eq!(
+        repo.schema_version().await?,
+        CURRENT_DEVICE_DB_SCHEMA_VERSION
+    );
     let current = repo.get_device(saved.id).await?.unwrap();
     assert_eq!(current.last_app_tab, StandaloneApp);
     assert_eq!(current.quick_apps.len(), 2);
@@ -63,13 +66,13 @@ async fn rejects_future_schema_and_persists_dual_app_lists() -> TestResult {
     drop(repo);
 
     let conn = Connection::open(&path)?;
-    conn.execute_batch("PRAGMA user_version=2")?;
+    conn.execute_batch("PRAGMA user_version=6")?;
     drop(conn);
     assert!(matches!(
         SqliteDeviceRepository::open(path),
         Err(InfraError::UnsupportedSchemaVersion {
-            found: 2,
-            supported: 1,
+            found: 6,
+            supported: CURRENT_DEVICE_DB_SCHEMA_VERSION,
             ..
         })
     ));

@@ -1,8 +1,8 @@
-//! 设备簿 SQLite 规范 Schema v1 初始化与结构校验。
+//! 设备簿 SQLite Schema v5 初始化、旧版 v1~v4 无损收敛与结构校验。
 //!
-//! 设计取舍：发布前收口为单一规范 Schema v1（`PRAGMA user_version = 1`），移除历史 V1→V4 渐进
-//! `ALTER TABLE` 阶梯与 `.v2.bak` 快照逻辑；同时去除 `UNIQUE` / 主键前缀已覆盖的冗余索引，
-//! 并补齐 `account_devices(device_id)` 外键索引以加速级联删除与孤儿清理。
+//! 设计取舍：`v0.1.62` 曾将版本号从 `v4` 回调至 `v1` 导致旧库被误判为未来版本拒绝打开；
+//! 现统一推进至 `v5`（`PRAGMA user_version = 5`），在单一写锁事务内幂等补齐缺失表/列、
+//! 归一化旧 `v4` 遗留的 `'legacy_unknown'` 来源值并清理冗余索引，同时仍严格拒绝 `> 5` 的未来版本。
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::{CURRENT_DEVICE_DB_SCHEMA_VERSION, InfraError};
 
-const CANONICAL_SCHEMA_V1_DDL: &str = "
+const CANONICAL_TABLES_DDL: &str = "
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
     description TEXT NOT NULL,
@@ -79,7 +79,9 @@ CREATE TABLE IF NOT EXISTS account_devices (
     online INTEGER NOT NULL DEFAULT 0 CHECK (online IN (0, 1)),
     synced_at TEXT NOT NULL,
     PRIMARY KEY (server_url, user_id, endpoint_id)
-);
+);";
+
+const CANONICAL_INDEXES_DDL: &str = "
 CREATE INDEX IF NOT EXISTS idx_devices_favorite_group
     ON devices(favorite DESC, group_name, name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_presets_device_order
@@ -112,7 +114,7 @@ pub(super) fn read_schema_version(conn: &Connection) -> Result<u32, InfraError> 
     Ok(version)
 }
 
-/// 在写锁事务内初始化规范 Schema v1 并核验全部核心表与关键列存在。
+/// 在写锁事务内初始化或无损收敛旧版 v1~v4 至规范 Schema v5，并核验全部核心表与关键列存在。
 ///
 /// 并发约束：先设置 `busy_timeout` 再只读检查 `user_version`（拒绝未来版本前不修改库文件），
 /// 且对首次冷启动建库时 `PRAGMA journal_mode=WAL` 可能瞬时返回的 `SQLITE_BUSY` 做有界重试。
@@ -153,20 +155,7 @@ pub(super) fn migrate_schema(conn: &mut Connection, _path: &Path) -> Result<(), 
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(migration_error)?;
         if read_schema_version(&tx)? < CURRENT_DEVICE_DB_SCHEMA_VERSION {
-            tx.execute_batch(CANONICAL_SCHEMA_V1_DDL)
-                .map_err(migration_error)?;
-            tx.execute(
-                "INSERT OR IGNORE INTO schema_migrations(version, description, applied_at)
-                 VALUES (?1, ?2, ?3)",
-                rusqlite::params![
-                    CURRENT_DEVICE_DB_SCHEMA_VERSION,
-                    "canonical devices schema v1 with account_devices FK index and two-state provenance",
-                    Utc::now().to_rfc3339(),
-                ],
-            )
-            .map_err(migration_error)?;
-            tx.pragma_update(None, "user_version", CURRENT_DEVICE_DB_SCHEMA_VERSION)
-                .map_err(migration_error)?;
+            converge_schema_to_current(&tx)?;
         }
         tx.commit().map_err(migration_error)?;
     }
@@ -188,6 +177,81 @@ pub(super) fn migrate_schema(conn: &mut Connection, _path: &Path) -> Result<(), 
     )
     .map_err(migration_error)?;
     Ok(())
+}
+
+/// 将新库（v0）或历史存量库（旧 v1~v4 与 v0.1.62 规范 v1）原子收敛至规范 Schema v5。
+///
+/// 顺序约束：必须先补齐缺失表与列、归一化旧 `v4` 的 `'legacy_unknown'` 来源值，
+/// 再移除旧 2 列/冗余索引并重建规范索引，避免对缺列 `device_quick_apps` 创建 3 列索引失败。
+fn converge_schema_to_current(tx: &rusqlite::Transaction<'_>) -> Result<(), InfraError> {
+    tx.execute_batch(CANONICAL_TABLES_DDL)
+        .map_err(migration_error)?;
+
+    for (table, column, alter_sql) in [
+        (
+            "devices",
+            "last_app_tab",
+            "ALTER TABLE devices ADD COLUMN last_app_tab TEXT NOT NULL DEFAULT 'desktop_quick';",
+        ),
+        (
+            "devices",
+            "local_provenance",
+            "ALTER TABLE devices ADD COLUMN local_provenance TEXT NOT NULL DEFAULT 'local';",
+        ),
+        (
+            "device_quick_apps",
+            "launch_mode",
+            "ALTER TABLE device_quick_apps ADD COLUMN launch_mode TEXT NOT NULL DEFAULT 'desktop_quick';",
+        ),
+        (
+            "device_quick_apps",
+            "app_id",
+            "ALTER TABLE device_quick_apps ADD COLUMN app_id TEXT;",
+        ),
+    ] {
+        if !table_has_column(tx, table, column)? {
+            tx.execute_batch(alter_sql).map_err(migration_error)?;
+        }
+    }
+
+    // 旧 v3→v4 迁移将存量行写入了 'legacy_unknown'，当前二态来源仅允许 'local' 与 'account_only'。
+    tx.execute_batch(
+        "UPDATE devices
+         SET local_provenance = 'local'
+         WHERE local_provenance NOT IN ('local', 'account_only');
+         DROP INDEX IF EXISTS idx_devices_endpoint_id;
+         DROP INDEX IF EXISTS idx_account_devices_scope;
+         DROP INDEX IF EXISTS idx_quick_apps_device_order;",
+    )
+    .map_err(migration_error)?;
+    tx.execute_batch(CANONICAL_INDEXES_DDL)
+        .map_err(migration_error)?;
+
+    tx.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, description, applied_at)
+         VALUES (?1, ?2, ?3)",
+        rusqlite::params![
+            CURRENT_DEVICE_DB_SCHEMA_VERSION,
+            "canonical devices schema v5 with seamless v1..v4 upgrade and two-state provenance",
+            Utc::now().to_rfc3339(),
+        ],
+    )
+    .map_err(migration_error)?;
+    tx.pragma_update(None, "user_version", CURRENT_DEVICE_DB_SCHEMA_VERSION)
+        .map_err(migration_error)?;
+    Ok(())
+}
+
+/// 参数化查询 `pragma_table_info` 检查指定列是否已存在，保证跨版本补列幂等可重入。
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, InfraError> {
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE LOWER(name) = LOWER(?2))",
+            rusqlite::params![table, column],
+            |row| row.get(0),
+        )
+        .map_err(migration_error)?;
+    Ok(exists)
 }
 
 /// 直接查询 `sqlite_master` 核验全部核心表存在，防止瞬时错误被元数据 API 误判为缺失表。
