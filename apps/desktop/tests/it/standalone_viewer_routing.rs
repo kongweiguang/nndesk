@@ -1,7 +1,7 @@
 //! 独立窗口路由以完整目录和连接代次为准。
 //! @author kongweiguang
 
-#[path = "../../src/standalone_viewer/routing.rs"]
+#[path = "../../src/viewer/standalone_viewer/routing.rs"]
 mod routing;
 
 use nndesk_proto::{RemoteAppWindowDescriptor, RemoteAppWindowKind, RemoteAppWindowState};

@@ -3,57 +3,69 @@
 //!
 //! @author kongweiguang
 
-pub mod acceptance_capturer;
-pub mod account_sync;
-mod app_catalog;
-pub mod desktop_prefs;
-pub mod device_hygiene;
-pub mod file_browser_client;
-pub mod host_bulk;
-pub mod host_control;
-pub mod host_control_os;
-pub mod host_ext_handlers;
-pub mod host_file_security;
-pub mod host_file_transfer_io;
-pub mod host_fs_browser;
-pub mod host_net_diag;
-pub mod host_pumps;
-pub mod host_service;
-pub mod link_diagnostics_bridge;
-#[cfg(target_os = "macos")]
-mod mac_window_ops;
-pub mod peer_credentials;
-pub mod port_forward_runtime;
+pub mod account;
+pub mod embedded_host;
+pub mod platform_shell;
 pub mod runtime;
-pub mod server_client;
-pub mod service_host_client;
-pub mod session_bridge;
-pub mod session_device_prefs;
-pub mod session_window_bounds;
-pub mod shared_peer;
-pub mod single_instance;
-mod standalone_viewer;
-pub mod terminal_client;
-pub mod transfer_manager;
-pub mod tray;
+pub mod tools;
 pub mod ui_bridge;
-pub mod update_manager;
-pub mod viewer_clock_sync;
-pub mod viewer_force_relay;
-pub mod viewer_pumps;
-pub mod viewer_session;
-pub mod viewer_virtual_files;
-pub mod viewer_wire_seq;
-pub mod virtual_clip_bridge;
-pub mod win_cursor_lock;
-pub mod win_key_hook;
-pub mod win_key_message;
-pub mod win_taskbar_identity;
-#[cfg(target_os = "windows")]
-pub mod win_video_surface;
-pub mod win_window_icon;
-pub mod win_window_ops;
+pub mod viewer;
 pub mod windowing;
+
+// 下沉至 `nndesk-client` / `nndesk-agent` / `nndesk-platform` 的共用模块兼容导出。
+pub use nndesk_agent::file_transfer_io as host_file_transfer_download;
+pub use nndesk_agent::fs_browser as host_fs_browser;
+pub use nndesk_agent::{acceptance_capturer, host_file_security};
+
+/// 共享传输适配器与平台辅助兼容导出（单一真值实现位于 `nndesk-agent` / `nndesk-client`）。
+pub mod shared_peer {
+    pub use nndesk_agent::loopback_peer::{
+        SelfLoopbackPeerTransport, build_self_loopback_target, enrich_peer_address_with_hints,
+        is_access_denied_or_uac_reason,
+    };
+    pub use nndesk_agent::shared_peer::{
+        SharedPeerTransport, current_device_os, detect_os_hostname, display_infos_to_descriptors,
+        format_media_start_failure, generate_pin_entropy, now_unix_us,
+        resolve_effective_device_name,
+    };
+    pub use nndesk_client::device_hygiene::extract_local_physical_unicast_ips;
+}
+pub use nndesk_client::clock_sync as viewer_clock_sync;
+pub use nndesk_client::device_prefs as session_device_prefs;
+pub use nndesk_client::wire_seq as viewer_wire_seq;
+pub use nndesk_client::{
+    app_catalog, device_hygiene, mouse_coalescer, peer_credentials,
+    port_forward as port_forward_runtime,
+};
+pub use nndesk_platform::cloud::server_client;
+
+// 八大域模块平铺兼容导出（保持外部集成测试与跨模块 `crate::*` 引用零破坏）。
+pub use account::account_sync;
+pub use embedded_host::{
+    host_bulk, host_control, host_control_os, host_ext_handlers, host_file_transfer_io,
+    host_net_diag, host_pumps, host_service, service_host_client,
+};
+#[cfg(target_os = "macos")]
+pub use platform_shell::mac_window_ops;
+#[cfg(target_os = "macos")]
+pub use platform_shell::macos_cursor_lock;
+#[cfg(target_os = "windows")]
+pub use platform_shell::win_video_surface;
+#[cfg(target_os = "linux")]
+pub use platform_shell::x11_cursor_lock;
+pub use platform_shell::{
+    single_instance, tray, update_manager, win_cursor_lock, win_key_hook, win_key_message,
+    win_taskbar_identity, win_window_icon, win_window_ops,
+};
+pub use runtime::desktop_prefs;
+pub use tools::{
+    file_browser_client, link_diagnostics_bridge, terminal_client, transfer_manager,
+    virtual_clip_bridge,
+};
+pub use viewer::{
+    session_bridge, session_window_bounds, standalone_viewer, viewer_force_relay, viewer_pumps,
+    viewer_session, viewer_virtual_files,
+};
 
 use std::time::Duration;
 

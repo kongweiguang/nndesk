@@ -4,21 +4,21 @@
 //!
 //! @author kongweiguang
 
-#[path = "../runtime_bootstrap/mod.rs"]
+#[path = "runtime_bootstrap/mod.rs"]
 mod bootstrap;
-#[path = "../runtime_hw_codec.rs"]
+pub mod desktop_prefs;
+#[path = "runtime_hw_codec.rs"]
 mod hw_codec;
-#[path = "../runtime_lightweight/mod.rs"]
+#[path = "runtime_lightweight/mod.rs"]
 mod lightweight;
-#[path = "../service_host_codec.rs"]
-pub mod service_host_codec;
-#[path = "../runtime_session_address.rs"]
+pub use crate::embedded_host::service_host_codec;
+#[path = "runtime_session_address.rs"]
 mod session_address;
-#[path = "../runtime_sessions/mod.rs"]
+#[path = "runtime_sessions/mod.rs"]
 mod sessions;
 mod start;
 mod start_support;
-#[path = "../runtime_types/mod.rs"]
+#[path = "runtime_types/mod.rs"]
 mod types;
 
 pub use bootstrap::{LoadedVaultServiceSecrets, load_vault_service_secrets};

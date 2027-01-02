@@ -1,8 +1,6 @@
 //! 两种宿主共用的单应用目录权限门禁回归。@author kongweiguang
 
-#[path = "../../src/host_standalone_catalog_permission.rs"]
-mod permission;
-
+use nndesk_agent::host_standalone_catalog::permission;
 use nndesk_core::AppError;
 
 /// 观看模式必须明确拒绝且不能调用枚举闭包；完全控制保留正常结果。

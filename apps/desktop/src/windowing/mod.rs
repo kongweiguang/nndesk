@@ -3,20 +3,20 @@
 //!
 //! @author kongweiguang
 
-#[path = "../windowing_acceptance.rs"]
+#[path = "windowing_acceptance.rs"]
 mod acceptance;
 mod commands;
 mod console;
-#[path = "../windowing_macos_menu.rs"]
+#[path = "windowing_macos_menu.rs"]
 mod macos_menu;
 mod registry;
-#[path = "../windowing_sessions.rs"]
+#[path = "windowing_sessions.rs"]
 mod sessions;
-#[path = "../windowing_standalone/mod.rs"]
+#[path = "windowing_standalone/mod.rs"]
 mod standalone;
-#[path = "../windowing_surface.rs"]
+#[path = "windowing_surface.rs"]
 mod surface;
-#[path = "../windowing_terminals.rs"]
+#[path = "windowing_terminals.rs"]
 mod terminals;
 
 use std::{

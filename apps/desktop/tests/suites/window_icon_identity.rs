@@ -144,9 +144,13 @@ mod windows {
     fn no_icon_leaks() {
         const CHILD: &str = "NNDESK_ICON_TEST_CHILD";
         if std::env::var_os(CHILD).is_none() {
+            let test_name = format!(
+                "{}::no_icon_leaks",
+                module_path!().trim_start_matches("nndesk_desktop::")
+            );
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .env(CHILD, "1")
-                .args(["--exact", "win_window_icon::tests::windows::no_icon_leaks"])
+                .args(["--exact", &test_name])
                 .output()
                 .unwrap();
             let stdout = String::from_utf8_lossy(&result.stdout);

@@ -1,7 +1,7 @@
 //! 单应用请求策略和兼容性边界的回归覆盖。
 //! @author kongweiguang
 
-#[path = "../../src/standalone_viewer/policy.rs"]
+#[path = "../../src/viewer/standalone_viewer/policy.rs"]
 mod policy;
 
 use nndesk_core::ControlMessage;
