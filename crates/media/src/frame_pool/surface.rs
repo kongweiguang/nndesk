@@ -78,7 +78,8 @@ unsafe impl Send for MacPixelBufferSurface {}
 #[cfg(target_os = "macos")]
 unsafe impl Sync for MacPixelBufferSurface {}
 
-/// Windows 零拷贝硬件解码视频表面：直接持有 D3D11 解码输出 `ID3D11Texture2D` 与子资源切片。
+/// Windows 零拷贝硬件解码视频表面：直接持有 D3D11 解码输出 `ID3D11Texture2D` 与子资源切片，
+/// 以及可选的跨设备共享 DXGI 句柄、所属适配器 `LUID` 与 `IDXGIKeyedMutex` 消费者获取键值。
 #[cfg(windows)]
 #[derive(Clone, Debug)]
 pub struct D3d11SharedVideoSurface {
@@ -92,12 +93,23 @@ pub struct D3d11SharedVideoSurface {
     pub height: u32,
     pub is_hdr10: bool,
     pub is_chroma_444: bool,
+    /// 若已由解码器导出至 `D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX` 共享环纹理，则为对应共享句柄。
+    pub shared_handle: Option<u64>,
+    /// 源纹理所属 D3D11 设备对应的 `DXGI_ADAPTER_DESC::AdapterLuid` `(LowPart, HighPart)`。
+    pub adapter_luid: Option<(u32, i32)>,
+    /// 消费端调用 `IDXGIKeyedMutex::AcquireSync` 时应使用的同步键（生产端完成后释放的键）。
+    pub keyed_mutex_acquire_key: Option<u64>,
+    /// 消费端完成采样/Blit 后调用 `IDXGIKeyedMutex::ReleaseSync` 归还给生产端的同步键。
+    pub keyed_mutex_release_key: Option<u64>,
 }
 
 #[cfg(windows)]
 impl D3d11SharedVideoSurface {
-    /// 尝试导出底层纹理的共享 DXGI 句柄。
+    /// 尝试导出底层纹理的共享 DXGI 句柄（优先返回已导出的共享环句柄）。
     pub fn try_shared_handle(&self) -> Option<u64> {
+        if let Some(handle) = self.shared_handle.filter(|&h| h != 0) {
+            return Some(handle);
+        }
         use windows::{Win32::Graphics::Dxgi::IDXGIResource, core::Interface};
         let dxgi: IDXGIResource = self.texture.cast().ok()?;
         let handle = unsafe { dxgi.GetSharedHandle().ok()? };

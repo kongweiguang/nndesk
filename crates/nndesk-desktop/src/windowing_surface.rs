@@ -12,62 +12,29 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, OnceLock},
-};
+use nndesk_media::frame_pool::DecodedSurface;
 
-use nndesk_domain::SessionId;
-use nndesk_media::{AtomicLatestFrameSlot, frame_pool::DecodedSurface};
+pub(crate) use crate::viewer_session::LiveViewerSession;
 
-type SurfaceSlotMap = HashMap<(SessionId, u16), Arc<AtomicLatestFrameSlot<DecodedSurface>>>;
-
-/// 全局按 `(SessionId, display_id)` 隔离的零拷贝解码表面帧槽注册表。
-fn surface_slot_registry() -> &'static Mutex<SurfaceSlotMap> {
-    static REGISTRY: OnceLock<Mutex<SurfaceSlotMap>> = OnceLock::new();
-    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// 为指定 `(session_id, display_id)` 绑定零拷贝 `DecodedSurface` 最新帧槽。
-#[allow(dead_code)]
-pub(crate) fn bind_surface_slot(
-    session_id: SessionId,
-    display_id: u16,
-    slot: Arc<AtomicLatestFrameSlot<DecodedSurface>>,
-) {
-    surface_slot_registry()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .insert((session_id, display_id), slot);
-}
-
-/// 非阻塞拉取指定 `(session_id, display_id)` 最新一帧零拷贝解码表面。
+/// 非阻塞拉取指定 `(session_id, secondary_display_id)` 最新一帧零拷贝解码表面。
 pub(crate) fn take_latest_surface(
-    session_id: SessionId,
-    display_id: u16,
+    session_id: nndesk_domain::SessionId,
+    secondary_display_id: Option<u16>,
 ) -> Option<DecodedSurface> {
-    let slot = surface_slot_registry()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .get(&(session_id, display_id))
-        .cloned()?;
-    slot.take_latest()
+    LiveViewerSession::take_latest_surface(session_id, secondary_display_id)
 }
 
 /// 在窗口关闭或流退订时注销对应帧槽，防止跨会话句柄或显存表面泄漏。
-pub(crate) fn remove_surface_slot(session_id: SessionId, display_id: u16) {
-    surface_slot_registry()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(&(session_id, display_id));
+pub(crate) fn remove_surface_slot(
+    session_id: nndesk_domain::SessionId,
+    secondary_display_id: Option<u16>,
+) {
+    LiveViewerSession::remove_surface_slot(session_id, secondary_display_id);
 }
 
 /// 窗口关闭主会话时清理该会话下的全部零拷贝解码表面帧槽。
-pub(crate) fn remove_all_surface_slots_for_session(session_id: SessionId) {
-    surface_slot_registry()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .retain(|(sid, _), _| *sid != session_id);
+pub(crate) fn remove_all_surface_slots_for_session(session_id: nndesk_domain::SessionId) {
+    LiveViewerSession::remove_all_surface_slots_for_session(session_id);
 }
 
 /// 单个远程会话窗口持有的原生零拷贝视频表面呈现器状态。
@@ -192,13 +159,7 @@ impl WindowNativeSurfaceState {
                         return SurfaceDispatchOutcome::SkippedNative { state_changed };
                     };
                     let _ = presenter.sync_viewport(vp);
-                    match presenter.present_d3d11_texture(
-                        &win.texture,
-                        win.array_slice,
-                        win.width,
-                        win.height,
-                        win.is_hdr10,
-                    ) {
+                    match presenter.present_shared_surface(&win) {
                         Ok(true) => {
                             let _ = presenter.set_visible(true);
                             let res = (win.width, win.height);
@@ -234,15 +195,20 @@ impl WindowNativeSurfaceState {
 mod tests {
     use super::*;
     use nndesk_application::ports::media::{DecodedFrame, PixelFormat};
+    use nndesk_domain::SessionId;
+    use nndesk_media::AtomicLatestFrameSlot;
+    use std::sync::Arc;
 
-    /// 校验 `CpuBgra` 回退、帧槽注册/清理以及 `WindowNativeSurfaceState` 状态转换不变量。
+    /// 校验 `CpuBgra` 回退、主/副屏帧槽隔离、清理以及 `WindowNativeSurfaceState` 状态转换不变量。
     #[test]
     fn surface_slot_lifecycle_and_cpu_fallback() {
         let sid = SessionId::new();
-        let slot = Arc::new(AtomicLatestFrameSlot::new());
-        bind_surface_slot(sid, 0, Arc::clone(&slot));
-        let frame = DecodedFrame {
-            frame_seq: 42,
+        let primary_slot = Arc::new(AtomicLatestFrameSlot::new());
+        let secondary_slot = Arc::new(AtomicLatestFrameSlot::new());
+        LiveViewerSession::bind_surface_slot(sid, None, Arc::clone(&primary_slot));
+        LiveViewerSession::bind_surface_slot(sid, Some(1), Arc::clone(&secondary_slot));
+        let make_frame = |seq| DecodedFrame {
+            frame_seq: seq,
             capture_timestamp_us: 1,
             decode_time_us: 1,
             width: 2,
@@ -251,8 +217,13 @@ mod tests {
             pixel_format: PixelFormat::Bgra8,
             data: vec![0; 16],
         };
-        let _ = slot.push(DecodedSurface::CpuBgra(frame));
-        let taken = take_latest_surface(sid, 0).expect("take surface");
+        let _ = primary_slot.push(DecodedSurface::CpuBgra(make_frame(42)));
+        let _ = secondary_slot.push(DecodedSurface::CpuBgra(make_frame(99)));
+        assert_eq!(
+            take_latest_surface(sid, Some(1)).expect("sec").frame_seq(),
+            99
+        );
+        let taken = take_latest_surface(sid, None).expect("take primary surface");
         let mut state = WindowNativeSurfaceState::default();
         match state.dispatch_surface(
             taken,
@@ -265,7 +236,18 @@ mod tests {
             _ => panic!("expected CpuBgra fallback"),
         }
         assert!(!state.is_native_active());
+        remove_surface_slot(sid, Some(1));
+        assert!(take_latest_surface(sid, Some(1)).is_none());
+        let _ = primary_slot.push(DecodedSurface::CpuBgra(make_frame(43)));
         remove_all_surface_slots_for_session(sid);
-        assert!(take_latest_surface(sid, 0).is_none());
+        assert!(take_latest_surface(sid, None).is_none());
+    }
+
+    #[test]
+    fn zero_copy_surface_slot_gate_matches_platform_capability() {
+        assert_eq!(
+            LiveViewerSession::should_enable_zero_copy_surface_slot(),
+            cfg!(target_os = "macos")
+        );
     }
 }

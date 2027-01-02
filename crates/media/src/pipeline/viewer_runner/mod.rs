@@ -7,9 +7,10 @@
 //! @author kongweiguang
 
 pub(crate) mod counters;
+mod spawn;
 
-pub(crate) use counters::SharedViewerCounters;
 pub use counters::ViewerMediaStats;
+pub(crate) use counters::{SharedCodecSwitchState, SharedViewerCounters};
 
 use std::{
     collections::VecDeque,
@@ -17,11 +18,11 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
 use nndesk_application::{
     AppError, ShutdownDeadline,
     ports::media::{DecodedFrame, EncodedFrame, VideoDecoder},
@@ -31,15 +32,14 @@ use nndesk_protocol::FrameFlags;
 use tracing::warn;
 
 use crate::{
-    codec::{DecoderFactory, annex_b::ParameterSetCache},
-    frame_pool::{AtomicLatestFrameSlot, DecodedSurface, FrameBufferPool},
+    codec::SurfaceVideoDecoder,
+    frame_pool::{AtomicLatestFrameSlot, DecodedSurface},
     pipeline::{
-        HighResTimerGuard, elevate_current_thread_priority, join_with_deadline,
+        join_with_deadline,
         viewer_codec_switch::{
-            CodecSwitchOutcome, CodecSwitchTracker, SharedCodecSwitchState, ViewerCommand,
-            ViewerDecodeRuntime, coalesce_pending_viewer_commands,
+            CodecSwitchOutcome, ViewerCommand, ViewerDecodeRuntime,
+            coalesce_pending_viewer_commands,
         },
-        viewer_recovery::ViewerIdrRecoveryState,
     },
 };
 
@@ -55,6 +55,10 @@ pub type ViewerIdrNeededCallback = Arc<dyn Fn() + Send + Sync>;
 /// 解码器原地重建闭包签名：输入 `(codec, prefer_hardware)` 返回全新解码器实例。
 pub type DecoderRebuilder =
     Box<dyn FnMut(VideoCodecKind, bool) -> Result<Box<dyn VideoDecoder>, AppError> + Send>;
+
+/// 零拷贝表面解码器原地重建闭包签名。
+pub type SurfaceDecoderRebuilder =
+    Box<dyn FnMut(VideoCodecKind, bool) -> Result<Box<dyn SurfaceVideoDecoder>, AppError> + Send>;
 
 /// 主控端独立解码 OS 线程运行器。
 pub struct ViewerMediaRunner {
@@ -72,142 +76,6 @@ pub struct ViewerMediaRunner {
 }
 
 impl ViewerMediaRunner {
-    /// 启动高优先级解码 OS 线程；连续解码失败 ≥3 次时默认通过 `DecoderFactory::create` 原地热重建解码器。
-    pub fn spawn(
-        decoder: Box<dyn VideoDecoder>,
-        input_queue_depth: usize,
-        recycle_pool: Option<FrameBufferPool>,
-    ) -> Result<Self, AppError> {
-        Self::spawn_with_rebuilder(
-            decoder,
-            input_queue_depth,
-            recycle_pool,
-            Box::new(|codec, prefer_hw| DecoderFactory::create(codec, prefer_hw).map(|(_, d)| d)),
-        )
-    }
-
-    /// 启动带自定义原地重建工厂的高优先级解码线程。
-    pub fn spawn_with_rebuilder(
-        decoder: Box<dyn VideoDecoder>,
-        input_queue_depth: usize,
-        recycle_pool: Option<FrameBufferPool>,
-        rebuilder: DecoderRebuilder,
-    ) -> Result<Self, AppError> {
-        let initial_prefer_hardware = decoder.is_hardware();
-        Self::spawn_internal(
-            Some(decoder),
-            initial_prefer_hardware,
-            input_queue_depth,
-            recycle_pool,
-            rebuilder,
-        )
-    }
-
-    /// 启动无初始解码器的懒启动解码线程：首个合法视频包到达后再按实际编码标准创建解码器。
-    /// 设计原因：初始协商为 HEVC 但本机 HEVC 解码器不可用时，仍能等待宿主降级后的 H.264 帧而非断开连接。
-    pub fn spawn_lazy(
-        prefer_hardware: bool,
-        input_queue_depth: usize,
-        recycle_pool: Option<FrameBufferPool>,
-    ) -> Result<Self, AppError> {
-        Self::spawn_lazy_with_rebuilder(
-            prefer_hardware,
-            input_queue_depth,
-            recycle_pool,
-            Box::new(|codec, prefer_hw| DecoderFactory::create(codec, prefer_hw).map(|(_, d)| d)),
-        )
-    }
-
-    /// 启动带自定义重建工厂的无初始解码器懒启动解码线程。
-    pub fn spawn_lazy_with_rebuilder(
-        prefer_hardware: bool,
-        input_queue_depth: usize,
-        recycle_pool: Option<FrameBufferPool>,
-        rebuilder: DecoderRebuilder,
-    ) -> Result<Self, AppError> {
-        Self::spawn_internal(
-            None,
-            prefer_hardware,
-            input_queue_depth,
-            recycle_pool,
-            rebuilder,
-        )
-    }
-
-    /// 统一启动解码线程：允许解码器延迟到首个匹配视频包到达时再创建。
-    fn spawn_internal(
-        decoder: Option<Box<dyn VideoDecoder>>,
-        initial_prefer_hardware: bool,
-        input_queue_depth: usize,
-        recycle_pool: Option<FrameBufferPool>,
-        rebuilder: DecoderRebuilder,
-    ) -> Result<Self, AppError> {
-        let (input_tx, input_rx) = bounded::<ViewerCommand>(input_queue_depth.max(2));
-        let latest_slot = Arc::new(AtomicLatestFrameSlot::<DecodedFrame>::new());
-        let latest_surface_slot = Arc::new(AtomicLatestFrameSlot::<DecodedSurface>::new());
-        let surface_slot_enabled = Arc::new(AtomicBool::new(false));
-        let needs_idr = Arc::new(AtomicBool::new(false));
-        let input_drop_flag = Arc::new(AtomicBool::new(false));
-        let on_idr_needed = Arc::new(Mutex::new(None));
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        let counters = Arc::new(SharedViewerCounters::new(initial_prefer_hardware));
-        counters.record_installed_codec(decoder.as_ref().map(|decoder| decoder.kind()));
-        let codec_switch_state = Arc::new(SharedCodecSwitchState::new());
-
-        let ctx = ViewerLoopContext {
-            input_rx,
-            input_drop_flag: Arc::clone(&input_drop_flag),
-            stop_flag: Arc::clone(&stop_flag),
-            runtime: ViewerDecodeRuntime {
-                decoder,
-                initial_prefer_hardware,
-                rebuilder,
-                latest_slot: Arc::clone(&latest_slot),
-                latest_surface_slot: Arc::clone(&latest_surface_slot),
-                surface_slot_enabled: Arc::clone(&surface_slot_enabled),
-                needs_idr: Arc::clone(&needs_idr),
-                on_idr_needed: Arc::clone(&on_idr_needed),
-                recycle_pool,
-                counters: Arc::clone(&counters),
-                codec_switch_state: Arc::clone(&codec_switch_state),
-                param_cache: ParameterSetCache::new(),
-                idr_guard: ViewerIdrRecoveryState::default(),
-                switch_tracker: CodecSwitchTracker::default(),
-                consecutive_errors: 0,
-                consecutive_none_packets: 0,
-                consecutive_none_idrs: 0,
-                consecutive_hw_rebuilds: 0,
-                last_presented_frame_seq: None,
-                lossless_still_active: false,
-                last_lossless_still_dims: None,
-            },
-        };
-        let join_handle = thread::Builder::new()
-            .name("nndesk-viewer-media".to_owned())
-            .spawn(move || {
-                #[cfg(windows)]
-                let _com_scope = crate::codec::win_mf_common::MediaThreadComScope;
-                let _timer_guard = HighResTimerGuard::acquire();
-                elevate_current_thread_priority();
-                run_viewer_loop(ctx);
-            })
-            .map_err(|err| AppError::Media(format!("启动主控端解码线程失败：{err}")))?;
-
-        Ok(Self {
-            input_tx,
-            latest_slot,
-            latest_surface_slot,
-            surface_slot_enabled,
-            needs_idr,
-            input_drop_flag,
-            on_idr_needed,
-            stop_flag,
-            counters,
-            codec_switch_state,
-            join_handle: Some(join_handle),
-        })
-    }
-
     /// 注册或更新解码需要 IDR 时的通知回调；若绑定前已处于等待 IDR 态则立即触发一次。
     pub fn set_on_idr_needed(&self, callback: ViewerIdrNeededCallback) {
         let immediate = Arc::clone(&callback);
@@ -428,11 +296,28 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
                     );
                     continue;
                 };
-                let decode_result = if let Some(pool) = &runtime.recycle_pool {
+                let surface_mode = runtime.surface_slot_enabled.load(Ordering::Acquire);
+                let decode_result = if surface_mode {
+                    if decoder.supports_zero_copy_surface() {
+                        // 原生 GPU 表面热路径：仅在驱动回退时按需分配临时缓冲，0 池争用 / 0 CPU 拷贝。
+                        let mut fallback_scratch = Vec::new();
+                        decoder.decode_surface(&packet, &mut fallback_scratch)
+                    } else if let Some(pool) = &runtime.recycle_pool {
+                        let mut pooled = pool.acquire_reusable_len(0);
+                        decoder.decode_surface(&packet, pooled.as_vec_mut())
+                    } else {
+                        let mut scratch = Vec::new();
+                        decoder.decode_surface(&packet, &mut scratch)
+                    }
+                } else if let Some(pool) = &runtime.recycle_pool {
                     let mut pooled = pool.acquire_reusable_len(0);
-                    decoder.decode_into(&packet, pooled.as_vec_mut())
+                    decoder
+                        .decode_into(&packet, pooled.as_vec_mut())
+                        .map(|opt| opt.map(DecodedSurface::CpuBgra))
                 } else {
-                    decoder.decode(&packet)
+                    decoder
+                        .decode(&packet)
+                        .map(|opt| opt.map(DecodedSurface::CpuBgra))
                 };
                 if let Some(reason) =
                     runtime.evaluate_decode_result(decode_result, &packet, pkt_is_idr)
@@ -461,4 +346,135 @@ fn run_viewer_loop(ctx: ViewerLoopContext) {
     }
     runtime.latest_slot.close();
     runtime.latest_surface_slot.close();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+    use nndesk_application::ports::media::PixelFormat;
+    use nndesk_protocol::{VideoFrameHeader, WireVideoCodec};
+
+    struct CountingSurfaceDecoder {
+        surface_calls: Arc<AtomicUsize>,
+        cpu_calls: Arc<AtomicUsize>,
+    }
+
+    impl VideoDecoder for CountingSurfaceDecoder {
+        fn kind(&self) -> VideoCodecKind {
+            VideoCodecKind::H264
+        }
+
+        fn is_hardware(&self) -> bool {
+            true
+        }
+
+        fn decode(&mut self, packet: &EncodedFrame) -> Result<Option<DecodedFrame>, AppError> {
+            let mut buf = Vec::new();
+            self.decode_into(packet, &mut buf)
+        }
+
+        fn decode_into(
+            &mut self,
+            packet: &EncodedFrame,
+            dst_bgra: &mut Vec<u8>,
+        ) -> Result<Option<DecodedFrame>, AppError> {
+            self.cpu_calls.fetch_add(1, Ordering::Relaxed);
+            dst_bgra.resize(16, 1);
+            Ok(Some(DecodedFrame {
+                frame_seq: packet.header.frame_seq,
+                capture_timestamp_us: 0,
+                decode_time_us: 5,
+                width: 2,
+                height: 2,
+                stride: 8,
+                pixel_format: PixelFormat::Bgra8,
+                data: std::mem::take(dst_bgra),
+            }))
+        }
+
+        fn flush(&mut self) {}
+    }
+
+    impl SurfaceVideoDecoder for CountingSurfaceDecoder {
+        fn supports_zero_copy_surface(&self) -> bool {
+            true
+        }
+
+        fn decode_surface(
+            &mut self,
+            packet: &EncodedFrame,
+            _dst_bgra: &mut Vec<u8>,
+        ) -> Result<Option<DecodedSurface>, AppError> {
+            self.surface_calls.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(DecodedSurface::CpuBgra(DecodedFrame {
+                frame_seq: packet.header.frame_seq,
+                capture_timestamp_us: 0,
+                decode_time_us: 3,
+                width: 2,
+                height: 2,
+                stride: 8,
+                pixel_format: PixelFormat::Bgra8,
+                data: vec![2; 16],
+            })))
+        }
+    }
+
+    fn key_pkt(seq: u64) -> EncodedFrame {
+        EncodedFrame {
+            header: VideoFrameHeader::new(
+                seq,
+                seq * 1000,
+                0,
+                WireVideoCodec::H264,
+                FrameFlags::empty().with(FrameFlags::KEY_FRAME),
+                4,
+            ),
+            payload: vec![0, 0, 0, 1],
+        }
+    }
+
+    /// 校验绑定 `latest_surface_slot` 时优先直驱 `decode_surface()` 且 `flush` 清空表面槽。
+    #[test]
+    fn surface_runner_routes_to_decode_surface_and_flushes_cleanly() {
+        let surface_calls = Arc::new(AtomicUsize::new(0));
+        let cpu_calls = Arc::new(AtomicUsize::new(0));
+        let dec = CountingSurfaceDecoder {
+            surface_calls: Arc::clone(&surface_calls),
+            cpu_calls: Arc::clone(&cpu_calls),
+        };
+        let mut runner = ViewerMediaRunner::spawn_surface_with_rebuilder(
+            Box::new(dec),
+            4,
+            None,
+            Box::new(|_, _| Err(AppError::Media("no rebuild".to_owned()))),
+        )
+        .expect("spawn_surface");
+        let slot = runner.latest_surface_slot();
+        assert!(runner.try_submit_encoded(key_pkt(1)));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let got = loop {
+            if let Some(s) = slot.take_latest() {
+                break s;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for surface");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(got.frame_seq(), 1);
+        assert_eq!(surface_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(cpu_calls.load(Ordering::Relaxed), 0);
+        assert!(runner.try_submit_encoded(key_pkt(2)));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while runner.stats().decoded_frames < 2 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        runner.request_flush();
+        assert!(slot.take_latest().is_none());
+        runner
+            .shutdown(ShutdownDeadline::from_timeout(Duration::from_secs(2)))
+            .expect("shutdown");
+        assert!(slot.is_closed());
+    }
 }

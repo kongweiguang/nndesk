@@ -340,28 +340,39 @@ pub(super) fn bind_decoder_idr_callback(
     }));
 }
 
-/// 在阻塞池创建单个 `ViewerMediaRunner` 解码线程；若初始协商解码器在本机创建失败，
-/// 退回按首包懒启动运行器而不是断开连接，等待宿主切换后的 H.264 协商或关键帧到达。
+/// 在阻塞池创建单个 `ViewerMediaRunner` 解码线程（平台就绪时直通 `SurfaceVideoDecoder` 零拷贝槽）；
+/// 若初始协商解码器创建失败，退回按首包懒启动运行器而不是断开连接。
 pub(super) async fn spawn_decoder_runner_blocking(
     codec: VideoCodecKind,
     prefer_hw: bool,
 ) -> Result<(bool, ViewerMediaRunner), AppError> {
+    let use_surface = LiveViewerSession::should_enable_zero_copy_surface_slot();
     tokio::task::spawn_blocking(move || {
-        let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
+        let pool = Some(FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES));
+        let depth = VIEWER_DECODE_QUEUE_DEPTH;
+        if use_surface {
+            return match DecoderFactory::create_surface(codec, prefer_hw) {
+                Ok((b, d)) => Ok((
+                    b.is_hardware(),
+                    ViewerMediaRunner::spawn_surface(d, depth, pool)?,
+                )),
+                Err(err) => {
+                    tracing::warn!(?codec, "初始零拷贝视频解码器创建失败，切换为懒启动：{err}");
+                    Ok((
+                        false,
+                        ViewerMediaRunner::spawn_lazy_surface(prefer_hw, depth, pool)?,
+                    ))
+                }
+            };
+        }
         match DecoderFactory::create(codec, prefer_hw) {
-            Ok((backend, decoder)) => {
-                let runner =
-                    ViewerMediaRunner::spawn(decoder, VIEWER_DECODE_QUEUE_DEPTH, Some(pool))?;
-                Ok::<_, AppError>((backend.is_hardware(), runner))
-            }
+            Ok((b, d)) => Ok((b.is_hardware(), ViewerMediaRunner::spawn(d, depth, pool)?)),
             Err(err) => {
                 tracing::warn!(?codec, "初始视频解码器创建失败，切换为按首包懒启动：{err}");
-                let runner = ViewerMediaRunner::spawn_lazy(
-                    prefer_hw,
-                    VIEWER_DECODE_QUEUE_DEPTH,
-                    Some(pool),
-                )?;
-                Ok::<_, AppError>((false, runner))
+                Ok((
+                    false,
+                    ViewerMediaRunner::spawn_lazy(prefer_hw, depth, pool)?,
+                ))
             }
         }
     })
@@ -407,7 +418,11 @@ pub(super) async fn dispatch_to_secondary_decoder(
         let prefer_hw = session.prefer_hardware_decoder();
         if let Ok((_, runner)) = spawn_decoder_runner_blocking(codec, prefer_hw).await {
             bind_decoder_idr_callback(&runner, idr_dispatcher, Some(display_id));
-            session.bind_display_slot(display_id, runner.latest_frame_slot());
+            if LiveViewerSession::should_enable_zero_copy_surface_slot() {
+                session.bind_display_surface_slot(display_id, runner.latest_surface_slot());
+            } else {
+                session.bind_display_slot(display_id, runner.latest_frame_slot());
+            }
             secondary_decoders
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())

@@ -125,19 +125,43 @@ pub(crate) fn publish_decoded_frame(
     recycle_pool: Option<&FrameBufferPool>,
     counters: &SharedViewerCounters,
 ) {
+    publish_decoded_surface(
+        DecodedSurface::CpuBgra(decoded),
+        encode_time_us,
+        latest_slot,
+        latest_surface_slot,
+        surface_slot_enabled,
+        recycle_pool,
+        counters,
+    );
+}
+
+/// 统一发布零拷贝 GPU 表面或 CPU `BGRA8` 帧，并对被覆写的 CPU 缓冲执行池回收。
+pub(crate) fn publish_decoded_surface(
+    surface: DecodedSurface,
+    encode_time_us: u32,
+    latest_slot: &AtomicLatestFrameSlot<DecodedFrame>,
+    latest_surface_slot: &AtomicLatestFrameSlot<DecodedSurface>,
+    surface_slot_enabled: &AtomicBool,
+    recycle_pool: Option<&FrameBufferPool>,
+    counters: &SharedViewerCounters,
+) {
     counters
         .last_encode_time_us
         .store(encode_time_us, Ordering::Relaxed);
     counters
         .last_decode_time_us
-        .store(decoded.decode_time_us, Ordering::Relaxed);
+        .store(surface.decode_time_us(), Ordering::Relaxed);
     counters.decoded_frames.fetch_add(1, Ordering::Relaxed);
     let overwritten_buf = if surface_slot_enabled.load(Ordering::Acquire) {
         latest_surface_slot
-            .push(DecodedSurface::CpuBgra(decoded))
+            .push(surface)
             .and_then(DecodedSurface::into_recyclable_cpu_buf)
     } else {
-        latest_slot.push(decoded).map(|old| old.data)
+        match surface {
+            DecodedSurface::CpuBgra(decoded) => latest_slot.push(decoded).map(|old| old.data),
+            _ => None,
+        }
     };
     if let Some(buf) = overwritten_buf {
         counters
@@ -164,6 +188,55 @@ pub(crate) fn rebuild_hardware_preference_order(
     } else {
         [false, false]
     }
+}
+
+/// 使用已缓存的 `VPS/SPS/PPS` 预热刚刚原地重建的新表面解码器，并在当前包自身为 IDR 时保持零拷贝重试。
+pub(crate) fn prime_rebuilt_surface_decoder(
+    decoder: &mut dyn crate::codec::SurfaceVideoDecoder,
+    codec: VideoCodecKind,
+    param_cache: &ParameterSetCache,
+    current_packet: &EncodedFrame,
+    current_has_idr: bool,
+    surface_mode: bool,
+) -> Option<DecodedSurface> {
+    if !surface_mode {
+        return prime_rebuilt_decoder(decoder, codec, param_cache, current_packet, current_has_idr)
+            .map(DecodedSurface::CpuBgra);
+    }
+    let param_prefix = param_cache.to_annex_b_parameter_sets(codec);
+    if current_has_idr {
+        let mut retry_payload = current_packet.payload.clone();
+        let summary = ParameterSetCache::new().inspect_and_update(codec, &retry_payload);
+        param_cache.ensure_parameter_sets_on_idr(codec, summary, &mut retry_payload);
+        let retry_pkt = EncodedFrame {
+            header: VideoFrameHeader {
+                payload_len: retry_payload.len() as u32,
+                ..current_packet.header
+            },
+            payload: retry_payload,
+        };
+        let mut scratch = Vec::new();
+        return decoder
+            .decode_surface(&retry_pkt, &mut scratch)
+            .ok()
+            .flatten();
+    }
+    if !param_prefix.is_empty() {
+        let ps_pkt = EncodedFrame {
+            header: VideoFrameHeader::new(
+                0,
+                current_packet.header.capture_timestamp_us,
+                current_packet.header.display_id,
+                WireVideoCodec::from_domain(codec),
+                FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT),
+                param_prefix.len() as u32,
+            ),
+            payload: param_prefix,
+        };
+        let mut scratch = Vec::new();
+        let _ = decoder.decode_surface(&ps_pkt, &mut scratch);
+    }
+    None
 }
 
 /// 使用已缓存的 `VPS/SPS/PPS` 预热刚刚原地重建的新解码器，并在当前包自身为 IDR 时立即重试解码。
