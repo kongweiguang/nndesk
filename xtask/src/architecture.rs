@@ -53,6 +53,7 @@ pub fn check(root: &Path) -> CheckResult<()> {
         &mut violations,
         &mut audit_warnings,
     );
+    source_policy::validate_layout_hygiene(workspace_root, &mut violations);
     validate_lock_graph(root, &mut violations);
 
     if !audit_warnings.is_empty() {

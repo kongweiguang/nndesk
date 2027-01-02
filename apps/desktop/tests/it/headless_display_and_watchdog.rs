@@ -549,15 +549,13 @@ fn desktop_vclip_mount_isolates_owner_tokens_and_cancels_active_source_on_withdr
     mount_b.withdraw();
     assert!(
         matches!(
-            nndesk_platform::platform::virtual_file_source::VirtualFileChunkSource::read_chunk(
+            nndesk_platform::virtual_file_source::VirtualFileChunkSource::read_chunk(
                 src_a.as_ref(),
                 0,
                 0,
                 64,
             ),
-            Err(
-                nndesk_platform::platform::virtual_file_source::VirtualFileError::Disconnected { .. }
-            )
+            Err(nndesk_platform::virtual_file_source::VirtualFileError::Disconnected { .. })
         ),
         "会话 B 撤回不得取消会话 A 的拉流源"
     );
@@ -566,13 +564,13 @@ fn desktop_vclip_mount_isolates_owner_tokens_and_cancels_active_source_on_withdr
     mount_a.withdraw();
     assert!(
         matches!(
-            nndesk_platform::platform::virtual_file_source::VirtualFileChunkSource::read_chunk(
+            nndesk_platform::virtual_file_source::VirtualFileChunkSource::read_chunk(
                 src_a.as_ref(),
                 0,
                 0,
                 64,
             ),
-            Err(nndesk_platform::platform::virtual_file_source::VirtualFileError::Cancelled { .. })
+            Err(nndesk_platform::virtual_file_source::VirtualFileError::Cancelled { .. })
         ),
         "会话 A 撤回必须立即触发 cancel_all 中止全部在途文件"
     );

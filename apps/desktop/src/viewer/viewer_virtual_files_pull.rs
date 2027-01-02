@@ -16,7 +16,7 @@ use nndesk_core::{
     BulkChannelKind,
     ports::transport::{BulkStream, PeerTransport},
 };
-use nndesk_platform::platform::virtual_file_source::VirtualFileError;
+use nndesk_platform::virtual_file_source::VirtualFileError;
 use nndesk_proto::TransferId;
 use nndesk_proto::{BulkFrame, FileTransferFrame};
 

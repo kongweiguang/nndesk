@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nndesk_platform::platform::virtual_file_source::VirtualFileChunkSource;
+use nndesk_platform::virtual_file_source::VirtualFileChunkSource;
 use nndesk_ui::OfferedRemoteFilesSummary;
 
 use super::build_virtual_descriptors;
@@ -26,7 +26,7 @@ impl crate::session_bridge::DesktopSessionBridge {
     /// - 只在真正成功入队/发送后才推进 `last_synced_clipboard_seq`。
     pub(crate) async fn paste_sync_now(&self) {
         use nndesk_core::ControlMessage;
-        use nndesk_platform::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
+        use nndesk_platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
         use std::sync::atomic::Ordering;
 
         if !self.session.clipboard_sync.load(Ordering::Relaxed) {
@@ -242,7 +242,7 @@ impl crate::session_bridge::DesktopSessionBridge {
         );
         let mut last_saved = None;
         for (idx, desc) in descriptors.iter().enumerate() {
-            let path = nndesk_platform::platform::mac_file_promise_drop::write_promised_file(
+            let path = nndesk_platform::mac_file_promise_drop::write_promised_file(
                 &dest_dir,
                 idx,
                 desc,

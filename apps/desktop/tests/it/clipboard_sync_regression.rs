@@ -1362,7 +1362,7 @@ impl ClipboardBackend for BarrierMixedDesktopBackend {
 /// `last_offered_file_seq = 10`；释放抢同步屏障后，会话仲裁锁必须拦截 `ClipboardUpdate`，绝不撤销挂载。
 #[tokio::test]
 async fn desktop_prepaste_arbiter_blocks_stale_text_after_concurrent_file_offer() -> TestResult {
-    use nndesk_platform::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
+    use nndesk_platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
 
     let temp = TempDir::new()?;
     let shared_file = temp.path().join("desktop_raced.txt");

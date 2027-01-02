@@ -564,7 +564,7 @@ impl nndesk_platform::ClipboardBackend for BarrierMixedStandaloneBackend {
 /// `last_offered_file_seq = 10`；释放抢同步屏障后，仲裁锁必须拦截 `ClipboardUpdate`，绝不撤销挂载。
 #[tokio::test]
 async fn standalone_prepaste_arbiter_blocks_stale_text_after_concurrent_file_offer() {
-    use nndesk_platform::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
+    use nndesk_platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
 
     let temp = tempfile::tempdir().expect("tempdir");
     let file_a = temp.path().join("raced.txt");

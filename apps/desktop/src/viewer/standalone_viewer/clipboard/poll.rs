@@ -25,7 +25,7 @@ pub(super) async fn paste_sync_with_clipboard(
     clipboard_send_arbiter: &tokio::sync::Mutex<()>,
     cancel: &CancellationToken,
 ) {
-    use nndesk_platform::platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
+    use nndesk_platform::clipboard_privacy::PRE_PASTE_SYNC_BUDGET;
 
     let seq_before_read = clipboard.change_sequence();
     let offered_file_seq = last_offered_file_seq.load(Ordering::Acquire);

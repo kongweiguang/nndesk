@@ -15,6 +15,42 @@ use serde_json::Value;
 /// 单文件物理行数硬上限（`apps/*/src/`、`crates/*/src/` 与 `xtask/src/`）。
 pub const MAX_SRC_FILE_LINES: usize = 500;
 
+/// `apps/desktop/src/` 顶层直接条目数硬上限，防止百文件平铺回潮。
+pub const MAX_DESKTOP_SRC_TOP_LEVEL_ENTRIES: usize = 12;
+
+/// 校验工作区目录整洁度不变量：`apps/desktop/src/` 顶层收敛且 `crates/platform/src/platform` 已永久移除。
+pub fn validate_layout_hygiene(workspace_root: &Path, violations: &mut Vec<String>) {
+    let desktop_src = workspace_root.join("apps/desktop/src");
+    if desktop_src.is_dir() {
+        match fs::read_dir(&desktop_src) {
+            Ok(entries) => {
+                let mut count = 0usize;
+                for entry in entries {
+                    if entry.is_ok() {
+                        count += 1;
+                    }
+                }
+                if count > MAX_DESKTOP_SRC_TOP_LEVEL_ENTRIES {
+                    violations.push(format!(
+                        "apps/desktop/src/ has {count} top-level entries (max {MAX_DESKTOP_SRC_TOP_LEVEL_ENTRIES}); keep modules grouped under domain directories"
+                    ));
+                }
+            }
+            Err(error) => {
+                violations.push(format!("cannot inspect {}: {error}", desktop_src.display()));
+            }
+        }
+    }
+
+    let nested_platform = workspace_root.join("crates/platform/src/platform");
+    if nested_platform.exists() {
+        violations.push(format!(
+            "forbidden nested directory {} exists; keep capability modules flat under crates/platform/src/",
+            nested_platform.display()
+        ));
+    }
+}
+
 /// 已清零三大编码禁令债务的包：违规立即阻断门禁；其余尚有 `#[async_trait]` 端口实现债务的包诚实记入审计告警。
 pub fn is_strict_policy_package(name: &str) -> bool {
     matches!(

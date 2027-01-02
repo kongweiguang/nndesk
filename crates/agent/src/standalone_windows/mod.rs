@@ -18,7 +18,7 @@ use nndesk_media::{
     },
 };
 use nndesk_net::AbrController;
-use nndesk_platform::platform::{
+use nndesk_platform::{
     DesktopKind, query_host_session_snapshot, win_window_discovery::WinWindowDiscoveryAdapter,
 };
 use nndesk_proto::{AppWindowPauseReason as Pause, RemoteAppWindowState as CatalogState};

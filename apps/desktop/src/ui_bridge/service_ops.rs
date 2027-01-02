@@ -233,7 +233,7 @@ pub(crate) fn schedule_self_relaunch_and_quit(
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
 
-        use nndesk_platform::platform::win_elevation::{
+        use nndesk_platform::win_elevation::{
             WindowsProcessElevationState, build_windows_relaunch_ps_encoded_command,
             current_process_elevation_state, launch_via_explorer_shell,
             resolve_windows_powershell_exe,

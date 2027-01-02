@@ -16,9 +16,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use nndesk_platform::platform::virtual_file_source::{
-    VirtualFileChunkSource, VirtualFileDescriptor,
-};
+use nndesk_platform::virtual_file_source::{VirtualFileChunkSource, VirtualFileDescriptor};
 use nndesk_proto::OfferedRemoteFile;
 
 pub(crate) type ClipboardPlacedSeqHook = Box<dyn FnOnce(Option<u64>) + Send + 'static>;
@@ -38,7 +36,7 @@ mod imp {
     };
 
     use crossbeam_channel::{Sender, bounded};
-    use nndesk_platform::platform::{
+    use nndesk_platform::{
         virtual_file_source::{VirtualFileChunkSource, VirtualFileDescriptor},
         win_virtual_file_drop::{VirtualFileClipboardSession, place_virtual_files_on_clipboard},
     };

@@ -3,7 +3,7 @@
 
 use super::*;
 use nndesk_core::ports::system::stable_app_id;
-use nndesk_platform::platform::win_apps::{running::normalize_win_path, standalone_target_path};
+use nndesk_platform::win_apps::{running::normalize_win_path, standalone_target_path};
 
 const NOTEPAD_PACKAGE: &str = "Microsoft.WindowsNotepad_8wekyb3d8bbwe";
 

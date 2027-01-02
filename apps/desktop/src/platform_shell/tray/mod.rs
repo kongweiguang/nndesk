@@ -72,7 +72,7 @@ pub struct DesktopTray {
 /// 必须由外层显式核验宿主在线，复用 `nndesk-platform` 内已有的 `zbus` 探针并在异常时 fail-closed。
 #[cfg(target_os = "linux")]
 fn is_sni_watcher_available() -> bool {
-    nndesk_platform::platform::linux_service::probe_status_notifier_watcher_available()
+    nndesk_platform::linux_service::probe_status_notifier_watcher_available()
 }
 
 impl DesktopTray {

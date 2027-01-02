@@ -90,10 +90,9 @@ pub(crate) fn spawn_control_rx_task(mut args: ControlRxArgs) -> JoinHandle<()> {
         push_mailbox.clone(),
     );
     let push_mailbox_cb = push_mailbox.clone();
-    let push_guard =
-        nndesk_platform::platform::PrivacyStatePushRegistration::new(Arc::new(move || {
-            push_mailbox_cb.request_sample()
-        }));
+    let push_guard = nndesk_platform::PrivacyStatePushRegistration::new(Arc::new(move || {
+        push_mailbox_cb.request_sample()
+    }));
     if let Some(rx) = primary_recovery_rx {
         let handle = spawn_primary_encoder_recovery_watcher(
             Arc::clone(&ctx),

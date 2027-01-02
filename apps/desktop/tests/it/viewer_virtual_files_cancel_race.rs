@@ -24,7 +24,7 @@ use nndesk_core::{
     ports::transport::{BulkStream, IncomingVideoFrame, PeerConnectionStats, PeerTransport},
 };
 use nndesk_desktop::viewer_virtual_files::Plane3VirtualFileChunkSource;
-use nndesk_platform::platform::virtual_file_source::{
+use nndesk_platform::virtual_file_source::{
     DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, VirtualFileChunkSource, VirtualFileError,
 };
 use nndesk_proto::{

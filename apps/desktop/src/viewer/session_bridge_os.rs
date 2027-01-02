@@ -154,7 +154,7 @@ pub fn reassert_hidden_cursor_if_active() {
         if should_reassert_macos_transparent_cursor(should_hide, applied, native_hide_failed())
             && is_gui_thread()
         {
-            nndesk_platform::platform::mac_cursor::apply_transparent_nscursor();
+            nndesk_platform::mac_cursor::apply_transparent_nscursor();
         }
     }
 }
@@ -419,8 +419,8 @@ fn macos_set_cursor_visible(visible: bool) -> bool {
         current_depth,
         hide_fn,
         show_fn,
-        nndesk_platform::platform::mac_cursor::apply_transparent_nscursor,
-        nndesk_platform::platform::mac_cursor::restore_arrow_and_invalidate_cursor_rects,
+        nndesk_platform::mac_cursor::apply_transparent_nscursor,
+        nndesk_platform::mac_cursor::restore_arrow_and_invalidate_cursor_rects,
     );
     MAC_HIDE_DEPTH.store(new_depth, Ordering::Release);
     confirmed

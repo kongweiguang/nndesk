@@ -31,7 +31,7 @@ use nndesk_core::{
     ports::transport::{BulkStream, PeerTransport},
     tools::{VirtualClipboardShelf, VirtualStreamCancelHandle, WindowedVirtualStreamReader},
 };
-use nndesk_platform::platform::virtual_file_source::{
+use nndesk_platform::virtual_file_source::{
     DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, VirtualFileChunkSource, VirtualFileDescriptor,
     VirtualFileError,
 };

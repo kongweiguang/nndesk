@@ -394,7 +394,7 @@ async fn supervisor_preserves_terminal_helper_across_uac_restarts_blocks_system_
 /// 且锁屏态查询失败（Unknown）不得被当成已解锁放行。
 #[test]
 fn terminal_helper_user_environment_rejects_systemprofile_and_unknown_lock_state() {
-    use nndesk_platform::platform::{
+    use nndesk_platform::{
         win_session::{SessionLockState, parse_session_lock_state},
         win_user_process::{
             UserEnvironmentSnapshot, ensure_session_unlocked_for_launch,

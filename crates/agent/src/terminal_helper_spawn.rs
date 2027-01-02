@@ -150,7 +150,7 @@ pub(super) fn spawn_strict_user_terminal_helper(
     let _ = build_worker_command_line(exe_path, &args)?;
     // 由基础设施层统一创建登录用户环境块、解析用户 Profile 工作目录与 `CREATE_UNICODE_ENVIRONMENT` 启动，
     // 保留上方严格非 SYSTEM SID 校验与一次性令牌复制边界。
-    let launched = nndesk_platform::platform::win_user_process::spawn_process_with_primary_token(
+    let launched = nndesk_platform::win_user_process::spawn_process_with_primary_token(
         primary_token.0,
         exe_path,
         &args,

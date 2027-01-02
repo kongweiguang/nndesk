@@ -2,8 +2,7 @@
 //! 跨平台双向防回环剪贴板（含 >4MiB 大图压缩/分块与文件列表）、Wake-on-LAN 魔术包、
 //! IddCx 多槽位虚拟显示器、分辨率/DPI 记忆联动、防窥保护幕、虚拟麦克风崩溃安全路由与持久化 PTY 池。
 //!
-//! 目录结构已扁平收敛为 11 个垂直能力目录 + `adapters.rs` + `unsupported.rs`（移除冗余 `src/platform/` 层）；
-//! 在外部工作区 crate 迁移完毕前暂时保留 `#[doc(hidden)] pub mod platform` 兼容别名。
+//! 目录结构已扁平收敛为 11 个垂直能力目录 + `adapters.rs` + `unsupported.rs`（已永久移除冗余 `src/platform/` 层）。
 //!
 //! @author kongweiguang
 
@@ -31,14 +30,9 @@ pub mod vault;
 #[cfg(feature = "desktop")]
 pub mod window_host;
 
-// 兼容别名：供尚未切换路径的工作区 crate 在 Wave 5C 合并前平稳编译。
+// 兼容别名：保留既有 `storage`/`security` 模块名。
 pub use store as storage;
 pub use vault as security;
-
-#[doc(hidden)]
-pub mod platform {
-    pub use crate::*;
-}
 
 // ── 扁平兼容模块路径重导出 ──
 

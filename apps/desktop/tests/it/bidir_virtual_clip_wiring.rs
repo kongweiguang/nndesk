@@ -25,7 +25,7 @@ use nndesk_desktop::{
         handle_viewer_virtual_file_stream, is_interactive_desktop_session, top_level_offered_files,
     },
 };
-use nndesk_platform::platform::virtual_file_source::{VirtualFileChunkSource, VirtualFileError};
+use nndesk_platform::virtual_file_source::{VirtualFileChunkSource, VirtualFileError};
 use nndesk_proto::{
     BulkFrame, DatagramPacket, FEAT_BIDIR_VIRTUAL_FILE_TREE, FileTransferFrame, VideoFrameHeader,
     VirtualClipboardTreeEntry,
