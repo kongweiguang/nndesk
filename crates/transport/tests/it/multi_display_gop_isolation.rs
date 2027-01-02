@@ -25,17 +25,17 @@ fn make_header(
     payload_len: usize,
 ) -> VideoFrameHeader {
     let flags = if is_keyframe {
-        FrameFlags::empty().with(FrameFlags::KEY_FRAME)
+        FrameFlags::KEY_FRAME
     } else {
-        FrameFlags::empty()
+        FrameFlags::NONE
     };
-    VideoFrameHeader::new(
+    crate::support::fixtures::make_video_header(
         seq,
-        seq.saturating_mul(16_666),
         display_id,
         WireVideoCodec::H264,
         flags,
-        payload_len as u32,
+        16_666,
+        payload_len,
     )
 }
 

@@ -31,26 +31,6 @@ pub use crate::p2p_upgrade_path::OobUpgradeTimingConfig;
 pub(crate) use crate::p2p_upgrade_path::{CutoverPermit, P2pUpgradeController};
 
 impl P2pUpgradeController {
-    /// 兼容既有构造签名；自动绑定 `mux.writer.traversal_state()` 与桌面默认资源上限。
-    pub(crate) fn start(
-        mux: Arc<SidecarMux>,
-        ctx: RoundContext,
-        initiator: bool,
-        force: bool,
-        timing: OobUpgradeTimingConfig,
-    ) -> Self {
-        let traversal = mux.writer.traversal_state();
-        Self::start_with_options(
-            mux,
-            ctx,
-            initiator,
-            force,
-            timing,
-            traversal,
-            TraversalResourceLimit::DESKTOP_DEFAULT,
-        )
-    }
-
     /// 供 Wave 3 组合根显式注入 `NegotiatedTraversalState` 与 Desktop/Mobile `TraversalResourceLimit`。
     pub(crate) fn start_with_options(
         mux: Arc<SidecarMux>,

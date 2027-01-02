@@ -33,19 +33,17 @@ use tokio_util::sync::CancellationToken;
 /// 构造测试用 `VideoFrameHeader`。
 fn make_header(seq: u64, display_id: u16, keyframe: bool, payload_len: usize) -> VideoFrameHeader {
     let flags = if keyframe {
-        FrameFlags::empty()
-            .with(FrameFlags::KEY_FRAME)
-            .with(FrameFlags::END_OF_ACCESS_UNIT)
+        FrameFlags::KEY_FRAME | FrameFlags::END_OF_ACCESS_UNIT
     } else {
-        FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT)
+        FrameFlags::END_OF_ACCESS_UNIT
     };
-    VideoFrameHeader::new(
+    crate::support::fixtures::make_video_header(
         seq,
-        seq.saturating_mul(8_333),
         display_id,
         WireVideoCodec::Hevc,
         flags,
-        payload_len as u32,
+        8_333,
+        payload_len,
     )
 }
 

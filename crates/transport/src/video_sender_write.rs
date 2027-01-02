@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bytes::{Bytes, BytesMut};
+use bytes::BytesMut;
 use iroh::endpoint::{Connection, VarInt};
 use nndesk_protocol::VIDEO_FRAME_HEADER_SIZE;
 use std::sync::atomic::{AtomicU32, AtomicUsize};
@@ -19,6 +19,7 @@ use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
+use crate::slab_pool::pack_header_chunk;
 use crate::{
     multiplexer_sidecar::MediaRoute,
     video_display_hub::DisplaySlotBackpressureHandle,
@@ -46,27 +47,6 @@ pub(crate) const VIDEO_DELTA_PRIORITY: i32 = 30;
 pub(crate) enum WriteStepOutcome {
     Continue,
     Break,
-}
-
-/// 打包前导块/帧头至复用 `BytesMut` 环形缓冲并冻结为 `Bytes`，稳态避免逐帧堆分配。
-#[inline]
-pub(crate) fn pack_header_chunk(
-    ring: &mut BytesMut,
-    epoch: u64,
-    needs_epoch_prefix: bool,
-    header_bytes: &[u8; VIDEO_FRAME_HEADER_SIZE],
-) -> Bytes {
-    let header_len = if needs_epoch_prefix {
-        VIDEO_FRAME_HEADER_SIZE * 2
-    } else {
-        VIDEO_FRAME_HEADER_SIZE
-    };
-    ring.reserve(header_len);
-    if needs_epoch_prefix {
-        ring.extend_from_slice(&crate::video_epoch::prefix(epoch));
-    }
-    ring.extend_from_slice(header_bytes);
-    ring.split_to(header_len).freeze()
 }
 
 /// 单帧打开流与向量化写入所需的共享上下文。
