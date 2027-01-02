@@ -2,13 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    future::Future,
-    pin::Pin,
-    process::Command,
-    sync::{Arc, OnceLock},
-    time::{Instant, SystemTime, UNIX_EPOCH},
-};
+use std::{future::Future, pin::Pin, process::Command, sync::Arc, time::Instant};
 
 use nndesk_net::IrohPeerTransport;
 use nndesk_proto::{DatagramPacket, VideoFrameHeader};
@@ -230,19 +224,9 @@ pub fn display_infos_to_descriptors(infos: &[DisplayInfo]) -> Vec<DisplayDescrip
     infos.iter().map(DisplayInfo::to_descriptor).collect()
 }
 
-/// 返回进程级单调锚定的微秒时间戳（首次采样以 `Instant` 锁定 `UNIX_EPOCH` 墙钟锚点，免疫运行期系统校时跳变），用于 `Ping/Pong` 往返测距。
+/// 返回进程级单调锚定的微秒时间戳，委托 `nndesk-session-core` 单一基准保证与主控端时钟严格同源。
 pub fn now_unix_us() -> u64 {
-    static ANCHOR: OnceLock<(Instant, u64)> = OnceLock::new();
-    let &(base_instant, base_unix_us) = ANCHOR.get_or_init(|| {
-        let now_inst = Instant::now();
-        let unix_us = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|dur| dur.as_micros().min(u128::from(u64::MAX)) as u64)
-            .unwrap_or(1_700_000_000_000_000);
-        (now_inst, unix_us)
-    });
-    let elapsed_us = base_instant.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
-    base_unix_us.saturating_add(elapsed_us)
+    nndesk_session_core::process_monotonic_unix_us()
 }
 
 /// 跨平台探测本机真实操作系统计算机名（依次读取环境变量、`/etc/hostname` 与系统 `hostname` 命令，截断至 64 字符上限）。

@@ -9,7 +9,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Mutex, OnceLock,
+        Mutex,
         atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering},
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -68,12 +68,9 @@ impl MonotonicUnixClock {
     }
 }
 
-/// 返回进程级全局锚定的单调 UNIX 微秒时间戳，替代裸 `SystemTime::now()` 以消除 NTP 校时污染。
+/// 返回进程级全局锚定的单调 UNIX 微秒时间戳，委托 `nndesk-session-core` 单一基准以消除跨 crate 双锚点倒退。
 pub fn monotonic_unix_us() -> u64 {
-    static PROCESS_CLOCK: OnceLock<MonotonicUnixClock> = OnceLock::new();
-    PROCESS_CLOCK
-        .get_or_init(MonotonicUnixClock::capture_system_anchor)
-        .now_us()
+    nndesk_session_core::process_monotonic_unix_us()
 }
 
 /// 保留最近 32 个有效 `Ping/Pong` 样本并选取最小 RTT 对应偏差（`host_us - local_us`）的对钟滤波器。

@@ -353,7 +353,7 @@ fn invite_registration_policy_probe_and_structured_error_closure() {
         .expect_err("wrong invite must fail");
     assert_eq!(wrong.kind, RegistrationErrorKind::InviteCodeInvalid);
 
-    // 旧版无错误码的 403 文本仍在基础设施边界识别，UI 只收到稳定分类。
+    // 旧版无结构化错误码的非信封 403 响应不再从中文文本猜测分类，统一归为 Other 并保留 HTTP 403 提示。
     {
         let mut st = server_state.lock().unwrap_or_else(|p| p.into_inner());
         st.legacy_registration_error = true;
@@ -361,7 +361,8 @@ fn invite_registration_policy_probe_and_structured_error_closure() {
     let legacy = bridge
         .register_account(&server_url, "carol", "strong-pass-99", None)
         .expect_err("legacy invite error must fail");
-    assert_eq!(legacy.kind, RegistrationErrorKind::InviteCodeInvalid);
+    assert_eq!(legacy.kind, RegistrationErrorKind::Other);
+    assert!(legacy.message.contains("403"), "err={legacy}");
     {
         let mut st = server_state.lock().unwrap_or_else(|p| p.into_inner());
         st.legacy_registration_error = false;
@@ -391,10 +392,8 @@ fn invite_registration_policy_probe_and_structured_error_closure() {
     let legacy_closed = bridge
         .register_account(&server_url, "dave", "strong-pass-99", None)
         .expect_err("legacy closed registration must fail");
-    assert_eq!(
-        legacy_closed.kind,
-        RegistrationErrorKind::RegistrationClosed
-    );
+    assert_eq!(legacy_closed.kind, RegistrationErrorKind::Other);
+    assert!(legacy_closed.message.contains("403"), "err={legacy_closed}");
     {
         let mut st = server_state.lock().unwrap_or_else(|p| p.into_inner());
         st.legacy_registration_error = false;

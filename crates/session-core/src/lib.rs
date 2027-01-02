@@ -107,3 +107,26 @@ pub use window_foreground::{
     ForegroundFacts, WindowRelationFacts, WindowRelationRole, classify_window_relation,
     is_owned_effective_foreground, is_transient_popup, relation_allows_parent_input,
 };
+
+/// 返回进程级唯一锚定的单调 UNIX 微秒时间戳。
+///
+/// 设计原因：主控端 `client-runtime::clock_sync::monotonic_unix_us` 与被控端
+/// `host-runtime::shared_peer::now_unix_us` 同处桌面进程内时，若各自持有独立的
+/// `OnceLock` 锚点，NTP 微调或 Windows 墙钟粒度差会导致后者早于前者而触发时钟倒退。
+/// 统一收口到共享核心层后，全进程内任何调用方严格共享同一单调基准。
+pub fn process_monotonic_unix_us() -> u64 {
+    use std::sync::OnceLock;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    static PROCESS_ANCHOR: OnceLock<(Instant, u64)> = OnceLock::new();
+    let &(base_instant, base_unix_us) = PROCESS_ANCHOR.get_or_init(|| {
+        let base_instant = Instant::now();
+        let base_unix_us = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|dur| dur.as_micros().min(u128::from(u64::MAX)) as u64)
+            .unwrap_or(1_700_000_000_000_000);
+        (base_instant, base_unix_us)
+    });
+    let elapsed_us = base_instant.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+    base_unix_us.saturating_add(elapsed_us)
+}
