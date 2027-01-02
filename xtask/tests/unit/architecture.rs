@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 
 use super::validate_packages;
 use crate::source_policy::{
-    detect_async_trait, detect_cross_crate_path, detect_unbounded_channel,
-    validate_source_test_policy, validate_ui_source_text,
+    MAX_SRC_FILE_LINES, detect_async_trait, detect_cross_crate_path, detect_oversized_src_file,
+    detect_unbounded_channel, is_strict_policy_package, validate_source_test_policy,
+    validate_ui_source_text,
 };
 
 fn make_pkg(name: &str, deps: &[(&str, &str)]) -> Value {
@@ -267,4 +268,34 @@ fn detects_async_trait_unbounded_channel_and_cross_crate_path() {
     );
     assert_eq!(v.len(), 1);
     assert!(v[0].contains("cross-crate #[path"));
+}
+
+#[test]
+fn enforces_500_line_src_limit_and_strict_package_promotions() {
+    for pkg in ["nndesk-media", "nndesk-ui", "nndesk-host"] {
+        assert!(
+            is_strict_policy_package(pkg),
+            "{pkg} must be promoted to strict policy package"
+        );
+    }
+
+    let ok_src = "// line\n".repeat(MAX_SRC_FILE_LINES);
+    let mut violations = Vec::new();
+    detect_oversized_src_file(
+        "nndesk-session-core",
+        Path::new("crates/session-core/src/ok.rs"),
+        &ok_src,
+        &mut violations,
+    );
+    assert!(violations.is_empty(), "500 lines must pass: {violations:?}");
+
+    let bad_src = "// line\n".repeat(MAX_SRC_FILE_LINES + 1);
+    detect_oversized_src_file(
+        "nndesk-session-core",
+        Path::new("crates/session-core/src/too_big.rs"),
+        &bad_src,
+        &mut violations,
+    );
+    assert_eq!(violations.len(), 1);
+    assert!(violations[0].contains("500-line limit (501 lines)"));
 }

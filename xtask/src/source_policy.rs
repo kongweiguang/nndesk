@@ -12,14 +12,20 @@ use std::{
 use regex::Regex;
 use serde_json::Value;
 
+/// 单文件物理行数硬上限（`crates/*/src/` 与 `xtask/src/`）。
+pub const MAX_SRC_FILE_LINES: usize = 500;
+
 /// 已清零三大编码禁令债务的包：违规立即阻断门禁；其余尚有 `#[async_trait]` 端口实现债务的包诚实记入审计告警。
 pub fn is_strict_policy_package(name: &str) -> bool {
     matches!(
         name,
         "nndesk-proto"
             | "nndesk-testkit"
+            | "nndesk-media"
             | "nndesk-host-runtime"
             | "nndesk-client-runtime"
+            | "nndesk-ui"
+            | "nndesk-host"
             | "xtask"
     )
 }
@@ -62,6 +68,7 @@ pub fn validate_external_tests(
                 detect_async_trait(name, &source, &contents, target);
                 detect_unbounded_channel(name, &source, &contents, target);
                 detect_cross_crate_path(name, package_root, &source, &contents, target);
+                detect_oversized_src_file(name, &source, &contents, violations);
             }
             Err(error) => violations.push(format!("cannot read {}: {error}", source.display())),
         }
@@ -210,6 +217,22 @@ pub fn detect_cross_crate_path(
                 idx + 1
             ));
         }
+    }
+}
+
+/// 强制校验 `src/` 下单个 `.rs` 源文件不超过 `MAX_SRC_FILE_LINES`（500）物理行。
+pub fn detect_oversized_src_file(
+    package_name: &str,
+    source: &Path,
+    contents: &str,
+    out: &mut Vec<String>,
+) {
+    let lines = contents.lines().count();
+    if lines > MAX_SRC_FILE_LINES {
+        out.push(format!(
+            "{package_name} exceeds {MAX_SRC_FILE_LINES}-line limit ({lines} lines) in {}",
+            source.display()
+        ));
     }
 }
 

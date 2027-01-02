@@ -10,7 +10,7 @@
 //!
 //! @author kongweiguang
 
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 use nndesk_proto::{KeyState, ReliableInputEvent};
 
@@ -54,7 +54,7 @@ impl InputUipiBlockTracker {
 
     /// 在 `InputInjector` 锁内分配单调递增的尝试序号，供锁外边沿结算保序比较。
     pub fn begin_attempt(&self) -> u64 {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock();
         state.next_seq = state.next_seq.saturating_add(1);
         state.next_seq
     }
@@ -62,7 +62,7 @@ impl InputUipiBlockTracker {
     /// 记录指定序号的输入被 UIPI 拦截；若序号不晚于 `last_cleared_seq` 则视为陈旧失败直接忽略。
     /// 仅在 `false -> true` 上升沿返回 `true`。
     pub fn record_blocked(&self, attempt_seq: u64) -> bool {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock();
         if attempt_seq <= state.last_cleared_seq {
             return false;
         }
@@ -78,7 +78,7 @@ impl InputUipiBlockTracker {
     /// 当尝试序号严格晚于 `last_blocked_seq` 时推进 `last_cleared_seq`（即使当前未阻断，
     /// 也要挡住先分配但迟到的旧失败回写）；仅在 `true -> false` 下降沿返回 `true`。
     pub fn record_recovered(&self, attempt_seq: u64) -> bool {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock();
         if attempt_seq <= state.last_blocked_seq {
             return false;
         }
@@ -93,7 +93,7 @@ impl InputUipiBlockTracker {
 
     /// 在高权限系统服务接管等权威场景下强制清除阻断态，并同步推进阻断与清理基线以屏蔽早于清理的旧请求。
     pub fn force_clear(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock();
         state.blocked = false;
         state.last_blocked_seq = state.last_blocked_seq.max(state.next_seq);
         state.last_cleared_seq = state.last_cleared_seq.max(state.next_seq);
@@ -101,6 +101,6 @@ impl InputUipiBlockTracker {
 
     /// 查询当前是否处于 UIPI 阻断态。
     pub fn is_blocked(&self) -> bool {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).blocked
+        self.state.lock().blocked
     }
 }
