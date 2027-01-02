@@ -222,6 +222,8 @@ pub(crate) struct P2pUpgradeController {
     pub(crate) start: mpsc::Sender<(Start, u64)>,
     pub(crate) signals: mpsc::Sender<Signal>,
     pub(crate) abort_tx: tokio::sync::watch::Sender<Option<u64>>,
+    /// 专用切换栅栏通道（镜像 `abort_tx`）：避免 32 槽 `signals` 队列被 trickle 候选打满时丢失 `DirectSwitchReady`。
+    pub(crate) switch_ready_tx: tokio::sync::watch::Sender<Option<(u64, u32)>>,
     pub(crate) initiator: bool,
     pub(crate) force: bool,
     pub(crate) policy: tokio::sync::watch::Sender<UpgradePolicy>,

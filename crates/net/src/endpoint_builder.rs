@@ -62,8 +62,8 @@ pub fn should_probe_domestic_stun(mode: &ValidatedRelayMode, config: &EndpointCo
 /// 绑定前固定进程 MTA；只保留成功结果，让暂时失败的初始化可以在下次绑定时重试。
 #[cfg(windows)]
 fn ensure_process_mta() -> Result<(), AppError> {
-    static MTA: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
-    let mut initialized = MTA.lock().unwrap_or_else(|poison| poison.into_inner());
+    static MTA: crate::sync::FastMutex<Option<usize>> = crate::sync::FastMutex::new(None);
+    let mut initialized = MTA.lock();
     if initialized.is_some() {
         return Ok(());
     }

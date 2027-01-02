@@ -30,8 +30,8 @@ use crate::{
 pub(crate) struct RoundContext {
     pub local: String,
     pub remote: String,
-    pub endpoint: Arc<std::sync::RwLock<crate::endpoint::ActiveEndpointState>>,
-    pub remote_nat: std::sync::Mutex<(nndesk_proto::NatTopologyKind, Option<i32>)>,
+    pub endpoint: Arc<crate::sync::FastRwLock<crate::endpoint::ActiveEndpointState>>,
+    pub remote_nat: crate::sync::FastMutex<(nndesk_proto::NatTopologyKind, Option<i32>)>,
     pub loopback: bool,
 }
 

@@ -126,7 +126,7 @@ async fn issue83_receiver_bypasses_emit_interval_for_keyframes() {
     let shutdown = CancellationToken::new();
     let incoming = IncomingVideoQueue::new();
     let tracker = Arc::new(Mutex::new(VideoDeliveryFeedbackTracker::new()));
-    let (fb_tx, mut fb_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (fb_tx, mut fb_rx) = tokio::sync::mpsc::channel(256);
     let receiver = tokio::spawn(run_video_receiver_with_feedback(
         QuicConn::Iroh(server),
         Arc::new(AtomicU64::new(0)),
@@ -138,7 +138,7 @@ async fn issue83_receiver_bypasses_emit_interval_for_keyframes() {
         VideoReceiverFeedbackConfig {
             delivery_feedback_enabled: Arc::new(AtomicBool::new(true)),
             on_delivery_feedback: Some(Arc::new(move |pkt| {
-                fb_tx.send((Instant::now(), pkt)).unwrap();
+                fb_tx.try_send((Instant::now(), pkt)).unwrap();
             })),
             feedback_tracker: tracker,
         },

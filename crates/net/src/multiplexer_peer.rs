@@ -89,10 +89,7 @@ impl PeerTransport for IrohPeerTransport {
 
     /// 使用与 ABR 一致的当前路由采样。
     fn stats(&self) -> PeerConnectionStats {
-        let mut tracker = self
-            .stats_tracker
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut tracker = self.stats_tracker.lock();
         self.sample_active(&mut tracker)
     }
 

@@ -5,7 +5,7 @@
 
 use std::{
     sync::{
-        Arc, RwLock as StdRwLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -36,6 +36,7 @@ use crate::{
     },
     multiplexer::IrohPeerTransport,
     stun::{StunNatTopology, StunTopologyProbe},
+    sync::{FastMutex, FastRwLock},
 };
 pub use crate::{
     endpoint_builder::{
@@ -63,8 +64,8 @@ pub struct IrohTransportEndpoint {
     secret_key: SecretKey,
     pub(crate) local_id: EndpointIdentity,
     pub(crate) config: EndpointConfig,
-    pub(crate) state: Arc<StdRwLock<ActiveEndpointState>>,
-    endpoint_swap_hook: std::sync::Mutex<Option<EndpointSwapHook>>,
+    pub(crate) state: Arc<FastRwLock<ActiveEndpointState>>,
+    endpoint_swap_hook: FastMutex<Option<EndpointSwapHook>>,
     policy_swap_lock: AsyncMutex<()>,
     force_relay: AtomicBool,
     pub(crate) closed: AtomicBool,
@@ -107,13 +108,13 @@ impl IrohTransportEndpoint {
             secret_key,
             local_id,
             config: config.clone(),
-            state: Arc::new(StdRwLock::new(ActiveEndpointState {
+            state: Arc::new(FastRwLock::new(ActiveEndpointState {
                 endpoint,
                 relay_policy: config.relay_policy,
                 relay_hint: config.custom_relay_hint,
                 stun,
             })),
-            endpoint_swap_hook: std::sync::Mutex::new(None),
+            endpoint_swap_hook: FastMutex::new(None),
             policy_swap_lock: AsyncMutex::new(()),
             force_relay: AtomicBool::new(initial_force_relay),
             closed: AtomicBool::new(false),
@@ -122,10 +123,7 @@ impl IrohTransportEndpoint {
 
     /// 注册端点热替换回调（供 `MdnsLanDiscovery::attach_to_transport` 自动保持 mDNS 与最新端点同步）。
     pub fn set_endpoint_swap_hook(&self, hook: EndpointSwapHook) {
-        *self
-            .endpoint_swap_hook
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+        *self.endpoint_swap_hook.lock() = Some(hook);
     }
 
     /// 返回当前端点私钥的 32 字节原始种子，便于基础设施层加密持久化到 Vault。
@@ -135,20 +133,12 @@ impl IrohTransportEndpoint {
 
     /// 返回当前生效的中继策略快照。
     pub fn relay_policy(&self) -> RelayPolicy {
-        self.state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .relay_policy
-            .clone()
+        self.state.read().relay_policy.clone()
     }
 
     /// 返回当前生效的自定义中继 QAD 端口与证书提示快照。
     pub fn custom_relay_hint(&self) -> CustomRelayHint {
-        self.state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .relay_hint
-            .clone()
+        self.state.read().relay_hint.clone()
     }
 
     /// 兼容既有诊断调用方，同时反映最近一次周期采样。
@@ -158,21 +148,12 @@ impl IrohTransportEndpoint {
 
     /// 提供当前代端点的完整快照，供升级协商复用同一轮拓扑与步长。
     pub fn cached_stun_probe(&self) -> StunTopologyProbe {
-        self.state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .stun
-            .snapshot()
+        self.state.read().stun.snapshot()
     }
 
     /// 为后续升级探测保留双端口提示，避免复制证书数据。
     pub fn custom_stun_addrs(&self) -> Vec<std::net::SocketAddr> {
-        self.state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .relay_hint
-            .stun_addrs
-            .clone()
+        self.state.read().relay_hint.stun_addrs.clone()
     }
 
     /// 切换单 `Endpoint` 默认出站拨号是否强制走中继（不重建第二 `Endpoint`，严防在 `iroh-relay` 自踢）。
@@ -212,10 +193,7 @@ impl IrohTransportEndpoint {
         effective_hint.resolve_stun_host().await;
 
         {
-            let guard = self
-                .state
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = self.state.read();
             if guard.relay_policy == policy && guard.relay_hint == effective_hint {
                 return Ok(());
             }
@@ -234,10 +212,7 @@ impl IrohTransportEndpoint {
 
         let swapped_new_endpoint = new_endpoint.clone();
         let old_endpoint = {
-            let mut guard = self
-                .state
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.state.write();
             if self.is_closed() {
                 drop(guard);
                 let _ = tokio::time::timeout(POLICY_SWAP_CLOSE_BUDGET, new_endpoint.close()).await;
@@ -254,11 +229,7 @@ impl IrohTransportEndpoint {
             std::mem::replace(&mut guard.endpoint, new_endpoint)
         };
 
-        let swap_hook = self
-            .endpoint_swap_hook
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
+        let swap_hook = self.endpoint_swap_hook.lock().clone();
         if let Some(hook) = swap_hook {
             hook(swapped_new_endpoint);
         }
@@ -282,12 +253,7 @@ impl IrohTransportEndpoint {
         if self.is_closed() {
             return Err(AppError::InvalidState("本地传输端点已关闭".to_owned()));
         }
-        Ok(self
-            .state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .endpoint
-            .clone())
+        Ok(self.state.read().endpoint.clone())
     }
 
     /// 采样本机当前完整可达寻址信息（含 `EndpointIdentity`、直连套接字与活跃中继 URL）。

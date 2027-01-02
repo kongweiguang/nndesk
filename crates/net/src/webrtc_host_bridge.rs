@@ -230,6 +230,10 @@ impl WebRtcHostBridge {
                     .try_send(ReliableBridgeCmd::RemoteIceCandidate(payload.to_owned()));
             }
             WebRtcSignalKind::FallbackRelay if payload == "soft_timeout" => {
+                // 先原子落位软回退标志（仅在媒体通道尚未就绪时生效），避免可靠命令队列满载时丢失通知导致持续憋帧。
+                if !self.media_ready.load(Ordering::Acquire) {
+                    self.soft_delayed.store(true, Ordering::Release);
+                }
                 let _ = self
                     .reliable_cmd_tx
                     .try_send(ReliableBridgeCmd::SoftFallback);

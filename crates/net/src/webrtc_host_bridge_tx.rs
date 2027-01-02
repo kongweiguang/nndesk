@@ -124,6 +124,88 @@ impl WebRtcHostBridge {
         self.ctrl_ready.store(false, Ordering::Release);
         self.media_ready.store(false, Ordering::Release);
         self.bulk_ready.store(false, Ordering::Release);
+        // 优先经独立 watch 通道即时唤醒事件循环，避免命令队列满载时退化到 250ms 轮询或丢失 Shutdown。
+        self.teardown.send_replace(None);
         let _ = self.reliable_cmd_tx.try_send(ReliableBridgeCmd::Shutdown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc, Mutex as StdMutex,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+    };
+    use std::time::{Duration, Instant};
+
+    use nndesk_proto::WebRtcSignalKind;
+    use tokio::sync::mpsc;
+
+    use crate::{
+        webrtc_host_bridge::WebRtcHostBridge,
+        webrtc_host_loop::ReliableBridgeCmd,
+        webrtc_media_gate::{DisplayPframeLockTable, SharedIceStats},
+    };
+
+    /// 构造 `reliable_cmd_tx` 已满载的测试桥句柄，验证软回退与关闭不受队列背压阻塞或丢失。
+    fn full_queue_bridge() -> (
+        WebRtcHostBridge,
+        mpsc::Receiver<ReliableBridgeCmd>,
+        tokio::sync::watch::Receiver<Option<String>>,
+    ) {
+        let (reliable_cmd_tx, reliable_cmd_rx) = mpsc::channel(1);
+        reliable_cmd_tx
+            .try_send(ReliableBridgeCmd::RemoteIceCandidate("cand".to_owned()))
+            .expect("fill reliable_cmd_tx");
+        let (teardown, teardown_rx) = tokio::sync::watch::channel(None);
+        let (media_cmd_tx, _media_cmd_rx) = mpsc::channel(1);
+        let bridge = WebRtcHostBridge {
+            reliable_cmd_tx,
+            teardown,
+            media_cmd_tx,
+            started_at: Instant::now(),
+            initial_hold_duration: Duration::from_secs(2),
+            srflx_candidate: None,
+            hard_terminated: Arc::new(AtomicBool::new(false)),
+            ctrl_ready: Arc::new(AtomicBool::new(true)),
+            media_ready: Arc::new(AtomicBool::new(false)),
+            bulk_ready: Arc::new(AtomicBool::new(true)),
+            soft_delayed: Arc::new(AtomicBool::new(false)),
+            rtt_ms: Arc::new(AtomicU32::new(0)),
+            audio_datagram_drops: Arc::new(AtomicU64::new(0)),
+            next_even_bulk_stream_id: Arc::new(AtomicU32::new(2)),
+            pframe_locks: Arc::new(StdMutex::new(DisplayPframeLockTable::default())),
+            ice_stats: Arc::new(StdMutex::new(SharedIceStats::default())),
+            on_idr_needed: Arc::new(|_| {}),
+        };
+        (bridge, reliable_cmd_rx, teardown_rx)
+    }
+
+    #[tokio::test]
+    async fn shutdown_and_soft_fallback_survive_full_reliable_queue() {
+        let (bridge, _cmd_rx, mut teardown_rx) = full_queue_bridge();
+        assert!(!bridge.is_soft_fallback_active());
+
+        // 队列满载时收到 soft_timeout：必须立即置位 soft_delayed。
+        bridge.handle_signal(WebRtcSignalKind::FallbackRelay, "soft_timeout");
+        assert!(bridge.is_soft_fallback_active());
+
+        // 队列满载时调用 shutdown：必须立即唤醒 teardown watch 并清理所有就绪位。
+        bridge.shutdown();
+        assert!(!bridge.is_alive());
+        assert!(!bridge.is_control_ready());
+        assert!(!bridge.is_media_ready());
+        assert!(!bridge.is_bulk_ready());
+        tokio::time::timeout(Duration::from_millis(50), teardown_rx.changed())
+            .await
+            .expect("teardown watch must wake immediately")
+            .expect("teardown sender alive");
+        assert_eq!(*teardown_rx.borrow_and_update(), None);
+
+        // 媒体已就绪时忽略迟到 soft_timeout，不得把健康会话误打回软回退态。
+        let (ready_bridge, _rx2, _td2) = full_queue_bridge();
+        ready_bridge.media_ready.store(true, Ordering::Release);
+        ready_bridge.handle_signal(WebRtcSignalKind::FallbackRelay, "soft_timeout");
+        assert!(!ready_bridge.is_soft_fallback_active());
     }
 }

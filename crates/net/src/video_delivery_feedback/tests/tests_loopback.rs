@@ -242,9 +242,9 @@ async fn real_receiver_wrap_delivers_new_stream_and_rejects_late_payload() {
     let tracker = Arc::new(Mutex::new(VideoDeliveryFeedbackTracker::new()));
     let incoming = IncomingVideoQueue::new();
     let shutdown = CancellationToken::new();
-    let (feedback_tx, mut feedback_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (feedback_tx, mut feedback_rx) = tokio::sync::mpsc::channel(256);
     let callback = Arc::new(move |packet| {
-        feedback_tx.send(packet).unwrap();
+        feedback_tx.try_send(packet).unwrap();
     });
     let receiver = tokio::spawn(run_video_receiver_with_feedback(
         QuicConn::Iroh(server),

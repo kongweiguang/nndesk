@@ -47,6 +47,8 @@ impl P2pUpgradeController {
         let (start, mut starts) = mpsc::channel(1);
         let (signals, mut rx) = mpsc::channel(32);
         let (abort_tx, mut abort_rx) = tokio::sync::watch::channel(None::<u64>);
+        let (switch_ready_tx, mut switch_ready_rx) =
+            tokio::sync::watch::channel(None::<(u64, u32)>);
         let (policy, mut policy_rx) = tokio::sync::watch::channel(UpgradePolicy {
             local_force_relay: force,
             remote_force_relay: false,
@@ -74,21 +76,11 @@ impl P2pUpgradeController {
                 let mut next = Instant::now() + timing.initial_delay;
                 let mut previous_policy = *policy_rx.borrow();
                 let mut recent: VecDeque<u64> = VecDeque::new();
-                let mut addresses = ctx
-                    .endpoint
-                    .read()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .endpoint
-                    .watch_addr();
+                let mut addresses = ctx.endpoint.read().endpoint.watch_addr();
                 // 先消费初始快照，避免未初始化 watcher 的 updated/changed 立即就绪导致空转。
                 let mut seen_address_signature = address_signature(&addresses.get());
                 let mut last_network_change: Option<Instant> = None;
-                let mut network_generation = ctx
-                    .endpoint
-                    .read()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .stun
-                    .generation();
+                let mut network_generation = ctx.endpoint.read().stun.generation();
                 let _ = network_generation.borrow_and_update();
                 let mut watching = true;
                 let mut watching_generation = true;
@@ -364,7 +356,7 @@ impl P2pUpgradeController {
                             activate(ActivateSidecarCtx {
                                 session: &session,
                                 state: &actor,
-                                rx: &mut rx,
+                                switch_ready_rx: &mut switch_ready_rx,
                                 id,
                                 initiator,
                                 sidecar: (direct, send, recv),
@@ -472,6 +464,7 @@ impl P2pUpgradeController {
             start,
             signals,
             abort_tx,
+            switch_ready_tx,
             initiator,
             force,
             policy,

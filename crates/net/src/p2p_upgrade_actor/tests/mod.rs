@@ -319,4 +319,42 @@ fn revoked_failure_preserves_budget_and_sends_abort() {
     assert!(!settled.reset_trigger);
 }
 
+/// 验证 32 槽 `signals` 队列被候选风暴打满时，专用 `switch_ready` watch 通道仍能立即
+/// 交付匹配轮次的 `DirectSwitchReady` 切换栅栏并忽略旧轮次号。
+#[tokio::test]
+async fn direct_switch_ready_delivered_under_full_signals_queue() {
+    use nndesk_proto::P2pUpgradeMessage as Signal;
+
+    let (signals_tx, _signals_rx) = tokio::sync::mpsc::channel::<Signal>(32);
+    for i in 0..32u64 {
+        signals_tx
+            .try_send(Signal::Ready { session_nonce: i })
+            .expect("fill 32-slot signals queue");
+    }
+    assert!(
+        signals_tx
+            .try_send(Signal::DirectSwitchReady {
+                session_nonce: 99,
+                switch_epoch: 7,
+            })
+            .is_err(),
+        "signals 队列满载时普通信令通道必然拒绝投递"
+    );
+
+    let (switch_ready_tx, mut switch_ready_rx) = tokio::sync::watch::channel(None::<(u64, u32)>);
+    // 先投入过期轮次栅栏，验证消费者不会误接受旧 nonce。
+    switch_ready_tx.send_replace(Some((42, 1)));
+    let waiter = tokio::spawn(async move {
+        crate::p2p_upgrade_exec::wait_for_switch_ready(&mut switch_ready_rx, 99).await
+    });
+    tokio::task::yield_now().await;
+    switch_ready_tx.send_replace(Some((99, 7)));
+    let epoch = tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+        .await
+        .expect("switch_ready waiter must not hang")
+        .expect("join waiter")
+        .expect("valid switch epoch");
+    assert_eq!(epoch, 7);
+}
+
 mod tests_waiting;

@@ -129,12 +129,12 @@ async fn iroh_peer_transport_active_path_identity_does_not_mutate_stats_tracker(
 
     // 先做一次基线采样固定统计器状态，再多次调用只读身份接口验证统计状态完全不变。
     let baseline = viewer_peer.stats();
-    let tracker_before = format!("{:?}", *viewer_peer.stats_tracker.lock().unwrap());
+    let tracker_before = format!("{:?}", *viewer_peer.stats_tracker.lock());
     tokio::time::sleep(Duration::from_millis(20)).await;
 
     let first_id = PeerTransport::active_path_identity(&viewer_peer);
     let second_id = PeerTransport::active_path_identity(&viewer_peer);
-    let tracker_after = format!("{:?}", *viewer_peer.stats_tracker.lock().unwrap());
+    let tracker_after = format!("{:?}", *viewer_peer.stats_tracker.lock());
 
     assert_eq!(first_id, second_id);
     assert_eq!(first_id.path_kind, baseline.path_kind);

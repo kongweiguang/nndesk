@@ -10,7 +10,7 @@ use nndesk_session_core::{
     AppError,
     ports::transport::{PeerConnectionStats, PeerTransport},
 };
-use tokio::sync::mpsc;
+use tokio::sync::watch;
 
 use crate::{
     multiplexer::IrohPeerTransport,
@@ -21,7 +21,7 @@ use crate::{
         RoundCompletion, Stage, Start, State, UpgradePolicy, classify_active_path,
         evaluate_activation_checkpoint, is_relayed_now, should_yield_active_oob_to_native,
     },
-    p2p_upgrade_round::{V3RoundTelemetry, nonce, offer_matches, receive},
+    p2p_upgrade_round::{V3RoundTelemetry, nonce, offer_matches},
     quic_adapter::QuicConn,
     stats::{ConnectionStatsTracker, inspect_active_path_kind},
 };
@@ -275,7 +275,7 @@ pub(crate) fn restore_primary(
 pub(crate) struct ActivateSidecarCtx<'a> {
     pub(crate) session: &'a SidecarMux,
     pub(crate) state: &'a State,
-    pub(crate) rx: &'a mut mpsc::Receiver<Signal>,
+    pub(crate) switch_ready_rx: &'a mut watch::Receiver<Option<(u64, u32)>>,
     pub(crate) id: u64,
     pub(crate) initiator: bool,
     pub(crate) sidecar: (
@@ -293,7 +293,7 @@ pub(crate) async fn activate(ctx: ActivateSidecarCtx<'_>) -> Result<RoundComplet
     let ActivateSidecarCtx {
         session,
         state,
-        rx,
+        switch_ready_rx,
         id,
         initiator,
         sidecar,
@@ -319,7 +319,7 @@ pub(crate) async fn activate(ctx: ActivateSidecarCtx<'_>) -> Result<RoundComplet
     let epoch = if initiator {
         (session.route.snapshot().0 + 1) as u32
     } else {
-        marker(rx, id).await?
+        wait_for_switch_ready(switch_ready_rx, id).await?
     };
     let op = crate::control_writer::WriteOp::Cutover {
         nonce: id,
@@ -332,7 +332,7 @@ pub(crate) async fn activate(ctx: ActivateSidecarCtx<'_>) -> Result<RoundComplet
     tokio::time::timeout(CONTROL_WRITE_BUDGET, session.writer.submit(op))
         .await
         .map_err(|_| AppError::Timeout("切换栅栏写入超出预算".into()))??;
-    if initiator && marker(rx, id).await? != epoch {
+    if initiator && wait_for_switch_ready(switch_ready_rx, id).await? != epoch {
         return Err(AppError::InvalidState("切换代次不匹配".into()));
     }
     if let Some(completion) = evaluate_activation_checkpoint(classify_active_path(
@@ -355,11 +355,20 @@ pub(crate) async fn activate(ctx: ActivateSidecarCtx<'_>) -> Result<RoundComplet
     Ok(RoundCompletion::Upgraded)
 }
 
-/// 同一主控制流上的消息类型和轮号必须同时匹配。
-async fn marker(rx: &mut mpsc::Receiver<Signal>, id: u64) -> Result<u32, AppError> {
-    match receive(rx, id).await? {
-        Signal::DirectSwitchReady { switch_epoch, .. } => Ok(switch_epoch),
-        _ => Err(AppError::InvalidState("缺少主流切换栅栏".into())),
+/// 从专用 `watch` 通道等待当前轮次匹配的 `DirectSwitchReady` 切换栅栏，免疫 `signals` 队列拥塞。
+pub(crate) async fn wait_for_switch_ready(
+    rx: &mut watch::Receiver<Option<(u64, u32)>>,
+    id: u64,
+) -> Result<u32, AppError> {
+    loop {
+        if let Some((nonce, switch_epoch)) = *rx.borrow_and_update()
+            && nonce == id
+        {
+            return Ok(switch_epoch);
+        }
+        rx.changed()
+            .await
+            .map_err(|_| AppError::Cancelled("切换栅栏通道已关闭".into()))?;
     }
 }
 
@@ -422,6 +431,18 @@ impl IrohPeerTransport {
                 actor.phase(),
                 P2pUpgradePhase::Probing | P2pUpgradePhase::UpgradedDirect
             ) {
+                if let Signal::DirectSwitchReady {
+                    session_nonce,
+                    switch_epoch,
+                } = msg
+                {
+                    if *actor.state.active_nonce.lock() == Some(session_nonce) {
+                        let _ = actor
+                            .switch_ready_tx
+                            .send(Some((session_nonce, switch_epoch)));
+                    }
+                    return;
+                }
                 let _ = actor.signals.try_send(msg);
             }
         }

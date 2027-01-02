@@ -30,6 +30,7 @@ use crate::{
         build_throttled_recv_reset_hook, run_bi_stream_router,
     },
     stats::ConnectionStatsTracker,
+    sync::{FastMutex, FastRwLock},
     video_display_hub::{IdrCallbackSlots, VideoSendHub},
     video_queue::{VideoFrameBacklog, VideoQueueConfig},
     video_receiver::{
@@ -53,15 +54,15 @@ pub struct IrohPeerTransport {
     pub(crate) idr_callbacks: IdrCallbackSlots,
     pub(crate) rx_metrics: Arc<StdMutex<VideoFrameBacklog>>,
     pub(crate) incoming_video: Arc<IncomingVideoQueue>,
-    pub(crate) receiver_reset_cb: Arc<std::sync::RwLock<Option<IdrNeededCallback>>>,
+    pub(crate) receiver_reset_cb: Arc<FastRwLock<Option<IdrNeededCallback>>>,
     pub(crate) bulk_rx: Mutex<
         mpsc::Receiver<(
             BulkChannelKind,
             Box<dyn nndesk_session_core::ports::transport::BulkStream>,
         )>,
     >,
-    pub(crate) stats_tracker: StdMutex<ConnectionStatsTracker>,
-    pub(crate) abr_cursor: StdMutex<AbrMetricsCursor>,
+    pub(crate) stats_tracker: FastMutex<ConnectionStatsTracker>,
+    pub(crate) abr_cursor: FastMutex<AbrMetricsCursor>,
     pub(crate) shutdown: CancellationToken,
     pub(crate) tasks: Mutex<Vec<JoinHandle<()>>>,
     /// 共享零拷贝视频帧与数据报 Slab 缓冲池，消除稳态发送路径反复堆分配。
@@ -120,8 +121,8 @@ impl IrohPeerTransport {
         let rx_metrics = Arc::new(StdMutex::new(VideoFrameBacklog::new(video_config)));
         let incoming_video = IncomingVideoQueue::new();
         let idr_callbacks = IdrCallbackSlots::default();
-        let receiver_reset_cb: Arc<std::sync::RwLock<Option<IdrNeededCallback>>> =
-            Arc::new(std::sync::RwLock::new(None));
+        let receiver_reset_cb: Arc<FastRwLock<Option<IdrNeededCallback>>> =
+            Arc::new(FastRwLock::new(None));
         let (bulk_tx, bulk_rx) = mpsc::channel(BULK_ACCEPT_QUEUE_CAPACITY);
         let shutdown = CancellationToken::new();
 
@@ -189,7 +190,7 @@ impl IrohPeerTransport {
             shutdown.clone(),
         ));
 
-        let stats_tracker = StdMutex::new(ConnectionStatsTracker::new(&conn));
+        let stats_tracker = FastMutex::new(ConnectionStatsTracker::new(&conn));
         let (datagrams, datagram_rx) = mpsc::channel(256);
         let dg_task = tokio::spawn(crate::multiplexer_sidecar::pump_datagrams(
             primary,
@@ -253,7 +254,7 @@ impl IrohPeerTransport {
             receiver_reset_cb,
             bulk_rx: Mutex::new(bulk_rx),
             stats_tracker,
-            abr_cursor: StdMutex::new(AbrMetricsCursor::default()),
+            abr_cursor: FastMutex::new(AbrMetricsCursor::default()),
             shutdown,
             tasks: Mutex::new(vec![
                 control_write_task,
