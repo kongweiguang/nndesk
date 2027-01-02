@@ -428,3 +428,19 @@ impl VideoDecoder for MacVtDecoder {
         Self::take_idr_request(self)
     }
 }
+
+impl crate::codec::SurfaceVideoDecoder for MacVtDecoder {
+    /// VideoToolbox 硬解器直接产出 IOSurface 支撑的 `CFRetained<CVPixelBuffer>`。
+    fn supports_zero_copy_surface(&self) -> bool {
+        true
+    }
+
+    /// 零拷贝解码单帧并产出 `DecodedSurface::GpuMac`。
+    fn decode_surface(
+        &mut self,
+        packet: &EncodedFrame,
+        _dst_bgra: &mut Vec<u8>,
+    ) -> Result<Option<crate::frame_pool::DecodedSurface>, AppError> {
+        Self::decode_surface(self, packet)
+    }
+}

@@ -21,31 +21,31 @@ use std::{
 
 use nndesk_application::{
     AppError,
-    ports::media::{DecodedFrame, EncodedFrame, VideoDecoder},
+    ports::media::{DecodedFrame, EncodedFrame},
 };
 use nndesk_domain::VideoCodecKind;
 use tracing::{error, info, warn};
 
 use crate::{
-    codec::annex_b::ParameterSetCache,
+    codec::{SurfaceVideoDecoder, annex_b::ParameterSetCache},
     frame_pool::{AtomicLatestFrameSlot, DecodedSurface, FrameBufferPool},
     pipeline::{
         DECODER_REBUILD_ERROR_THRESHOLD, VIEWER_IDR_STALL_RETRY_INTERVAL,
         still_refinement::decode_lossless_still_to_bgra,
         viewer_recovery::{
             DECODER_SILENT_STALL_IDR_THRESHOLD, DECODER_SILENT_STALL_PACKET_THRESHOLD,
-            ORPHAN_NONE_STREAK_THRESHOLD, ViewerIdrRecoveryState, prime_rebuilt_decoder,
-            publish_decoded_frame, rebuild_hardware_preference_order,
+            ORPHAN_NONE_STREAK_THRESHOLD, ViewerIdrRecoveryState, prime_rebuilt_surface_decoder,
+            publish_decoded_frame, publish_decoded_surface, rebuild_hardware_preference_order,
         },
-        viewer_runner::{DecoderRebuilder, SharedViewerCounters, ViewerIdrNeededCallback},
+        viewer_runner::{SharedViewerCounters, SurfaceDecoderRebuilder, ViewerIdrNeededCallback},
     },
 };
 
 /// 主控端解码线程运行期可变上下文与共享状态聚合体，消除长参数列表并内聚状态机转换。
 pub(crate) struct ViewerDecodeRuntime {
-    pub(crate) decoder: Option<Box<dyn VideoDecoder>>,
+    pub(crate) decoder: Option<Box<dyn SurfaceVideoDecoder>>,
     pub(crate) initial_prefer_hardware: bool,
-    pub(crate) rebuilder: DecoderRebuilder,
+    pub(crate) rebuilder: SurfaceDecoderRebuilder,
     pub(crate) latest_slot: Arc<AtomicLatestFrameSlot<DecodedFrame>>,
     pub(crate) latest_surface_slot: Arc<AtomicLatestFrameSlot<DecodedSurface>>,
     pub(crate) surface_slot_enabled: Arc<AtomicBool>,
@@ -306,13 +306,15 @@ impl ViewerDecodeRuntime {
                     hardware = new_is_hw,
                     "已完成解码器原地重建并注入缓存参数集"
                 );
+                let surface_mode = self.surface_slot_enabled.load(Ordering::Acquire);
                 if let Some(recovered) = self.decoder.as_mut().and_then(|decoder| {
-                    prime_rebuilt_decoder(
+                    prime_rebuilt_surface_decoder(
                         decoder.as_mut(),
                         pkt_codec,
                         &self.param_cache,
                         packet,
                         pkt_is_idr,
+                        surface_mode,
                     )
                 }) {
                     self.consecutive_hw_rebuilds = 0;
@@ -328,7 +330,7 @@ impl ViewerDecodeRuntime {
                             flags.is_hdr10(),
                         );
                     }
-                    publish_decoded_frame(
+                    publish_decoded_surface(
                         recovered,
                         packet.header.encode_time_us,
                         &self.latest_slot,
@@ -355,15 +357,15 @@ impl ViewerDecodeRuntime {
         }
     }
 
-    /// 单帧解码结果判定：发布图像或统计静默吞包/报错并决定是否触发同协议原地重建。
+    /// 单帧解码结果判定（统一覆盖 GPU 零拷贝表面与 CPU `BGRA8`）：发布图像或统计静默吞包/报错并决定是否重建。
     pub(crate) fn evaluate_decode_result(
         &mut self,
-        decode_result: Result<Option<DecodedFrame>, AppError>,
+        decode_result: Result<Option<DecodedSurface>, AppError>,
         packet: &EncodedFrame,
         pkt_is_idr: bool,
     ) -> Option<&'static str> {
         match decode_result {
-            Ok(Some(decoded)) => {
+            Ok(Some(surface)) => {
                 self.clear_streaks();
                 self.consecutive_hw_rebuilds = 0;
                 self.idr_guard.orphan_none_streak = 0;
@@ -384,23 +386,25 @@ impl ViewerDecodeRuntime {
                 // 严禁覆写 `latest_slot` 导致清晰静态文本在 ~450ms 后退化回有损 4:2:0 P 帧。
                 let preserve_lossless_still = flags.is_still_keepalive()
                     && self.lossless_still_active
-                    && self.last_lossless_still_dims == Some((decoded.width, decoded.height));
+                    && self.last_lossless_still_dims == Some((surface.width(), surface.height()));
                 if preserve_lossless_still {
                     self.counters
                         .last_encode_time_us
                         .store(packet.header.encode_time_us, Ordering::Relaxed);
                     self.counters
                         .last_decode_time_us
-                        .store(decoded.decode_time_us, Ordering::Relaxed);
+                        .store(surface.decode_time_us(), Ordering::Relaxed);
                     self.counters.decoded_frames.fetch_add(1, Ordering::Relaxed);
-                    if let Some(pool) = &self.recycle_pool {
-                        pool.recycle(decoded.data);
+                    if let Some(buf) = surface.into_recyclable_cpu_buf()
+                        && let Some(pool) = &self.recycle_pool
+                    {
+                        pool.recycle(buf);
                     }
                 } else {
                     self.lossless_still_active = false;
                     self.last_lossless_still_dims = None;
-                    publish_decoded_frame(
-                        decoded,
+                    publish_decoded_surface(
+                        surface,
                         packet.header.encode_time_us,
                         &self.latest_slot,
                         &self.latest_surface_slot,

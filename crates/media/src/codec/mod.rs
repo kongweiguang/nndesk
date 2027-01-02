@@ -27,6 +27,8 @@ pub mod probe_deferred;
 #[cfg(feature = "desktop")]
 pub mod probe_isolated;
 #[cfg(feature = "desktop")]
+pub mod surface_decoder;
+#[cfg(feature = "desktop")]
 pub mod sw_openh264;
 #[cfg(all(feature = "desktop", windows))]
 pub mod win_d3d11_ayuv_shader;
@@ -63,6 +65,8 @@ pub mod win_nvenc_ffi;
 pub mod win_nvenc_native;
 #[cfg(all(feature = "desktop", windows))]
 mod win_nvenc_surface;
+#[cfg(all(feature = "desktop", windows))]
+pub(crate) mod win_shared_surface;
 
 /// 旧版编码器兼容接口的最低目标码率（32 kbps），仅供存量公共 API 调用方使用。
 /// 设计原因：保留既有 `resolve_encoder_*` 的 32 kbps／8 KiB 行为避免破坏外部调用；
@@ -237,6 +241,8 @@ pub use probe_isolated::{
     probe_local_codecs_isolated_with_executable_for_platform, publish_deferred_codec_probe_outcome,
     run_codec_probe_child_and_exit_if_matched, try_short_circuit_isolated_probe_for_platform,
 };
+#[cfg(feature = "desktop")]
+pub use surface_decoder::{CpuSurfaceDecoderAdapter, SurfaceVideoDecoder};
 #[cfg(all(feature = "desktop", any(windows, target_os = "macos")))]
 use tracing::info;
 #[cfg(all(feature = "desktop", windows))]
@@ -474,6 +480,14 @@ impl DecoderFactory {
                 "当前环境无可用的 {other:?} 硬件解码器，且仅 H.264 提供软件兜底"
             ))),
         }
+    }
+
+    /// 创建支持零拷贝 GPU 表面输出的解码器（软解自动经 `CpuSurfaceDecoderAdapter` 封装）。
+    pub fn create_surface(
+        codec: VideoCodecKind,
+        prefer_hardware: bool,
+    ) -> Result<(CodecBackendKind, Box<dyn SurfaceVideoDecoder>), AppError> {
+        surface_decoder::create_surface_decoder(codec, prefer_hardware)
     }
 }
 

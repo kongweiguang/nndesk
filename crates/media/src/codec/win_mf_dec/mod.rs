@@ -40,6 +40,7 @@ use crate::codec::{
         configure_decoder_input_type, preferred_decoder_output_order, select_decoder_output_type,
         sniff_packet_stream_format,
     },
+    win_shared_surface::SharedD3d11SurfaceExporter,
 };
 
 /// Windows Media Foundation 硬件视频解码器（H.264 / HEVC，支持 HEVC 4:4:4 原生 D3D11VA 热切）。
@@ -51,6 +52,7 @@ pub struct MfHardwareDecoder {
     transform: IMFTransform,
     activate: IMFActivate,
     staging: StagingTextureCache,
+    shared_exporter: SharedD3d11SurfaceExporter,
     d3d11: Option<MfD3d11Context>,
     codec: VideoCodecKind,
     backend: CodecBackendKind,
@@ -159,6 +161,7 @@ impl MfHardwareDecoder {
             transform,
             activate: guard.into_inner()?,
             staging: StagingTextureCache::new(),
+            shared_exporter: SharedD3d11SurfaceExporter::default(),
             d3d11,
             codec,
             backend,
@@ -227,6 +230,7 @@ impl MfHardwareDecoder {
     /// 仅冲刷底层 MF MFT 内部参考帧并清空异步事件计数与暂存输出样本。
     fn flush_mft_only(&mut self) {
         self.pending_output_sample = None;
+        self.shared_exporter.clear();
         // SAFETY: 冲刷 MFT 并同步异步事件令牌。
         unsafe {
             let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
@@ -348,9 +352,40 @@ impl MfHardwareDecoder {
             && let Some((texture, array_slice, dxgi_format)) = try_extract_dxgi_texture(&buffer)
         {
             let flags = packet.header.frame_flags().unwrap_or_default();
+            let exported = self.d3d11.as_ref().and_then(|d3d| {
+                self.shared_exporter.export_slice(
+                    &d3d.context,
+                    &texture,
+                    array_slice,
+                    width,
+                    height,
+                    dxgi_format,
+                )
+            });
+            let (out_tex, out_slice, shared_handle, adapter_luid, acquire_key, release_key) =
+                match exported {
+                    Some(exp) => (
+                        exp.texture,
+                        0,
+                        Some(exp.shared_handle),
+                        Some(exp.adapter_luid),
+                        Some(exp.acquire_key),
+                        Some(exp.release_key),
+                    ),
+                    None => (
+                        texture,
+                        array_slice,
+                        None,
+                        self.d3d11.as_ref().and_then(|d| {
+                            crate::codec::win_shared_surface::query_device_adapter_luid(&d.device)
+                        }),
+                        None,
+                        None,
+                    ),
+                };
             return Ok(Some(DecodedSurface::GpuWin(D3d11SharedVideoSurface {
-                texture,
-                array_slice,
+                texture: out_tex,
+                array_slice: out_slice,
                 dxgi_format,
                 frame_seq: packet.header.frame_seq,
                 capture_timestamp_us: packet.header.capture_timestamp_us,
@@ -359,11 +394,31 @@ impl MfHardwareDecoder {
                 height,
                 is_hdr10: flags.is_hdr10() || self.stream_hint.bit_depth > 8,
                 is_chroma_444: flags.is_chroma_444() || self.stream_hint.chroma_format_idc == 3,
+                shared_handle,
+                adapter_luid,
+                keyed_mutex_acquire_key: acquire_key,
+                keyed_mutex_release_key: release_key,
             })));
         }
         Ok(Some(DecodedSurface::CpuBgra(self.sample_to_bgra_frame(
             &sample, packet, started, dst_bgra,
         )?)))
+    }
+}
+
+impl crate::codec::SurfaceVideoDecoder for MfHardwareDecoder {
+    /// MF 硬件解码器在挂载 D3D11 设备时可直出 GPU 共享纹理表面。
+    fn supports_zero_copy_surface(&self) -> bool {
+        self.d3d11.is_some()
+    }
+
+    /// 零拷贝解码单帧并优先产出 `DecodedSurface::GpuWin`。
+    fn decode_surface(
+        &mut self,
+        packet: &EncodedFrame,
+        dst_bgra: &mut Vec<u8>,
+    ) -> Result<Option<crate::frame_pool::DecodedSurface>, AppError> {
+        Self::decode_surface(self, packet, dst_bgra)
     }
 }
 

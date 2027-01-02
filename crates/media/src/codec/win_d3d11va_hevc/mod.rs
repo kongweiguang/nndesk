@@ -37,6 +37,7 @@ use crate::codec::{
         NAL_EOS, NAL_PPS, NAL_SPS, NAL_VPS, hevc_nal_type, is_hevc_idr, is_hevc_vcl_slice,
         split_hevc_annex_b_nals,
     },
+    win_shared_surface::SharedD3d11SurfaceExporter,
 };
 pub use pool::{
     D3d11vaHevcProbe, PROFILE_HEVC_VLD_MAIN_444, check_decoder_profile_and_config,
@@ -57,6 +58,7 @@ pub struct WinD3d11vaHevcDecoder {
     video_context: ID3D11VideoContext,
     ayuv_converter: D3d11AyuvToBgraConverter,
     nv12_staging: Option<(u32, u32, ID3D11Texture2D)>,
+    shared_exporter: SharedD3d11SurfaceExporter,
     uv_scratch: Vec<u8>,
     params: HevcParamSetStore,
     dpb: HevcDpb,
@@ -102,6 +104,7 @@ impl WinD3d11vaHevcDecoder {
             video_context,
             ayuv_converter,
             nv12_staging: None,
+            shared_exporter: SharedD3d11SurfaceExporter::default(),
             uv_scratch: Vec::new(),
             params,
             dpb: HevcDpb::new(),
@@ -141,6 +144,7 @@ impl WinD3d11vaHevcDecoder {
         );
         self.pool = None;
         self.nv12_staging = None;
+        self.shared_exporter.clear();
         self.dpb.clear();
         self.pending_idr_request = true;
         let (device, context, video_device, video_context) = create_protected_video_device()?;
@@ -248,14 +252,42 @@ impl WinD3d11vaHevcDecoder {
             .pool
             .as_ref()
             .ok_or_else(|| AppError::Media("D3D11VA 表面池未就绪".to_owned()))?;
+        let dxgi_format = if chroma_idc == 3 {
+            DXGI_FORMAT_AYUV
+        } else {
+            DXGI_FORMAT_NV12
+        };
+        let exported = self.shared_exporter.export_slice(
+            &self.context,
+            &pool.texture,
+            surface_idx as u32,
+            width,
+            height,
+            dxgi_format,
+        );
+        let (out_tex, out_slice, shared_handle, adapter_luid, acquire_key, release_key) =
+            match exported {
+                Some(exp) => (
+                    exp.texture,
+                    0,
+                    Some(exp.shared_handle),
+                    Some(exp.adapter_luid),
+                    Some(exp.acquire_key),
+                    Some(exp.release_key),
+                ),
+                None => (
+                    pool.texture.clone(),
+                    surface_idx as u32,
+                    None,
+                    crate::codec::win_shared_surface::query_device_adapter_luid(&self.device),
+                    None,
+                    None,
+                ),
+            };
         Ok(Some(DecodedSurface::GpuWin(D3d11SharedVideoSurface {
-            texture: pool.texture.clone(),
-            array_slice: surface_idx as u32,
-            dxgi_format: if chroma_idc == 3 {
-                DXGI_FORMAT_AYUV
-            } else {
-                DXGI_FORMAT_NV12
-            },
+            texture: out_tex,
+            array_slice: out_slice,
+            dxgi_format,
             frame_seq: packet.header.frame_seq,
             capture_timestamp_us: packet.header.capture_timestamp_us,
             decode_time_us: started.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
@@ -263,10 +295,30 @@ impl WinD3d11vaHevcDecoder {
             height,
             is_hdr10: false,
             is_chroma_444: chroma_idc == 3,
+            shared_handle,
+            adapter_luid,
+            keyed_mutex_acquire_key: acquire_key,
+            keyed_mutex_release_key: release_key,
         })))
     }
 
     // 零拷贝硬解成功后如需回读 BGRA8 由 `decode_into` 复用 `readback_decoded_surface`。
+}
+
+impl crate::codec::SurfaceVideoDecoder for WinD3d11vaHevcDecoder {
+    /// 原生 D3D11VA HEVC 解码器始终直出 GPU 纹理表面。
+    fn supports_zero_copy_surface(&self) -> bool {
+        true
+    }
+
+    /// 零拷贝解码单帧 HEVC 并导出带 `SHARED_KEYEDMUTEX` 句柄的 `DecodedSurface::GpuWin`。
+    fn decode_surface(
+        &mut self,
+        packet: &EncodedFrame,
+        _dst_bgra: &mut Vec<u8>,
+    ) -> Result<Option<crate::frame_pool::DecodedSurface>, AppError> {
+        Self::decode_surface(self, packet)
+    }
 }
 
 impl VideoDecoder for WinD3d11vaHevcDecoder {
@@ -322,6 +374,7 @@ impl VideoDecoder for WinD3d11vaHevcDecoder {
 
     /// 清空 HEVC DPB 参考帧表并等待下一个 IRAP 关键帧重新锚定。
     fn flush(&mut self) {
+        self.shared_exporter.clear();
         self.dpb.clear();
     }
 

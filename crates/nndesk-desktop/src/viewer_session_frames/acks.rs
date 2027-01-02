@@ -385,4 +385,109 @@ impl LiveViewerSession {
             cb(target_endpoint, remote_os, clean_name);
         }
     }
+
+    /// 判定当前平台是否应默认启用零拷贝 `latest_surface_slot` 直通呈现路径。
+    ///
+    /// 设计原因与约束：
+    /// - macOS 上锁定版 `gpui = "=0.3.0"` 原生支持 `window.paint_surface(bounds, CFRetained<CVPixelBuffer>)`
+    ///   （Metal `CVMetalTextureCache` 零拷贝上屏），可直接启用；
+    /// - Windows 上 `gpui_renderer_d3d11-0.3.0/src/directx_renderer.rs:1192` 已占用宿主窗口的
+    ///   `CreateTargetForHwnd(hwnd, false)` 且 `draw_surfaces` 为空操作，`RemoteSessionView::canvas_bounds`
+    ///   尚未对外暴露；在子 HWND 或 `canvas_bounds` 接通前安全保持 `false`（自动走池化 BGRA `RenderImage`），
+    ///   杜绝无视口或目标冲突导致的黑屏丢帧。
+    pub(crate) const fn should_enable_zero_copy_surface_slot() -> bool {
+        cfg!(target_os = "macos")
+    }
+
+    /// 全局按 `(SessionId, Option<display_id>)` 隔离的零拷贝解码表面帧槽注册表。
+    fn surface_slot_registry() -> &'static std::sync::Mutex<SurfaceSlotMap> {
+        static REGISTRY: std::sync::OnceLock<std::sync::Mutex<SurfaceSlotMap>> =
+            std::sync::OnceLock::new();
+        REGISTRY.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+    }
+
+    /// 为指定 `(session_id, secondary_display_id)` 登记零拷贝 `DecodedSurface` 最新帧槽。
+    pub(crate) fn bind_surface_slot(
+        session_id: nndesk_domain::SessionId,
+        secondary_display_id: Option<u16>,
+        slot: std::sync::Arc<
+            nndesk_media::AtomicLatestFrameSlot<nndesk_media::frame_pool::DecodedSurface>,
+        >,
+    ) {
+        Self::surface_slot_registry()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert((session_id, secondary_display_id), slot);
+    }
+
+    /// 非阻塞拉取指定 `(session_id, secondary_display_id)` 最新一帧零拷贝解码表面。
+    pub(crate) fn take_latest_surface(
+        session_id: nndesk_domain::SessionId,
+        secondary_display_id: Option<u16>,
+    ) -> Option<nndesk_media::frame_pool::DecodedSurface> {
+        let slot = Self::surface_slot_registry()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&(session_id, secondary_display_id))
+            .cloned()?;
+        slot.take_latest()
+    }
+
+    /// 在窗口关闭或流退订时注销对应零拷贝解码表面帧槽。
+    pub(crate) fn remove_surface_slot(
+        session_id: nndesk_domain::SessionId,
+        secondary_display_id: Option<u16>,
+    ) {
+        Self::surface_slot_registry()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&(session_id, secondary_display_id));
+    }
+
+    /// 窗口关闭主会话时清理该会话下的全部零拷贝解码表面帧槽。
+    pub(crate) fn remove_all_surface_slots_for_session(session_id: nndesk_domain::SessionId) {
+        Self::surface_slot_registry()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|(sid, _), _| *sid != session_id);
+    }
+
+    /// 绑定主会话窗口的零拷贝 `DecodedSurface` 最新帧槽并接入 `ui_wakeup` 唤醒源。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn bind_latest_surface_slot(
+        &self,
+        slot: std::sync::Arc<
+            nndesk_media::AtomicLatestFrameSlot<nndesk_media::frame_pool::DecodedSurface>,
+        >,
+    ) {
+        let wakeup = std::sync::Arc::clone(&self.ui_wakeup);
+        slot.set_wakeup_callback(Some(std::sync::Arc::new(move || {
+            wakeup.notify_one();
+        })));
+        Self::bind_surface_slot(self.session_id(), None, slot);
+        self.ui_wakeup.notify_one();
+    }
+
+    /// 绑定独立副屏窗口的零拷贝 `DecodedSurface` 最新帧槽并接入专属唤醒源。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn bind_display_surface_slot(
+        &self,
+        display_id: u16,
+        slot: std::sync::Arc<
+            nndesk_media::AtomicLatestFrameSlot<nndesk_media::frame_pool::DecodedSurface>,
+        >,
+    ) {
+        let wakeup = self.ensure_display_slot(display_id).1;
+        let wakeup_cb = std::sync::Arc::clone(&wakeup);
+        slot.set_wakeup_callback(Some(std::sync::Arc::new(move || {
+            wakeup_cb.notify_one();
+        })));
+        Self::bind_surface_slot(self.session_id(), Some(display_id), slot);
+        wakeup.notify_one();
+    }
 }
+
+type SurfaceSlotMap = std::collections::HashMap<
+    (nndesk_domain::SessionId, Option<u16>),
+    std::sync::Arc<nndesk_media::AtomicLatestFrameSlot<nndesk_media::frame_pool::DecodedSurface>>,
+>;

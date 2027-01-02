@@ -126,7 +126,11 @@ pub(crate) async fn start_viewer_pipelines(
             .await?;
     bind_decoder_idr_callback(&runner, &idr_dispatcher, None);
     let hw_decoder = Arc::new(AtomicBool::new(is_hw_decoder));
-    session.bind_latest_slot(runner.latest_frame_slot());
+    if LiveViewerSession::should_enable_zero_copy_surface_slot() {
+        session.bind_latest_surface_slot(runner.latest_surface_slot());
+    } else {
+        session.bind_latest_slot(runner.latest_frame_slot());
+    }
 
     session.audio_enabled.store(
         negotiated.audio_enabled && session.enable_audio_playback,

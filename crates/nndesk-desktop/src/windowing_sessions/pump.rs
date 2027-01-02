@@ -88,7 +88,7 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
             > = None;
             let latest_frame = match crate::windowing::surface::take_latest_surface(
                 session_id,
-                surface_display_id,
+                secondary_display_id,
             ) {
                 Some(surface) => {
                     let was_native_active = native_surface.is_native_active();
@@ -103,6 +103,15 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                             if was_native_active {
                                 native_surface_transition = Some((false, (0, 0), frame.frame_seq));
                             }
+                            if secondary_display_id.is_none() && frame.width > 0 && frame.height > 0
+                            {
+                                session_for_pump
+                                    .actual_width
+                                    .store(frame.width, std::sync::atomic::Ordering::Relaxed);
+                                session_for_pump
+                                    .actual_height
+                                    .store(frame.height, std::sync::atomic::Ordering::Relaxed);
+                            }
                             Some(frame)
                         }
                         crate::windowing::surface::SurfaceDispatchOutcome::PresentedNative {
@@ -111,6 +120,17 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                             state_changed,
                         } => {
                             native_presented_seq = Some(frame_seq);
+                            if secondary_display_id.is_none()
+                                && resolution.0 > 0
+                                && resolution.1 > 0
+                            {
+                                session_for_pump
+                                    .actual_width
+                                    .store(resolution.0, std::sync::atomic::Ordering::Relaxed);
+                                session_for_pump
+                                    .actual_height
+                                    .store(resolution.1, std::sync::atomic::Ordering::Relaxed);
+                            }
                             if state_changed {
                                 native_surface_transition = Some((true, resolution, frame_seq));
                             }
@@ -119,6 +139,14 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                         #[cfg(target_os = "macos")]
                         crate::windowing::surface::SurfaceDispatchOutcome::PresentedMac(mac) => {
                             native_presented_seq = Some(mac.frame_seq);
+                            if secondary_display_id.is_none() && mac.width > 0 && mac.height > 0 {
+                                session_for_pump
+                                    .actual_width
+                                    .store(mac.width, std::sync::atomic::Ordering::Relaxed);
+                                session_for_pump
+                                    .actual_height
+                                    .store(mac.height, std::sync::atomic::Ordering::Relaxed);
+                            }
                             pending_mac_surface = Some(mac);
                             None
                         }
@@ -292,7 +320,7 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                 closed_for_pump.set(true);
                 let _ = native_surface.hide_native();
                 if let Some(did) = secondary_display_id {
-                    crate::windowing::surface::remove_surface_slot(session_id, did);
+                    crate::windowing::surface::remove_surface_slot(session_id, Some(did));
                     reg_for_cleanup
                         .borrow_mut()
                         .secondary_sessions

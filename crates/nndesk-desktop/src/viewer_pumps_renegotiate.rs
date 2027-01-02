@@ -9,17 +9,11 @@ use std::{
 
 use nndesk_application::{AppError, IdrReason, ShutdownDeadline, StreamNegotiation};
 use nndesk_domain::{SessionGeneration, SessionPhase};
-use nndesk_media::{
-    DEFAULT_FRAME_POOL_MAX_BYTES, DecoderFactory, FrameBufferPool, ViewerMediaRunner,
-};
 use tracing::{info, warn};
 
 use super::ViewerControlRxArgs;
 use crate::{
-    viewer_pumps::{
-        VIEWER_DECODE_QUEUE_DEPTH,
-        telemetry::{bind_decoder_idr_callback, spawn_decoder_runner_blocking},
-    },
+    viewer_pumps::telemetry::{bind_decoder_idr_callback, spawn_decoder_runner_blocking},
     viewer_session::LiveViewerSession,
 };
 
@@ -264,6 +258,7 @@ pub(crate) async fn rebuild_secondary_decoders(args: &ViewerControlRxArgs, prefe
             return;
         }
         let new_slot = new_runner.latest_frame_slot();
+        let new_surface_slot = new_runner.latest_surface_slot();
         bind_decoder_idr_callback(&new_runner, &args.idr_dispatcher, Some(display_id));
         let (old_runner, orphan_runner) = {
             let mut map = args
@@ -282,7 +277,12 @@ pub(crate) async fn rebuild_secondary_decoders(args: &ViewerControlRxArgs, prefe
                 let _ = old_runner.shutdown(stop_deadline);
             })
             .await;
-            args.session.bind_display_slot(display_id, new_slot);
+            if LiveViewerSession::should_enable_zero_copy_surface_slot() {
+                args.session
+                    .bind_display_surface_slot(display_id, new_surface_slot);
+            } else {
+                args.session.bind_display_slot(display_id, new_slot);
+            }
             args.idr_dispatcher
                 .request(Some(display_id), IdrReason::DecoderReset);
         } else if let Some(mut orphan_runner) = orphan_runner {
@@ -302,29 +302,10 @@ pub(super) async fn rebuild_viewer_decoder(
     codec: nndesk_domain::VideoCodecKind,
     prefer_hw: bool,
 ) {
-    let rebuilt = tokio::task::spawn_blocking(move || {
-        let pool = FrameBufferPool::new(4, DEFAULT_FRAME_POOL_MAX_BYTES);
-        match DecoderFactory::create(codec, prefer_hw) {
-            Ok((backend, decoder)) => {
-                let runner =
-                    ViewerMediaRunner::spawn(decoder, VIEWER_DECODE_QUEUE_DEPTH, Some(pool))?;
-                Ok::<_, AppError>((backend.is_hardware(), runner))
-            }
-            Err(err) => {
-                warn!(?codec, "主控端热重建解码器失败，切换为按首包懒启动：{err}");
-                let runner = ViewerMediaRunner::spawn_lazy(
-                    prefer_hw,
-                    VIEWER_DECODE_QUEUE_DEPTH,
-                    Some(pool),
-                )?;
-                Ok::<_, AppError>((false, runner))
-            }
-        }
-    })
-    .await;
+    let rebuilt = spawn_decoder_runner_blocking(codec, prefer_hw).await;
 
     match rebuilt {
-        Ok(Ok((is_hw, mut new_runner))) => {
+        Ok((is_hw, mut new_runner)) => {
             if args.cancel.is_cancelled() {
                 let stop_deadline = ShutdownDeadline::from_timeout(Duration::from_secs(2));
                 let _ = tokio::task::spawn_blocking(move || {
@@ -334,8 +315,13 @@ pub(super) async fn rebuild_viewer_decoder(
                 return;
             }
             let new_slot = new_runner.latest_frame_slot();
+            let new_surface_slot = new_runner.latest_surface_slot();
             bind_decoder_idr_callback(&new_runner, &args.idr_dispatcher, None);
-            args.session.bind_latest_slot(new_slot);
+            if LiveViewerSession::should_enable_zero_copy_surface_slot() {
+                args.session.bind_latest_surface_slot(new_surface_slot);
+            } else {
+                args.session.bind_latest_slot(new_slot);
+            }
             let old_runner = args
                 .runner_arc
                 .lock()
@@ -356,7 +342,6 @@ pub(super) async fn rebuild_viewer_decoder(
                     .request(Some(did), IdrReason::DecoderReset);
             }
         }
-        Ok(Err(err)) => warn!(?codec, "主控端热重建解码器失败：{err}"),
-        Err(err) => warn!(?codec, "主控端热重建解码器任务异常：{err}"),
+        Err(err) => warn!(?codec, "主控端热重建解码器失败：{err}"),
     }
 }
