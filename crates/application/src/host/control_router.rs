@@ -193,7 +193,7 @@ impl HostSessionOrchestrator {
         &self,
         session_id: SessionId,
     ) -> Option<RuntimeDisplayRecoveryBaseline> {
-        let guard = self.state.lock().expect("host state mutex poisoned");
+        let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let entry = guard.sessions.get(&session_id)?;
         Some(RuntimeDisplayRecoveryBaseline {
             active_display_id: entry.record.active_display_id,
@@ -211,7 +211,7 @@ impl HostSessionOrchestrator {
         session_id: SessionId,
         expected_display_id: u16,
     ) {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(entry) = guard.sessions.get_mut(&session_id)
             && entry.record.active_display_id == expected_display_id
         {
@@ -227,7 +227,7 @@ impl HostSessionOrchestrator {
         expected_display_id: u16,
         expected_revision: u64,
     ) {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(entry) = guard.sessions.get_mut(&session_id)
             && entry.record.active_display_id == expected_display_id
             && entry.explicit_display_selection_revision == expected_revision
@@ -247,7 +247,7 @@ impl HostSessionOrchestrator {
         display_id: u16,
     ) -> Result<u64, AppError> {
         let message = ControlMessage::SwitchDisplay { display_id };
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let state = &mut *guard;
         let host_caps = state.config.capabilities.clone();
         let displays_snapshot = state.config.displays.clone();
@@ -279,7 +279,7 @@ impl HostSessionOrchestrator {
         expected_display_id: u16,
         expected_revision: u64,
     ) -> Option<StreamNegotiation> {
-        let guard = self.state.lock().expect("host state mutex poisoned");
+        let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let entry = guard.sessions.get(&session_id)?;
         if entry.record.active_display_id != expected_display_id
             || entry.record.negotiated.display_id != expected_display_id
@@ -300,7 +300,7 @@ impl HostSessionOrchestrator {
         expected_explicit_selection_revision: u64,
         last_validated_topology_generation: u64,
     ) -> RuntimeRecoveryNegotiationOutcome {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(entry) = guard.sessions.get(&session_id) else {
             return RuntimeRecoveryNegotiationOutcome::Superseded;
         };
@@ -323,10 +323,9 @@ impl HostSessionOrchestrator {
         let topology_generation = guard.topology_generation;
         let host_caps = guard.config.capabilities.clone();
         let displays_snapshot = guard.config.displays.clone();
-        let entry = guard
-            .sessions
-            .get_mut(&session_id)
-            .expect("session checked above");
+        let Some(entry) = guard.sessions.get_mut(&session_id) else {
+            return RuntimeRecoveryNegotiationOutcome::Superseded;
+        };
         if entry.record.negotiated.display_id != expected_display_id
             || topology_generation != last_validated_topology_generation
         {
@@ -354,7 +353,7 @@ impl HostSessionOrchestrator {
         expected_device_name: &str,
         expected_topology_generation: u64,
     ) -> RuntimeDisplayRecoveryConfirmOutcome {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(entry) = guard.sessions.get(&session_id) else {
             return RuntimeDisplayRecoveryConfirmOutcome::Superseded;
         };
@@ -378,10 +377,9 @@ impl HostSessionOrchestrator {
         }
         let host_caps = guard.config.capabilities.clone();
         let displays_snapshot = guard.config.displays.clone();
-        let entry = guard
-            .sessions
-            .get_mut(&session_id)
-            .expect("session checked above");
+        let Some(entry) = guard.sessions.get_mut(&session_id) else {
+            return RuntimeDisplayRecoveryConfirmOutcome::Superseded;
+        };
         if entry.record.active_display_id != recovered_display_id
             || entry.record.negotiated.display_id != recovered_display_id
         {
@@ -400,7 +398,7 @@ impl HostSessionOrchestrator {
         expected_revision: u64,
         actual_display_id: u16,
     ) -> Option<StreamNegotiation> {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays_snapshot = guard.config.displays.clone();
         let entry = guard.sessions.get_mut(&session_id)?;
@@ -430,7 +428,7 @@ impl HostSessionOrchestrator {
         expected_revision: u64,
         actual_display_id: u16,
     ) -> Option<StreamNegotiation> {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays_snapshot = guard.config.displays.clone();
         let entry = guard.sessions.get_mut(&session_id)?;
@@ -458,7 +456,7 @@ impl HostSessionOrchestrator {
         requested_display_id: u16,
         actual_display_id: u16,
     ) -> Option<StreamNegotiation> {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays_snapshot = guard.config.displays.clone();
         let entry = guard.sessions.get_mut(&session_id)?;
@@ -483,7 +481,7 @@ impl HostSessionOrchestrator {
         expected_failed_target: u16,
         actual_display_id: u16,
     ) -> Option<StreamNegotiation> {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays_snapshot = guard.config.displays.clone();
         let entry = guard.sessions.get_mut(&session_id)?;
@@ -507,7 +505,7 @@ impl HostSessionOrchestrator {
         requested_display_id: u16,
         actual_display_id: u16,
     ) -> Option<StreamNegotiation> {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays_snapshot = guard.config.displays.clone();
         let entry = guard.sessions.get_mut(&session_id)?;
@@ -535,7 +533,7 @@ impl HostSessionOrchestrator {
         expected_failed_target: u16,
         actual_display_id: u16,
     ) -> Option<StreamNegotiation> {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays_snapshot = guard.config.displays.clone();
         let entry = guard.sessions.get_mut(&session_id)?;
@@ -558,7 +556,7 @@ impl HostSessionOrchestrator {
         session_id: SessionId,
         expected_display_id: u16,
     ) -> Option<StreamNegotiation> {
-        let guard = self.state.lock().expect("host state mutex poisoned");
+        let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let entry = guard.sessions.get(&session_id)?;
         if entry.record.active_display_id != expected_display_id
             || entry.record.negotiated.display_id != expected_display_id
@@ -574,8 +572,7 @@ impl HostSessionOrchestrator {
         session_id: SessionId,
     ) -> Option<CommittedHostMediaProfile> {
         self.state
-            .lock()
-            .expect("host state mutex poisoned")
+            .lock().unwrap_or_else(|p| p.into_inner())
             .sessions
             .get(&session_id)
             .map(committed_media_snapshot)
@@ -588,7 +585,7 @@ impl HostSessionOrchestrator {
         expected_revision: u64,
         effective_fallback: Option<EffectiveStreamConstraint>,
     ) -> bool {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(entry) = guard.sessions.get_mut(&session_id) else {
             return false;
         };
@@ -608,7 +605,7 @@ impl HostSessionOrchestrator {
         snapshot: &CommittedHostMediaProfile,
         candidate_profile: &StreamProfile,
     ) -> bool {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays = guard.config.displays.clone();
         let Some(entry) = guard.sessions.get_mut(&session_id) else {
@@ -623,7 +620,7 @@ impl HostSessionOrchestrator {
         session_id: SessionId,
         tx: &HostMediaProfileTransaction,
     ) -> bool {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays = guard.config.displays.clone();
         let Some(entry) = guard.sessions.get_mut(&session_id) else {
@@ -644,7 +641,7 @@ impl HostSessionOrchestrator {
         if restore_profile.validate().is_err() {
             return false;
         }
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays = guard.config.displays.clone();
         let Some(entry) = guard.sessions.get_mut(&session_id) else {
@@ -671,7 +668,7 @@ impl HostSessionOrchestrator {
         profile: &StreamProfile,
     ) -> Result<HostMediaProfileTransaction, AppError> {
         let message = ControlMessage::UpdateProfile(profile.clone());
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let state = &mut *guard;
         let host_caps = state.config.capabilities.clone();
         let displays = state.config.displays.clone();
@@ -708,7 +705,7 @@ impl HostSessionOrchestrator {
         previous_profile: &StreamProfile,
         candidate_profile: &StreamProfile,
     ) -> Option<StreamNegotiation> {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let host_caps = guard.config.capabilities.clone();
         let displays = guard.config.displays.clone();
         let entry = guard.sessions.get_mut(&session_id)?;
@@ -756,7 +753,7 @@ impl HostSessionOrchestrator {
         session_id: SessionId,
         enabled: bool,
     ) -> Result<(), AppError> {
-        let guard = self.state.lock().expect("host state mutex poisoned");
+        let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let entry = guard
             .sessions
             .get(&session_id)
@@ -789,8 +786,7 @@ impl HostSessionOrchestrator {
     ) -> Result<(), AppError> {
         let _vdd_guard = self
             .virtual_display_op_lock
-            .lock()
-            .expect("virtual display op mutex poisoned");
+            .lock().unwrap_or_else(|p| p.into_inner());
         match message {
             ControlMessage::AttachVirtualDisplay {
                 slot,
@@ -865,7 +861,7 @@ impl HostSessionOrchestrator {
         } = req;
         // Phase 1: 短持 state 锁完成权限、配额校验与端口可用性检查，克隆槽位工作副本后立即释放。
         let (port, expected_gen, resolved_slot, phys_plus_other, mut slots_work) = {
-            let guard = self.state.lock().expect("host state mutex poisoned");
+            let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let entry = guard
                 .sessions
                 .get(&session_id)
@@ -925,7 +921,7 @@ impl HostSessionOrchestrator {
         // Phase 3: 短持 state 锁清理途中已拆旧屏、复核会话代次并原子提交新句柄；
         // 若会话已断开或换代，先释放 state 锁再回收刚刚新建的幽灵虚拟屏。
         let reclaim_ghost: Option<VirtualDisplayHandle> = {
-            let mut guard = self.state.lock().expect("host state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let state = &mut *guard;
             let same_gen_or_gone = state
                 .sessions
@@ -1012,7 +1008,7 @@ impl HostSessionOrchestrator {
 
         // Phase 1: 短锁完成权限校验、端口可用性检查并定位待卸载目标。
         let (port, expected_gen, plan) = {
-            let guard = self.state.lock().expect("host state mutex poisoned");
+            let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let detach_target = guard
                 .config
                 .displays
@@ -1086,7 +1082,7 @@ impl HostSessionOrchestrator {
         hw_res?;
 
         // Phase 3: 短锁原子更新槽位、暂存表、缓存拓扑与拓扑代际。
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let state = &mut *guard;
         match &plan {
             DetachPlan::Owned(handle) => {
@@ -1162,7 +1158,7 @@ impl HostSessionOrchestrator {
         let port = self.virtual_display_port.clone();
         // Phase 1: 短锁校验并原子认领本会话待还原句柄。
         let (expected_gen, owned_handles, retained_handles, displays_snapshot) = {
-            let mut guard = self.state.lock().expect("host state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let state = &mut *guard;
             let entry = state
                 .sessions
@@ -1251,7 +1247,7 @@ impl HostSessionOrchestrator {
         }
 
         // Phase 3: 短锁回写失败句柄、更新缓存拓扑并收敛活跃会话主流。
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let state = &mut *guard;
         state.retained_virtual_displays.extend(failed_retained);
         let detached_ids =
@@ -1327,7 +1323,7 @@ impl HostSessionOrchestrator {
             return self.handle_virtual_display_control(session_id, message);
         }
 
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let state = &mut *guard;
         let entry = state
             .sessions

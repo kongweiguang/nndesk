@@ -1,8 +1,7 @@
 //! 单应用剪贴板授权代次回归。
 //! @author kongweiguang
 
-#[path = "../src/standalone_clipboard_bulk.rs"]
-mod standalone_clipboard_bulk;
+use nndesk_host_runtime::session_pumps::clip_bulk as standalone_clipboard_bulk;
 
 use standalone_clipboard_bulk::ClipGate;
 

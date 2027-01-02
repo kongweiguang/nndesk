@@ -1652,12 +1652,11 @@ impl SubordinateDisplayMap {
                             && !self.attach_subordinate_runner(display_id, new_generation, snapshot)
                         {
                             CandidateCommitOutcome::SupersededOrRemoved
-                        } else {
-                            old = guard.insert(
-                                display_id,
-                                replacement.take().expect("candidate replacement"),
-                            );
+                        } else if let Some(next_entry) = replacement.take() {
+                            old = guard.insert(display_id, next_entry);
                             CandidateCommitOutcome::Committed
+                        } else {
+                            CandidateCommitOutcome::SupersededOrRemoved
                         }
                     }
                 }

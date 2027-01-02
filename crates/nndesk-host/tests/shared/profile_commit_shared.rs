@@ -24,8 +24,7 @@ use super::shared_contract::{
 };
 use nndesk_transport::{EndpointConfig, IrohTransportEndpoint};
 
-#[path = "../../src/session_profile_commit.rs"]
-mod profile_commit;
+use nndesk_host_runtime::profile_commit;
 
 use profile_commit::{
     HostProfileUpdate, commit_profile_negotiation, commit_recovery_negotiation,

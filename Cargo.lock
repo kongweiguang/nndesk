@@ -6226,6 +6226,7 @@ dependencies = [
  "libloading",
  "nndesk-application",
  "nndesk-domain",
+ "nndesk-host-runtime",
  "nndesk-infrastructure",
  "nndesk-media",
  "nndesk-protocol",
@@ -6270,6 +6271,7 @@ dependencies = [
  "getrandom 0.4.3",
  "nndesk-application",
  "nndesk-domain",
+ "nndesk-host-runtime",
  "nndesk-infrastructure",
  "nndesk-media",
  "nndesk-protocol",
@@ -6281,6 +6283,31 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nndesk-host-runtime"
+version = "0.1.62"
+dependencies = [
+ "blake3",
+ "bytes",
+ "chrono",
+ "getrandom 0.4.3",
+ "nndesk-application",
+ "nndesk-domain",
+ "nndesk-infrastructure",
+ "nndesk-media",
+ "nndesk-protocol",
+ "nndesk-transport",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
  "uuid",
  "windows-sys 0.61.2",
 ]

@@ -92,7 +92,7 @@ impl HostSessionOrchestrator {
         takeover_intent: TakeoverIntent,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<SessionId>, SlotAdmissionConflict> {
-        let guard = self.state.lock().expect("host state mutex poisoned");
+        let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         // 持锁复核动态同账号信任，消除认证通过到槽位准入之间的策略热撤销 TOCTOU。
         let is_same_account_trusted =
             is_same_account_trusted && guard.policy.is_same_account_trusted_peer(peer_id, now);
@@ -193,10 +193,9 @@ impl HostSessionOrchestrator {
         let hardware =
             (incoming.record.is_desktop_video_session() || !replaced.is_empty()).then(|| {
                 self.virtual_display_op_lock
-                    .lock()
-                    .expect("virtual display op mutex poisoned")
+                    .lock().unwrap_or_else(|p| p.into_inner())
             });
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(hardware) = &hardware {
             let single_same_peer =
                 guard.is_single_same_peer_replacement(replaced, &incoming.record.peer_endpoint);
@@ -235,7 +234,7 @@ impl HostSessionOrchestrator {
                             snapshot,
                         );
                         drop(_topology_fence);
-                        guard = self.state.lock().expect("host state mutex poisoned");
+                        guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
                         match restore_res {
                             Ok(resolved_detached_ids) => {
                                 torn_down_sessions.push((

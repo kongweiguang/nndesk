@@ -55,10 +55,9 @@ impl HostSessionOrchestrator {
     ) -> Option<(ActiveHostSession, Result<(), AppError>)> {
         let vdd_guard = self
             .virtual_display_op_lock
-            .lock()
-            .expect("virtual display op mutex poisoned");
+            .lock().unwrap_or_else(|p| p.into_inner());
         let (session, handles, snapshot) = {
-            let mut guard = self.state.lock().expect("host state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let mut session = guard.remove_session(session_id)?;
             let handles = guard
                 .slot_registry
@@ -85,10 +84,9 @@ impl HostSessionOrchestrator {
     pub(crate) fn cleanup_retained_virtual_displays_if_disabled(&self) {
         let vdd_guard = self
             .virtual_display_op_lock
-            .lock()
-            .expect("virtual display op mutex poisoned");
+            .lock().unwrap_or_else(|p| p.into_inner());
         let (revoked, retained) = {
-            let mut guard = self.state.lock().expect("host state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let revoked = std::mem::take(&mut guard.slot_registry.pending_revocations);
             let retained = if guard.keep_virtual_displays_on_disconnect {
                 Vec::new()
@@ -155,7 +153,7 @@ impl HostSessionOrchestrator {
         }
 
         let resolved_detached_ids = {
-            let mut guard = self.state.lock().expect("host state mutex poisoned");
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let mut detached_ids =
                 resolve_detached_display_ids_in_topology(&guard.config.displays, &detached_handles);
             if detached_ids.is_empty()

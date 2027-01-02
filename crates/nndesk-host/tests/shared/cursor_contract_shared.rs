@@ -17,8 +17,7 @@ use nndesk_media::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-#[path = "../../../nndesk-desktop/src/host_cursor.rs"]
-pub mod host_cursor;
+pub use nndesk_host_runtime::session_pumps::session_cursor as host_cursor;
 
 use self::host_cursor::{
     CursorModeController, CursorPublisher, CursorPumpStep, CursorRunnerSnapshot,

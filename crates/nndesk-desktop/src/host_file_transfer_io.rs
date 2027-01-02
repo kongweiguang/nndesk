@@ -431,8 +431,12 @@ pub(crate) async fn receive_file_from_offer(
                 offset,
                 data,
             }) if id == transfer_id => {
-                let end_offset = offset.checked_add(data.len() as u64);
-                if offset != received_bytes || end_offset.is_none_or(|end| end > total_bytes) {
+                let Some(next_received) = offset.checked_add(data.len() as u64) else {
+                    let reason = "收到乱序或超出声明总长度的非法文件分块".to_owned();
+                    send_file_reject(stream, transfer_id, reason.clone()).await;
+                    break Err(AppError::Transport(reason));
+                };
+                if offset != received_bytes || next_received > total_bytes {
                     let reason = "收到乱序或超出声明总长度的非法文件分块".to_owned();
                     send_file_reject(stream, transfer_id, reason.clone()).await;
                     break Err(AppError::Transport(reason));
@@ -451,7 +455,7 @@ pub(crate) async fn receive_file_from_offer(
                     }
                     hasher.update(piece);
                 }
-                received_bytes = end_offset.expect("checked end offset");
+                received_bytes = next_received;
             }
             BulkFrame::FileTransfer(FileTransferFrame::Complete {
                 transfer_id: id,
