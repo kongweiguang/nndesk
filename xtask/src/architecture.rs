@@ -16,13 +16,14 @@ use crate::source_policy;
 
 type CheckResult<T> = Result<T, Box<dyn Error>>;
 
-const EXPECTED_WORKSPACE_PACKAGES: [&str; 10] = [
+const EXPECTED_WORKSPACE_PACKAGES: [&str; 11] = [
     "nndesk-domain",
     "nndesk-protocol",
     "nndesk-application",
     "nndesk-transport",
     "nndesk-media",
     "nndesk-infrastructure",
+    "nndesk-host-runtime",
     "nndesk-ui",
     "nndesk-host",
     "nndesk-desktop",
@@ -339,6 +340,17 @@ fn validate_layer_edges(name: &str, deps: &BTreeSet<String>, violations: &mut Ve
             "yuvutils-rs",
         ],
         "nndesk-ui" => UI_FORBIDDEN_DEPENDENCIES,
+        "nndesk-host-runtime" => &[
+            "nndesk-ui",
+            "nndesk-host",
+            "nndesk-desktop",
+            "gpui",
+            "gpui-kit",
+            "gpui-macros",
+            "gpui_platform",
+            "gpui-pre",
+            "gpui-pre-platform",
+        ],
         "nndesk-host" => &[
             "nndesk-ui",
             "nndesk-desktop",

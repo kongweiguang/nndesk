@@ -15,6 +15,7 @@ nndesk-application.workspace = true
 nndesk-transport = { workspace = true, features = ["webrtc-host"] }
 nndesk-media.workspace = true
 nndesk-infrastructure.workspace = true
+nndesk-host-runtime.workspace = true
 async-trait.workspace = true
 blake3.workspace = true
 bytes.workspace = true

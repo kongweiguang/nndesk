@@ -5,12 +5,10 @@
 
 #[path = "host_standalone_app.rs"]
 pub(crate) mod app;
-#[path = "../../nndesk-host/src/standalone_clipboard_bulk.rs"]
-pub(crate) mod clip_bulk;
+pub(crate) use nndesk_host_runtime::session_pumps::clip_bulk;
 #[path = "host_pumps_fatal.rs"]
 mod fatal;
-#[path = "host_cursor.rs"]
-pub(crate) mod host_cursor;
+pub(crate) use nndesk_host_runtime::session_pumps::session_cursor as host_cursor;
 #[path = "host_pumps_running.rs"]
 mod running;
 #[path = "host_pumps_subordinate.rs"]

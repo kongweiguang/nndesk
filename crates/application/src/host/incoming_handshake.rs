@@ -65,7 +65,7 @@ impl HostSessionOrchestrator {
 
         let check_now = self.resolve_now(now);
         let precheck = {
-            let guard = self.state.lock().expect("host state mutex poisoned");
+            let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             match guard.brute_force.check_allowed(&peer_id, check_now) {
                 Ok(()) => {
                     let decision = guard.policy.evaluate_peer(&peer_id, check_now);
@@ -313,7 +313,7 @@ impl HostSessionOrchestrator {
             platform_capabilities,
             max_replaced_gen_for_claim,
         ) = {
-            let guard = self.state.lock().expect("host state mutex poisoned");
+            let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let displays = if standalone {
                 Vec::new()
             } else {
@@ -461,7 +461,7 @@ impl HostSessionOrchestrator {
         &self,
         input: VerifyBootstrapInput<'_>,
     ) -> AuthBootstrapOutcome {
-        let mut guard = self.state.lock().expect("host state mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let live_decision = guard.policy.evaluate_peer(input.peer_id, input.now);
         if let AccessDecision::Denied { reason } = live_decision {
             return AuthBootstrapOutcome::Denied { reason };

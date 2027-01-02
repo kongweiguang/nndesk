@@ -95,6 +95,10 @@ fn run_primary_video_bridge_loop<F>(
             .clone();
         match rx.recv_timeout(Duration::from_millis(25)) {
             Ok(frame) => {
+                // `recv_timeout` 等待期间可能已取消，送出前立即复查避免发出旧流尾帧。
+                if video_bridge_cancel.is_cancelled() {
+                    break;
+                }
                 // recv_timeout 等待时可能已切换运行器。只在锁内核对来源，发送回调不得占用槽位锁。
                 let current = encoded_slot_bridge
                     .lock()

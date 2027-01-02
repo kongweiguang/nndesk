@@ -425,10 +425,30 @@ impl HostRuntimeService {
                 return;
             }
         };
+        struct StartingPeerMapGuard<'a> {
+            map: &'a StdMutex<HashMap<SessionId, Arc<IrohPeerTransport>>>,
+            session_id: SessionId,
+            armed: bool,
+        }
+        impl Drop for StartingPeerMapGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.map
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remove(&self.session_id);
+                }
+            }
+        }
         self.starting_peers
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(record.session_id, Arc::clone(&peer));
+        let mut starting_peer_guard = StartingPeerMapGuard {
+            map: &self.starting_peers,
+            session_id: record.session_id,
+            armed: true,
+        };
 
         let is_video_session = record.is_desktop_video_session();
         // 仅桌面视频会话全程持有 desktop_media_gate，确保旧会话 DXGI 句柄完全释放后再启新采集器；
@@ -580,6 +600,7 @@ impl HostRuntimeService {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .remove(&sid);
+                    starting_peer_guard.armed = false;
                     let count = guard.values().filter(|s| !s.is_video_free()).count();
                     (prev, count, notify)
                 };

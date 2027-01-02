@@ -10,7 +10,10 @@
 #[path = "host_control_mic.rs"]
 mod mic_ops;
 
-include!("../../nndesk-host/src/session_profile_commit.rs");
+pub(crate) use nndesk_host_runtime::profile_commit::{
+    HostProfileUpdate, commit_profile_negotiation, commit_recovery_negotiation,
+    rollback_profile_update,
+};
 
 pub use mic_ops::{
     cleanup_voice_state_on_disconnect, format_voice_intercom_opened_detail,

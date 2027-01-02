@@ -592,7 +592,8 @@ pub(super) fn dispatch_authorized_side_effects(
             }
         }
         ControlMessage::WebRtcSignal { kind, payload, .. } => {
-            ctx.webrtc_slot.handle_signal(
+            crate::host_ext_handlers::handle_desktop_webrtc_signal(
+                &ctx.webrtc_slot,
                 kind,
                 payload,
                 WebRtcOfferDeps {
