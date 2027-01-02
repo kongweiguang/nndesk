@@ -334,3 +334,171 @@ impl ClipboardBackend for DelegatingClipboardBackend {
         target != 0 && seq == target
     }
 }
+
+/// 通用纯内存 `WindowFitBackend` 测试替身：支持多窗口状态追踪、前景指定与只读几何查询。
+pub struct StubWindowFitBackend {
+    pub foreground: Mutex<Option<u64>>,
+    pub windows: Mutex<std::collections::BTreeMap<u64, nndesk_infrastructure::WindowState>>,
+}
+
+impl StubWindowFitBackend {
+    /// 构造包含单个普通窗口且默认置为前景的模拟后端。
+    pub fn with_window(
+        id: u64,
+        pid: u32,
+        rect: nndesk_infrastructure::WindowRect,
+    ) -> std::sync::Arc<Self> {
+        let mut windows = std::collections::BTreeMap::new();
+        windows.insert(
+            id,
+            nndesk_infrastructure::WindowState {
+                pid,
+                rect,
+                maximized: false,
+                minimized: false,
+            },
+        );
+        std::sync::Arc::new(Self {
+            foreground: Mutex::new(Some(id)),
+            windows: Mutex::new(windows),
+        })
+    }
+
+    pub fn rect(&self, id: u64) -> nndesk_infrastructure::WindowRect {
+        self.windows
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&id)
+            .map(|w| w.rect)
+            .unwrap_or_else(|| nndesk_infrastructure::WindowRect::new(0, 0, 0, 0))
+    }
+}
+
+impl nndesk_infrastructure::WindowFitBackend for StubWindowFitBackend {
+    fn foreground_window(&self) -> Result<Option<u64>, InfraError> {
+        Ok(*self.foreground.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    fn window_state(
+        &self,
+        window_id: u64,
+    ) -> Result<Option<nndesk_infrastructure::WindowState>, InfraError> {
+        Ok(self
+            .windows
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&window_id)
+            .copied())
+    }
+
+    fn set_rect(&self, id: u64, rect: nndesk_infrastructure::WindowRect) -> Result<(), InfraError> {
+        if let Some(s) = self
+            .windows
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_mut(&id)
+        {
+            s.rect = rect;
+        }
+        Ok(())
+    }
+
+    fn restore_normal(&self, id: u64) -> Result<(), InfraError> {
+        if let Some(s) = self
+            .windows
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_mut(&id)
+        {
+            (s.maximized, s.minimized) = (false, false);
+        }
+        Ok(())
+    }
+
+    fn set_maximized(&self, id: u64) -> Result<(), InfraError> {
+        if let Some(s) = self
+            .windows
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_mut(&id)
+        {
+            s.maximized = true;
+        }
+        Ok(())
+    }
+
+    fn set_minimized(&self, id: u64) -> Result<(), InfraError> {
+        if let Some(s) = self
+            .windows
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_mut(&id)
+        {
+            s.minimized = true;
+        }
+        Ok(())
+    }
+
+    fn send_zoom_steps(&self, _: u64, _: i32) -> Result<(), InfraError> {
+        Ok(())
+    }
+}
+
+/// 构造常规模拟显示器适配器信息，减少虚拟屏回归测试的样板字段重复。
+pub fn mock_display_adapter(
+    device_name: &str,
+    active: bool,
+    primary: bool,
+    virtual_driver: Option<nndesk_domain::VirtualDisplayDriverKind>,
+) -> nndesk_infrastructure::DisplayAdapterInfo {
+    nndesk_infrastructure::DisplayAdapterInfo {
+        device_name: device_name.to_owned(),
+        device_string: if virtual_driver.is_some() {
+            "Mock Virtual Display".to_owned()
+        } else {
+            "Test Physical".to_owned()
+        },
+        device_id: if virtual_driver.is_some() {
+            r"Root\MttVDD".to_owned()
+        } else {
+            r"PCI\VEN_10DE".to_owned()
+        },
+        active,
+        primary,
+        mirroring_driver: false,
+        detected_virtual_driver: virtual_driver,
+    }
+}
+
+/// 构造常规模拟拓扑条目，供虚拟屏接管/并发/防窥测试复用。
+pub fn mock_topology_entry(
+    device_name: &str,
+    active: bool,
+    primary: bool,
+    width: u32,
+    height: u32,
+    virtual_driver: Option<nndesk_domain::VirtualDisplayDriverKind>,
+) -> nndesk_infrastructure::DisplayTopologyEntry {
+    nndesk_infrastructure::DisplayTopologyEntry {
+        device_name: device_name.to_owned(),
+        device_string: if virtual_driver.is_some() {
+            "Mock Virtual Display".to_owned()
+        } else {
+            "Test Physical".to_owned()
+        },
+        device_id: if virtual_driver.is_some() {
+            "ROOT\\MOCKVDD".to_owned()
+        } else {
+            r"PCI\VEN_10DE".to_owned()
+        },
+        active,
+        primary,
+        position_x: 0,
+        position_y: 0,
+        width,
+        height,
+        refresh_hz: 60,
+        bits_per_pel: 32,
+        detected_virtual_driver: virtual_driver,
+    }
+}

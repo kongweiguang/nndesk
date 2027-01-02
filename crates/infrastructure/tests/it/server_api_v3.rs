@@ -128,3 +128,36 @@ fn device_unbound_error_uses_structured_marker() {
     ));
     assert!(!is_device_unbound_error("设备未绑定"));
 }
+
+/// 验证 `ServerApiClient::new_with_tls_config` 先校验 URL 合法性并正确构建预配置 TLS 客户端。
+#[cfg(feature = "cloud-client")]
+#[test]
+fn server_api_client_new_with_tls_config_validates_url_and_builds() {
+    use nndesk_application::AppError;
+    use nndesk_infrastructure::cloud::ServerApiClient;
+
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let make_tls = || {
+        let roots = rustls::RootCertStore::empty();
+        rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .expect("safe TLS protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth()
+    };
+
+    // 空地址与非 http/https 地址必须在构建客户端前直接报错。
+    assert!(matches!(
+        ServerApiClient::new_with_tls_config("", make_tls()),
+        Err(AppError::InvalidState(_))
+    ));
+    assert!(matches!(
+        ServerApiClient::new_with_tls_config("ftp://desk.example.com", make_tls()),
+        Err(AppError::InvalidState(_))
+    ));
+
+    // 合法 HTTPS 地址构建成功且自动剥离尾部斜杠。
+    let client = ServerApiClient::new_with_tls_config("https://desk.example.com/", make_tls())
+        .expect("valid preconfigured TLS client");
+    assert_eq!(client.base_url(), Some("https://desk.example.com"));
+}

@@ -5,19 +5,12 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    collections::BTreeMap,
-    error::Error,
-    fs,
-    path::Path,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{error::Error, fs, path::Path, sync::Arc, time::Duration};
 
 use nndesk_application::ports::system::MobileViewportFitParams;
 use nndesk_infrastructure::{
-    DisconnectOutcome, HostViewportFitController, InfraError, MacPowerControl, OwnerKind,
-    WindowFitBackend, WindowRect, WindowState, resolve_shared_viewport_ledger_path_with_inputs,
+    DisconnectOutcome, HostViewportFitController, MacPowerControl, OwnerKind, WindowRect,
+    resolve_shared_viewport_ledger_path_with_inputs,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -32,7 +25,7 @@ fn app_viewport_rechecks_authorization_after_waiting_for_ledger() -> TestResult 
     };
 
     let directory = tempfile::tempdir()?;
-    let backend = FakeWindowBackend::single(7, WindowRect::new(10, 20, 1200, 800));
+    let backend = StubWindowFitBackend::with_window(7, 9001, WindowRect::new(10, 20, 1200, 800));
     let controller = Arc::new(HostViewportFitController::with_backend_and_path(
         backend.clone(),
         directory.path().join("ledger.json"),
@@ -102,73 +95,7 @@ fn app_viewport_rechecks_authorization_after_waiting_for_ledger() -> TestResult 
     Ok(())
 }
 
-struct FakeWindowBackend {
-    windows: Mutex<BTreeMap<u64, WindowState>>,
-}
-
-impl FakeWindowBackend {
-    fn single(id: u64, rect: WindowRect) -> Arc<Self> {
-        let mut windows = BTreeMap::new();
-        windows.insert(
-            id,
-            WindowState {
-                pid: 9001,
-                rect,
-                maximized: false,
-                minimized: false,
-            },
-        );
-        Arc::new(Self {
-            windows: Mutex::new(windows),
-        })
-    }
-
-    fn rect(&self, id: u64) -> WindowRect {
-        self.windows.lock().unwrap().get(&id).unwrap().rect
-    }
-}
-
-impl WindowFitBackend for FakeWindowBackend {
-    fn foreground_window(&self) -> Result<Option<u64>, InfraError> {
-        Ok(self.windows.lock().unwrap().keys().next().copied())
-    }
-
-    fn window_state(&self, id: u64) -> Result<Option<WindowState>, InfraError> {
-        Ok(self.windows.lock().unwrap().get(&id).copied())
-    }
-
-    fn set_rect(&self, id: u64, rect: WindowRect) -> Result<(), InfraError> {
-        if let Some(s) = self.windows.lock().unwrap().get_mut(&id) {
-            s.rect = rect;
-        }
-        Ok(())
-    }
-
-    fn restore_normal(&self, id: u64) -> Result<(), InfraError> {
-        if let Some(s) = self.windows.lock().unwrap().get_mut(&id) {
-            (s.maximized, s.minimized) = (false, false);
-        }
-        Ok(())
-    }
-
-    fn set_maximized(&self, id: u64) -> Result<(), InfraError> {
-        if let Some(s) = self.windows.lock().unwrap().get_mut(&id) {
-            s.maximized = true;
-        }
-        Ok(())
-    }
-
-    fn set_minimized(&self, id: u64) -> Result<(), InfraError> {
-        if let Some(s) = self.windows.lock().unwrap().get_mut(&id) {
-            s.minimized = true;
-        }
-        Ok(())
-    }
-
-    fn send_zoom_steps(&self, _id: u64, _delta: i32) -> Result<(), InfraError> {
-        Ok(())
-    }
-}
+use super::support::StubWindowFitBackend;
 
 /// 验证共享账本路径解析：生产默认用户/服务目录合流 `%ProgramData%\nnDesk\host`，不可写回退，隔离目录独立。
 #[test]
@@ -253,7 +180,7 @@ fn isolated_handoff_does_not_write_to_available_service_dir() -> TestResult {
 
     let isolated = tempfile::tempdir()?;
     let primary = isolated.path().join("viewport_ledger.json");
-    let backend = FakeWindowBackend::single(7, WindowRect::new(60, 60, 1600, 960));
+    let backend = StubWindowFitBackend::with_window(7, 9001, WindowRect::new(60, 60, 1600, 960));
     let ctrl = HostViewportFitController::with_backend_and_path(backend, primary.clone());
     ctrl.apply(MobileViewportFitParams {
         enabled: true,
@@ -281,7 +208,7 @@ fn first_time_service_handoff_mirrors_to_shared_path_and_cleans_up_on_cancel() -
     let mirror_path = shared_dir.join("viewport_ledger.json");
 
     let orig = WindowRect::new(60, 60, 1600, 960);
-    let backend = FakeWindowBackend::single(7, orig);
+    let backend = StubWindowFitBackend::with_window(7, 9001, orig);
     let user_ctrl = HostViewportFitController::with_backend_and_options(
         backend.clone(),
         OwnerKind::UserWorker,
