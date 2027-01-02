@@ -28,7 +28,7 @@ use windows::Win32::{
 
 use crate::{
     error::InfraError,
-    platform::viewport_ledger::{WindowFitBackend, WindowRect, WindowState},
+    viewport_ledger::{WindowFitBackend, WindowRect, WindowState},
 };
 
 /// 单次字号调整允许发送的最大快捷键步数，避免异常参数触发长时间输入风暴。

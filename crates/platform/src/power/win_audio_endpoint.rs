@@ -35,7 +35,7 @@ pub use crate::win_audio_state::{
 };
 use crate::{
     error::InfraError,
-    platform::win_audio_state::{load_audio_state, remove_audio_state, save_audio_state},
+    win_audio_state::{load_audio_state, remove_audio_state, save_audio_state},
 };
 
 /// 崩溃安全的虚拟麦克风默认录音端点路由管理器。

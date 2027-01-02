@@ -32,7 +32,7 @@ use nndesk_proto::PrivacyScreenMode;
 use crate::{
     error::InfraError,
     paths::DataDirLayout,
-    platform::virtual_display::{SystemVirtualDisplayPort, virtual_display_state_path},
+    virtual_display::{SystemVirtualDisplayPort, virtual_display_state_path},
 };
 
 /// 物理紧急退出发生时的回调类型。

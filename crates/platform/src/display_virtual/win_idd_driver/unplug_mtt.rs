@@ -6,7 +6,7 @@ use super::{
     IddDriverController, IddDriverProtocol, MAX_EXTENDED_VIRTUAL_DISPLAYS, PluggedIddSlot, counts,
     rebinding::apply_device_rebindings,
 };
-use crate::{error::InfraError, platform::win_idd_mtt::MttVddOpError};
+use crate::{error::InfraError, win_idd_mtt::MttVddOpError};
 
 impl IddDriverController {
     /// 崩溃恢复的受保护屏被单独关闭时同步移除保护并按下调后的在线屏数写驱动。

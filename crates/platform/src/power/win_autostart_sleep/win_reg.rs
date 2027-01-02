@@ -7,7 +7,7 @@
 use std::{ffi::c_void, mem::size_of, ptr};
 
 use super::{WINDOWS_RUN_SUBKEY, command::parse_windows_autostart_parts};
-use crate::{error::InfraError, platform::win_power_win32::to_wide_null};
+use crate::{error::InfraError, win_power_win32::to_wide_null};
 
 type Hkey = isize;
 const HKEY_CURRENT_USER: Hkey = 0x8000_0001_u32 as i32 as isize;

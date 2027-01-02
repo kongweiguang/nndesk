@@ -24,7 +24,7 @@ pub use types::{
 pub use crate::win_idd_ioctl::{
     WindowsIddDriverTransport, encode_amyuni_plug_packet, encode_parsec_remove_buffer,
 };
-use crate::{error::InfraError, platform::win_idd_mtt::MttVddOpError};
+use crate::{error::InfraError, win_idd_mtt::MttVddOpError};
 
 /// 生产级 IddCx 多驱动插拔屏协调器。
 pub struct IddDriverController {

@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     error::InfraError,
     paths::DataDirLayout,
-    platform::win_display_mode::WINDOWS_DPI_SCALE_TABLE,
     storage::atomic::{atomic_write_file, ensure_regular_or_missing},
+    win_display_mode::WINDOWS_DPI_SCALE_TABLE,
 };
 
 /// 与 `virtual_display_state.json` 同级存放的物理屏 DPI 崩溃恢复状态文件名。

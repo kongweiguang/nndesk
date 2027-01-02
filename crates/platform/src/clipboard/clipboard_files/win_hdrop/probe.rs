@@ -35,9 +35,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::win_user_process::{
-        InteractiveUserContext, UserLaunchErrorKind, is_interactive_user_sid,
-    },
+    win_user_process::{InteractiveUserContext, UserLaunchErrorKind, is_interactive_user_sid},
 };
 
 pub(crate) const CLIPBOARD_FILES_PROBE_ARG: &str = "--read-clipboard-files";

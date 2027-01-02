@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{error::InfraError, platform::virtual_display::DisplayTopologySnapshot};
+use crate::{error::InfraError, virtual_display::DisplayTopologySnapshot};
 
 /// 隐私防窥屏保幕居中显示的主提示文案。
 pub const PRIVACY_CURTAIN_NOTICE_TEXT: &str = "隐私防窥模式已开启 · 屏幕已被远程安全保护";

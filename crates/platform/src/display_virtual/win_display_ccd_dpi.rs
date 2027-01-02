@@ -23,7 +23,7 @@ mod win_impl {
 
     use crate::{
         error::InfraError,
-        platform::{
+        {
             virtual_display::format_disp_change_error,
             virtual_display_win::{enumerate_host_display_adapters, enumerate_supported_modes},
             win_display_ccd_scale::{

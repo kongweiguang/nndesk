@@ -13,7 +13,7 @@ use nndesk_core::ports::{
 };
 use nndesk_platform::{
     SettingsRecoveryState, TomlSettingsStore,
-    platform::{
+    {
         clipboard_codec::{ClipboardChunkAssembler, ClipboardImageChunk},
         privacy_curtain_artwork::{rasterize_aa_rounded_rect_bgra, rasterize_radial_glow_bgra},
         virtual_file_source::{
@@ -210,9 +210,7 @@ mod win_window_fit_unit_tests {
 
     use nndesk_platform::{
         InfraError,
-        platform::win_window_fit::{
-            WindowsWindowFitBackend, dispatch_zoom, guarded_window_operation,
-        },
+        win_window_fit::{WindowsWindowFitBackend, dispatch_zoom, guarded_window_operation},
     };
     use windows::{
         Win32::UI::{

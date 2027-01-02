@@ -19,7 +19,7 @@ use nndesk_proto::PrivacyScreenMode;
 use self::audio::WinHostAudioMute;
 #[cfg(windows)]
 use crate::win_privacy_curtain::register_privacy_emergency_exit_callback;
-use crate::{error::InfraError, platform::viewport_ledger::HostViewportFitController};
+use crate::{error::InfraError, viewport_ledger::HostViewportFitController};
 pub use crate::{
     win_autostart_sleep::{
         WINDOWS_AUTOSTART_VALUE_NAME, WINDOWS_RUN_SUBKEY, WindowsAutoStart,

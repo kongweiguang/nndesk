@@ -11,7 +11,7 @@ use windows::Win32::Foundation::GetLastError;
 use super::{is_current_process_elevated, to_wide_null};
 use crate::{
     error::InfraError,
-    platform::win_power_backend::{
+    win_power_backend::{
         SOFTWARE_SAS_GENERATION_VALUE, WINDOWS_POLICIES_SYSTEM_SUBKEY,
         plan_software_sas_generation_update,
     },

@@ -24,7 +24,7 @@ pub use self::script::{render_windows_installer_script, render_windows_installer
 #[cfg(windows)]
 use crate::{
     error::InfraError,
-    platform::win_elevation::{
+    win_elevation::{
         WindowsProcessElevationState, current_process_elevation_state, launch_via_explorer_shell,
         resolve_windows_powershell_exe,
     },

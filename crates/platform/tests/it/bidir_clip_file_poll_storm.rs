@@ -14,7 +14,7 @@ use std::{
 use nndesk_core::ports::system::{ClipboardPayload, ClipboardPort};
 use nndesk_platform::{
     InfraError,
-    platform::clipboard::{ClipboardBackend, MemoryClipboardBackend, SystemClipboardPort},
+    clipboard::{ClipboardBackend, MemoryClipboardBackend, SystemClipboardPort},
 };
 
 /// 构造“本地复制文件”剪贴板场景：无文本/图像载荷、存在非载荷格式、含指定文件列表；`seq == 0` 表示平台无序列号。

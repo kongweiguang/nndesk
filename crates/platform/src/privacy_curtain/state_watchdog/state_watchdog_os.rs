@@ -17,7 +17,7 @@ use std::{
 
 use crate::{
     error::InfraError,
-    platform::state_watchdog::{STATE_WATCHDOG_CLI_FLAG, WatchdogGuardReason},
+    state_watchdog::{STATE_WATCHDOG_CLI_FLAG, WatchdogGuardReason},
     storage::atomic::atomic_write_file,
 };
 

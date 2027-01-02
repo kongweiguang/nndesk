@@ -48,7 +48,7 @@ pub use worker_com::{
 use crate::virtual_file_source::{VirtualClipboardWriteGuard, record_virtual_clipboard_sequence};
 use crate::{
     error::InfraError,
-    platform::virtual_file_source::{
+    virtual_file_source::{
         MAX_VIRTUAL_FILE_NAME_UTF16_UNITS, VirtualFileChunkSource, VirtualFileDescriptor,
         VirtualFileError, is_own_virtual_clipboard_sequence, is_placing_virtual_clipboard,
     },

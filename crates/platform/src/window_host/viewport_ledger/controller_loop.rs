@@ -25,9 +25,7 @@ use super::{
 use crate::{
     error::InfraError,
     paths::DataDirLayout,
-    platform::win_display_mode::{
-        PhysicalDpiRestoreReport, recover_physical_display_dpi_on_startup,
-    },
+    win_display_mode::{PhysicalDpiRestoreReport, recover_physical_display_dpi_on_startup},
 };
 
 /// 默认活动窗口就地自适应账本文件名（位于配置数据目录下）。

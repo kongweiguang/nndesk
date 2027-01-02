@@ -14,7 +14,7 @@ pub use nndesk_proto::{VirtualDisplayDriverKind, classify_virtual_driver};
 use serde::{Deserialize, Serialize};
 pub use windows_backend::WindowsDisplayBackend;
 
-use crate::{error::InfraError, platform::win_idd_driver::*};
+use crate::{error::InfraError, win_idd_driver::*};
 pub use crate::{
     virtual_display_ccd_attach::*,
     virtual_display_ccd_restore::*,

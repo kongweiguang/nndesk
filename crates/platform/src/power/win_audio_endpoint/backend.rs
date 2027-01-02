@@ -8,7 +8,7 @@ use nndesk_proto::AudioDeviceBrief;
 
 use crate::{
     error::InfraError,
-    platform::win_audio_state::{
+    win_audio_state::{
         CaptureEndpointInfo, DefaultCaptureSnapshot, PairedVirtualMicRoute,
         deduplicate_audio_device_briefs, enumerate_paired_virtual_mic_devices,
         resolve_paired_virtual_mic_devices,

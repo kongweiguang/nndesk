@@ -20,7 +20,8 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    storage::atomic::atomic_write_file,
+    {
         win_driver_pnp::{
             ensure_root_vdd_device_installed, remove_root_vdd_devices,
             trust_catalog_signer_certificate,
@@ -30,7 +31,6 @@ use crate::{
         win_mtt_settings::initialize_mtt_vdd_settings_idle,
         win_power_win32::is_current_process_elevated,
     },
-    storage::atomic::atomic_write_file,
 };
 
 /// `CREATE_NO_WINDOW` 标志：运行 `pnputil` / `icacls` 时静默隐藏控制台窗口。

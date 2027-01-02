@@ -24,7 +24,7 @@ use windows::Win32::{
 
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display::{DisplayAdapterInfo, DisplayTopologySnapshot},
         virtual_display_ccd_restore::CcdActiveTopologySnapshot,
         win_idd_driver::VirtualDisplayMountMode,

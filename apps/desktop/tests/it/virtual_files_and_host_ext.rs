@@ -31,7 +31,7 @@ use nndesk_desktop::{
 };
 use nndesk_platform::{
     FileAccessOperation,
-    platform::virtual_file_source::{
+    virtual_file_source::{
         DEFAULT_VIRTUAL_FILE_CHUNK_BYTES, VirtualFileChunkSource, VirtualFileError,
     },
 };

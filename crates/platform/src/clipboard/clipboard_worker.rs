@@ -14,8 +14,8 @@ use std::{
 use nndesk_core::ports::system::ClipboardPayload;
 
 use crate::{
+    clipboard_files::{ClipboardBackend, SingleThreadClipboardDriver},
     error::InfraError,
-    platform::clipboard_files::{ClipboardBackend, SingleThreadClipboardDriver},
 };
 
 enum WorkerCommand {

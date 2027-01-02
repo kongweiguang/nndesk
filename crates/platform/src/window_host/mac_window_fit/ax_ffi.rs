@@ -13,7 +13,7 @@
 use std::{ffi::c_void, ptr, sync::OnceLock};
 
 use super::MAC_AX_MESSAGING_TIMEOUT_SECS;
-use crate::{error::InfraError, platform::viewport_ledger::WindowRect};
+use crate::{error::InfraError, viewport_ledger::WindowRect};
 
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::win_idd_mtt::{HardwareEncodeGpuBinding, MttVddOpError},
+    win_idd_mtt::{HardwareEncodeGpuBinding, MttVddOpError},
 };
 
 impl IddDriverController {

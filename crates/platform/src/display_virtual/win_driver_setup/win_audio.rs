@@ -15,7 +15,7 @@ use windows::{
 use super::{find_steam_audio_driver_infs, win_vdd::ensure_elevated};
 use crate::{
     error::InfraError,
-    platform::{
+    {
         win_audio_endpoint::probe_paired_virtual_mic,
         win_policy_config_com::{
             capture_default_audio_endpoints_snapshot, restore_default_audio_endpoints_snapshot,

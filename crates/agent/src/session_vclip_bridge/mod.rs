@@ -21,7 +21,7 @@ use nndesk_core::{
 };
 use nndesk_platform::{
     ClipboardFilesCursor, ClipboardFilesPoll, HostFileAccessGuard, SystemClipboardPort,
-    platform::virtual_file_source::VirtualFileDescriptor,
+    virtual_file_source::VirtualFileDescriptor,
 };
 use nndesk_proto::TransferId;
 use nndesk_proto::{ControlMessage, PeerCapabilitiesExtInfo, VirtualClipboardTreeEntry};

@@ -5,12 +5,12 @@
 use std::{fs, path::Path};
 
 use nndesk_platform::{
-    platform::win_elevation::{WindowsProcessElevationState, classify_windows_elevation},
     take_last_update_failure_notice,
     updater::{
         LAST_UPDATE_ERROR_FILE_NAME, WINDOWS_INNO_UNINSTALL_SUBKEY,
         extract_inno_install_log_failure_detail, render_windows_installer_script,
     },
+    win_elevation::{WindowsProcessElevationState, classify_windows_elevation},
 };
 
 /// 验证生成的 Windows 提权安装脚本使用 `ProcessStartInfo(Verb='runas')`、UTF-8 Base64 路径解码、4 级重启优先级与 1223 捕获。
@@ -573,10 +573,10 @@ fn extract_inno_install_log_failure_detail_and_enriches_generic_notice() {
 #[test]
 fn windows_elevation_probe_and_startup_ack_script_lifecycle() {
     use nndesk_platform::{
-        platform::win_elevation::current_process_elevation_state,
         updater::{
             render_windows_installer_script_with_ack, spawn_windows_powershell_apply_script,
         },
+        win_elevation::current_process_elevation_state,
     };
 
     let state = current_process_elevation_state().expect("probe current process elevation");

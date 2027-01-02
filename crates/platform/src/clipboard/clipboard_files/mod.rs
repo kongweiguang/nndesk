@@ -36,7 +36,7 @@ pub use self::win_probe::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    {
         clipboard_codec::{decode_png_to_rgba, encode_rgba_to_png},
         win_virtual_file_drop::system_clipboard_has_virtual_origin_marker,
     },

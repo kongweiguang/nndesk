@@ -19,8 +19,8 @@ use image::{RgbaImage, imageops::FilterType as ResizeFilter};
 use nndesk_core::ports::system::ClipboardPayload;
 
 use crate::{
+    clipboard_codec::{canonical_clipboard_digest, decode_png_to_rgba},
     error::InfraError,
-    platform::clipboard_codec::{canonical_clipboard_digest, decode_png_to_rgba},
 };
 
 /// 剪贴板远端写入后的默认回环抑制保护窗口（毫秒）。

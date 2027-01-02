@@ -40,7 +40,7 @@ pub use running::{
     try_collect_windows_running_snapshot,
 };
 
-use crate::{error::InfraError, platform::win_user_process};
+use crate::{error::InfraError, win_user_process};
 
 /// 被控端快速启动应用列表单次返回上限，兼顾常用软件覆盖与控制端弹窗浏览体验。
 pub const MAX_DISCOVERED_APPS: usize = 500;
@@ -378,7 +378,7 @@ mod win_launch_impl {
     use std::path::Path;
 
     use super::lnk;
-    use crate::{error::InfraError, platform::win_user_process};
+    use crate::{error::InfraError, win_user_process};
 
     /// 以真实交互式登录用户身份启动远端应用：解析 `.lnk` 目标/参数/工作目录并用用户环境块展开，
     /// 普通可执行文件直接 `CreateProcessAsUserW`，需要壳层关联的非 exe 目标在用户上下文用 `cmd start` 激活，

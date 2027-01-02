@@ -23,7 +23,7 @@ use windows::Win32::{
 
 use crate::{
     error::InfraError,
-    platform::{
+    {
         physical_input_lock::force_unlock_all,
         privacy_lifecycle::{PrivacyLifecyclePhase, PrivacyResource},
         state_watchdog::{WatchdogGuardReason, disarm_global_state_watchdog},

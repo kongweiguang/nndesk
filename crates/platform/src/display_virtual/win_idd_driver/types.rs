@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::InfraError,
-    platform::win_idd_mtt::{HardwareEncodeGpuBinding, MttVddOpError},
+    win_idd_mtt::{HardwareEncodeGpuBinding, MttVddOpError},
 };
 
 /// 手动扩展虚拟显示器槽位上限（0..3，最多动态挂载 3 块扩展虚拟屏）。

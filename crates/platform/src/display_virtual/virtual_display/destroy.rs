@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display_ccd::activate_windows_virtual_adapter,
         virtual_display_win::is_windows_virtual_adapter_usable,
         win_idd_driver::{

@@ -21,7 +21,7 @@ use rebind::{apply_handle_device_rebindings, queue_device_rebindings};
 
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display::{
             DisplayTopologySnapshot, VirtualDisplayDriverBackend, VirtualDisplayOwnerKind,
             VirtualDisplayProbeReport, probe_from_adapters,

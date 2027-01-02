@@ -28,7 +28,7 @@ use windows::{
 
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display::DisplayAdapterInfo,
         virtual_display_win::{
             enumerate_host_display_adapters, read_current_display_mode, to_wide_null,

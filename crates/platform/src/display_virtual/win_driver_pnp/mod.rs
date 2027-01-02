@@ -33,7 +33,7 @@ use windows::{
     core::{GUID, PCWSTR},
 };
 
-use crate::{error::InfraError, platform::win_power_win32::to_wide_null};
+use crate::{error::InfraError, win_power_win32::to_wide_null};
 
 /// Windows Display 设备类 GUID：`{4D36E968-E325-11CE-BFC1-08002BE10318}`。
 const GUID_DEVCLASS_DISPLAY: GUID = GUID::from_u128(0x4d36_e968_e325_11ce_bfc1_0800_2be1_0318);

@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::InfraError,
-    platform::virtual_display::DisplayModeCandidate,
     storage::atomic::{atomic_write_file, ensure_regular_or_missing},
+    virtual_display::DisplayModeCandidate,
 };
 pub use crate::{
     virtual_display_state::{DeviceSettingEntry, DisplayRestoreSnapshot, DisplayRestoreTracker},

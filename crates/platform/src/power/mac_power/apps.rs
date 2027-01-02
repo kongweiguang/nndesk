@@ -19,9 +19,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::win_apps::{
-        MAX_DISCOVERED_APPS, catalog_v2::AppCatalogEntryV2Info, infer_app_icon_key,
-    },
+    win_apps::{MAX_DISCOVERED_APPS, catalog_v2::AppCatalogEntryV2Info, infer_app_icon_key},
 };
 
 /// 返回默认扫描根目录：`/Applications` 与当前用户 `~/Applications`。

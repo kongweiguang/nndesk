@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    {
         state_watchdog::{
             recover_lingering_global_state_on_startup,
             recover_lingering_global_state_with_custom_healer,

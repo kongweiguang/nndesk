@@ -16,7 +16,7 @@ use std::sync::{
 #[cfg(target_os = "macos")]
 use nndesk_platform::{
     MacPasteboardPromiseManager, MacPasteboardTreeEntry,
-    platform::virtual_file_source::{VirtualFileChunkSource, VirtualFileDescriptor},
+    virtual_file_source::{VirtualFileChunkSource, VirtualFileDescriptor},
 };
 #[cfg(target_os = "macos")]
 use tracing::warn;

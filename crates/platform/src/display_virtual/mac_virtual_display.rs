@@ -16,7 +16,7 @@ use nndesk_proto::VirtualDisplayDriverKind;
 
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display::{
             DisplayAdapterInfo, DisplayTopologyEntry, DisplayTopologySnapshot,
             VirtualDisplayDriverBackend,

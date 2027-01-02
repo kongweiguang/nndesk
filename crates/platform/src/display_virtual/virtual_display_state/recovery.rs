@@ -19,7 +19,8 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    storage::atomic::{atomic_write_file, ensure_regular_or_missing},
+    {
         virtual_display::{
             DisplayTopologySnapshot, SystemVirtualDisplayPort, idd_slot_handle,
             is_virtual_topology_entry,
@@ -27,7 +28,6 @@ use crate::{
         virtual_display_ccd_restore::CcdActiveTopologySnapshot,
         win_idd_driver::{IddDriverProtocol, PluggedIddSlot},
     },
-    storage::atomic::{atomic_write_file, ensure_regular_or_missing},
 };
 
 /// 清理预检失败时只点亮本进程接管的物理屏。未登记的在线设备也要保留，不能因为点屏而误拆。

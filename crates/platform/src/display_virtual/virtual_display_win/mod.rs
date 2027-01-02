@@ -34,9 +34,7 @@ use windows::{
 use crate::virtual_display::{DisplayModeCandidate, DisplayTopologyEntry, classify_virtual_driver};
 use crate::{
     error::InfraError,
-    platform::virtual_display::{
-        DisplayAdapterInfo, DisplayTopologySnapshot, rank_usable_virtual_adapters,
-    },
+    virtual_display::{DisplayAdapterInfo, DisplayTopologySnapshot, rank_usable_virtual_adapters},
 };
 
 /// Windows 宿主机当前在线可握手的 IddCx 虚拟屏驱动接口快照（不含任何磁盘残留 XML 猜测）。

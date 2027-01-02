@@ -20,7 +20,7 @@ use windows::{
 use super::win_power_win32::{ComInitGuard, OwnedCoTaskMem, to_wide_null};
 use crate::{
     error::InfraError,
-    platform::win_power_backend::{
+    win_power_backend::{
         HostAudioMuteBaseline, apply_host_mute_endpoints, dedup_host_audio_endpoints,
     },
 };

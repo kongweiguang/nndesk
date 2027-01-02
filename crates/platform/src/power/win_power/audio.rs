@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::{
     error::InfraError,
-    platform::win_power_backend::{HostAudioMuteBaseline, SystemControlBackend},
+    win_power_backend::{HostAudioMuteBaseline, SystemControlBackend},
 };
 
 #[derive(Default)]

@@ -18,8 +18,8 @@ use nndesk_core::{
 
 use crate::{
     error::InfraError,
-    platform::{autostart_args_request_minimized, normalize_autostart_args_for_mode},
     storage::atomic::atomic_write_file,
+    {autostart_args_request_minimized, normalize_autostart_args_for_mode},
 };
 
 use super::read_non_empty_env;

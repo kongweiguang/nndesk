@@ -23,7 +23,7 @@ use windows::Win32::{
 use self::raw_com::{ComInitGuard, OwnedCoTaskMem, OwnedPolicyConfig, read_device_id_and_name};
 use crate::{
     error::InfraError,
-    platform::win_audio_endpoint::{
+    win_audio_endpoint::{
         CaptureEndpointInfo, DefaultCaptureSnapshot, classify_virtual_microphone_rank,
         deduplicate_audio_device_briefs, is_virtual_render_endpoint_name,
     },

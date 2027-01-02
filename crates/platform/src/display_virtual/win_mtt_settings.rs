@@ -16,8 +16,8 @@ use std::{fs, io::ErrorKind, path::Path};
 
 use crate::{
     error::InfraError,
-    platform::win_idd_mtt::MttVddOpError,
     storage::atomic::{atomic_write_file, ensure_regular_or_missing},
+    win_idd_mtt::MttVddOpError,
 };
 
 use super::win_mtt_xml::ensure_xml_within_limit;

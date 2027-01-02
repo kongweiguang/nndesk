@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display_ccd::*,
         virtual_display_win::{
             capture_host_topology_snapshot, enumerate_host_display_adapters,

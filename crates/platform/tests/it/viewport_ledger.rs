@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf, sync::Mutex};
 
 use nndesk_platform::{
     InfraError,
-    platform::{
+    {
         mac_window_fit::{
             MAC_AX_MESSAGING_TIMEOUT_SECS, decode_mac_window_id, encode_mac_window_id,
         },

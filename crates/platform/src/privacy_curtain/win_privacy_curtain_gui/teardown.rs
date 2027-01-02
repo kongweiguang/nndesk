@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    {
         privacy_lifecycle::{PrivacyLifecyclePhase, PrivacyResource, PrivacyTransitionToken},
         win_privacy_curtain::release_true_power_off_and_cursor_detailed,
         win_privacy_curtain_render::clear_curtain_artwork_cache,

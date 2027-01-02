@@ -34,7 +34,7 @@ use windows::{
 use super::{encode_file_descriptor_utf16, unix_secs_to_win32_filetime};
 use crate::{
     error::InfraError,
-    platform::virtual_file_source::{VirtualFileDescriptor, WIN_VIRTUAL_CLIPBOARD_ORIGIN_FORMAT},
+    virtual_file_source::{VirtualFileDescriptor, WIN_VIRTUAL_CLIPBOARD_ORIGIN_FORMAT},
 };
 
 const ORIGIN_MARKER_MAGIC: &[u8; 8] = b"NNDKVCLP";

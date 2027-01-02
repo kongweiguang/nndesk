@@ -18,8 +18,8 @@ use nndesk_core::{
 
 use crate::{
     error::InfraError,
-    platform::{autostart_args_request_minimized, normalize_autostart_args_for_mode},
     storage::atomic::atomic_write_file,
+    {autostart_args_request_minimized, normalize_autostart_args_for_mode},
 };
 
 /// macOS LaunchAgent 唯一服务标签（与桌面端 Bundle ID 对齐）。

@@ -18,7 +18,7 @@ pub use crate::virtual_file_source::promise_cache::{
     MAC_PASTEBOARD_FILE_URL_UTI, MAC_PASTEBOARD_ORIGIN_UTI, MAC_PASTEBOARD_TRANSIENT_UTI,
     PasteboardPromiseStageCache, PasteboardPromiseTreeEntry as MacPasteboardTreeEntry,
 };
-use crate::{error::InfraError, platform::virtual_file_source::VirtualFileChunkSource};
+use crate::{error::InfraError, virtual_file_source::VirtualFileChunkSource};
 
 /// macOS `NSPasteboard` 延迟虚拟文件承诺会话管理器（线程安全 `Send + Sync`，主控端与被控端对称复用）。
 pub struct MacPasteboardPromiseManager {

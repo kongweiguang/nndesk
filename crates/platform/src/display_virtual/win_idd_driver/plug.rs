@@ -9,7 +9,7 @@ use super::{
     VirtualDisplayDiagnostic, VirtualDisplayMountMode, counts,
     rebinding::{ParsecKeepaliveHandle, apply_device_rebindings, merge_rebinding_pairs},
 };
-use crate::{error::InfraError, platform::win_idd_mtt::MttVddOpError};
+use crate::{error::InfraError, win_idd_mtt::MttVddOpError};
 
 impl IddDriverController {
     /// 首选协议优先；MttVDD 全局计数无法确认时只跳过该协议，逐屏协议仍按原顺序尝试。

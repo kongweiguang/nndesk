@@ -19,7 +19,7 @@ use super::SystemControlAdapter;
 use crate::win_power_backend::windows_host_capabilities;
 use crate::{
     error::InfraError,
-    platform::{
+    {
         win_apps::{
             launch_windows_remote_app, list_windows_installed_apps, list_windows_installed_apps_v2,
         },

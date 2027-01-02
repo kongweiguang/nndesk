@@ -13,7 +13,7 @@ mod ax_ffi;
 
 use crate::{
     error::InfraError,
-    platform::viewport_ledger::{WindowFitBackend, WindowRect, WindowState},
+    viewport_ledger::{WindowFitBackend, WindowRect, WindowState},
 };
 
 /// macOS `AXUIElementSetMessagingTimeout` 统一超时（秒）：150ms 足以完成本机 IPC 且不会拖死主流程。

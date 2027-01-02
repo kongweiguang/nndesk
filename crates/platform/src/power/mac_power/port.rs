@@ -22,7 +22,7 @@ use super::{mute, native};
 use crate::win_apps::validate_launch_path;
 use crate::{
     error::InfraError,
-    platform::{mac_privacy_curtain::hide_mac_privacy_curtain, privacy_lifecycle::PrivacyResource},
+    {mac_privacy_curtain::hide_mac_privacy_curtain, privacy_lifecycle::PrivacyResource},
 };
 
 impl HostPowerControlPort for MacPowerControl {

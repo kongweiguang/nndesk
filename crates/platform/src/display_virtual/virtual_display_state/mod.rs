@@ -35,7 +35,7 @@ pub use crate::virtual_display_topology::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display::DisplayTopologySnapshot,
         virtual_display_ccd_restore::CcdActiveTopologySnapshot,
         win_idd_driver::{MAX_EXTENDED_VIRTUAL_DISPLAYS, PluggedIddSlot},

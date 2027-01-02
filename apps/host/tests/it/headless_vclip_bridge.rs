@@ -41,10 +41,8 @@ use nndesk_host::{
 use nndesk_platform::{
     ClipboardBackend, ClipboardFilesCursor, ClipboardOutboundGuard, FileAccessOperation,
     InfraError, SystemClipboardPort,
-    platform::{
-        clipboard_files::MemoryClipboardBackend,
-        virtual_file_source::{VirtualFileChunkSource, VirtualFileError},
-    },
+    clipboard_files::MemoryClipboardBackend,
+    virtual_file_source::{VirtualFileChunkSource, VirtualFileError},
 };
 use nndesk_proto::TransferId;
 use nndesk_proto::{

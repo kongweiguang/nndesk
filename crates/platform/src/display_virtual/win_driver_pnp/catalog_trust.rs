@@ -6,7 +6,7 @@ use std::{ffi::c_void, path::Path, ptr};
 
 use windows::Win32::Foundation::GetLastError;
 
-use crate::{error::InfraError, platform::win_power_win32::to_wide_null};
+use crate::{error::InfraError, win_power_win32::to_wide_null};
 
 /// `CryptQueryObject` / `CertOpenStore` 常量定义（来自 Windows SDK `wincrypt.h`）。
 const CERT_QUERY_OBJECT_FILE: u32 = 1;

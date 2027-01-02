@@ -45,7 +45,7 @@ use windows::{
 
 use crate::{
     error::InfraError,
-    platform::virtual_file_source::{
+    virtual_file_source::{
         VirtualFileCancelSignal, VirtualFileChunkSource, VirtualFileDescriptor,
         validate_virtual_file_descriptors,
     },

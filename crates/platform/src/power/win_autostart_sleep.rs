@@ -23,7 +23,7 @@ pub use self::command::{
     parse_windows_autostart_parts, parse_windows_command_line, windows_autostart_command_for_mode,
     windows_autostart_needs_reconcile,
 };
-use crate::{error::InfraError, platform::normalize_autostart_args_for_mode};
+use crate::{error::InfraError, normalize_autostart_args_for_mode};
 
 /// Windows 当前用户登录自启动注册表子键（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`）。
 pub const WINDOWS_RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";

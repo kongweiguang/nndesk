@@ -14,7 +14,7 @@ use windows::Win32::{
 
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display::{DisplayTopologySnapshot, compute_primary_switch_shifts},
         virtual_display_ccd::{query_ccd_buffers, source_gdi_name},
         virtual_display_ccd_restore::{

@@ -10,7 +10,7 @@ use std::{path::PathBuf, time::Instant};
 use super::SystemClipboardPort;
 use crate::{
     error::InfraError,
-    platform::{
+    {
         clipboard_files::{ClipboardFilesCursor, ClipboardFilesPoll, canonical_file_list_digest},
         clipboard_suppressor::ClipboardReadDecision,
     },

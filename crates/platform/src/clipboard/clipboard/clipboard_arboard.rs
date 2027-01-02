@@ -12,7 +12,7 @@ use crate::clipboard_files::normalize_linux_clipboard_file_paths;
 use crate::clipboard_files::read_system_clipboard_files;
 use crate::{
     error::InfraError,
-    platform::{
+    {
         clipboard_codec::{
             MAX_CLIPBOARD_PAYLOAD_BYTES, SAFE_SINGLE_FRAME_PNG_BUDGET_BYTES, decode_png_to_rgba,
             encode_rgba_to_png_fitting_budget,

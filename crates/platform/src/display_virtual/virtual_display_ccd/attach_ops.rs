@@ -19,7 +19,7 @@ use windows::Win32::{
 use super::{ccd_err, query_ccd_buffers};
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display::DisplayTopologySnapshot,
         virtual_display_ccd_attach::{
             CcdAttachCandidate, CcdAttachLookup, CcdAttachOps, CcdAttachPolicy,

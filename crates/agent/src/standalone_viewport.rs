@@ -2,9 +2,7 @@
 //! @author kongweiguang
 
 use nndesk_core::{WindowDiscoveryPort, WindowInstanceToken, host::standalone_app::WindowSession};
-use nndesk_platform::{
-    HostViewportFitController, platform::win_window_discovery::WinWindowDiscoveryAdapter,
-};
+use nndesk_platform::{HostViewportFitController, win_window_discovery::WinWindowDiscoveryAdapter};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{

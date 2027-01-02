@@ -37,7 +37,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    {
         privacy_lifecycle::{PrivacyResource, PrivacyTransitionToken},
         win_privacy_curtain_wnd::{
             WM_APP_CURTAIN_DISPLAY_CHANGE, init_window_classes_and_cmd_hwnd,

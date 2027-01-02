@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::InfraError,
-    platform::{
+    storage::atomic::atomic_write_file,
+    {
         mtt_vdd_pool::{ExclusiveTx, MttVddPool},
         win_idd_mtt::MttVddOpError,
         win_mtt_pnp::MttVddPnpState,
@@ -18,7 +19,6 @@ use crate::{
             validate_mtt_vdd_recovery_path,
         },
     },
-    storage::atomic::atomic_write_file,
 };
 
 /// 失败回滚记录：保留操作前 XML/PnP/输出快照供下次启动自愈或后续重试精确还原。

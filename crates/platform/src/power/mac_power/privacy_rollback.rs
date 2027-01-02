@@ -11,7 +11,7 @@ use nndesk_proto::PrivacyScreenMode;
 use super::{MacPowerControl, privacy_apply::mac_privacy_command_revoked};
 use crate::{
     error::InfraError,
-    platform::{
+    {
         mac_privacy_curtain::{
             current_mac_privacy_layout_epoch, hide_mac_privacy_curtain,
             reveal_mac_privacy_curtain_effective, rollback_mac_privacy_layout,

@@ -9,7 +9,7 @@ use nndesk_core::{AppError, ports::media::VirtualDisplayHandle};
 use super::SystemVirtualDisplayPort;
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display_state::{
             VirtualDisplayRuntimeState, device_name_from_token, slot_from_token,
         },

@@ -34,7 +34,7 @@ use windows::Win32::{
 
 use crate::{
     error::InfraError,
-    platform::{
+    {
         privacy_lifecycle::{
             PRIVACY_TRANSITION_TIMEOUT, PrivacyCompletionDecision, PrivacyLifecycleController,
             PrivacyLifecyclePhase, PrivacyResource, PrivacyTransitionToken,

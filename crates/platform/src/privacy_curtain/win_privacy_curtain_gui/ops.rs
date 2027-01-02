@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    {
         privacy_lifecycle::{PrivacyLifecycleController, PrivacyResource, PrivacyTransitionToken},
         win_privacy_curtain::{
             apply_true_power_off_or_cursor_fallback, is_privacy_takeover_active,

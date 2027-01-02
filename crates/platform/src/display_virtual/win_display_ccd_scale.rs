@@ -36,7 +36,7 @@ use windows::{
 use crate::{
     error::InfraError,
     paths::DataDirLayout,
-    platform::{
+    {
         virtual_display_win::{to_wide_null, utf16_null_terminated},
         win_display_mode::{
             ResolutionDpiMemory, WINDOWS_DPI_SCALE_TABLE, ccd_relative_to_dpi_percent,

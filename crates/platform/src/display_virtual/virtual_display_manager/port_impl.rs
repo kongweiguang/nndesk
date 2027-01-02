@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     error::InfraError,
-    platform::{
+    {
         virtual_display::VirtualDisplayOwnerKind,
         virtual_display_state::*,
         virtual_display_topology::validate_virtual_display_spec,

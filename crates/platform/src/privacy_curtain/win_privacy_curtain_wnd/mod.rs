@@ -40,9 +40,7 @@ use windows::{
 
 use crate::{
     error::InfraError,
-    platform::win_privacy_curtain_render::{
-        invalidate_curtain_for_dpi_change, paint_curtain_window,
-    },
+    win_privacy_curtain_render::{invalidate_curtain_for_dpi_change, paint_curtain_window},
 };
 
 pub(crate) const WM_APP_CURTAIN_DISPLAY_CHANGE: u32 = WM_APP + 0x42;

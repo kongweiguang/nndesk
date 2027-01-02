@@ -10,7 +10,7 @@ use nndesk_core::ports::system::AutoStartMode;
 
 use crate::{
     error::InfraError,
-    platform::{
+    {
         autostart_args_request_minimized, normalize_autostart_args_for_mode,
         win_session::quote_windows_command_arg,
     },

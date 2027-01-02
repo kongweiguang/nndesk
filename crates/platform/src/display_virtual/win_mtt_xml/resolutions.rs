@@ -10,7 +10,7 @@ use super::{
     apply_text_edits, element_named, ensure_xml_within_limit, full_line_removal_range, invalid_xml,
     line_indent_at, parse_resolution_node, resolution_block, split_bom, unique_resolutions_node,
 };
-use crate::{error::InfraError, platform::win_idd_mtt::MTT_VDD_DEFAULT_RESOLUTION};
+use crate::{error::InfraError, win_idd_mtt::MTT_VDD_DEFAULT_RESOLUTION};
 
 /// 纯转换：确保 `<resolutions>` 首项是 `1920x1080@60Hz`，并清除后续重复的默认分辨率条目。
 pub(super) fn ensure_default_resolution_head_transform(xml: &str) -> Result<String, InfraError> {
