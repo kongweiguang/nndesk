@@ -7,7 +7,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bytes::Bytes;
 use iroh::endpoint::{Endpoint, VarInt, presets::Minimal};
 use nndesk_application::ports::transport::IncomingVideoFrame;
 use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
@@ -23,19 +22,15 @@ fn make_frame(
     payload_len: usize,
     enqueued_at: Instant,
 ) -> nndesk_transport::QueuedVideoFrame {
-    nndesk_transport::QueuedVideoFrame {
-        header: VideoFrameHeader {
-            frame_seq: seq,
-            capture_timestamp_us: seq * 16_000,
-            display_id: 0,
-            codec: WireVideoCodec::H264 as u8,
-            flags: flags | FrameFlags::END_OF_ACCESS_UNIT,
-            payload_len: payload_len as u32,
-            encode_time_us: 0,
-        },
-        payload: Bytes::from(vec![0x5Au8; payload_len]),
+    crate::support::fixtures::make_queued_frame(
+        seq,
+        0,
+        WireVideoCodec::H264,
+        flags | FrameFlags::END_OF_ACCESS_UNIT,
+        payload_len,
+        0x5A,
         enqueued_at,
-    }
+    )
 }
 
 #[test]

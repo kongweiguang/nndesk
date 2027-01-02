@@ -27,6 +27,26 @@ use crate::{
 };
 
 impl P2pUpgradeController {
+    /// 兼容既有构造签名；自动绑定 `mux.writer.traversal_state()` 与桌面默认资源上限。
+    pub(crate) fn start(
+        mux: Arc<SidecarMux>,
+        ctx: crate::p2p_upgrade_round::RoundContext,
+        initiator: bool,
+        force: bool,
+        timing: OobUpgradeTimingConfig,
+    ) -> Self {
+        let traversal = mux.writer.traversal_state();
+        Self::start_with_options(
+            mux,
+            ctx,
+            initiator,
+            force,
+            timing,
+            traversal,
+            TraversalResourceLimit::DESKTOP_DEFAULT,
+        )
+    }
+
     /// 拒绝零预算，避免动态配置破坏内部非零资源约束。
     pub(crate) fn set_resource_limit(&self, limit: TraversalResourceLimit) {
         if limit.max_sockets == 0 || limit.max_pps == 0 {

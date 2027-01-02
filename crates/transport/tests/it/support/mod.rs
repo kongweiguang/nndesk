@@ -2,6 +2,8 @@
 //! @author kongweiguang
 
 #[allow(dead_code)]
+pub mod fixtures;
+#[allow(dead_code)]
 pub mod nat_sim;
 #[allow(dead_code)]
 pub mod nat_sim_v3;

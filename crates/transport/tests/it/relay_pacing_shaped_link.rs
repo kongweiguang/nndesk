@@ -14,9 +14,7 @@ use std::{
 
 use bytes::Bytes;
 use nndesk_domain::TransportPathKind;
-use nndesk_protocol::{
-    DatagramPacket, FrameFlags, VIDEO_FRAME_HEADER_SIZE, VideoFrameHeader, WireVideoCodec,
-};
+use nndesk_protocol::{DatagramPacket, FrameFlags, VIDEO_FRAME_HEADER_SIZE, WireVideoCodec};
 use nndesk_transport::{
     GopStreamEstimator, IdrNeededCallback, QueuedVideoFrame, SenderDeferredOutcome,
     SenderFrameSelection, SenderRecoveryCoordinator, VideoFrameBacklog, VideoQueueConfig,
@@ -30,42 +28,27 @@ use nndesk_transport::{
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-/// 构造测试用视频帧头。
-fn make_header(seq: u64, keyframe: bool, payload_len: usize) -> VideoFrameHeader {
+/// 构造测试用待发帧。
+fn make_frame(seq: u64, keyframe: bool, payload_len: usize, at: Instant) -> QueuedVideoFrame {
     let flags = if keyframe {
-        FrameFlags::empty()
-            .with(FrameFlags::KEY_FRAME)
-            .with(FrameFlags::END_OF_ACCESS_UNIT)
+        FrameFlags::KEY_FRAME | FrameFlags::END_OF_ACCESS_UNIT
     } else {
-        FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT)
+        FrameFlags::END_OF_ACCESS_UNIT
     };
-    VideoFrameHeader::new(
+    crate::support::fixtures::make_queued_frame(
         seq,
-        seq.saturating_mul(16_666),
         0,
         WireVideoCodec::Hevc,
         flags,
-        payload_len as u32,
+        payload_len,
+        0x22,
+        at,
     )
-}
-
-/// 构造测试用待发帧。
-fn make_frame(seq: u64, keyframe: bool, payload_len: usize, at: Instant) -> QueuedVideoFrame {
-    QueuedVideoFrame {
-        header: make_header(seq, keyframe, payload_len),
-        payload: Bytes::from(vec![0x22; payload_len]),
-        enqueued_at: at,
-    }
 }
 
 /// 构造真实 `IdrNeededCallback` 并返回可原子断言的调用计数器，确保回调计数来自生产状态机触发。
 fn counting_callback() -> (IdrNeededCallback, Arc<AtomicUsize>) {
-    let count = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&count);
-    let callback: IdrNeededCallback = Arc::new(move || {
-        counter.fetch_add(1, Ordering::SeqCst);
-    });
-    (callback, count)
+    crate::support::fixtures::counting_idr_callback()
 }
 
 /// 建立不依赖外部中继的真实 Iroh QUIC 环回连接，供端到端线缆测试复用。

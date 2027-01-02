@@ -13,6 +13,8 @@
 use bytes::{Bytes, BytesMut};
 use iroh::endpoint::{ReadError, ReadExactError, RecvStream};
 
+use nndesk_protocol::VIDEO_FRAME_HEADER_SIZE;
+
 use crate::sync::FastMutex;
 
 /// 流载荷初始预分配上限（64 KiB）：既覆盖常见 P 帧/控制帧避免多次扩容，又阻断 32 MiB 假头瞬时 OOM。
@@ -25,22 +27,31 @@ pub const DEFAULT_VIDEO_SLAB_SLOTS: usize = 8;
 pub const DEFAULT_DATAGRAM_SLOT_BYTES: usize = 2048;
 
 /// 可归还的 `BytesMut` Slab 槽位池（线程安全、无锁中毒）。
+///
+/// 内部同时维护：
+/// - `slots`：按需签出/归还整块 `BytesMut`（用于可变构建路径）；
+/// - `ring`：预分配连续环形 `BytesMut`（`freeze_copy` 与 `pack_header_chunk` 直接切片 `.freeze()`，
+///   在先前 `Bytes` 释放或尾部仍有余量时严格达成稳态 `0` 堆分配，无需任何 `unsafe`）。
 #[derive(Debug)]
 pub struct BytesMutSlabPool {
     slots: FastMutex<Vec<BytesMut>>,
+    ring: FastMutex<BytesMut>,
     max_slots: usize,
     default_slot_cap: usize,
     max_retained_cap: usize,
 }
 
 impl BytesMutSlabPool {
-    /// 创建预分配参数受界的 Slab 缓冲池；不预占满全部上限，避免闲置连接空耗内存。
+    /// 创建预分配参数受界的 Slab 缓冲池；`ring` 默认按 `default_slot_cap * max_slots.min(4)`
+    /// 一次性分配连续零拷贝切片池（封顶 `max_retained_cap`），消除高频小包/帧头逐帧 `malloc`。
     pub fn new(max_slots: usize, default_slot_cap: usize, max_retained_cap: usize) -> Self {
         let cap = max_slots.max(1);
         let default_cap = default_slot_cap.max(64);
         let retained_cap = max_retained_cap.max(default_cap);
+        let ring_cap = default_cap.saturating_mul(cap.min(4)).min(retained_cap);
         Self {
             slots: FastMutex::new(Vec::with_capacity(cap)),
+            ring: FastMutex::new(BytesMut::with_capacity(ring_cap)),
             max_slots: cap,
             default_slot_cap: default_cap,
             max_retained_cap: retained_cap,
@@ -56,9 +67,9 @@ impl BytesMutSlabPool {
         )
     }
 
-    /// 构造适用于 Plane 1 高频键鼠/音频数据报的默认 Slab 池。
+    /// 构造适用于 Plane 1 高频键鼠/音频数据报的默认 Slab 池（64 KiB 连续环形缓冲）。
     pub fn datagram_default() -> Self {
-        Self::new(16, DEFAULT_DATAGRAM_SLOT_BYTES, 4096)
+        Self::new(16, DEFAULT_DATAGRAM_SLOT_BYTES, 64 * 1024)
     }
 
     /// 签出一个至少拥有 `min_capacity` 容量的清空 `BytesMut`。
@@ -93,17 +104,56 @@ impl BytesMutSlabPool {
         }
     }
 
-    /// 将切片拷贝到池化槽位并冻结为 `Bytes`，用于热路径数据报/帧头的零扩容打包。
+    /// 将切片写入内部连续环形 `BytesMut` 并 `.freeze()` 为 `Bytes`。
+    /// 只要尾部仍有余量或此前 `Bytes` 切片已消费释放，`bytes::BytesMut::reserve` 会原地回收
+    /// 底层内存（切忌在 `ring.capacity() < data.len()` 时绕过 `reserve()`，否则环尾归零后会退化为
+    /// 每包一次堆分配！）；仅单包超过 `max_retained_cap` 时才旁路直配，避免撑大常驻环。
     pub fn freeze_copy(&self, data: &[u8]) -> Bytes {
-        let mut buf = self.checkout(data.len());
-        buf.extend_from_slice(data);
-        buf.freeze()
+        if data.is_empty() {
+            return Bytes::new();
+        }
+        if data.len() > self.max_retained_cap {
+            let mut buf = BytesMut::with_capacity(data.len());
+            buf.extend_from_slice(data);
+            return buf.freeze();
+        }
+        let mut ring = self.ring.lock();
+        ring.reserve(data.len());
+        ring.extend_from_slice(data);
+        ring.split_to(data.len()).freeze()
     }
 
     /// 返回当前池内空闲可复用槽位数（供单测与诊断观测）。
     pub fn pooled_count(&self) -> usize {
         self.slots.lock().len()
     }
+
+    /// 返回内部环形切片缓冲的当前总容量（供基准与零分配测试确认预分配到位）。
+    pub fn ring_capacity(&self) -> usize {
+        self.ring.lock().capacity()
+    }
+}
+
+/// 打包可选的 28B `video_epoch` 前导块与 28B 视频帧头至复用 `BytesMut` 环形缓冲并冻结为 `Bytes`。
+/// 稳态下（前序头切片已发送释放或环尾仍有余量）严格 `0` 堆分配（P3）。
+#[inline]
+pub fn pack_header_chunk(
+    ring: &mut BytesMut,
+    epoch: u64,
+    needs_epoch_prefix: bool,
+    header_bytes: &[u8; VIDEO_FRAME_HEADER_SIZE],
+) -> Bytes {
+    let header_len = if needs_epoch_prefix {
+        VIDEO_FRAME_HEADER_SIZE * 2
+    } else {
+        VIDEO_FRAME_HEADER_SIZE
+    };
+    ring.reserve(header_len);
+    if needs_epoch_prefix {
+        ring.extend_from_slice(&crate::video_epoch::prefix(epoch));
+    }
+    ring.extend_from_slice(header_bytes);
+    ring.split_to(header_len).freeze()
 }
 
 /// 面向 Plane 2 / Plane 3 的受界增量读取错误，保留 `Reset` 与提前 EOF 的精确字节进度。

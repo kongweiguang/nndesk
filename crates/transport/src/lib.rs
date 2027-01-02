@@ -164,7 +164,7 @@ pub use peer_conn::PeerConn;
 pub use proxy::{normalize_http_proxy_url, parse_windows_proxy_server, resolve_system_http_proxy};
 pub use slab_pool::{
     BytesMutSlabPool, DEFAULT_DATAGRAM_SLOT_BYTES, DEFAULT_MAX_RETAINED_SLOT_BYTES,
-    DEFAULT_VIDEO_SLAB_SLOTS, INITIAL_READ_CAP_BYTES,
+    DEFAULT_VIDEO_SLAB_SLOTS, INITIAL_READ_CAP_BYTES, pack_header_chunk,
 };
 pub use stats::{
     BASELINE_MIN_RTT_WINDOW, ConnectionPathSnapshot, IpAddressScope, SHORT_MIN_RTT_WINDOW,
