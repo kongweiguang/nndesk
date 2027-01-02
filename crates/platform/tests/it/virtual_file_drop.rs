@@ -14,7 +14,7 @@ use std::{
     },
 };
 
-use nndesk_platform::platform::{
+use nndesk_platform::{
     mac_file_promise_drop::{
         MacFilePromiseSession, infer_macos_uti, write_promised_file,
         write_promised_file_with_cancel,
@@ -326,7 +326,7 @@ fn mac_promised_file_streams_64k_to_part_renames_and_cleans_up_on_cancel_or_erro
 mod windows_ole_tests {
     use std::{ffi::c_void, mem::size_of, ptr, sync::Arc};
 
-    use nndesk_platform::platform::{
+    use nndesk_platform::{
         virtual_file_source::DEFAULT_VIRTUAL_FILE_CHUNK_BYTES as CHUNK_64K,
         win_virtual_file_drop::{create_virtual_file_data_object, create_virtual_file_stream},
     };

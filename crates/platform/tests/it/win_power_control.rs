@@ -373,7 +373,7 @@ fn windows_ports_capabilities_and_mock_dispatch() -> TestResult {
 /// - 越界损坏值必须收敛到合法最小权限 `1`，不能按位合并或因位 0 已置位而漏修。
 #[test]
 fn software_sas_generation_policy_enables_service_bit_idempotently_without_downgrading() {
-    use nndesk_platform::platform::win_power::{
+    use nndesk_platform::win_power::{
         SOFTWARE_SAS_ALLOW_ALL, SOFTWARE_SAS_ALLOW_EASE_OF_ACCESS, SOFTWARE_SAS_ALLOW_SERVICES,
         SOFTWARE_SAS_GENERATION_VALUE, WINDOWS_POLICIES_SYSTEM_SUBKEY,
         plan_software_sas_generation_update,

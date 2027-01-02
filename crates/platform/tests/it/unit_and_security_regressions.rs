@@ -360,7 +360,7 @@ mod win_window_fit_unit_tests {
 /// P1 的看门狗不得执行急救，也不得删除归属 P2 的守护清单。
 #[test]
 fn state_watchdog_ignores_and_preserves_newer_pid_manifest() {
-    use nndesk_platform::platform::state_watchdog::{
+    use nndesk_platform::state_watchdog::{
         StateWatchdogManifest, WatchdogGuardReason, run_watchdog_heal_if_owner,
         state_watchdog_manifest_path,
     };

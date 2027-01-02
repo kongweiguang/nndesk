@@ -817,7 +817,7 @@ fn windows_explorer_shell_launches_clean_unelevated_process() {
     use std::time::{Duration, Instant};
 
     use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-    use nndesk_platform::platform::win_elevation::{
+    use nndesk_platform::win_elevation::{
         encode_powershell_encoded_command, launch_via_explorer_shell,
         resolve_windows_powershell_exe,
     };

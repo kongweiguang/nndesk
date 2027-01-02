@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use nndesk_platform::platform::clipboard_files::{
+use nndesk_platform::clipboard_files::{
     CF_HDROP_FORMAT_ID, CF_UNICODETEXT_FORMAT_ID, ClipboardFileFallback, ClipboardFormatEnumStep,
     ClipboardFormatEnumStop, HRESULT_CLIPBRD_E_BAD_DATA, HRESULT_CLIPBRD_E_CANT_OPEN,
     HRESULT_DV_E_DVASPECT, HRESULT_DV_E_FORMATETC, HRESULT_DV_E_LINDEX, HRESULT_DV_E_TYMED,
@@ -724,7 +724,7 @@ mod win_probe_tests {
         time::{Duration, Instant},
     };
 
-    use nndesk_platform::platform::clipboard_files::{
+    use nndesk_platform::clipboard_files::{
         MAX_PROBE_RESPONSE_BYTES, is_clipboard_probe_eligible_for_test,
         run_probe_pipe_exchange_for_test,
     };

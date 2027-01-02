@@ -588,8 +588,10 @@ impl VirtualDisplayDriverBackend for QuotaMockBackend {
         live: &DisplayTopologySnapshot,
     ) -> Result<bool, InfraError> {
         if let Some(controller) = &self.controller {
-            return nndesk_platform::platform::virtual_display::WindowsDisplayBackend::with_idd_controller(controller.clone())
-                .observe_idd_slots(records, live);
+            return nndesk_platform::virtual_display::WindowsDisplayBackend::with_idd_controller(
+                controller.clone(),
+            )
+            .observe_idd_slots(records, live);
         }
         Ok(true)
     }
@@ -771,8 +773,11 @@ impl VirtualDisplayDriverBackend for QuotaMockBackend {
             }
         }
         if let Some(controller) = &self.controller {
-            return nndesk_platform::platform::virtual_display::execute_windows_virtual_display_destroy(
-                handle, None, controller, |_| Ok(()),
+            return nndesk_platform::virtual_display::execute_windows_virtual_display_destroy(
+                handle,
+                None,
+                controller,
+                |_| Ok(()),
             );
         }
         if let Some((slot, reason)) = *self.detach_failure.lock().unwrap()
@@ -2764,7 +2769,7 @@ fn persisted_cleanup_preserves_live_retry_until_slot_is_released() -> TestResult
 /// 旧请求不可删除刚替换的设备。
 #[test]
 fn retry_rechecks_slot_binding_after_ccd() -> TestResult {
-    use nndesk_platform::platform::virtual_display::execute_windows_virtual_display_destroy;
+    use nndesk_platform::virtual_display::execute_windows_virtual_display_destroy;
 
     let transport = Arc::new(MockIddTransport::default());
     *transport.parsec_mode.lock().unwrap() = MockDriverBehavior::Available;
@@ -2799,7 +2804,7 @@ fn retry_rechecks_slot_binding_after_ccd() -> TestResult {
 /// 旧令牌中的设备已经离线时，不能以相同槽位为由误拔后续绑定的新设备。
 #[test]
 fn stale_device_cannot_unplug_rebound_driver_slot() -> TestResult {
-    use nndesk_platform::platform::virtual_display::execute_windows_virtual_display_destroy;
+    use nndesk_platform::virtual_display::execute_windows_virtual_display_destroy;
 
     let transport = Arc::new(MockIddTransport::default());
     *transport.mtt_mode.lock().unwrap() = MockDriverBehavior::Available;
@@ -2841,7 +2846,7 @@ fn stale_device_cannot_unplug_rebound_driver_slot() -> TestResult {
 /// 缺少设备名时无法通过 CCD 验证，不能仅凭可复用的槽位号写驱动，完整令牌仍可重试。
 #[test]
 fn missing_device_cannot_bypass_ccd_before_driver_write() -> TestResult {
-    use nndesk_platform::platform::virtual_display::execute_windows_virtual_display_destroy;
+    use nndesk_platform::virtual_display::execute_windows_virtual_display_destroy;
 
     let transport = Arc::new(MockIddTransport::default());
     *transport.mtt_mode.lock().unwrap() = MockDriverBehavior::Available;
@@ -2874,7 +2879,7 @@ fn missing_device_cannot_bypass_ccd_before_driver_write() -> TestResult {
 /// 分离成功后驱动拒绝须给出可读部分失败；MttVDD 由池事务内部完成分离，不再调用外部 CCD 回调。
 #[test]
 fn ccd_query_failure_blocks_driver_updates_until_detach_succeeds() -> TestResult {
-    use nndesk_platform::platform::virtual_display::execute_windows_virtual_display_destroy;
+    use nndesk_platform::virtual_display::execute_windows_virtual_display_destroy;
 
     let transport = Arc::new(MockIddTransport::default());
     let ctrl = IddDriverController::with_transport(transport.clone());
@@ -2939,7 +2944,7 @@ fn ccd_query_failure_blocks_driver_updates_until_detach_succeeds() -> TestResult
 #[test]
 fn protective_sole_display_ccd_rejection_blocks_driver_writes_for_tracked_and_untracked()
 -> TestResult {
-    use nndesk_platform::platform::virtual_display::execute_windows_virtual_display_destroy;
+    use nndesk_platform::virtual_display::execute_windows_virtual_display_destroy;
 
     let transport = Arc::new(MockIddTransport::default());
     *transport.parsec_mode.lock().unwrap() = MockDriverBehavior::Available;

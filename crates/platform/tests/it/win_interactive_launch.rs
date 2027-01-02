@@ -12,8 +12,8 @@ use std::{
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-use nndesk_platform::platform::win_user_process::InteractiveUserContext;
-use nndesk_platform::platform::{
+use nndesk_platform::win_user_process::InteractiveUserContext;
+use nndesk_platform::{
     win_apps::{AppScanDirInputs, decide_app_scan_dirs, decide_user_local_appdata, lnk},
     win_session::{SessionLockState, parse_session_lock_state},
     win_user_process::{self, InteractiveTokenChoice},
@@ -564,7 +564,7 @@ fn windows_command_line_parser_matches_crt_argument_rules() {
 #[cfg(windows)]
 #[test]
 fn shell_activation_runs_target_in_dir_with_spaces_and_unicode() -> TestResult {
-    if nndesk_platform::platform::win_session::current_process_non_system_user_sid().is_none() {
+    if nndesk_platform::win_session::current_process_non_system_user_sid().is_none() {
         // 服务/SYSTEM 测试执行环境没有交互桌面上下文，由服务端真机验证覆盖。
         return Ok(());
     }
@@ -697,7 +697,7 @@ fn catalog_profile_fallback_is_limited_to_expected_user() {
 #[cfg(windows)]
 #[test]
 fn interactive_launch_probe_child_receives_real_user_environment() -> TestResult {
-    if nndesk_platform::platform::win_session::current_process_non_system_user_sid().is_none() {
+    if nndesk_platform::win_session::current_process_non_system_user_sid().is_none() {
         // 服务/SYSTEM 测试执行环境不满足普通桌面上下文，由服务端真机验证覆盖。
         return Ok(());
     }
