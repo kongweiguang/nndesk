@@ -1,9 +1,11 @@
-//! NNDesk 统一质量门禁入口：`cargo xtask architecture|fmt|check|clippy|test|ci`。
+//! NNDesk 统一质量门禁入口：`cargo xtask architecture|fmt|check|clippy|test|bench|loc-budget|ci`。
 //!
 //! @author kongweiguang
 
 mod architecture;
+mod architecture_rules;
 mod command;
+mod metrics;
 mod source_policy;
 
 use std::{env, error::Error};
@@ -20,11 +22,22 @@ fn main() {
 fn dispatch(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     let root = command::workspace_root()?;
     let Some(task) = arguments.first().map(String::as_str) else {
-        return Err("expected a task: architecture, fmt, check, clippy, test, ci".into());
+        return Err(
+            "expected a task: architecture, fmt, check, clippy, test, bench, loc-budget, ci".into(),
+        );
     };
 
     match task {
         "architecture" => architecture::check(&root),
+        "bench" => metrics::bench(&root),
+        "loc-budget" => {
+            let strict = match arguments.get(1).map(String::as_str) {
+                None => false,
+                Some("--strict") => true,
+                Some(other) => return Err(format!("unknown loc-budget option: {other}").into()),
+            };
+            metrics::loc_budget(&root, strict)
+        }
         "fmt" => {
             let write = match arguments.get(1).map(String::as_str) {
                 None => false,
