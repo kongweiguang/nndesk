@@ -1,15 +1,15 @@
 //! 主控端零跳鼠标直发快路径与零积压最新值合并器（P4 `< 25 µs` 输入热路径）：
 //! - 在线缆空闲且存在直连 `IrohPeerTransport` 时，鼠标移动直接在调用线程栈上编码 9–11 字节并调用
 //!   非阻塞 `connection().send_datagram(...)` 直达 QUIC 发送队列（0 次 Tokio 任务唤醒、0 把互斥锁）；
-//! - 仅在拥塞窗口满、传输暂不可用或合并器仍有积压事件时，无缝回退至原子单槽最新值合并器，
-//!   绝对坐标 100% 保留手停落点，相对位移采用 `i32` 饱和累加并按 `i16` 分块零丢失消费；
-//! - 点击前显式清空待发陈旧绝对移动，根除旧位移晚于点击包发出导致的光标回跳竞态。
+//! - 与编排器共享同一个单调 `seq` 计数器（由调用方传入），并通过 `DrainGuard`（`in_flight` 标志）
+//!   严格禁止在排空协程尚未发送完成事件 N 前直发事件 N+1，彻底消除超车乱序与序号碰撞；
+//! - 仅在拥塞窗口满、传输暂不可用或存在待排空/在途事件时，无缝回退至单槽最新值合并器。
 //!
 //! @author kongweiguang
 
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 
 use bytes::Bytes;
@@ -71,9 +71,6 @@ pub fn encode_mouse_datagram_stack(
 }
 
 /// 尝试在调用线程同步非阻塞直发一条鼠标移动 Datagram（P4 零跳快路径）。
-///
-/// 返回 `true` 表示已直接交由底层 QUIC 连接发送队列，调用方无需再唤醒后台任务；
-/// 返回 `false`（连接已关闭、拥塞窗口满或 MTU 超限）时调用方必须回退到 `MouseMoveCoalescer`。
 pub fn try_send_mouse_datagram_direct(
     transport: &IrohPeerTransport,
     event: CoalescedMouseEvent,
@@ -87,6 +84,17 @@ pub fn try_send_mouse_datagram_direct(
         .is_ok()
 }
 
+/// 排空在途 RAII 守卫：持有期间 `in_flight = true`，阻止直发快路径超车尚未发完的回退事件。
+pub struct MouseDrainGuard<'a> {
+    coalescer: &'a MouseMoveCoalescer,
+}
+
+impl Drop for MouseDrainGuard<'_> {
+    fn drop(&mut self) {
+        self.coalescer.in_flight.store(false, Ordering::SeqCst);
+    }
+}
+
 /// 合并器受互斥锁保护的内部最新值与累加器状态。
 #[derive(Debug, Default)]
 struct CoalescedMouseState {
@@ -97,7 +105,6 @@ struct CoalescedMouseState {
 }
 
 impl CoalescedMouseState {
-    /// 按“最新绝对位置优先，其次按 `i16` 边界分块切分相对增量”的确定性顺序取出下一条待发事件。
     fn pop_next(&mut self) -> Option<CoalescedMouseEvent> {
         if let Some((display_id, x_norm, y_norm)) = self.pending_absolute.take() {
             return Some(CoalescedMouseEvent::Absolute {
@@ -124,17 +131,16 @@ impl CoalescedMouseState {
     }
 }
 
-/// 线程安全、零排队积压的鼠标移动最新值合并器（附无锁 `has_pending` 快判标志，稳态直发零加锁）。
+/// 线程安全、零排队积压的鼠标移动最新值合并器（附无锁 `has_pending` + `in_flight` 防超车门禁）。
 pub struct MouseMoveCoalescer {
     state: Mutex<CoalescedMouseState>,
     has_pending: AtomicBool,
+    in_flight: AtomicBool,
     closed: AtomicBool,
-    direct_seq: AtomicU32,
     notify: Notify,
 }
 
 impl Default for MouseMoveCoalescer {
-    /// 创建初始为空且处于开启态的鼠标移动合并器。
     fn default() -> Self {
         Self::new()
     }
@@ -146,27 +152,31 @@ impl MouseMoveCoalescer {
         Self {
             state: Mutex::new(CoalescedMouseState::default()),
             has_pending: AtomicBool::new(false),
+            in_flight: AtomicBool::new(false),
             closed: AtomicBool::new(false),
-            direct_seq: AtomicU32::new(1),
             notify: Notify::new(),
         }
     }
 
-    /// 优先尝试零跳非阻塞直发；若存在待排空积压或底层返回拥塞/错误，则自动退回单槽合并器。
-    ///
-    /// 并发不变量：仅在 `has_pending == false` 时尝试直发，确保积压未清零前不会出现乱序超车。
+    /// 判断当前是否允许走零跳直发快路径（未关闭、无积压且无排空在途事件）。
+    pub fn can_send_direct(&self) -> bool {
+        !self.closed.load(Ordering::SeqCst)
+            && !self.in_flight.load(Ordering::SeqCst)
+            && !self.has_pending.load(Ordering::SeqCst)
+    }
+
+    /// 优先尝试零跳非阻塞直发（使用调用方传入的共享单调 `seq`）；拥塞、积压或在途时回退合并器。
     pub fn send_or_coalesce_absolute(
         &self,
         transport: Option<&IrohPeerTransport>,
+        seq: u32,
         display_id: u16,
         x_norm: u16,
         y_norm: u16,
     ) -> bool {
-        if !self.closed.load(Ordering::Acquire)
-            && !self.has_pending.load(Ordering::Acquire)
+        if self.can_send_direct()
             && let Some(iroh) = transport
         {
-            let seq = self.direct_seq.fetch_add(1, Ordering::Relaxed);
             let event = CoalescedMouseEvent::Absolute {
                 display_id,
                 x_norm,
@@ -180,21 +190,20 @@ impl MouseMoveCoalescer {
         false
     }
 
-    /// 相对鼠标位移零跳直发；零增量静默跳过，拥塞或积压时回退 `i32` 饱和累加合并器。
+    /// 相对鼠标位移零跳直发（使用调用方传入的共享单调 `seq`）；零增量跳过，拥塞或在途时饱和累加。
     pub fn send_or_coalesce_relative(
         &self,
         transport: Option<&IrohPeerTransport>,
+        seq: u32,
         dx: i16,
         dy: i16,
     ) -> bool {
         if dx == 0 && dy == 0 {
             return true;
         }
-        if !self.closed.load(Ordering::Acquire)
-            && !self.has_pending.load(Ordering::Acquire)
+        if self.can_send_direct()
             && let Some(iroh) = transport
         {
-            let seq = self.direct_seq.fetch_add(1, Ordering::Relaxed);
             let event = CoalescedMouseEvent::Relative { dx, dy };
             if try_send_mouse_datagram_direct(iroh, event, seq) {
                 return true;
@@ -212,7 +221,7 @@ impl MouseMoveCoalescer {
                 return;
             }
             guard.pending_absolute = Some((display_id, x_norm, y_norm));
-            self.has_pending.store(true, Ordering::Release);
+            self.has_pending.store(true, Ordering::SeqCst);
         }
         self.notify.notify_one();
     }
@@ -229,42 +238,52 @@ impl MouseMoveCoalescer {
             }
             guard.acc_dx = guard.acc_dx.saturating_add(i32::from(dx));
             guard.acc_dy = guard.acc_dy.saturating_add(i32::from(dy));
-            self.has_pending.store(true, Ordering::Release);
+            self.has_pending.store(true, Ordering::SeqCst);
         }
         self.notify.notify_one();
     }
 
     /// 清空尚未发出的待发绝对坐标移动（不影响锁鼠相对位移累加器）。
     pub fn clear_pending_absolute(&self) {
-        if !self.has_pending.load(Ordering::Acquire) {
+        if !self.has_pending.load(Ordering::SeqCst) {
             return;
         }
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         guard.pending_absolute = None;
-        self.has_pending.store(!guard.is_empty(), Ordering::Release);
+        self.has_pending.store(!guard.is_empty(), Ordering::SeqCst);
     }
 
     /// 清空尚未发出的相对位移累加器（用于退出锁鼠模式切回绝对坐标前）。
     pub fn clear_pending_relative(&self) {
-        if !self.has_pending.load(Ordering::Acquire) {
+        if !self.has_pending.load(Ordering::SeqCst) {
             return;
         }
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         guard.acc_dx = 0;
         guard.acc_dy = 0;
-        self.has_pending.store(!guard.is_empty(), Ordering::Release);
+        self.has_pending.store(!guard.is_empty(), Ordering::SeqCst);
     }
 
-    /// 非阻塞同步弹出下一条合并后的鼠标事件。
+    /// 非阻塞同步弹出下一条合并后的鼠标事件（不持有在途守卫，供纯队列单测使用）。
     pub fn try_pop(&self) -> Option<CoalescedMouseEvent> {
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let next = guard.pop_next();
-        self.has_pending.store(!guard.is_empty(), Ordering::Release);
+        self.has_pending.store(!guard.is_empty(), Ordering::SeqCst);
         next
     }
 
-    /// 异步等待并取出下一条合并后的鼠标事件；调用 `close()` 后立即返回 `None`。
-    pub async fn recv(&self) -> Option<CoalescedMouseEvent> {
+    /// 非阻塞弹出下一条事件并持有 `MouseDrainGuard`，确保发送完成前直发路径不会超车。
+    pub fn try_pop_guarded(&self) -> Option<(CoalescedMouseEvent, MouseDrainGuard<'_>)> {
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let next = guard.pop_next()?;
+        // 并发不变量：必须先置 `in_flight = true`，再更新 `has_pending`，防止双 `false` 窗口。
+        self.in_flight.store(true, Ordering::SeqCst);
+        self.has_pending.store(!guard.is_empty(), Ordering::SeqCst);
+        Some((next, MouseDrainGuard { coalescer: self }))
+    }
+
+    /// 异步等待并取出下一条事件及 `MouseDrainGuard`；调用 `close()` 后立即返回 `None`。
+    pub async fn recv_guarded(&self) -> Option<(CoalescedMouseEvent, MouseDrainGuard<'_>)> {
         loop {
             let notified = self.notify.notified();
             tokio::pin!(notified);
@@ -273,10 +292,11 @@ impl MouseMoveCoalescer {
             {
                 let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(event) = guard.pop_next() {
-                    self.has_pending.store(!guard.is_empty(), Ordering::Release);
-                    return Some(event);
+                    self.in_flight.store(true, Ordering::SeqCst);
+                    self.has_pending.store(!guard.is_empty(), Ordering::SeqCst);
+                    return Some((event, MouseDrainGuard { coalescer: self }));
                 }
-                self.has_pending.store(false, Ordering::Release);
+                self.has_pending.store(false, Ordering::SeqCst);
                 if guard.closed {
                     return None;
                 }
@@ -286,16 +306,21 @@ impl MouseMoveCoalescer {
         }
     }
 
+    /// 异步等待并取出下一条合并后的鼠标事件（兼容无守卫调用方）。
+    pub async fn recv(&self) -> Option<CoalescedMouseEvent> {
+        self.recv_guarded().await.map(|(event, _guard)| event)
+    }
+
     /// 关闭合并器并唤醒后台发送任务优雅退出。
     pub fn close(&self) {
-        self.closed.store(true, Ordering::Release);
+        self.closed.store(true, Ordering::SeqCst);
         {
             let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             guard.closed = true;
             guard.pending_absolute = None;
             guard.acc_dx = 0;
             guard.acc_dy = 0;
-            self.has_pending.store(false, Ordering::Release);
+            self.has_pending.store(false, Ordering::SeqCst);
         }
         self.notify.notify_waiters();
     }

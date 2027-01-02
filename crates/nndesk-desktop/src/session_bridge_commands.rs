@@ -70,13 +70,15 @@ impl SessionCommandBridge for DesktopSessionBridge {
         self.enqueue_reliable_input(event, pre_paste)
     }
 
-    /// 优先走零跳非阻塞直发 Datagram 快路径（P4）；拥塞或存在待发积压时回退至单槽最新值合并器。
+    /// 优先走零跳非阻塞直发 Datagram 快路径（P4）；仅在 `Streaming`+`FullControl` 且无积压/在途事件时直发。
     fn send_mouse_move(&self, display_id: u16, x_norm: u16, y_norm: u16) -> Result<(), String> {
         self.session.record_user_interaction();
         let target_display = self.secondary_display_id.unwrap_or(display_id);
-        let direct_peer = self.session.current_iroh_transport();
+        let direct_peer = self.session.direct_mouse_transport();
+        let seq = self.session.orchestrator.next_mouse_seq();
         self.mouse_coalescer.send_or_coalesce_absolute(
             direct_peer.as_deref(),
+            seq,
             target_display,
             x_norm,
             y_norm,
@@ -84,15 +86,16 @@ impl SessionCommandBridge for DesktopSessionBridge {
         Ok(())
     }
 
-    /// 在非原生硬件原始位移接管路径下优先零跳直发相对位移，拥塞时饱和累加进合并器。
+    /// 在非原生硬件原始位移接管路径下优先零跳直发相对位移，拥塞或在途时饱和累加进合并器。
     fn send_mouse_relative(&self, dx: i16, dy: i16) -> Result<(), String> {
         self.session.record_user_interaction();
         if self.pointer_lock.delivers_hardware_deltas() {
             return Ok(());
         }
-        let direct_peer = self.session.current_iroh_transport();
+        let direct_peer = self.session.direct_mouse_transport();
+        let seq = self.session.orchestrator.next_mouse_seq();
         self.mouse_coalescer
-            .send_or_coalesce_relative(direct_peer.as_deref(), dx, dy);
+            .send_or_coalesce_relative(direct_peer.as_deref(), seq, dx, dy);
         Ok(())
     }
 

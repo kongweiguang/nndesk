@@ -22,6 +22,7 @@ pub mod prefs;
 pub mod profile_state;
 pub mod standalone_routing;
 pub mod window_bounds;
+pub mod window_geometry;
 pub mod wire_seq;
 
 pub use auth_policy::{
@@ -46,7 +47,7 @@ pub use force_relay::{
     apply_force_relay_to_target, force_relay_requires_rebind, resolve_force_relay,
 };
 pub use mouse_coalescer::{
-    CoalescedMouseEvent, MouseMoveCoalescer, encode_mouse_datagram_stack,
+    CoalescedMouseEvent, MouseDrainGuard, MouseMoveCoalescer, encode_mouse_datagram_stack,
     try_send_mouse_datagram_direct,
 };
 pub use prefs::{AssistAuthMode, ClientUiPrefs, MacKeyMappingPrefs, MacModifierPref};
@@ -59,7 +60,9 @@ pub use standalone_routing::{
 };
 pub use window_bounds::{
     MAX_REMEMBERED_WINDOW_ENTRIES, PersistedScaleMode, PersistedSessionWindowEntry,
-    RememberedWindowSize, SessionWindowBoundsStore, SessionWindowSlot, TrackedWindowSize,
-    WindowGeometryState, WindowRect, resolve_window_rect,
+    RememberedWindowSize, SessionWindowBoundsStore, SessionWindowSlot,
+};
+pub use window_geometry::{
+    TrackedWindowSize, WindowGeometryState, WindowRect, resolve_window_rect,
 };
 pub use wire_seq::{DisplayWireSeqTracker, WireSeqObservation};

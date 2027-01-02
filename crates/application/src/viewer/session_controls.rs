@@ -53,15 +53,26 @@ impl ViewerSessionOrchestrator {
             .await
     }
 
-    /// 通过 Plane 1 Datagram 发送归一化绝对鼠标移动；观看模式下直接返回权限受限错误。
-    pub async fn send_mouse_move(
+    /// 查询当前会话是否处于 `Streaming` 且具备 `FullControl` 权限（零克隆 O(1) 门禁，供鼠标直发快路径使用）。
+    pub fn can_send_input(&self) -> bool {
+        let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard.session.can_send_input() && guard.transport.is_some()
+    }
+
+    /// 分配下一个单调递增的鼠标 Datagram 序列号（直发快路径与排空回退路径共享同一权威计数器）。
+    pub fn next_mouse_seq(&self) -> u32 {
+        self.mouse_seq.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// 通过 Plane 1 Datagram 发送指定序号的归一化绝对鼠标移动；观看模式下直接返回权限受限错误。
+    pub async fn send_mouse_move_with_seq(
         &self,
+        seq: u32,
         display_id: u16,
         x_norm: u16,
         y_norm: u16,
     ) -> Result<(), AppError> {
         let transport = self.require_control_transport()?;
-        let seq = self.mouse_seq.fetch_add(1, Ordering::Relaxed);
         transport
             .send_datagram(&DatagramPacket::MouseMove {
                 seq,
@@ -72,12 +83,33 @@ impl ViewerSessionOrchestrator {
             .await
     }
 
-    /// 通过 Plane 1 Datagram 发送游戏锁鼠模式下的原始相对鼠标位移增量。
-    pub async fn send_mouse_relative(&self, dx: i16, dy: i16) -> Result<(), AppError> {
+    /// 通过 Plane 1 Datagram 发送归一化绝对鼠标移动；观看模式下直接返回权限受限错误。
+    pub async fn send_mouse_move(
+        &self,
+        display_id: u16,
+        x_norm: u16,
+        y_norm: u16,
+    ) -> Result<(), AppError> {
+        self.send_mouse_move_with_seq(self.next_mouse_seq(), display_id, x_norm, y_norm)
+            .await
+    }
+
+    /// 通过 Plane 1 Datagram 发送指定序号的相对鼠标位移增量。
+    pub async fn send_mouse_relative_with_seq(
+        &self,
+        seq: u32,
+        dx: i16,
+        dy: i16,
+    ) -> Result<(), AppError> {
         let transport = self.require_control_transport()?;
-        let seq = self.mouse_seq.fetch_add(1, Ordering::Relaxed);
         transport
             .send_datagram(&DatagramPacket::MouseRelative { seq, dx, dy })
+            .await
+    }
+
+    /// 通过 Plane 1 Datagram 发送游戏锁鼠模式下的原始相对鼠标位移增量。
+    pub async fn send_mouse_relative(&self, dx: i16, dy: i16) -> Result<(), AppError> {
+        self.send_mouse_relative_with_seq(self.next_mouse_seq(), dx, dy)
             .await
     }
 

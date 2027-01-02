@@ -430,6 +430,14 @@ impl LiveViewerSession {
             .unwrap_or_else(|p| p.into_inner()) = Some(slot);
     }
 
+    /// 读取最近一次建链捕获且当前仍处于 `Streaming` + `FullControl` 授权态的具象传输（P4 鼠标直发门禁）。
+    pub(crate) fn direct_mouse_transport(&self) -> Option<Arc<IrohPeerTransport>> {
+        if !self.orchestrator.can_send_input() {
+            return None;
+        }
+        self.current_iroh_transport()
+    }
+
     /// 读取最近一次建链捕获的具象 `Arc<IrohPeerTransport>`（测试替身端点下返回 `None`）。
     pub(crate) fn current_iroh_transport(&self) -> Option<Arc<IrohPeerTransport>> {
         self.iroh_transport_slot

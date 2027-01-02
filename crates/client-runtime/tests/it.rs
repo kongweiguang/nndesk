@@ -271,6 +271,33 @@ fn p4_mouse_stack_encode_matches_protocol_and_coalescer_invariants() {
             dy: -(40_000 - i32::from(i16::MIN).unsigned_abs() as i32) as i16,
         })
     );
+
+    // 验证 DrainGuard（in_flight 门禁）阻止事件 N 发送完成前直发超车。
+    assert!(coalescer.can_send_direct());
+    coalescer.push_absolute(0, 10, 20);
+    assert!(!coalescer.can_send_direct());
+    let (ev, guard) = coalescer.try_pop_guarded().expect("guarded pop");
+    assert_eq!(
+        ev,
+        CoalescedMouseEvent::Absolute {
+            display_id: 0,
+            x_norm: 10,
+            y_norm: 20
+        }
+    );
+    assert!(!coalescer.can_send_direct());
+    assert!(!coalescer.send_or_coalesce_absolute(None, 100, 0, 30, 40));
+    drop(guard);
+    assert!(!coalescer.can_send_direct());
+    assert_eq!(
+        coalescer.try_pop(),
+        Some(CoalescedMouseEvent::Absolute {
+            display_id: 0,
+            x_norm: 30,
+            y_norm: 40
+        })
+    );
+    assert!(coalescer.can_send_direct());
 }
 
 /// 校验权威 `ClientUiPrefs` 与既有 `ui_preferences.json` 键名 100% 兼容且无 DTO 镜像。
