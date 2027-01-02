@@ -217,33 +217,14 @@ impl Render for FileTransferView {
                 )
             })
             .when_some(self.notice.clone(), |root, (_, kind, text)| {
-                let border_color = match kind {
-                    NoticeKind::Info => theme.border_strong,
-                    NoticeKind::Success => theme.success,
-                    NoticeKind::Error => theme.danger,
+                let tone = match kind {
+                    NoticeKind::Info => crate::theme::ui_surface::ToastTone::Info,
+                    NoticeKind::Success => crate::theme::ui_surface::ToastTone::Success,
+                    NoticeKind::Error => crate::theme::ui_surface::ToastTone::Error,
                 };
-                root.child(
-                    div()
-                        .absolute()
-                        .bottom(px(16.0))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .px(px(14.0))
-                                .py(px(7.0))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(border_color)
-                                .bg(theme.success_pill_bg)
-                                .text_color(theme.primary_foreground)
-                                .text_size(theme.text_xs)
-                                .shadow_lg()
-                                .child(text),
-                        ),
-                )
+                root.child(crate::theme::ui_surface::render_toast_overlay(
+                    theme, tone, text, 16.0, 0.0, 0.0,
+                ))
             })
     }
 }

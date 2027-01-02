@@ -10,16 +10,16 @@ use super::{
     ConsoleModal,
     confirm::{
         ConfirmModalSpec, RenameModalSpec, power_action_copy, render_confirm_modal,
-        render_rename_modal, spawn_delete_device,
+        render_rename_modal, spawn_delete_device, spawn_power_action,
     },
     focus::modal_focus_policy,
 };
 use crate::{
     console::{
-        MainConsoleView, NoticeKind, port_forward_drawer, quick_apps_manage, quick_apps_picker,
+        MainConsoleView, port_forward_drawer, quick_apps_manage, quick_apps_picker,
         quick_assist_lan_connect, wol_modal,
     },
-    i18n::t,
+    i18n::{t, tf},
     theme::ThemeTokens,
 };
 
@@ -38,7 +38,7 @@ pub fn render_console_modal(
                 view,
                 theme,
                 RenameModalSpec {
-                    title: t("console.modal.rename_title"),
+                    title: t("console.modal.rename_title").into(),
                     hint: t("console.modal.rename_hint"),
                     id_prefix: "modal-rename",
                     busy: view.rename_busy,
@@ -51,7 +51,7 @@ pub fn render_console_modal(
             view,
             theme,
             RenameModalSpec {
-                title: t("console.modal.rename_local_title"),
+                title: t("console.modal.rename_local_title").into(),
                 hint: t("console.modal.rename_local_hint"),
                 id_prefix: "modal-rename-local",
                 busy: view.rename_local_busy,
@@ -68,16 +68,23 @@ pub fn render_console_modal(
             let display_name = device_name.clone();
             let delete_busy = view.delete_busy;
             let body = if context.signed_in && context.account_scope.is_some() {
-                t("console.modal.delete_cloud_body")
+                tf(
+                    "console.modal.delete_cloud_body",
+                    &[("name", &display_name)],
+                )
             } else {
-                t("console.modal.delete_local_body")
+                tf(
+                    "console.modal.delete_local_body",
+                    &[("name", &display_name)],
+                )
             };
+            let title = tf("console.modal.delete_title", &[("name", &display_name)]);
             render_confirm_modal(
                 ConfirmModalSpec {
                     theme,
                     width: px(384.0),
                     icon_color: theme.danger,
-                    title: t("console.modal.delete_title"),
+                    title: title.into(),
                     body: body.into(),
                     close_id: "modal-del-close",
                     cancel_id: "modal-del-cancel",
@@ -104,25 +111,22 @@ pub fn render_console_modal(
             let power_action = *action;
             let (title, body, confirm_label, done_msg) =
                 power_action_copy(power_action, device_name);
+            let power_busy = view.power_busy;
             render_confirm_modal(
                 ConfirmModalSpec {
                     theme,
                     width: px(392.0),
                     icon_color: theme.danger,
-                    title,
+                    title: title.into(),
                     body: body.into(),
                     close_id: "modal-power-close",
                     cancel_id: "modal-power-cancel",
                     confirm_id: "modal-power-confirm",
                     confirm_label,
-                    confirm_disabled: false,
+                    confirm_disabled: power_busy,
                 },
                 cx.listener(move |view, _, _, cx| {
-                    view.close_modal(cx);
-                    match view.bridge.send_power_action(target_id, power_action) {
-                        Ok(()) => view.show_notice(NoticeKind::Info, done_msg, cx),
-                        Err(err) => view.show_notice(NoticeKind::Error, err, cx),
-                    }
+                    spawn_power_action(view, target_id, power_action, done_msg, cx);
                 }),
                 cx,
             )
@@ -168,7 +172,7 @@ pub fn render_console_modal(
                     theme,
                     width: px(384.0),
                     icon_color: theme.warning,
-                    title: t("console.modal.disable_service_title"),
+                    title: t("console.modal.disable_service_title").into(),
                     body: body.into(),
                     close_id: "modal-disable-service-close",
                     cancel_id: "modal-disable-service-cancel",
@@ -197,7 +201,7 @@ pub fn render_console_modal(
                     theme,
                     width: px(384.0),
                     icon_color: theme.warning,
-                    title: t("console.modal.clear_unattended_title"),
+                    title: t("console.modal.clear_unattended_title").into(),
                     body: body.into(),
                     close_id: "modal-clear-unattended-close",
                     cancel_id: "modal-clear-unattended-cancel",

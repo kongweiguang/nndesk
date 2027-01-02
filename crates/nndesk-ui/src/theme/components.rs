@@ -9,7 +9,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Pixels, SharedString, Window,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, SharedString, Window,
     assets::IconName,
     component::{
         Disableable as _, Icon, Sizable as _,
@@ -20,7 +20,7 @@ use gpui_kit::{
     px,
 };
 
-use crate::theme::{ThemeTokens, ui_popup::popup_surface};
+use crate::theme::ThemeTokens;
 
 /// 语义状态色调，供 [`StatusBadge`] 在控制台、设置页与会话浮层中保持统一视觉语义。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,8 +54,12 @@ pub fn status_badge(
             theme.accent,
         ),
         StatusTone::Success => (
-            theme.success_pill_bg,
-            theme.success_pill_border,
+            theme
+                .success
+                .opacity(if theme.is_dark() { 0.16 } else { 0.10 }),
+            theme
+                .success
+                .opacity(if theme.is_dark() { 0.34 } else { 0.24 }),
             theme.success_text,
             theme.success_dot,
         ),
@@ -182,103 +186,77 @@ pub fn setting_row_shell(
         .child(div().flex_shrink_0().child(control))
 }
 
-/// 居中模态弹层外观与内容配置，集中承载头部与页脚参数以保持签名清晰。
-pub struct ModalShellSpec {
-    pub backdrop_id: ElementId,
-    pub close_btn_id: ElementId,
-    pub width: Pixels,
-    pub title: SharedString,
-    pub subtitle: Option<SharedString>,
+/// 跨窗口共享轻提示语义级别，统一图标、背景色、前景色与边框色。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ToastTone {
+    Info,
+    Success,
+    Error,
 }
 
-/// 构造居中模态弹层统一壳：全屏半透明遮罩 + `.occlude()` 防穿透 + 卡片容器 + 头部关闭按钮。
-///
-/// 模态关闭严格限定由 `on_close`（右上角 `×`、底部按钮或上层 `Esc`）触发，点击遮罩背景绝不误关弹层。
-pub fn modal_shell(
-    spec: ModalShellSpec,
+/// 渲染全局统一的语义浮层提示胶囊（带语义图标、清晰背景对比度与最大宽度防溢出）。
+pub fn toast_pill(
     theme: ThemeTokens,
-    body: AnyElement,
-    footer: Option<AnyElement>,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    icon: IconName,
+    bg: gpui_kit::Hsla,
+    fg: gpui_kit::Hsla,
+    border: gpui_kit::Hsla,
+    text: impl Into<SharedString>,
 ) -> AnyElement {
-    let ModalShellSpec {
-        backdrop_id,
-        close_btn_id,
-        width,
-        title,
-        subtitle,
-    } = spec;
-    let header = div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .items_start()
-        .justify_between()
-        .gap(px(10.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(theme.text_body)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.foreground)
-                        .child(title),
-                )
-                .when_some(subtitle, |col, sub| {
-                    col.child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(sub),
-                    )
-                }),
-        )
-        .child(
-            Button::new(close_btn_id)
-                .ghost()
-                .xsmall()
-                .icon(Icon::new(IconName::X).small())
-                .on_click(on_close),
-        );
-
-    let card = popup_surface(theme, width)
-        .p(px(18.0))
-        .gap(px(14.0))
-        .border_color(theme.border_strong)
-        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        })
-        .on_mouse_down(gpui_kit::MouseButton::Right, |_, _, cx| {
-            cx.stop_propagation();
-        })
-        .child(header)
-        .child(body)
-        .when_some(footer, |el, f| el.child(f));
-
     div()
-        .id(backdrop_id)
-        .occlude()
-        .absolute()
-        .inset_0()
-        .bg(theme.scrim)
+        .max_w(px(520.0))
+        .px(px(14.0))
+        .py(px(8.0))
+        .rounded_full()
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_color(fg)
+        .text_size(theme.text_xs)
+        .shadow_lg()
         .flex()
         .items_center()
-        .justify_center()
-        .p(px(16.0))
-        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        })
-        .on_mouse_down(gpui_kit::MouseButton::Right, |_, _, cx| {
-            cx.stop_propagation();
-        })
-        .on_scroll(|_, _, cx| {
-            cx.stop_propagation();
-        })
-        .child(card)
+        .gap(px(7.0))
+        .child(div().flex_shrink_0().child(Icon::new(icon).size(px(14.0))))
+        .child(div().min_w_0().truncate().child(text.into()))
         .into_any_element()
+}
+
+/// 渲染带定位容器的跨窗口统一底部轻提示浮层（消除控制台/文件传输/终端重复样板与错误绿底缺陷）。
+pub fn render_toast_overlay(
+    theme: ThemeTokens,
+    tone: ToastTone,
+    text: impl Into<SharedString>,
+    bottom_px: f32,
+    left_inset_px: f32,
+    right_inset_px: f32,
+) -> Div {
+    let (icon, bg, fg, border) = match tone {
+        ToastTone::Success => (
+            IconName::CircleCheck,
+            theme.success_pill_bg,
+            theme.primary_foreground,
+            theme.success_pill_border,
+        ),
+        ToastTone::Error => (
+            IconName::CircleAlert,
+            theme.danger,
+            theme.foreground_on(theme.danger),
+            theme.danger,
+        ),
+        ToastTone::Info => (
+            IconName::Info,
+            theme.popup_surface,
+            theme.foreground,
+            theme.border_strong,
+        ),
+    };
+    div()
+        .absolute()
+        .bottom(px(bottom_px))
+        .left(px(left_inset_px))
+        .right(px(right_inset_px))
+        .flex()
+        .justify_center()
+        .child(toast_pill(theme, icon, bg, fg, border, text))
 }

@@ -275,11 +275,19 @@ pub fn collect_applicable_codec_adjustment_reasons(reasons: &[String]) -> Vec<St
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
-        let is_recovery_only = lower.contains("已自动恢复")
+        let is_recovery_only = (lower.contains("已自动恢复")
+            || lower.contains("automatically recovered")
+            || lower.contains("auto-recovered"))
             && !lower.contains("回退")
+            && !lower.contains("fallback")
+            && !lower.contains("fell back")
             && !lower.contains("不支持")
+            && !lower.contains("unsupported")
+            && !lower.contains("not supported")
             && !lower.contains("暂不可用")
-            && !lower.contains("关闭");
+            && !lower.contains("unavailable")
+            && !lower.contains("关闭")
+            && !lower.contains("disabled");
         if is_recovery_only {
             continue;
         }
@@ -290,8 +298,16 @@ pub fn collect_applicable_codec_adjustment_reasons(reasons: &[String]) -> Vec<St
             "av1",
             "所选编码",
             "软编",
+            "software encoder",
+            "software codec",
+            "hardware encoder",
+            "hardware codec",
             "硬件编码",
             "硬件编解码",
+            "color format",
+            "chroma",
+            "bit depth",
+            "true color",
             "色彩模式",
             "色度",
             "位深",

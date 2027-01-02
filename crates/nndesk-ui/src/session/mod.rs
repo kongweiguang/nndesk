@@ -1,5 +1,5 @@
-//! 鐙珛杩滅▼妗岄潰浼氳瘽绐楀彛鏍硅鍥撅細鏁村悎 36px 瓒呰杽澶氬睆椤舵爮銆丏PI 鏍℃ GPU 瑙嗛鐢诲竷銆?ms 纭欢鍏夋爣鍙犲姞銆?
-//! USB HID 閿紶妗ユ帴銆丄pple HIG 鐜颁唬鍒嗘闈㈡澘寮忔帶鍒朵腑蹇冦€佽繛缁粦鍧椼€佸弻鍒楅仴娴?HUD 涓庣敓鍛藉懆鏈熻鐩栧眰銆?
+//! 独立远程桌面会话窗口根视图：整合 36px 超薄多屏顶栏、DPI 校正 GPU 视频画布、0ms 硬件光标叠加、
+//! USB HID 键鼠桥接、Apple HIG 现代分段面板式控制中心、连续滑块、双列遥测 HUD 与生命周期覆盖层。
 //!
 //! @author kongweiguang
 
@@ -155,36 +155,36 @@ pub use uipi_elevation_model::{
     should_show_uac_warning_bar_for_phase,
 };
 
-/// 椤舵爮寮瑰嚭灞傦紙瀹夊叏鍗＄墖銆佽櫄鎷熷睆閫夋嫨鍣ㄣ€侀〉绛惧彸閿彍鍗曪級鐨?`deferred` 缁樺埗浼樺厛绾э紝涓ユ牸楂樹簬鍩虹鐢诲竷涓庨仴娴?HUD銆?
+/// 顶栏弹出层（安全卡片、虚拟屏选择器、页签右键菜单）的 `deferred` 绘制优先级，严格高于基础画布与遥测 HUD。
 pub const DEFERRED_PRIORITY_TOPBAR_POPOVER: usize = 10;
-/// 鎺у埗涓績涓€绾т富鑿滃崟鐨?`deferred` 缁樺埗浼樺厛绾с€?
+/// 控制中心一级主菜单的 `deferred` 绘制优先级。
 pub const DEFERRED_PRIORITY_CC_MAIN: usize = 20;
-/// 鎺у埗涓績浜岀骇绾ц仈瀛愯彍鍗曠殑 `deferred` 缁樺埗浼樺厛绾э紙鍙犲湪涓€绾т富鑿滃崟涔嬩笂锛夈€?
+/// 控制中心二级级联子菜单的 `deferred` 绘制优先级（叠在一级主菜单之上）。
 pub const DEFERRED_PRIORITY_CC_SUBMENU: usize = 21;
-/// 鎺у埗涓績涓夌骇椋炲嚭闈㈡澘鐨?`deferred` 缁樺埗浼樺厛绾э紙鍙犲湪浜岀骇瀛愯彍鍗曚箣涓婏級銆?
+/// 控制中心三级飞出面板的 `deferred` 绘制优先级（叠在二级子菜单之上）。
 pub const DEFERRED_PRIORITY_CC_FLYOUT: usize = 22;
-/// 鍗遍櫓鐢垫簮鎿嶄綔浜屾纭妯℃€侀伄缃╃殑 `deferred` 缁樺埗浼樺厛绾с€?
+/// 危险电源操作二次确认模态遮罩的 `deferred` 绘制优先级。
 pub const DEFERRED_PRIORITY_MODAL: usize = 30;
-/// 绐楀彛搴曢儴鐘舵€?缃伆寮曞 Toast 鐨勬渶楂?`deferred` 缁樺埗浼樺厛绾э紝纭繚鑿滃崟灞曞紑鏃剁偣鍑荤疆鐏伴」鎻愮ず濮嬬粓缃《鍙銆?
+/// 窗口底部状态/置灰引导 Toast 的最高 `deferred` 绘制优先级，确保菜单展开时点击置灰项提示始终置顶可见。
 pub const DEFERRED_PRIORITY_TOAST: usize = 40;
 
 pub use display_resolution_model::ResolutionPreset;
 
-/// 杩滅▼浼氳瘽椤舵爮鍗曚竴浜掓枼寮瑰嚭灞傜姸鎬侊細鍦ㄧ被鍨嬪眰闈繚璇佷换鎰忔椂鍒昏嚦澶氫竴涓《鏍忔诞灞傚睍寮€锛?
-/// 褰诲簳鏍规不澶氬竷灏斿瓧娈靛垎鏁ｇ淮鎶ゅ鑷寸殑婕忔竻銆佹诞灞傞噸鍙犲強鍒囨崲椤电/杩涘叆鍏ㄥ睆鍚庣敾甯冭緭鍏ラ攣姝荤己闄枫€?
+/// 远程会话顶栏单一互斥弹出层状态：在类型层面保证任意时刻至多一个顶栏浮层展开，
+/// 彻底根治多布尔字段分散维护导致的漏清、浮层重叠及切换页签/进入全屏后画布输入锁死缺陷。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TopbarPopover {
-    /// 鏄剧ず鍣ㄥ垏鎹笌鐙崰铏氭嫙灞?鎵╁睍铏氭嫙灞忛€夋嫨鍣ㄣ€?
+    /// 显示器切换与独占虚拟屏/扩展虚拟屏选择器。
     DisplayPicker,
-    /// 椤舵爮瀹夊叏鐩剧墝銆屽畨鍏ㄧ姸鎬併€嶅揩鎹烽槻鎶ゅ崱鐗囥€?
+    /// 顶栏安全盾牌「安全状态」快捷防护卡片。
     Security,
-    /// 椤舵爮淇″彿鏍笺€岀綉缁滀笌鐢婚潰璇︽儏銆嶈瘖鏂诞灞傘€?
+    /// 顶栏信号格「网络与画面详情」诊断浮层。
     NetworkStats,
-    /// 鎸囧畾 `display_id` 鐨勫灞忛〉绛惧彸閿笂涓嬫枃鑿滃崟銆?
+    /// 指定 `display_id` 的多屏页签右键上下文菜单。
     TabContext(u16),
 }
 
-/// 鐙珛杩滅▼妗岄潰浼氳瘽鏍硅鍥撅紝闈㈠悜 `SessionCommandBridge` 瑙ｈ€︿笖涓嶆寔鏈変紶杈撴垨缂栬В鐮佸彞鏌勩€?
+/// 独立远程桌面会话根视图，面向 `SessionCommandBridge` 解耦且不持有传输或编解码句柄。
 pub struct RemoteSessionView {
     pub(crate) bridge: Arc<dyn SessionCommandBridge>,
     pub(crate) device_name: String,
@@ -192,23 +192,23 @@ pub struct RemoteSessionView {
     pub(crate) frame_store: VideoFrameStore,
     pub(crate) cursor_overlay: CursorOverlayStore,
     pub(crate) local_pointer_canvas: Option<(f32, f32)>,
-    /// 鏈鍥惧綋鍓嶆槸鍚︽寔鏈夋ˉ鎺ュ眰鐨勫師鐢熷厜鏍囬殣钘忓０鏄庯紙P2-01锛夈€?
-    /// 涓?`local_cursor_restore_pending` 鍒嗙锛岀‘淇濇寕璧风殑鎭㈠閲嶈瘯涓嶄細闃绘
-    /// 閲嶆柊鍒囧洖闅愯棌闇€姹傛椂寤虹珛鏂扮殑鐪熷疄澹版槑銆?
+    /// 本视图当前是否持有桥接层的原生光标隐藏声明（P2-01）。
+    /// 与 `local_cursor_restore_pending` 分离，确保挂起的恢复重试不会阻止
+    /// 重新切回隐藏需求时建立新的真实声明。
     pub(crate) local_cursor_hidden_claimed: bool,
-    /// OS 鎭㈠鏄剧ず澶辫触銆佹ˉ鎺ヤ粛鏈夋寕璧烽噸璇曠瓑寰呯‘璁わ紙P2-01锛夈€?
+    /// OS 恢复显示失败、桥接仍有挂起重试等待确认（P2-01）。
     pub(crate) local_cursor_restore_pending: bool,
-    /// 妗ユ帴杞鍒扮殑鏈€鏂版瘡鏄剧ず鍣ㄥ厜鏍囩姸鎬佸揩鐓э紝鏇挎崲鏃ф湁鐨勪細璇濈骇 `latest_cursor_shape`銆?
+    /// 桥接轮询到的最新每显示器光标状态快照，替换旧有的会话级 `latest_cursor_shape`。
     pub(crate) cursor_snapshot: ViewerCursorSnapshot,
-    /// 涓婃搴旂敤鍒?`cursor_overlay` 鐨勪綅鍥炬爣璇嗭紝鐢ㄤ簬鍐呭鍘婚噸閬垮厤姣忓抚閲嶅涓婁紶 GPU 绾圭悊銆?
+    /// 上次应用到 `cursor_overlay` 的位图标识，用于内容去重避免每帧重复上传 GPU 纹理。
     pub(crate) cursor_overlay_shape_key: u64,
-    /// 鏈湴鍘熺敓鍏夋爣闅愯棌鏄惁宸茬‘璁ゅけ璐ワ紙鐢辨ˉ鎺ヤ笂鎶ワ級锛屽凡鐭ュけ璐ユ椂缁濅笉缁樺埗鑷畾涔夊彔鍔犮€?
+    /// 本地原生光标隐藏是否已确认失败（由桥接上报），已知失败时绝不绘制自定义叠加。
     pub(crate) native_hide_failed: bool,
-    /// 鏈€杩戜竴娆¤绠楀嚭鐨勬潈濞佹覆鏌撳喅绛栵紝渚涚粯鍒朵笌鍘熺敓鍏夋爣鍚屾鍏辩敤鍚屼竴鐪熷€笺€?
+    /// 最近一次计算出的权威渲染决策，供绘制与原生光标同步共用同一真值。
     pub(crate) last_cursor_decision: nndesk_session_core::CursorRenderDecision,
-    /// OS 绐楀彛鐪熷疄婵€娲绘€侊紙鐢?`observe_window_activation` 鍥炶皟鍚屾锛夛紝
-    /// 涓庨渶瑕?FullControl 鐨?`last_hook_state.canvas_active` 瑙ｈ€︼紝
-    /// 纭繚 view-only 浼氳瘽涔熻兘姝ｇ‘娓叉煋瀹夸富鏉冨▉ RemoteOverlay銆?
+    /// OS 窗口真实激活态（由 `observe_window_activation` 回调同步），
+    /// 与需要 FullControl 的 `last_hook_state.canvas_active` 解耦，
+    /// 确保 view-only 会话也能正确渲染宿主权威 RemoteOverlay。
     pub(crate) window_active: bool,
     pub(crate) window_scale_factor: f32,
     pub(crate) local_display_spec: VirtualDisplaySpec,
@@ -233,14 +233,14 @@ pub struct RemoteSessionView {
     pub(crate) last_nonzero_volume: f32,
     pub(crate) selected_output_device: Option<String>,
     pub(crate) selected_input_device: Option<String>,
-    /// 缂撳瓨鐨勬湰鍦伴煶棰戣緭鍑鸿澶囧垪琛紙浠呭湪鎵撳紑鎺у埗涓績鎴栧垏鍏ュ０闊冲瓙鑿滃崟鏃跺埛鏂帮紝鏉滅粷娓叉煋鐑矾寰勬瘡甯ф灇涓?WASAPI锛夈€?
+    /// 缓存的本地音频输出设备列表（仅在打开控制中心或切入声音子菜单时刷新，杜绝渲染热路径每帧枚举 WASAPI）。
     pub(crate) cached_audio_output_devices: Vec<AudioDeviceItem>,
-    /// 缂撳瓨鐨勬湰鍦伴害鍏嬮杈撳叆璁惧鍒楄〃锛堜粎鍦ㄦ墦寮€鎺у埗涓績鎴栧垏鍏ュ璁惧瓙鑿滃崟鏃跺埛鏂帮紝鏉滅粷娓叉煋鐑矾寰勬瘡甯ф灇涓?WASAPI锛夈€?
+    /// 缓存的本地麦克风输入设备列表（仅在打开控制中心或切入外设子菜单时刷新，杜绝渲染热路径每帧枚举 WASAPI）。
     pub(crate) cached_audio_input_devices: Vec<AudioDeviceItem>,
     pub(crate) force_relay_enabled: bool,
     pub(crate) force_relay_pending: Option<bool>,
-    /// 浼氳瘽鏈湴璺緞鍙嶉鐘舵€侊細璁板綍涓婁竴涓ǔ瀹氳矾寰勪笌鎵嬪姩 P2P 鎺㈡祴涓婁笅鏂囷紝
-    /// 浣夸腑闂存€?`Connecting` 涓嶄涪澶卞垏鎹?鍥炶惤妯箙涓旀崲浠ｆ椂鏄惧紡娓呯悊銆?
+    /// 会话本地路径反馈状态：记录上一个稳定路径与手动 P2P 探测上下文，
+    /// 使中间态 `Connecting` 不丢失切换/回落横幅且换代时显式清理。
     pub(crate) path_feedback: path_feedback::PathFeedbackState,
     pub(crate) preferred_desktop_cursor_mode: CursorMode,
     pub(crate) always_on_top: bool,
@@ -250,13 +250,13 @@ pub struct RemoteSessionView {
     pub(crate) game_mode_active: bool,
     pub(crate) pre_game_profile: Option<(StreamProfile, BitrateChoice)>,
     pub(crate) capture_system_combos: bool,
-    /// 妗岄潰銆岄攣瀹氶敭榧犲埌杩滄帶绐楀彛銆嶅紑鍏崇姸鎬侊紙涓庢父鎴忕浉瀵归攣榧犺В鑰︼級銆?
+    /// 桌面「锁定键鼠到远控窗口」开关状态（与游戏相对锁鼠解耦）。
     pub(crate) window_input_lock: bool,
-    /// 杩涘叆鍏ㄥ睆鍓嶈褰曠殑妗岄潰绐楀彛閿佸畾鎬侊紝鐢ㄤ簬閫€鍑哄叏灞忔椂鎸夊師鎬佽繕鍘熴€?
+    /// 进入全屏前记录的桌面窗口锁定态，用于退出全屏时按原态还原。
     pub(crate) pre_fullscreen_window_input_lock: Option<bool>,
-    /// 銆岃繘鍏ュ叏灞忔椂鑷姩閿佸畾閿紶鍒拌繙鎺х獥鍙ｃ€嶅亸濂界紦瀛樸€?
+    /// 「进入全屏时自动锁定键鼠到远控窗口」偏好缓存。
     pub(crate) auto_lock_input_in_fullscreen: bool,
-    /// 閫氳繃 `Ctrl+Alt+K` 涓存椂閲婃斁閿紶鍥炴湰鍦颁富鏈烘椂缃綅锛岀偣鍑荤敾甯冩垨鍐嶆寜蹇嵎閿悗娓呴櫎銆?
+    /// 通过 `Ctrl+Alt+K` 临时释放键鼠回本地主机时置位，点击画布或再按快捷键后清除。
     pub(crate) input_temporarily_released: bool,
     pub(crate) granted_access_mode: AccessMode,
     pub(crate) local_view_only_override: bool,
@@ -267,7 +267,7 @@ pub struct RemoteSessionView {
     pub(crate) active_topbar_popover: Option<TopbarPopover>,
     pub(crate) fullscreen_hud: FullscreenHudState,
     pub(crate) hud_visible: bool,
-    /// 浼氳瘽绾у叡浜畨鍏ㄧ‘璁ょ姸鎬佹満锛氬悓涓€ LiveViewerSession 鐨勪富绐椾笌鍏ㄩ儴鍓睆绐楀叡浜悓涓€浠芥潈濞佺姸鎬併€?
+    /// 会话级共享安全确认状态机：同一 LiveViewerSession 的主窗与全部副屏窗共享同一份权威状态。
     pub(crate) control_ack: Arc<Mutex<SystemControlAckTracker>>,
     pub(crate) lock_on_disconnect: bool,
     pub(crate) pending_power_confirm: Option<RemotePowerAction>,
@@ -279,6 +279,9 @@ pub struct RemoteSessionView {
     pub(crate) pf_local_port_input: Entity<InputState>,
     pub(crate) pf_remote_host_input: Entity<InputState>,
     pub(crate) pf_remote_port_input: Entity<InputState>,
+    /// 认证失败覆盖层原地重输的掩码 PIN/密码输入与「记住密码」勾选态（默认不勾选）。
+    pub(crate) failed_auth_input: Entity<InputState>,
+    pub(crate) failed_auth_remember: bool,
     pub(crate) last_locale: crate::i18n::Locale,
     pub(crate) uac_secure_desktop_warning: bool,
     pub(crate) uac_warning_dismissed: bool,

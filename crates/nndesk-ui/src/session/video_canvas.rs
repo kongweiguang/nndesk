@@ -216,7 +216,7 @@ pub fn render(
         .min_w_0()
         .min_h_0()
         .overflow_hidden()
-        .when(!native_surface_active, |el| el.bg(theme.hero_canvas_bg))
+        .when(!native_surface_active, |el| el.bg(theme.stage_bg))
         .track_focus(&view.focus_handle)
         .when(passthrough, |el| {
             el.key_context(if view.input_bridge.is_capturing() {

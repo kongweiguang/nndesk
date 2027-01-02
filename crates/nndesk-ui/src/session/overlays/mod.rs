@@ -19,6 +19,7 @@ use gpui_kit::{
 use nndesk_proto::SessionPhase;
 
 pub(super) mod failed;
+mod failed_classify;
 mod offered_files;
 mod power;
 pub(super) mod waiting;

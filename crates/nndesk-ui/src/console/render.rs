@@ -6,7 +6,7 @@
 
 use gpui_kit::{
     Context, Focusable as _, IntoElement, KeyDownEvent, Render, TestSupportExt as _, Window, div,
-    prelude::*, px,
+    prelude::*,
 };
 
 use crate::{
@@ -38,7 +38,10 @@ impl Render for MainConsoleView {
         }
         let should_clear_lan_credential = !matches!(
             &self.active_modal,
-            Some(modals::ConsoleModal::ConnectLanPeer { .. })
+            Some(
+                modals::ConsoleModal::ConnectLanPeer { .. }
+                    | modals::ConsoleModal::PromptPeerPassword { .. }
+            )
         ) && (self.lan_connect_error.is_some()
             || !self
                 .lan_connect_credential_input
@@ -159,55 +162,24 @@ impl Render for MainConsoleView {
                 ))
             })
             .when_some(self.notice.clone(), |root, notice| {
-                let (icon, bg, fg, border) = match notice.kind {
-                    NoticeKind::Success => (
-                        gpui_kit::assets::IconName::CircleCheck,
-                        theme.success_pill_bg,
-                        theme.primary_foreground,
-                        theme.success_pill_border,
-                    ),
-                    NoticeKind::Error => (
-                        gpui_kit::assets::IconName::CircleAlert,
-                        theme.danger,
-                        theme.foreground_on(theme.danger),
-                        theme.danger,
-                    ),
-                    NoticeKind::Info => (
-                        gpui_kit::assets::IconName::Info,
-                        theme.popup_surface,
-                        theme.foreground,
-                        theme.border_strong,
-                    ),
+                let tone = match notice.kind {
+                    NoticeKind::Success => crate::theme::ui_surface::ToastTone::Success,
+                    NoticeKind::Error => crate::theme::ui_surface::ToastTone::Error,
+                    NoticeKind::Info => crate::theme::ui_surface::ToastTone::Info,
                 };
                 let update_panel_visible = !self.file_drawer_open && self.update_panel.is_open();
                 root.child(
-                    div()
-                        .id("console-notice")
-                        .test_support()
-                        .aria_label(notice.text.clone())
-                        .absolute()
-                        .bottom(px(20.0))
-                        .left(if update_panel_visible {
-                            px(16.0)
-                        } else {
-                            px(0.0)
-                        })
-                        .right(if update_panel_visible {
-                            // 右下角 360px 更新浮层展开时，将底部轻提示避让至左侧剩余安全区居中，防止 780px 窄窗叠压遮挡浮层按钮。
-                            px(392.0)
-                        } else {
-                            px(0.0)
-                        })
-                        .flex()
-                        .justify_center()
-                        .child(crate::theme::ui_surface::toast_pill(
-                            theme,
-                            icon,
-                            bg,
-                            fg,
-                            border,
-                            notice.text,
-                        )),
+                    crate::theme::ui_surface::render_toast_overlay(
+                        theme,
+                        tone,
+                        notice.text.clone(),
+                        20.0,
+                        if update_panel_visible { 16.0 } else { 0.0 },
+                        if update_panel_visible { 392.0 } else { 0.0 },
+                    )
+                    .id("console-notice")
+                    .test_support()
+                    .aria_label(notice.text),
                 )
             })
     }

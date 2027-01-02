@@ -5,8 +5,8 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui_kit::{
-    AnyElement, Div, ElementId, FontWeight, Hsla, Image, ImageFormat, ObjectFit, SharedString,
-    Window, assets::IconName, base::SelectableText, component::Icon, div, img, prelude::*, px,
+    AnyElement, Div, ElementId, FontWeight, Image, ImageFormat, ObjectFit, SharedString, Window,
+    assets::IconName, base::SelectableText, component::Icon, div, img, prelude::*, px,
 };
 use nndesk_proto::DeviceOs;
 
@@ -435,30 +435,4 @@ pub fn titlebar_separator(theme: ThemeTokens) -> Div {
         .bg(theme.border)
 }
 
-/// 渲染全局统一的语义浮层提示胶囊（带语义图标、清晰背景对比度与最大宽度防溢出）。
-pub fn toast_pill(
-    theme: ThemeTokens,
-    icon: IconName,
-    bg: Hsla,
-    fg: Hsla,
-    border: Hsla,
-    text: impl Into<SharedString>,
-) -> AnyElement {
-    div()
-        .max_w(px(520.0))
-        .px(px(14.0))
-        .py(px(8.0))
-        .rounded_full()
-        .border_1()
-        .border_color(border)
-        .bg(bg)
-        .text_color(fg)
-        .text_size(theme.text_xs)
-        .shadow_lg()
-        .flex()
-        .items_center()
-        .gap(px(7.0))
-        .child(div().flex_shrink_0().child(Icon::new(icon).size(px(14.0))))
-        .child(div().min_w_0().truncate().child(text.into()))
-        .into_any_element()
-}
+pub use super::components::{ToastTone, render_toast_overlay, toast_pill};

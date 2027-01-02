@@ -27,51 +27,13 @@ use crate::{
 /// 设备详情 2×2 快捷工具网格固定标题集合，供测试与审查校验工作台工具入口契约。
 pub const HERO_ACTION_LABELS: [&str; 4] = ["文件传输", "远程终端", "端口映射", "电源与运维"];
 
-/// 渲染 Apple HIG 风格柔和语义状态胶囊：在线采用浅翠绿底+绿点+清晰翠绿字，离线采用柔和中性灰底。
+/// 渲染 Apple HIG 风格柔和语义状态胶囊：在线采用 `success_text`，直连采用 `Accent`，离线采用中性灰。
 pub(super) fn render_command_status_pill(
     theme: ThemeTokens,
-    online: bool,
+    tone: crate::theme::StatusTone,
     label: &'static str,
 ) -> AnyElement {
-    let (bg, border, fg, dot) = if online {
-        (
-            theme
-                .success
-                .opacity(if theme.is_dark() { 0.16 } else { 0.10 }),
-            theme
-                .success
-                .opacity(if theme.is_dark() { 0.34 } else { 0.24 }),
-            theme.success,
-            theme.success_dot,
-        )
-    } else {
-        (
-            theme.surface_subtle,
-            theme.border,
-            theme.muted,
-            theme.os_offline,
-        )
-    };
-    div()
-        .px(px(8.0))
-        .py(px(2.5))
-        .rounded_full()
-        .bg(bg)
-        .border_1()
-        .border_color(border)
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .flex_shrink_0()
-        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot))
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(fg)
-                .child(label),
-        )
-        .into_any_element()
+    crate::theme::status_badge(theme, tone, label, true, false).into_any_element()
 }
 
 /// 离线且无活跃连接时点击远端实时工具卡的统一提示文案。

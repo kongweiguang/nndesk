@@ -89,8 +89,11 @@ impl DesktopUiBridge {
                 let svc_bg = Arc::clone(svc);
                 let tx = self.runtime.window_cmd_tx.clone();
                 self.runtime.runtime_handle.spawn(async move {
-                    let _ = svc_bg.kick_session(session_id).await;
+                    let result = svc_bg.kick_session(session_id).await;
                     let _ = tx.send(WindowCommand::SyncIncomingHostState);
+                    if result.is_err() {
+                        let _ = tx.send(WindowCommand::IncomingDisconnectFinished { result });
+                    }
                 });
                 return Ok(());
             }
@@ -121,14 +124,21 @@ impl DesktopUiBridge {
                 .send(WindowCommand::SyncIncomingHostState);
             let rt = Arc::clone(&self.runtime);
             self.runtime.runtime_handle.spawn(async move {
-                let _ = rt
+                let result = rt
                     .host_service
                     .disconnect_incoming_session(
                         session_id,
                         t("desktop.incoming.disconnect_reason_single"),
                     )
-                    .await;
+                    .await
+                    .map(|_| ())
+                    .map_err(|err| err.to_string());
                 let _ = rt.window_cmd_tx.send(WindowCommand::SyncIncomingHostState);
+                if result.is_err() {
+                    let _ = rt
+                        .window_cmd_tx
+                        .send(WindowCommand::IncomingDisconnectFinished { result });
+                }
             });
             return Ok(());
         }

@@ -74,7 +74,7 @@ fn failed_card_guidance_covers_lock_screen_headless_uipi_and_auth() {
     );
     assert!(
         classify_failed_card_guidance("鉴权失败：临时 PIN 验证码错误")
-            .is_some_and(|g| g.contains("主控台重新发起连接"))
+            .is_some_and(|g| g.contains("重新输入临时验证码或无人值守密码"))
     );
 }
 
@@ -319,5 +319,49 @@ fn taken_over_disconnect_reason_surfaces_auto_reconnect_suppressed_guidance() {
             .guidance
             .is_some_and(|g| g.contains("已停止自动重连") && g.contains("重试连接")),
         "被接管提示必须说明已停止自动重连并告知可手动取回控制权：{model:?}"
+    );
+}
+
+/// 回归测试（Wave 4A UX-1 / UX-2 / UX-5 / UX-7）：
+/// - `PromptPeerPassword` 在渲染帧内不被误清空凭据与错误；
+/// - 会话根 `Enter` 守卫焦点并在允许接管时触发 `trigger_takeover_from_overlay`；
+/// - 英文认证/接管/UIPI/编码回退原因与中文分类一致。
+#[test]
+fn wave4a_ux_guards_and_english_classifiers_match_zh_behavior() {
+    let console_render = include_str!("../../src/console/render.rs");
+    assert!(
+        console_render.contains("ConsoleModal::PromptPeerPassword"),
+        "PromptPeerPassword 必须加入 should_clear_lan_credential 白名单"
+    );
+
+    let session_render = include_str!("../../src/session/render_view.rs");
+    assert!(session_render.contains("view.focus_handle.is_focused(window)"));
+    assert!(session_render.contains("view.trigger_takeover_from_overlay(cx)"));
+
+    assert!(classify_failed_card_guidance("Authentication failed: invalid PIN").is_some());
+    assert!(classify_failed_card_guidance("Wrong unattended password").is_some());
+    assert!(classify_failed_card_guidance("Session was taken over by another device").is_some());
+    assert!(classify_failed_card_guidance("Host foreground window is elevated (UIPI)").is_some());
+    assert!(
+        !nndesk_ui::session::uipi_elevation_model::is_passive_uipi_block_probe(
+            &crate::support::fixtures::ack(
+                nndesk_session_core::SystemControlKind::InputElevationRequired,
+                false,
+                Some("View-only sessions cannot request elevation"),
+            )
+        )
+    );
+    assert!(
+        nndesk_ui::session::control_center_quality::collect_applicable_codec_adjustment_reasons(&[
+            "Hardware codec unavailable, fell back to software encoder".to_owned()
+        ])
+        .len()
+            == 1
+    );
+    assert!(
+        nndesk_ui::session::control_center_quality::collect_applicable_codec_adjustment_reasons(&[
+            "Automatically recovered".to_owned()
+        ])
+        .is_empty()
     );
 }

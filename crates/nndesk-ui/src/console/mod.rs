@@ -233,6 +233,7 @@ pub struct MainConsoleView {
     pub(crate) rename_busy: bool,
     pub(crate) rename_local_busy: bool,
     pub(crate) delete_busy: bool,
+    pub(crate) power_busy: bool,
     pub(crate) rebind_busy: bool,
     /// 正在发送 WoL 魔术包的设备，按钮据此禁用并展示真实等待态。
     pub(crate) wake_busy: Option<DeviceId>,
@@ -275,6 +276,14 @@ pub struct MainConsoleView {
     pub(crate) port_forward_busy: bool,
     pub(crate) pf_rule_name_input: Entity<InputState>,
     pub(crate) pf_local_port_input: Entity<InputState>,
+    /// 缓存最近一次端口冲突探测结果（键为输入文本与规则数/监听状态签名），避免 `Render::render` 每帧执行 `TcpListener::bind`。
+    pub(crate) pf_conflict_cache: std::cell::RefCell<
+        Option<(
+            String,
+            u64,
+            Option<port_forward_drawer::LocalPortConflictAdvice>,
+        )>,
+    >,
     pub(crate) pf_remote_host_input: Entity<InputState>,
     pub(crate) pf_remote_port_input: Entity<InputState>,
     pub(crate) port_forward_error: Option<String>,

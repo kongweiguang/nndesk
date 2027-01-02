@@ -13,7 +13,6 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     deferred, div,
     prelude::*,
-    px,
 };
 use nndesk_session_core::{
     DEFAULT_SCROLLBACK_LINES, MAX_PERSISTENT_TERMINAL_SESSIONS, TerminalOutputChunk,
@@ -92,6 +91,8 @@ pub struct TerminalView {
     pub(crate) bridge: Arc<dyn TerminalSessionBridge>,
     pub(crate) tabs: Vec<TerminalTabState>,
     pub(crate) active_tab: usize,
+    /// 单调递增的新建页签序号，避免关闭中间页签后重复生成 `"PowerShell 2"` / `"Shell 2"`。
+    pub(crate) next_tab_ordinal: u64,
     pub(crate) remote_sessions_cache: Vec<TerminalSessionInfo>,
     pub(crate) viewport_dims: (u16, u16),
     pub(crate) canvas_bounds: Option<Bounds<Pixels>>,
@@ -148,6 +149,7 @@ impl TerminalView {
             bridge,
             tabs: Vec::new(),
             active_tab: 0,
+            next_tab_ordinal: 1,
             remote_sessions_cache: Vec::new(),
             viewport_dims: initial_dims,
             canvas_bounds: None,
@@ -411,39 +413,15 @@ impl Render for TerminalView {
             .child(render_topbar(self, theme, window, cx))
             .child(render_terminal_canvas(self, theme, cx))
             .when_some(self.banner_note.clone(), |win, (_, tone, text)| {
-                let (icon, bg, fg, border) = match tone {
-                    BannerTone::Success => (
-                        gpui_kit::assets::IconName::CircleCheck,
-                        theme.success_pill_bg,
-                        theme.primary_foreground,
-                        theme.success_pill_border,
-                    ),
-                    BannerTone::Error => (
-                        gpui_kit::assets::IconName::CircleAlert,
-                        theme.danger,
-                        theme.foreground_on(theme.danger),
-                        theme.danger,
-                    ),
-                    BannerTone::Info => (
-                        gpui_kit::assets::IconName::Info,
-                        theme.popup_surface,
-                        theme.foreground,
-                        theme.border_strong,
-                    ),
+                let toast_tone = match tone {
+                    BannerTone::Success => crate::theme::ui_surface::ToastTone::Success,
+                    BannerTone::Error => crate::theme::ui_surface::ToastTone::Error,
+                    BannerTone::Info => crate::theme::ui_surface::ToastTone::Info,
                 };
                 win.child(
-                    deferred(
-                        div()
-                            .absolute()
-                            .bottom(px(14.0))
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(crate::theme::ui_surface::toast_pill(
-                                theme, icon, bg, fg, border, text,
-                            )),
-                    )
+                    deferred(crate::theme::ui_surface::render_toast_overlay(
+                        theme, toast_tone, text, 14.0, 0.0, 0.0,
+                    ))
                     .with_priority(10),
                 )
             })

@@ -124,9 +124,14 @@ pub fn format_codec_accel_label(
             .codec
             .or_else(|| negotiated.map(|n| n.selected_codec));
         let negotiated_sw_fallback = negotiated.is_some_and(|n| {
-            n.adjustment_reasons
-                .iter()
-                .any(|r| r.contains("软编") || r.contains("软件编码") || r.contains("OpenH264"))
+            n.adjustment_reasons.iter().any(|r| {
+                let lower = r.to_ascii_lowercase();
+                r.contains("软编")
+                    || r.contains("软件编码")
+                    || lower.contains("openh264")
+                    || lower.contains("software encoder")
+                    || lower.contains("software encoding")
+            })
         });
         match codec {
             Some(VideoCodecKind::Hevc | VideoCodecKind::Av1) => true,
@@ -267,25 +272,48 @@ pub struct P2pUpgradeActionModel {
     pub diagnostic: &'static str,
 }
 
-/// 将遥测末尾的脱敏诊断压缩为稳定短语；无法归类时保持空，不伪造失败原因。
+/// 将遥测末尾的脱敏诊断压缩为稳定短语（兼容中英文）；无法归类时保持空，不伪造失败原因。
 fn concise_p2p_diagnostic(raw: &str) -> &'static str {
     let tail = raw.rsplit(" · ").next().unwrap_or(raw).trim();
-    if tail.is_empty() || tail == "原生路径" || tail == "P2P 升级路径" {
+    let lower = tail.to_ascii_lowercase();
+    if tail.is_empty()
+        || tail == "原生路径"
+        || tail == "P2P 升级路径"
+        || lower == "native path"
+        || lower == "p2p upgrade path"
+    {
         return "";
     }
-    if tail.contains("撤销") || tail.contains("强制中继") {
+    if tail.contains("撤销")
+        || tail.contains("强制中继")
+        || lower.contains("revoked")
+        || lower.contains("force relay")
+    {
         crate::i18n::t("session.network.diag_policy_revoked")
-    } else if tail.contains("超时") {
+    } else if tail.contains("超时") || lower.contains("timeout") || lower.contains("timed out") {
         crate::i18n::t("session.network.diag_probe_timeout")
-    } else if tail.contains("信令") || tail.contains("无效") {
+    } else if tail.contains("信令")
+        || tail.contains("无效")
+        || lower.contains("signaling")
+        || lower.contains("invalid candidate")
+    {
         crate::i18n::t("session.network.diag_invalid_candidate")
-    } else if tail.contains("维护") || tail.contains("继续") {
+    } else if tail.contains("维护")
+        || tail.contains("继续")
+        || lower.contains("background")
+        || lower.contains("maintenance")
+        || lower.contains("recheck")
+    {
         crate::i18n::t("session.network.diag_background_recheck")
-    } else if tail.contains("传输") {
+    } else if tail.contains("传输") || lower.contains("transport") {
         crate::i18n::t("session.network.diag_transport_verify_failed")
-    } else if tail.contains("取消") {
+    } else if tail.contains("取消") || lower.contains("cancelled") || lower.contains("canceled") {
         crate::i18n::t("session.network.diag_round_cancelled")
-    } else if tail.contains("探测") || tail.contains("握手") {
+    } else if tail.contains("探测")
+        || tail.contains("握手")
+        || lower.contains("probing")
+        || lower.contains("handshake")
+    {
         crate::i18n::t("session.network.diag_probing_peer")
     } else {
         ""

@@ -40,11 +40,14 @@ impl TerminalView {
             );
             return;
         }
-        let next_idx = self.tabs.len() + 1;
+        let next_idx = self.next_tab_ordinal.max((self.tabs.len() + 1) as u64);
+        self.next_tab_ordinal = next_idx.saturating_add(1);
         let shell_tag = match shell.as_deref() {
             Some("cmd") => "CMD",
             Some("bash") | Some("zsh") => "Shell",
-            _ => "PowerShell",
+            Some("powershell") | Some("pwsh") => "PowerShell",
+            _ if cfg!(windows) => "PowerShell",
+            _ => "Shell",
         };
         let name = format!("{shell_tag} {next_idx}");
         let session_id = format!("term-{}", Uuid::new_v4().simple());

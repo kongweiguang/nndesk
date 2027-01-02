@@ -229,7 +229,7 @@ pub fn render(
                                     cx.notify();
                                     let prompt = cx.prompt_for_paths(PathPromptOptions {
                                         files: true,
-                                        directories: false,
+                                        directories: true,
                                         multiple: true,
                                         prompt: Some(SharedString::from(crate::i18n::t(
                                             "console.file_drawer.pick_files_prompt",

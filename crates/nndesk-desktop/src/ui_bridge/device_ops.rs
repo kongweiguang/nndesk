@@ -272,31 +272,44 @@ impl DesktopUiBridge {
         )
     }
 
-    /// 向已连接设备的远端会话发送电源或安全组合键指令。
+    /// 向目标设备发送电源或安全组合键指令：优先复用活跃远控会话，无会话时按需建立轻量控制通道并等待真实发送确认。
     pub(super) fn send_power_action_impl(
         &self,
         device_id: DeviceId,
         action: RemotePowerAction,
     ) -> Result<(), String> {
-        let session = self
-            .runtime
-            .find_viewer_session_for_effective_device(device_id)
-            .ok_or_else(|| t("desktop.device.power_requires_session").to_owned())?;
-        if session.snapshot().access_mode == AccessMode::ViewOnly {
-            return Err(t("desktop.device.power_forbidden_view_only").to_owned());
+        if is_real_gui_thread() {
+            return Err(t("desktop.device.power_requires_session").to_owned());
         }
-        let transport = session
-            .active_transport()
-            .ok_or_else(|| t("desktop.device.session_not_connected").to_owned())?;
-        self.runtime.runtime_handle.spawn(async move {
-            if let Err(err) = transport
-                .send_control(&ControlMessage::PowerAction(action))
-                .await
-            {
-                warn!("异步下发远端电源指令失败：{err}");
-            }
-        });
-        Ok(())
+        let rt = Arc::clone(&self.runtime);
+        await_off_gui(
+            &self.runtime.runtime_handle,
+            Duration::from_secs(10),
+            async move {
+                let transport =
+                    if let Some(session) = rt.find_viewer_session_for_effective_device(device_id) {
+                        if session.snapshot().access_mode == AccessMode::ViewOnly {
+                            return Err(t("desktop.device.power_forbidden_view_only").to_owned());
+                        }
+                        session
+                            .active_transport()
+                            .ok_or_else(|| t("desktop.device.session_not_connected").to_owned())?
+                    } else {
+                        let (_, transport, _) = rt
+                            .get_or_connect_file_transport(device_id)
+                            .await
+                            .map_err(|err| err.to_string())?;
+                        transport
+                    };
+                transport
+                    .send_control(&ControlMessage::PowerAction(action))
+                    .await
+                    .map_err(|err| {
+                        warn!("下发远端电源指令失败：{err}");
+                        err.to_string()
+                    })
+            },
+        )
     }
 
     /// 激活前置目标设备的活跃远控窗口。

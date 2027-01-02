@@ -237,7 +237,12 @@ impl MainConsoleView {
     /// 关闭当前模态确认或输入弹层、清理临时错误文案并将键盘焦点交还控制台根节点。
     /// 后台重命名/删除提交在途时保持模态开放，避免丢弃用户输入或丢失错误提示位置。
     pub(crate) fn close_modal(&mut self, cx: &mut Context<Self>) {
-        if self.rename_busy || self.delete_busy || self.rename_local_busy || self.wol_busy {
+        if self.rename_busy
+            || self.delete_busy
+            || self.power_busy
+            || self.rename_local_busy
+            || self.wol_busy
+        {
             return;
         }
         self.active_modal = None;

@@ -34,11 +34,12 @@ pub(in crate::console) fn render_modal_header(
     theme: ThemeTokens,
     icon: IconName,
     icon_color: Hsla,
-    title: &'static str,
+    title: impl Into<SharedString>,
     close_id: &'static str,
     close_disabled: bool,
     cx: &mut Context<MainConsoleView>,
 ) -> AnyElement {
+    let title: SharedString = title.into();
     div()
         .flex()
         .items_center()
@@ -73,7 +74,7 @@ pub(in crate::console) fn render_modal_header(
 
 /// 统一重命名弹层渲染参数，消除远端/本机重命名双套重复表单壳并保留字面量 i18n 键供静态校验。
 pub(super) struct RenameModalSpec {
-    pub(super) title: &'static str,
+    pub(super) title: SharedString,
     pub(super) hint: &'static str,
     pub(super) id_prefix: &'static str,
     pub(super) busy: bool,
@@ -173,7 +174,7 @@ pub(super) struct ConfirmModalSpec<'a> {
     pub(super) theme: ThemeTokens,
     pub(super) width: Pixels,
     pub(super) icon_color: Hsla,
-    pub(super) title: &'static str,
+    pub(super) title: SharedString,
     pub(super) body: SharedString,
     pub(super) close_id: &'static str,
     pub(super) cancel_id: &'static str,
@@ -297,6 +298,51 @@ pub(super) fn spawn_delete_device(
                         tf("console.modal.deleted_notice", &[("name", &display_name)]),
                         cx,
                     );
+                }
+                Err(err) => {
+                    if same_modal {
+                        cx.notify();
+                    }
+                    view.show_notice(NoticeKind::Error, err, cx);
+                }
+            }
+        });
+    })
+    .detach();
+}
+
+/// 在后台异步执行远端电源指令：等待真实控制帧发送确认后再关闭弹层并回显成功/失败提示。
+pub(super) fn spawn_power_action(
+    view: &mut MainConsoleView,
+    target_id: DeviceId,
+    power_action: RemotePowerAction,
+    done_msg: &'static str,
+    cx: &mut Context<MainConsoleView>,
+) {
+    if view.power_busy {
+        return;
+    }
+    view.power_busy = true;
+    cx.notify();
+    let bridge = Arc::clone(&view.bridge);
+    cx.spawn(async move |this, cx| {
+        let result = cx
+            .background_executor()
+            .spawn(async move { bridge.send_power_action(target_id, power_action) })
+            .await;
+        let _ = this.update(cx, |view, cx| {
+            view.power_busy = false;
+            let same_modal = matches!(
+                view.active_modal.as_ref(),
+                Some(ConsoleModal::ConfirmPowerAction { device_id, action, .. })
+                    if *device_id == target_id && *action == power_action
+            );
+            match result {
+                Ok(()) => {
+                    if same_modal {
+                        view.close_modal(cx);
+                    }
+                    view.show_notice(NoticeKind::Info, done_msg, cx);
                 }
                 Err(err) => {
                     if same_modal {

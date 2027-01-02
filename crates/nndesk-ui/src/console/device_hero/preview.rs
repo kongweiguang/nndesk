@@ -118,7 +118,13 @@ pub(super) fn render_device_command_card(
                                         )
                                         .child(render_command_status_pill(
                                             theme,
-                                            online || connected,
+                                            if online || connected {
+                                                crate::theme::StatusTone::Success
+                                            } else if is_explicit_local {
+                                                crate::theme::StatusTone::Accent
+                                            } else {
+                                                crate::theme::StatusTone::Neutral
+                                            },
                                             if online || connected {
                                                 crate::i18n::t("console.device_hero.status_online")
                                             } else if is_explicit_local {
