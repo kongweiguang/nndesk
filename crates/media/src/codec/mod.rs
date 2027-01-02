@@ -478,5 +478,4 @@ impl DecoderFactory {
 }
 
 #[cfg(all(test, feature = "desktop"))]
-#[path = "encoder_bitrate_budget_tests.rs"]
 mod encoder_bitrate_budget_tests;

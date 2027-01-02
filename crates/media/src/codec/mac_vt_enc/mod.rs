@@ -1,0 +1,496 @@
+//! macOS 原生 VideoToolbox 硬件低延迟视频编码器（H.264 / HEVC，支持 4:2:0、4:4:4 与 10-bit）：
+//! CPU `CapturedFrame` 兼容入口（实现 `VideoEncoder` 端口），共享 `mac_vt_session` 的 Apple Silicon 2.4x 提速配置，
+//! 并导出直接接收 `CVPixelBufferRef` `IOSurface` 的零拷贝硬件编码模块 `mac_vt_zero_copy`。
+//!
+//! @author kongweiguang
+
+#![cfg(target_os = "macos")]
+
+pub(crate) mod mac_vt_session;
+pub mod mac_vt_zero_copy;
+
+use std::{
+    ffi::c_void,
+    ptr,
+    sync::{Condvar, Mutex},
+    time::{Duration, Instant},
+};
+
+use nndesk_application::{
+    AppError,
+    ports::media::{
+        CapturedFrame, EncodedPacketMeta, EncoderConfig, H264ProfileHint, VideoEncoder,
+    },
+};
+use nndesk_domain::VideoCodecKind;
+use tracing::{debug, info, warn};
+
+pub use mac_vt_zero_copy::{MacVtZeroCopyEncoder, ZeroCopyEncodedOutput, ZeroCopyEncoderWakeFn};
+
+use self::mac_vt_session::{
+    VtCompressionSessionGuard, apply_vt_rate_and_fps, build_configured_vt_session,
+    build_force_keyframe_options, validate_vt_encoder_config,
+};
+use crate::codec::{
+    annex_b::ParameterSetCache,
+    mac_vt_ffi::{
+        CM_TIME_INVALID, CfDictBuilder, CmSampleBufferRef, OsStatus, cm_time_make,
+        create_pixel_buffer_from_frame, mac_vt_sample::decode_vt_encoded_sample_to_annex_b,
+        vt_compression_session_complete_frames, vt_compression_session_encode_frame,
+    },
+    mac_vt_policy::VtEncodeSeqGate,
+};
+
+/// 单帧编码回调同步等待上限，防止驱动异常导致编码线程永久死等。
+const VT_ENCODE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// 编码输出回调与 `encode()` 调用线程之间的同步状态载体。
+struct EncodeCallbackInner {
+    seq_gate: VtEncodeSeqGate,
+    ready: bool,
+    failed: bool,
+    error_detail: Option<String>,
+    idr_out: bool,
+    need_idr: bool,
+    annexb: Vec<u8>,
+    last_format_ptr: usize,
+}
+
+struct EncodeCallbackState {
+    mutex: Mutex<EncodeCallbackInner>,
+    cv: Condvar,
+}
+
+impl EncodeCallbackState {
+    /// 创建单帧在途回调同步状态。
+    fn new() -> Self {
+        Self {
+            mutex: Mutex::new(EncodeCallbackInner {
+                seq_gate: VtEncodeSeqGate::new(),
+                ready: false,
+                failed: false,
+                error_detail: None,
+                idr_out: false,
+                need_idr: false,
+                annexb: Vec::with_capacity(256 * 1024),
+                last_format_ptr: 0,
+            }),
+            cv: Condvar::new(),
+        }
+    }
+}
+
+/// macOS VideoToolbox 硬件视频编码器（实现 `VideoEncoder` 通用端口）。
+/// 字段顺序保证 `session` 在 `callback_state` 之前析构（先 `Invalidate` 停回调再释放状态）。
+pub struct MacVtEncoder {
+    session: Option<VtCompressionSessionGuard>,
+    callback_state: Box<EncodeCallbackState>,
+    codec: VideoCodecKind,
+    config: EncoderConfig,
+    low_latency_active: bool,
+    flush_each_frame: bool,
+    using_hardware: bool,
+    constrained_baseline: bool,
+    is_hdr10: bool,
+    actual_chroma_444: bool,
+    frame_index: u64,
+    force_next_keyframe: bool,
+    yuv_scratch: Vec<u8>,
+    param_cache: ParameterSetCache,
+}
+
+// SAFETY: `MacVtEncoder` 仅由单一编码线程独占操作，回调共享状态完全由 `Mutex + Condvar` 保护。
+unsafe impl Send for MacVtEncoder {}
+
+impl MacVtEncoder {
+    /// 创建并初始化 macOS VideoToolbox 硬件编码器（支持 H.264 / HEVC 及 HEVC 4:4:4）。
+    pub fn new(codec: VideoCodecKind, config: EncoderConfig) -> Result<Self, AppError> {
+        Self::new_with_profile_hint(codec, config, H264ProfileHint::High)
+    }
+
+    /// 在会话创建前确定 H.264 档次，避免初始化后再重建硬件会话并让档次失败不可见。
+    pub fn new_with_profile_hint(
+        codec: VideoCodecKind,
+        config: EncoderConfig,
+        profile_hint: H264ProfileHint,
+    ) -> Result<Self, AppError> {
+        validate_vt_encoder_config(codec, &config)?;
+
+        let mut encoder = Self {
+            session: None,
+            callback_state: Box::new(EncodeCallbackState::new()),
+            codec,
+            config,
+            low_latency_active: false,
+            flush_each_frame: false,
+            using_hardware: false,
+            constrained_baseline: codec == VideoCodecKind::H264
+                && profile_hint == H264ProfileHint::ConstrainedBaseline,
+            is_hdr10: false,
+            actual_chroma_444: false,
+            frame_index: 0,
+            force_next_keyframe: true,
+            yuv_scratch: Vec::new(),
+            param_cache: ParameterSetCache::new(),
+        };
+        encoder.rebuild_session()?;
+        Ok(encoder)
+    }
+
+    /// 切换 H.264 Profile 兼容提示（对端仅 OpenH264 软解时改用 Baseline）。
+    pub fn set_constrained_baseline(&mut self, constrained_baseline: bool) -> Result<(), AppError> {
+        if self.codec != VideoCodecKind::H264 || self.constrained_baseline == constrained_baseline {
+            return Ok(());
+        }
+        self.constrained_baseline = constrained_baseline;
+        self.rebuild_session()
+    }
+
+    /// 返回人类可读的硬件后端展示名称。
+    pub fn friendly_name(&self) -> &'static str {
+        match self.codec {
+            VideoCodecKind::H264 => "Apple VideoToolbox H.264 Hardware Encoder",
+            VideoCodecKind::Hevc if self.actual_chroma_444 => {
+                "Apple VideoToolbox HEVC 4:4:4 Hardware Encoder"
+            }
+            VideoCodecKind::Hevc => "Apple VideoToolbox HEVC Hardware Encoder",
+            VideoCodecKind::Av1 => "Apple VideoToolbox AV1",
+        }
+    }
+
+    /// 返回当前会话是否运行在 `EnableLowLatencyRateControl` 模式。
+    pub fn is_low_latency_active(&self) -> bool {
+        self.low_latency_active
+    }
+
+    /// 返回当前会话是否已成功激活 `HEVC_Main444_AutoLevel` 全色度编码。
+    pub fn is_chroma_444_active(&self) -> bool {
+        self.actual_chroma_444
+    }
+
+    /// 先销毁旧会话再按当前配置创建全新 `VTCompressionSession`。
+    fn rebuild_session(&mut self) -> Result<(), AppError> {
+        self.session = None;
+        self.param_cache.clear();
+        self.force_next_keyframe = true;
+
+        {
+            let mut guard = self
+                .callback_state
+                .mutex
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            guard.seq_gate.mark_session_rebuilt();
+            guard.ready = false;
+            guard.failed = false;
+            guard.error_detail = None;
+            guard.need_idr = false;
+            guard.last_format_ptr = 0;
+            guard.annexb.clear();
+        }
+
+        let refcon = (&raw mut *self.callback_state).cast::<c_void>();
+        let configured = build_configured_vt_session(
+            self.codec,
+            &self.config,
+            self.constrained_baseline,
+            vt_encode_output_callback,
+            refcon,
+        )?;
+        self.session = Some(configured.guard);
+        self.low_latency_active = configured.low_latency_active;
+        self.flush_each_frame = configured.flush_each_frame;
+        self.using_hardware = configured.using_hardware;
+        self.is_hdr10 = configured.is_hdr10;
+        self.actual_chroma_444 = configured.actual_chroma_444;
+
+        info!(
+            codec = ?self.codec,
+            width = self.config.width,
+            height = self.config.height,
+            fps = self.config.target_fps,
+            bitrate_kbps = self.config.bitrate_kbps,
+            low_latency = self.low_latency_active,
+            chroma_444 = self.actual_chroma_444,
+            hdr10 = self.is_hdr10,
+            "Apple VideoToolbox 硬件编码器初始化完成"
+        );
+        Ok(())
+    }
+}
+
+impl VideoEncoder for MacVtEncoder {
+    fn kind(&self) -> VideoCodecKind {
+        self.codec
+    }
+
+    fn is_hardware(&self) -> bool {
+        self.using_hardware
+    }
+
+    fn negotiated_config(&self) -> Option<EncoderConfig> {
+        let mut cfg = self.config.clone();
+        cfg.chroma = if self.actual_chroma_444 {
+            nndesk_domain::ChromaSubsampling::Yuv444
+        } else {
+            nndesk_domain::ChromaSubsampling::Yuv420
+        };
+        cfg.color_depth = if self.is_hdr10 {
+            nndesk_domain::ColorDepth::Bit10
+        } else {
+            nndesk_domain::ColorDepth::Bit8
+        };
+        Some(cfg)
+    }
+
+    fn reconfigure(&mut self, cfg: &EncoderConfig) -> Result<(), AppError> {
+        if cfg.width == 0 || cfg.height == 0 {
+            return Err(AppError::Media(format!(
+                "非法编码分辨率：{}x{}",
+                cfg.width, cfg.height
+            )));
+        }
+        let needs_rebuild = cfg.width != self.config.width
+            || cfg.height != self.config.height
+            || cfg.color_depth != self.config.color_depth
+            || cfg.chroma != self.config.chroma;
+        let prev_kbps = self.config.bitrate_kbps;
+        self.config = cfg.clone();
+
+        if needs_rebuild || self.session.is_none() {
+            return self.rebuild_session();
+        }
+        if let Some(session) = &self.session {
+            apply_vt_rate_and_fps(
+                session.raw,
+                self.codec,
+                &self.config,
+                Some(prev_kbps),
+                self.low_latency_active,
+            );
+        }
+        Ok(())
+    }
+
+    fn set_h264_profile_hint(&mut self, hint: H264ProfileHint) {
+        let want_baseline = hint == H264ProfileHint::ConstrainedBaseline;
+        if let Err(err) = self.set_constrained_baseline(want_baseline) {
+            warn!(?hint, "切换 VideoToolbox H.264 Profile 失败：{err}");
+        }
+    }
+
+    fn request_keyframe(&mut self) {
+        self.force_next_keyframe = true;
+    }
+
+    fn encode(
+        &mut self,
+        frame: &CapturedFrame,
+        out: &mut Vec<u8>,
+    ) -> Result<EncodedPacketMeta, AppError> {
+        out.clear();
+        if frame.width != self.config.width || frame.height != self.config.height {
+            let mut resized = self.config.clone();
+            resized.width = frame.width;
+            resized.height = frame.height;
+            self.reconfigure(&resized)?;
+        } else {
+            let needs_rebuild = self
+                .callback_state
+                .mutex
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .seq_gate
+                .needs_session_rebuild();
+            if needs_rebuild || self.session.is_none() {
+                self.rebuild_session()?;
+            }
+        }
+
+        let start = Instant::now();
+        let pixel_buffer = create_pixel_buffer_from_frame(
+            frame,
+            self.is_hdr10,
+            self.actual_chroma_444,
+            &mut self.yuv_scratch,
+        )?;
+
+        let mut force_idr = self.force_next_keyframe;
+        let encode_seq = {
+            let mut guard = self
+                .callback_state
+                .mutex
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if guard.need_idr {
+                force_idr = true;
+            }
+            guard.ready = false;
+            guard.failed = false;
+            guard.error_detail = None;
+            guard.idr_out = false;
+            guard.annexb.clear();
+            guard.seq_gate.begin_frame()
+        };
+
+        let frame_options = build_force_keyframe_options(force_idr)?;
+
+        let raw_session = self
+            .session
+            .as_ref()
+            .ok_or_else(|| AppError::Media("VideoToolbox 编码会话尚未初始化".to_owned()))?
+            .raw;
+        let fps = i32::from(self.config.target_fps.max(1));
+        // SAFETY: `cm_time_make` 为纯值构造，`encode_seq` 仅作不透明序号令牌。
+        let pts = unsafe { cm_time_make(self.frame_index as i64, fps) };
+        self.frame_index = self.frame_index.wrapping_add(1);
+
+        // SAFETY: `raw_session` 与 `pixel_buffer` 在调用期间有效。
+        let encode_status = unsafe {
+            let st = vt_compression_session_encode_frame(
+                raw_session,
+                pixel_buffer.as_mut_ptr(),
+                pts,
+                CM_TIME_INVALID,
+                frame_options
+                    .as_ref()
+                    .map_or(ptr::null(), CfDictBuilder::as_dict),
+                encode_seq as *mut c_void,
+                ptr::null_mut(),
+            );
+            if st == 0 && self.flush_each_frame {
+                let _ = vt_compression_session_complete_frames(raw_session, pts);
+            }
+            st
+        };
+        drop(frame_options);
+        drop(pixel_buffer);
+
+        if encode_status != 0 {
+            self.callback_state
+                .mutex
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .seq_gate
+                .on_timeout();
+            if let Some(session) = self.session.as_mut() {
+                session.skip_complete_on_drop = true;
+            }
+            self.session = None;
+            return Err(AppError::Media(format!(
+                "VTCompressionSessionEncodeFrame 失败：OSStatus={encode_status}"
+            )));
+        }
+
+        let guard = self
+            .callback_state
+            .mutex
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let (mut guard, timeout) = self
+            .callback_state
+            .cv
+            .wait_timeout_while(guard, VT_ENCODE_TIMEOUT, |st| !st.ready)
+            .unwrap_or_else(|p| p.into_inner());
+        if timeout.timed_out() && !guard.ready {
+            guard.seq_gate.on_timeout();
+            drop(guard);
+            if let Some(session) = self.session.as_mut() {
+                session.skip_complete_on_drop = true;
+            }
+            self.session = None;
+            warn!(
+                encode_seq,
+                "VideoToolbox 编码输出回调超时（>1s），已销毁失效会话"
+            );
+            return Err(AppError::Media(
+                "VideoToolbox 编码输出回调超时（>1s）".to_owned(),
+            ));
+        }
+
+        if guard.failed {
+            let detail = guard
+                .error_detail
+                .clone()
+                .unwrap_or_else(|| "未知 VideoToolbox 编码回调错误".to_owned());
+            let should_recreate = detail.contains("-12903");
+            if should_recreate {
+                guard.seq_gate.on_timeout();
+                guard.need_idr = true;
+            }
+            drop(guard);
+            if should_recreate {
+                if let Some(session) = self.session.as_mut() {
+                    session.skip_complete_on_drop = true;
+                }
+                self.session = None;
+                self.force_next_keyframe = true;
+            }
+            return Err(AppError::Media(detail));
+        }
+
+        out.extend_from_slice(&guard.annexb);
+        let idr_out = guard.idr_out;
+        if idr_out {
+            guard.need_idr = false;
+            self.force_next_keyframe = false;
+        }
+        drop(guard);
+
+        let summary = self.param_cache.inspect_and_update(self.codec, out);
+        self.param_cache
+            .ensure_parameter_sets_on_idr(self.codec, summary, out);
+
+        Ok(EncodedPacketMeta {
+            is_keyframe: idr_out || summary.has_idr,
+            encode_time_us: start.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
+            is_hdr10: self.is_hdr10,
+            is_chroma_444: self.actual_chroma_444,
+        })
+    }
+}
+
+/// VideoToolbox C 编码输出回调：校验单调 `encode_seq` 过滤迟到旧帧并转为 Annex-B。
+unsafe extern "C" fn vt_encode_output_callback(
+    output_callback_ref_con: *mut c_void,
+    source_frame_ref_con: *mut c_void,
+    status: OsStatus,
+    info_flags: u32,
+    sample_buffer: CmSampleBufferRef,
+) {
+    if output_callback_ref_con.is_null() {
+        return;
+    }
+    let callback_seq = source_frame_ref_con as usize;
+    // SAFETY: `output_callback_ref_con` 指向 `MacVtEncoder::callback_state` 堆稳定地址。
+    let state = unsafe { &*output_callback_ref_con.cast::<EncodeCallbackState>() };
+    let mut guard = state.mutex.lock().unwrap_or_else(|p| p.into_inner());
+    if !guard.seq_gate.accept_callback(callback_seq) {
+        debug!(callback_seq, "丢弃迟到旧帧编码回调");
+        return;
+    }
+    guard.ready = true;
+    guard.failed = true;
+    guard.annexb.clear();
+
+    let mut annexb = std::mem::take(&mut guard.annexb);
+    let res = decode_vt_encoded_sample_to_annex_b(status, info_flags, sample_buffer, &mut annexb);
+    guard.annexb = annexb;
+    match res {
+        Ok((is_sync, fmt_addr)) => {
+            if !is_sync && guard.last_format_ptr != 0 && fmt_addr != guard.last_format_ptr {
+                guard.need_idr = true;
+            }
+            guard.last_format_ptr = fmt_addr;
+            guard.idr_out = is_sync;
+            guard.failed = false;
+            guard.error_detail = None;
+        }
+        Err(err) => {
+            guard.annexb.clear();
+            guard.error_detail = Some(err.to_string());
+        }
+    }
+    drop(guard);
+    state.cv.notify_one();
+}

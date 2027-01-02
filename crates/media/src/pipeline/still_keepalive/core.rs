@@ -1,6 +1,6 @@
 //! 统一被控端媒体核心状态机（`HostMediaCore`）：
-//! 收敛 `host_runner.rs`、`win_vram_host_state.rs` 与 `mac_vram_host.rs` 中重复维护的
-//! 帧间隔限速、静帧保活、IDR 武装、光标采集代次与尺寸签名状态，供 Wave 2 全面合流复用。
+//! 收敛 `host_runner`、`win_vram_host` 与 `mac_vram_host` 中重复维护的
+//! 帧间隔限速、静帧保活、IDR 武装、光标采集代次与尺寸签名状态。
 //!
 //! @author kongweiguang
 
@@ -12,8 +12,7 @@ use super::{
 };
 use crate::pipeline::still_refinement::StillRefinementTracker;
 
-/// 跨 CPU / WinVRAM / MacVRAM 三条管线复用的最小核心媒体节奏与代次状态。
-#[allow(dead_code)]
+/// 跨 CPU / WinVRAM / MacVRAM 三条管线复用的核心媒体节奏与代次状态。
 pub(crate) struct HostMediaCore {
     pub(crate) frame_interval: Duration,
     pub(crate) captured_dimensions: Option<(u32, u32)>,
@@ -26,7 +25,6 @@ pub(crate) struct HostMediaCore {
     pub(crate) still_refinement: StillRefinementTracker,
 }
 
-#[allow(dead_code)]
 impl HostMediaCore {
     /// 构造与指定目标帧率、保活周期、无损补帧冷却及初始光标代次对齐的核心状态机。
     pub(crate) fn new(
@@ -49,6 +47,13 @@ impl HostMediaCore {
         }
     }
 
+    /// 以初始编码器管线形状预填 `last_pipeline_shape`（如 macOS 零拷贝初始化）。
+    #[cfg(target_os = "macos")]
+    pub(crate) fn with_initial_shape(mut self, shape: EncoderPipelineShape) -> Self {
+        self.last_pipeline_shape = Some(shape);
+        self
+    }
+
     /// 武装下一帧强制 IDR 回补。
     pub(crate) fn arm_idr(&mut self) {
         self.pending_idr_reencode = true;
@@ -59,6 +64,14 @@ impl HostMediaCore {
     pub(crate) fn begin_cursor_epoch(&mut self, epoch: u64, now: Instant) {
         self.cursor_capture_epoch = epoch;
         self.awaiting_cursor_epoch_frame = true;
+        self.still_pacing.on_reset();
+        self.still_refinement.on_reset(now);
+        self.arm_idr();
+    }
+
+    /// 复位切屏涉及的旧尺寸、静帧节奏并武装 IDR。
+    pub(crate) fn reset_display_switch(&mut self, now: Instant) {
+        self.captured_dimensions = None;
         self.still_pacing.on_reset();
         self.still_refinement.on_reset(now);
         self.arm_idr();
@@ -87,6 +100,7 @@ impl HostMediaCore {
     }
 
     /// 更新目标帧率对应的期望帧间隔。
+    #[allow(dead_code)]
     pub(crate) fn set_target_fps(&mut self, target_fps: u16) {
         self.frame_interval = target_frame_interval(target_fps);
     }
