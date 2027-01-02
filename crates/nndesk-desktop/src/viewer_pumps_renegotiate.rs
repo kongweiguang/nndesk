@@ -257,8 +257,11 @@ pub(crate) async fn rebuild_secondary_decoders(args: &ViewerControlRxArgs, prefe
             .await;
             return;
         }
-        let new_slot = new_runner.latest_frame_slot();
-        let new_surface_slot = new_runner.latest_surface_slot();
+        let use_surface = LiveViewerSession::should_enable_zero_copy_surface_slot();
+        // 仅按目标消费模式获取对应槽位：调用 `latest_surface_slot()` 会置位
+        // `surface_slot_enabled = true`，在非表面模式下绝不能无条件调用，否则会静默截断 CPU 帧槽。
+        let new_surface_slot = use_surface.then(|| new_runner.latest_surface_slot());
+        let new_slot = (!use_surface).then(|| new_runner.latest_frame_slot());
         bind_decoder_idr_callback(&new_runner, &args.idr_dispatcher, Some(display_id));
         let (old_runner, orphan_runner) = {
             let mut map = args
@@ -277,11 +280,11 @@ pub(crate) async fn rebuild_secondary_decoders(args: &ViewerControlRxArgs, prefe
                 let _ = old_runner.shutdown(stop_deadline);
             })
             .await;
-            if LiveViewerSession::should_enable_zero_copy_surface_slot() {
+            if let Some(surface_slot) = new_surface_slot {
                 args.session
-                    .bind_display_surface_slot(display_id, new_surface_slot);
-            } else {
-                args.session.bind_display_slot(display_id, new_slot);
+                    .bind_display_surface_slot(display_id, surface_slot);
+            } else if let Some(frame_slot) = new_slot {
+                args.session.bind_display_slot(display_id, frame_slot);
             }
             args.idr_dispatcher
                 .request(Some(display_id), IdrReason::DecoderReset);
@@ -314,13 +317,15 @@ pub(super) async fn rebuild_viewer_decoder(
                 .await;
                 return;
             }
-            let new_slot = new_runner.latest_frame_slot();
-            let new_surface_slot = new_runner.latest_surface_slot();
+            let use_surface = LiveViewerSession::should_enable_zero_copy_surface_slot();
+            // 仅按目标消费模式获取对应槽位，避免在非表面模式下误置位 `surface_slot_enabled = true`。
+            let new_surface_slot = use_surface.then(|| new_runner.latest_surface_slot());
+            let new_slot = (!use_surface).then(|| new_runner.latest_frame_slot());
             bind_decoder_idr_callback(&new_runner, &args.idr_dispatcher, None);
-            if LiveViewerSession::should_enable_zero_copy_surface_slot() {
-                args.session.bind_latest_surface_slot(new_surface_slot);
-            } else {
-                args.session.bind_latest_slot(new_slot);
+            if let Some(surface_slot) = new_surface_slot {
+                args.session.bind_latest_surface_slot(surface_slot);
+            } else if let Some(frame_slot) = new_slot {
+                args.session.bind_latest_slot(frame_slot);
             }
             let old_runner = args
                 .runner_arc
