@@ -20,22 +20,20 @@ use nndesk_transport::{
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-/// 辅助函数：构造带有指定序号、关键帧标志与载荷大小的 `VideoFrameHeader`。
+/// 辅助函数：复用共享工厂构造 `VideoFrameHeader`。
 fn make_video_header(seq: u64, keyframe: bool, payload_len: usize) -> VideoFrameHeader {
     let flags = if keyframe {
-        FrameFlags::empty()
-            .with(FrameFlags::KEY_FRAME)
-            .with(FrameFlags::END_OF_ACCESS_UNIT)
+        FrameFlags::KEY_FRAME | FrameFlags::END_OF_ACCESS_UNIT
     } else {
-        FrameFlags::empty().with(FrameFlags::END_OF_ACCESS_UNIT)
+        FrameFlags::END_OF_ACCESS_UNIT
     };
-    VideoFrameHeader::new(
+    crate::support::fixtures::make_video_header(
         seq,
-        seq * 16_666,
         0,
         WireVideoCodec::Hevc,
         flags,
-        payload_len as u32,
+        16_666,
+        payload_len,
     )
 }
 

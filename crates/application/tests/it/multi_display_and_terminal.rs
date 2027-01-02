@@ -13,11 +13,11 @@ use crate::support::MemoryEndpoint;
 use chrono::Utc;
 use nndesk_application::{
     AppError, AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier,
-    DisplayDescriptor, HostSessionConfig, HostSessionOrchestrator, ReliableInputEvent,
-    ShutdownDeadline, ViewerConnectRequest, ViewerSessionOrchestrator, VirtualDisplayMode,
+    DisplayDescriptor, HostSessionConfig, HostSessionOrchestrator, ShutdownDeadline,
+    ViewerConnectRequest, ViewerSessionOrchestrator, VirtualDisplayMode,
     negotiate_stream_for_display,
     ports::{
-        media::{InputInjector, VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
+        media::{VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
         transport::{PeerAddress, TransportEndpoint},
     },
 };
@@ -30,23 +30,7 @@ fn endpoint(name: &str) -> EndpointIdentity {
     EndpointIdentity::parse(format!("nndesk_v3_{name}_0123456789")).expect("valid endpoint")
 }
 
-#[derive(Default)]
-struct NoopInjector;
-
-impl InputInjector for NoopInjector {
-    fn inject_reliable(&mut self, _event: &ReliableInputEvent) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn inject_mouse_move(&mut self, _d: u16, _x: u16, _y: u16) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn inject_mouse_relative(&mut self, _dx: i16, _dy: i16) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn release_all_modifiers(&mut self) -> Result<(), AppError> {
-        Ok(())
-    }
-}
+use crate::support::fakes::NoopInjector;
 
 struct MultiSlotVirtualDisplaySpy {
     next_id: AtomicU16,

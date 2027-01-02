@@ -11,70 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig,
-        ScreenCapturer, VideoEncoder,
-    },
-};
-use nndesk_domain::VideoCodecKind;
+use crate::host_media::fakes::{IdleCapturer, StubVideoEncoder};
+use nndesk_application::{AppError, ShutdownDeadline};
 use nndesk_media::{
     HRESULT_DXGI_ERROR_ACCESS_LOST, HRESULT_DXGI_ERROR_INVALID_CALL,
     HRESULT_DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, HRESULT_DXGI_ERROR_SESSION_DISCONNECTED,
     HRESULT_DXGI_ERROR_UNSUPPORTED, HRESULT_E_ACCESSDENIED, HostMediaConfig, HostMediaRunner,
     is_recoverable_dxgi_capture_hresult, should_trigger_wake_pulse, startup_capture_retry_budget,
 };
-
-struct ThreadCheckedCapturer;
-
-impl ScreenCapturer for ThreadCheckedCapturer {
-    fn displays(&self) -> Result<Vec<DisplayInfo>, AppError> {
-        Ok(vec![DisplayInfo::default()])
-    }
-
-    fn select_display(&mut self, _display_id: u16) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn capture_next(&mut self, _timeout_ms: u32) -> Result<CaptureOutcome, AppError> {
-        thread::sleep(Duration::from_millis(5));
-        Ok(CaptureOutcome::Unchanged)
-    }
-}
-
-struct NoopEncoder;
-
-impl VideoEncoder for NoopEncoder {
-    fn kind(&self) -> VideoCodecKind {
-        VideoCodecKind::H264
-    }
-
-    fn is_hardware(&self) -> bool {
-        false
-    }
-
-    fn reconfigure(&mut self, _config: &EncoderConfig) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn request_keyframe(&mut self) {}
-
-    fn encode(
-        &mut self,
-        _frame: &CapturedFrame,
-        output: &mut Vec<u8>,
-    ) -> Result<EncodedPacketMeta, AppError> {
-        output.clear();
-        output.extend_from_slice(&[0, 0, 0, 1, 0x65]);
-        Ok(EncodedPacketMeta {
-            is_keyframe: true,
-            encode_time_us: 100,
-            is_hdr10: false,
-            is_chroma_444: false,
-        })
-    }
-}
 
 /// 验证熄屏/锁屏/桌面切换对应的全部 DXGI `HRESULT` 均被判定为可自愈，非桌面类致命错误不误判。
 #[test]
@@ -142,9 +86,9 @@ fn host_media_runner_builds_capturer_on_dedicated_media_thread() {
         move || {
             let name = thread::current().name().unwrap_or_default().to_owned();
             flag.store(name == "nndesk-host-media", Ordering::SeqCst);
-            Ok(Box::new(ThreadCheckedCapturer))
+            Ok(Box::new(IdleCapturer::new(None, Duration::from_millis(5))))
         },
-        Box::new(NoopEncoder),
+        Box::new(StubVideoEncoder::h264_sw()),
         HostMediaConfig::default(),
         None,
     )
@@ -164,7 +108,7 @@ fn host_media_runner_builds_capturer_on_dedicated_media_thread() {
                 "DuplicateOutput 失败 (0x80070005)".to_owned(),
             ))
         },
-        Box::new(NoopEncoder),
+        Box::new(StubVideoEncoder::h264_sw()),
         HostMediaConfig::default(),
         None,
     )

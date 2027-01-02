@@ -2,7 +2,10 @@
 //!
 //! @author kongweiguang
 
-use crate::support::nat_sim;
+use crate::support::{
+    fixtures::{loopback_udp_socket as client_socket, sidecar_identity_pair as identities},
+    nat_sim,
+};
 
 use std::{
     io,
@@ -18,32 +21,16 @@ use nndesk_domain::{
 };
 use nndesk_protocol::PunchMode;
 use nndesk_transport::{
-    StunServerObservation, bind_resilient_udp_socket, classify_stun_topology,
+    StunServerObservation, classify_stun_topology,
     oob_punch_engine::{
         OobPunchConfig, OobPunchSuccess, PunchSchedule, execute_oob_punch_with_sender,
     },
     oob_punch_wire::build_birthday_target_ports,
-    oob_quic_sidecar::{
-        DirectQuicSidecar, EphemeralSidecarIdentity, generate_ephemeral_sidecar_identity,
-        sidecar_transport_config,
-    },
+    oob_quic_sidecar::{DirectQuicSidecar, EphemeralSidecarIdentity, sidecar_transport_config},
     quic_adapter::QuicConn,
 };
 use tokio::{net::UdpSocket, time::timeout};
 use tokio_util::sync::CancellationToken;
-
-async fn client_socket() -> UdpSocket {
-    bind_resilient_udp_socket(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-        .await
-        .unwrap()
-}
-
-fn identities() -> (EphemeralSidecarIdentity, EphemeralSidecarIdentity) {
-    (
-        generate_ephemeral_sidecar_identity().unwrap(),
-        generate_ephemeral_sidecar_identity().unwrap(),
-    )
-}
 
 fn config(
     nonce: u64,

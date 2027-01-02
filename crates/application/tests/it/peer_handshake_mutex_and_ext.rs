@@ -5,11 +5,14 @@
 #[path = "../suites/early_peer_capabilities.rs"]
 mod early_peer_capabilities;
 use std::{
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use crate::support::{MemoryEndpoint, MemoryPeerTransport};
+use crate::support::{
+    MemoryEndpoint, MemoryPeerTransport,
+    fakes::{NoopInjector, OneShotEndpoint},
+};
 use chrono::Utc;
 use nndesk_application::{
     AppError, AuthMethod, BulkChannelKind, CodecCapabilities, ControlMessage,
@@ -18,11 +21,10 @@ use nndesk_application::{
     MobileViewportFitParams, PeerCapabilitiesExtInfo, ReliableInputEvent, RemotePowerAction,
     ShutdownDeadline, ViewerConnectRequest, ViewerSessionOrchestrator, WebRtcSignalKind,
     ports::{
-        media::InputInjector,
         system::HostPowerControlPort,
         transport::{
             BulkStream, IncomingVideoFrame, PeerAddress, PeerConnectionStats, PeerTransport,
-            RelayPolicy, TransportEndpoint,
+            TransportEndpoint,
         },
     },
 };
@@ -31,65 +33,6 @@ use nndesk_protocol::{DatagramPacket, VideoFrameHeader};
 
 fn endpoint_id(tag: &str) -> EndpointIdentity {
     EndpointIdentity::parse(format!("nndesk_mutex_{tag}_0123456789")).expect("valid endpoint")
-}
-
-struct NoopInjector;
-
-impl InputInjector for NoopInjector {
-    fn inject_reliable(&mut self, _event: &ReliableInputEvent) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn inject_mouse_move(&mut self, _d: u16, _x: u16, _y: u16) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn inject_mouse_relative(&mut self, _dx: i16, _dy: i16) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn release_all_modifiers(&mut self) -> Result<(), AppError> {
-        Ok(())
-    }
-}
-
-/// 单次预配对客户端拨号端点。
-struct OneShotEndpoint {
-    local_id: EndpointIdentity,
-    slot: Mutex<Option<Box<dyn PeerTransport>>>,
-}
-
-impl OneShotEndpoint {
-    fn new(local_id: EndpointIdentity, transport: Box<dyn PeerTransport>) -> Arc<Self> {
-        Arc::new(Self {
-            local_id,
-            slot: Mutex::new(Some(transport)),
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl TransportEndpoint for OneShotEndpoint {
-    fn local_endpoint_id(&self) -> EndpointIdentity {
-        self.local_id.clone()
-    }
-    async fn apply_relay_policy(&self, _policy: RelayPolicy) -> Result<(), AppError> {
-        Ok(())
-    }
-    async fn connect(
-        &self,
-        _target: PeerAddress,
-        _deadline: Instant,
-    ) -> Result<Box<dyn PeerTransport>, AppError> {
-        self.slot
-            .lock()
-            .expect("slot lock")
-            .take()
-            .ok_or_else(|| AppError::Transport("slot exhausted".to_owned()))
-    }
-    async fn accept(&self) -> Result<Box<dyn PeerTransport>, AppError> {
-        Err(AppError::Transport("viewer does not accept".to_owned()))
-    }
-    async fn shutdown(&self, _deadline: Instant) -> Result<(), AppError> {
-        Ok(())
-    }
 }
 
 /// 在发送 `HostInfo` 时刻意停顿 `delay` 的被控端传输包装器，精准复现「鉴权通过后、写入 `sessions` 前」并发重连窗口。

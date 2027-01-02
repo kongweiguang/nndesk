@@ -10,10 +10,7 @@ use nndesk_application::{
     DefaultHostAuthVerifier, DisplayDescriptor, FileTransferService, HostSessionConfig,
     HostSessionOrchestrator, PortForwardService, ReliableInputEvent, RemotePowerAction,
     ShutdownDeadline, ViewerConnectRequest, ViewerSessionOrchestrator,
-    ports::{
-        media::InputInjector,
-        transport::{BulkStream, PeerAddress, TransportEndpoint},
-    },
+    ports::transport::{BulkStream, PeerAddress, TransportEndpoint},
 };
 use nndesk_domain::{
     AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, PortForwardDirection, PortMappingRule,
@@ -22,21 +19,7 @@ use nndesk_domain::{
 use nndesk_protocol::{FileTransferFrame, PortForwardFrame, bulk::compute_blake3};
 use uuid::Uuid;
 
-struct NoopInjector;
-impl InputInjector for NoopInjector {
-    fn inject_reliable(&mut self, _event: &ReliableInputEvent) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn inject_mouse_move(&mut self, _display_id: u16, _x: u16, _y: u16) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn inject_mouse_relative(&mut self, _dx: i16, _dy: i16) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn release_all_modifiers(&mut self) -> Result<(), AppError> {
-        Ok(())
-    }
-}
+use crate::support::fakes::NoopInjector;
 
 #[tokio::test]
 async fn file_transfer_rejects_blake3_tamper_oversized_chunk_and_premature_eof() {

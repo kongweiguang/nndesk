@@ -3,35 +3,20 @@
 //! @author kongweiguang
 #![cfg(feature = "desktop")]
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Mutex,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{path::Path, sync::Mutex, time::Duration};
 
 use nndesk_media::{
-    HardwareCodecFaultRecord, HardwareCodecGuardState, clear_hardware_codec_probe_unavailable,
-    driver_fault_guard_path, hardware_codec_block_reason, platform_supports_hardware_codecs,
+    HardwareCodecFaultRecord, HardwareCodecGuardState, driver_fault_guard_path,
+    hardware_codec_block_reason, platform_supports_hardware_codecs,
     platform_supports_hardware_codecs_for_os,
     probe_local_codecs_isolated_with_executable_for_platform, resolve_effective_guard_state,
-    set_guard_state_snapshot, set_hardware_codec_disabled_by_cli, set_hardware_codec_driver_fault,
-    set_hardware_codec_user_enabled, try_short_circuit_isolated_probe_for_platform,
+    set_hardware_codec_disabled_by_cli, set_hardware_codec_user_enabled,
+    try_short_circuit_isolated_probe_for_platform,
 };
 
 static GLOBAL_PROBE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-/// 在测试 panic 时也恢复进程级护盾，避免同二进制内用例互相污染。
-struct GuardResetOnDrop;
-
-impl Drop for GuardResetOnDrop {
-    fn drop(&mut self) {
-        set_hardware_codec_disabled_by_cli(false);
-        set_hardware_codec_user_enabled(true);
-        set_hardware_codec_driver_fault(None);
-        clear_hardware_codec_probe_unavailable();
-        set_guard_state_snapshot(HardwareCodecGuardState::SoftwareOnlyNoHardware);
-    }
-}
+use crate::host_media::fakes::{GuardResetOnDrop, TempTestDir as TestDir};
 
 /// 构造无需真实 GPU 的驱动故障状态，专用于优先级断言。
 fn driver_fault() -> HardwareCodecGuardState {
@@ -193,33 +178,7 @@ fn pure_probe_short_circuit_honors_disable_precedence_and_software_report() {
     );
 }
 
-/// 临时目录在测试结束时删除，脚本标记用于检测是否真的启动了探针子进程。
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn create() -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos());
-        let path = std::env::temp_dir().join(format!(
-            "nndesk_platform_probe_{}_{}",
-            std::process::id(),
-            nanos
-        ));
-        std::fs::create_dir_all(&path).expect("create probe test directory");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+// 临时目录复用 `host_media::fakes::TempTestDir`。
 
 /// 验证注入的不支持平台在强制重测时也不启动子进程或触碰熔断文件。
 #[test]
@@ -233,7 +192,7 @@ fn injected_unsupported_platform_never_spawns_probe_even_when_forced() {
     let _reset = GuardResetOnDrop;
     set_hardware_codec_disabled_by_cli(false);
     set_hardware_codec_user_enabled(true);
-    let temp = TestDir::create();
+    let temp = TestDir::create("nndesk_platform_probe");
     #[cfg(windows)]
     let script = temp.path().join("probe_script.cmd");
     #[cfg(not(windows))]
@@ -334,7 +293,7 @@ fn real_unsupported_platform_public_probe_entries_never_spawn_or_touch_guard_fil
     let _reset = GuardResetOnDrop;
     set_hardware_codec_disabled_by_cli(false);
     set_hardware_codec_user_enabled(true);
-    let temp = TestDir::create();
+    let temp = TestDir::create("nndesk_platform_probe");
     let script = temp.path().join("public_probe_script");
     let marker = temp.path().join("public_subprocess_was_spawned");
     std::fs::write(

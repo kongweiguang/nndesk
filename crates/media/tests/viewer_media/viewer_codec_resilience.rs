@@ -4,74 +4,16 @@
 //! @author kongweiguang
 
 use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::AtomicUsize},
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    AppError, ShutdownDeadline,
-    ports::media::{DecodedFrame, EncodedFrame, PixelFormat, VideoDecoder},
-};
+use nndesk_application::{ShutdownDeadline, ports::media::EncodedFrame};
 use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 use nndesk_media::{ViewerMediaRunner, ViewerMediaStats};
 use nndesk_protocol::{FrameFlags, VideoFrameHeader, WireVideoCodec};
 
-/// 可控解码器：记录实际编码标准与硬软属性，可配置为持续解码失败以触发内部重建。
-struct FakeDecoder {
-    codec: VideoCodecKind,
-    hardware: bool,
-    fail_decode: bool,
-    flushes: Arc<AtomicUsize>,
-}
-
-impl FakeDecoder {
-    fn boxed(
-        codec: VideoCodecKind,
-        hardware: bool,
-        fail_decode: bool,
-        flushes: Arc<AtomicUsize>,
-    ) -> Box<dyn VideoDecoder> {
-        Box::new(Self {
-            codec,
-            hardware,
-            fail_decode,
-            flushes,
-        })
-    }
-}
-
-impl VideoDecoder for FakeDecoder {
-    fn kind(&self) -> VideoCodecKind {
-        self.codec
-    }
-
-    fn is_hardware(&self) -> bool {
-        self.hardware
-    }
-
-    fn decode(&mut self, packet: &EncodedFrame) -> Result<Option<DecodedFrame>, AppError> {
-        if self.fail_decode {
-            return Err(AppError::Media("simulated decoder failure".to_owned()));
-        }
-        Ok(Some(DecodedFrame {
-            frame_seq: packet.header.frame_seq,
-            capture_timestamp_us: packet.header.capture_timestamp_us,
-            decode_time_us: 90,
-            width: 64,
-            height: 64,
-            stride: 256,
-            pixel_format: PixelFormat::Bgra8,
-            data: vec![0; 64 * 64 * 4],
-        }))
-    }
-
-    fn flush(&mut self) {
-        self.flushes.fetch_add(1, Ordering::SeqCst);
-    }
-}
+use crate::host_media::fakes::StubVideoDecoder;
 
 fn packet(seq: u64, codec: VideoCodecKind, key: bool) -> EncodedFrame {
     let wire_codec = match codec {
@@ -132,12 +74,12 @@ fn viewer_accepts_h264_when_initial_hevc_decoder_cannot_start() {
         Box::new(move |codec, _prefer_hw| {
             assert_eq!(codec, VideoCodecKind::H264);
             created_ctor.lock().unwrap().push(codec);
-            Ok(FakeDecoder::boxed(
+            Ok(Box::new(StubVideoDecoder::scripted(
                 codec,
                 false,
                 false,
                 Arc::clone(&flushes_ctor),
-            ))
+            )))
         }),
     )
     .expect("lazy runner");
@@ -167,17 +109,22 @@ fn viewer_switches_on_h264_idr_before_control_correction() {
     let flushes = Arc::new(AtomicUsize::new(0));
     let flushes_ctor = Arc::clone(&flushes);
     let mut runner = ViewerMediaRunner::spawn_with_rebuilder(
-        FakeDecoder::boxed(VideoCodecKind::Hevc, true, false, Arc::clone(&flushes)),
+        Box::new(StubVideoDecoder::scripted(
+            VideoCodecKind::Hevc,
+            true,
+            false,
+            Arc::clone(&flushes),
+        )),
         4,
         None,
         Box::new(move |codec, prefer_hw| {
             created_ctor.lock().unwrap().push((codec, prefer_hw));
-            Ok(FakeDecoder::boxed(
+            Ok(Box::new(StubVideoDecoder::scripted(
                 codec,
                 prefer_hw,
                 false,
                 Arc::clone(&flushes_ctor),
-            ))
+            )))
         }),
     )
     .expect("runner");
@@ -205,18 +152,23 @@ fn viewer_reports_software_decoder_after_internal_rebuild() {
     let flushes = Arc::new(AtomicUsize::new(0));
     let flushes_ctor = Arc::clone(&flushes);
     let mut runner = ViewerMediaRunner::spawn_with_rebuilder(
-        FakeDecoder::boxed(VideoCodecKind::H264, true, true, Arc::clone(&flushes)),
+        Box::new(StubVideoDecoder::scripted(
+            VideoCodecKind::H264,
+            true,
+            true,
+            Arc::clone(&flushes),
+        )),
         8,
         None,
         Box::new(move |codec, prefer_hw| {
             assert_eq!(codec, VideoCodecKind::H264);
             created_ctor.lock().unwrap().push(prefer_hw);
-            Ok(FakeDecoder::boxed(
+            Ok(Box::new(StubVideoDecoder::scripted(
                 codec,
                 prefer_hw,
                 prefer_hw,
                 Arc::clone(&flushes_ctor),
-            ))
+            )))
         }),
     )
     .expect("runner");

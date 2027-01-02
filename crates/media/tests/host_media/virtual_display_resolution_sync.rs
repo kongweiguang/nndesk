@@ -14,12 +14,8 @@ use std::{
 
 use nndesk_application::{
     AppError, ShutdownDeadline,
-    ports::media::{
-        CaptureOutcome, CapturedFrame, DisplayInfo, EncodedPacketMeta, EncoderConfig, PixelFormat,
-        ScreenCapturer, VideoEncoder,
-    },
+    ports::media::{CaptureOutcome, CapturedFrame, DisplayInfo, PixelFormat, ScreenCapturer},
 };
-use nndesk_domain::VideoCodecKind;
 use nndesk_media::{
     HostMediaConfig, HostMediaRunner,
     capture::{
@@ -265,42 +261,11 @@ impl ScreenCapturer for FixedDimCapturer {
     }
 }
 
-struct DummyEncoder;
-
 #[cfg(target_os = "macos")]
 #[path = "../units/mac_capture_dimensions.rs"]
 mod mac_capture_dimensions;
 
-impl VideoEncoder for DummyEncoder {
-    fn kind(&self) -> VideoCodecKind {
-        VideoCodecKind::H264
-    }
-
-    fn is_hardware(&self) -> bool {
-        false
-    }
-
-    fn reconfigure(&mut self, _config: &EncoderConfig) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn request_keyframe(&mut self) {}
-
-    fn encode(
-        &mut self,
-        _frame: &CapturedFrame,
-        out: &mut Vec<u8>,
-    ) -> Result<EncodedPacketMeta, AppError> {
-        out.clear();
-        out.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x65]);
-        Ok(EncodedPacketMeta {
-            is_keyframe: true,
-            is_hdr10: false,
-            is_chroma_444: false,
-            encode_time_us: 100,
-        })
-    }
-}
+use crate::host_media::fakes::StubVideoEncoder as DummyEncoder;
 
 /// 回归验证：`HostMediaRunner::captured_display_dimensions` 原子上报真实采集帧的 `(display_id, width, height)`，
 /// 供宿主机控制面在虚拟屏发生静默分辨率回退时触发拓扑自愈广播。
@@ -315,7 +280,7 @@ fn host_media_runner_reports_actual_captured_display_dimensions() {
     };
     let mut runner = HostMediaRunner::spawn(
         Box::new(capturer),
-        Box::new(DummyEncoder),
+        Box::new(DummyEncoder::h264_sw()),
         HostMediaConfig {
             initial_display_id: 1,
             target_fps: 60,

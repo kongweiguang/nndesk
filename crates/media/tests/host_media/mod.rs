@@ -2,6 +2,8 @@
 //!
 //! @author kongweiguang
 
+pub(crate) mod fakes;
+
 #[cfg(feature = "desktop")]
 mod audio_adaptive_pipeline;
 #[cfg(feature = "desktop")]

@@ -2,6 +2,8 @@
 //!
 //! @author kongweiguang
 
+pub mod fakes;
+
 use std::{
     sync::{
         Arc,

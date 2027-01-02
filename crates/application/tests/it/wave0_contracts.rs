@@ -33,7 +33,7 @@ use nndesk_domain::{
     AccessMode, AccessPolicy, DeviceOs, DomainError, EndpointIdentity, SessionGeneration,
     StreamProfile, TrustRecord, VideoCodecKind,
 };
-use nndesk_protocol::{HandshakeHello, ReliableInputEvent};
+use nndesk_protocol::HandshakeHello;
 
 use crate::support::{MemoryEndpoint, MemoryPeerTransport};
 
@@ -436,21 +436,7 @@ fn h264_profile_hint_and_system_media_ports_work_as_object_safe_contracts() {
     };
     assert!(!missing.is_ready_for_host());
 
-    struct DummyInjector;
-    impl InputInjector for DummyInjector {
-        fn inject_reliable(&mut self, _event: &ReliableInputEvent) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn inject_mouse_move(&mut self, _d: u16, _x: u16, _y: u16) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn inject_mouse_relative(&mut self, _dx: i16, _dy: i16) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn release_all_modifiers(&mut self) -> Result<(), AppError> {
-            Ok(())
-        }
-    }
+    use crate::support::fakes::NoopInjector as DummyInjector;
 
     struct DummyEncoder;
     impl VideoEncoder for DummyEncoder {
@@ -589,21 +575,7 @@ async fn view_only_rejects_set_voice_intercom_and_capabilities_json_defaults_fal
     assert!(parsed_caps.supports_mic_passthrough);
     assert!(!parsed_caps.supports_voice_intercom);
 
-    struct NoopInjector;
-    impl InputInjector for NoopInjector {
-        fn inject_reliable(&mut self, _event: &ReliableInputEvent) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn inject_mouse_move(&mut self, _d: u16, _x: u16, _y: u16) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn inject_mouse_relative(&mut self, _dx: i16, _dy: i16) -> Result<(), AppError> {
-            Ok(())
-        }
-        fn release_all_modifiers(&mut self) -> Result<(), AppError> {
-            Ok(())
-        }
-    }
+    use crate::support::fakes::NoopInjector;
 
     // 2. ViewOnly 会话必须拒绝 SetVoiceIntercom
     let viewer_ro_id = make_endpoint_id("viewer-intercom-ro");

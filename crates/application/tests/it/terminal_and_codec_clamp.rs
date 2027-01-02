@@ -1,80 +1,25 @@
 //! 纯 Rust 终端网格（分片 UTF-8、ITU-T 冒号 SGR、重连两阶段 resize 保底行）与被控端软编钳制/切屏一致性回归测试。
 //!
 //! @author kongweiguang
-use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU16, Ordering},
-    },
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
-use crate::support::MemoryEndpoint;
+use crate::{
+    reconnect_harness::SpyVirtualDisplayPort,
+    support::{MemoryEndpoint, fakes::NoopInjector},
+};
 use chrono::Utc;
 use nndesk_application::{
     AppError, AudioDeviceBrief, AudioEndpointPort, AuthMethod, CodecCapabilities, ControlMessage,
     DEFAULT_SCROLLBACK_LINES, DefaultHostAuthVerifier, DisplayDescriptor, HostSessionConfig,
-    HostSessionOrchestrator, PersistentTerminalPort, ReliableInputEvent, ShutdownDeadline,
-    TerminalColor, TerminalOutputChunk, TerminalScreenGrid, TerminalSessionInfo,
-    ViewerConnectRequest, ViewerSessionOrchestrator, VirtualDisplayMode,
-    ports::{
-        media::{InputInjector, VirtualDisplayHandle, VirtualDisplayPort, VirtualDisplaySpec},
-        transport::{PeerAddress, TransportEndpoint},
-    },
+    HostSessionOrchestrator, PersistentTerminalPort, ShutdownDeadline, TerminalColor,
+    TerminalOutputChunk, TerminalScreenGrid, TerminalSessionInfo, ViewerConnectRequest,
+    ViewerSessionOrchestrator, VirtualDisplayMode,
+    ports::transport::{PeerAddress, TransportEndpoint},
 };
 use nndesk_domain::{
     AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, DeviceOs, EndpointIdentity,
     StreamProfile, VideoCodecKind,
 };
-
-#[derive(Default)]
-struct NoopInjector;
-
-impl InputInjector for NoopInjector {
-    fn inject_reliable(&mut self, _event: &ReliableInputEvent) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn inject_mouse_move(&mut self, _d: u16, _x: u16, _y: u16) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn inject_mouse_relative(&mut self, _dx: i16, _dy: i16) -> Result<(), AppError> {
-        Ok(())
-    }
-    fn release_all_modifiers(&mut self) -> Result<(), AppError> {
-        Ok(())
-    }
-}
-
-#[derive(Default)]
-struct SimpleVddPort {
-    next_id: AtomicU16,
-    active: Mutex<Vec<VirtualDisplayHandle>>,
-}
-
-impl VirtualDisplayPort for SimpleVddPort {
-    fn create_or_activate(
-        &self,
-        spec: VirtualDisplaySpec,
-    ) -> Result<VirtualDisplayHandle, AppError> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 200;
-        let h = VirtualDisplayHandle::with_slot_mode(id, spec.slot, spec.mode, format!("vdd-{id}"));
-        self.active.lock().expect("lock").push(h.clone());
-        Ok(h)
-    }
-
-    fn restore_physical_topology(&self, handle: &VirtualDisplayHandle) -> Result<(), AppError> {
-        self.active
-            .lock()
-            .expect("lock")
-            .retain(|item| item.token != handle.token);
-        Ok(())
-    }
-
-    fn restore_all(&self) -> Result<(), AppError> {
-        self.active.lock().expect("lock").clear();
-        Ok(())
-    }
-}
 
 fn physical_display(id: u16, is_primary: bool) -> DisplayDescriptor {
     DisplayDescriptor {
@@ -274,7 +219,7 @@ async fn host_software_codec_clamp_and_virtual_display_switch_keep_negotiated_in
                 default_profile: StreamProfile::office_true_color(),
             },
             Arc::new(DefaultHostAuthVerifier),
-            Some(Arc::new(SimpleVddPort::default())),
+            Some(SpyVirtualDisplayPort::new()),
         )
         .expect("host"),
     );
@@ -331,7 +276,7 @@ async fn host_software_codec_clamp_and_virtual_display_switch_keep_negotiated_in
 
     let mut injector = NoopInjector;
 
-    // 1. 挂载虚拟屏（此时 orchestrator.displays 尚未刷新该新屏 id=200）：negotiated.display_id 必须同步为 200 绝不闪回 0
+    // 1. 挂载虚拟屏（此时 orchestrator.displays 尚未刷新该新屏 id=100）：negotiated.display_id 必须同步为 100 绝不闪回 0
     host.handle_control_message(
         record.session_id,
         &ControlMessage::AttachVirtualDisplay {
@@ -345,7 +290,7 @@ async fn host_software_codec_clamp_and_virtual_display_switch_keep_negotiated_in
     )
     .expect("attach vdd");
 
-    // 2. 关闭硬件编解码（强制软编）后再发送 UpdateProfile(Hevc + Yuv444)：必须持续钳制在 H264 + Yuv420 + Bit8 且保持 display_id = 200
+    // 2. 关闭硬件编解码（强制软编）后再发送 UpdateProfile(Hevc + Yuv444)：必须持续钳制在 H264 + Yuv420 + Bit8 且保持 display_id = 100
     host.handle_control_message(
         record.session_id,
         &ControlMessage::SetHardwareCodec { enabled: false },
@@ -371,7 +316,7 @@ async fn host_software_codec_clamp_and_virtual_display_switch_keep_negotiated_in
     assert_eq!(sw_neg.selected_codec, VideoCodecKind::H264);
     assert_eq!(sw_neg.chroma, ChromaSubsampling::Yuv420);
     assert_eq!(sw_neg.color_depth, ColorDepth::Bit8);
-    assert_eq!(sw_neg.display_id, 200);
+    assert_eq!(sw_neg.display_id, 100);
     assert!(
         sw_neg
             .adjustment_reasons
@@ -394,5 +339,5 @@ async fn host_software_codec_clamp_and_virtual_display_switch_keep_negotiated_in
         .negotiated;
     assert_eq!(hw_neg.selected_codec, VideoCodecKind::Hevc);
     assert_eq!(hw_neg.chroma, ChromaSubsampling::Yuv444);
-    assert_eq!(hw_neg.display_id, 200);
+    assert_eq!(hw_neg.display_id, 100);
 }
