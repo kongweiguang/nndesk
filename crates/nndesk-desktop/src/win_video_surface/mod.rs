@@ -257,7 +257,13 @@ impl WinVideoSurfacePresenter {
                 surface.is_hdr10,
             ),
             SharedTextureRoute::OpenSharedSameLuid { handle } => {
-                let opened = self.shared_cache.open_or_get(&self.device, handle)?;
+                let opened = self.shared_cache.open_or_get(
+                    &self.device,
+                    handle,
+                    surface.width,
+                    surface.height,
+                    surface.dxgi_format,
+                )?;
                 let _mutex_guard = if let (Some(mutex), Some(acq), Some(rel)) = (
                     opened.keyed_mutex.as_ref(),
                     surface.keyed_mutex_acquire_key,

@@ -17,8 +17,8 @@ use windows::{
     Win32::{
         Foundation::HANDLE,
         Graphics::{
-            Direct3D11::{ID3D11Device, ID3D11Texture2D},
-            Dxgi::{IDXGIDevice, IDXGIKeyedMutex},
+            Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Device, ID3D11Texture2D},
+            Dxgi::{Common::DXGI_FORMAT, IDXGIDevice, IDXGIKeyedMutex},
         },
     },
     core::{HRESULT, Interface},
@@ -149,14 +149,17 @@ impl Drop for KeyedMutexGuard<'_> {
     }
 }
 
-/// 缓存在呈现设备上的已打开跨设备共享纹理及其可选 `IDXGIKeyedMutex`。
+/// 缓存在呈现设备上的已打开跨设备共享纹理、实际几何/格式指纹及可选 `IDXGIKeyedMutex`。
 #[derive(Clone)]
 pub struct OpenedSharedTexture {
     pub texture: ID3D11Texture2D,
     pub keyed_mutex: Option<IDXGIKeyedMutex>,
+    pub width: u32,
+    pub height: u32,
+    pub format: DXGI_FORMAT,
 }
 
-/// 按原始共享句柄缓存 `OpenSharedResource` 结果，避免每帧重复打开内核对象。
+/// 按原始共享句柄缓存 `OpenSharedResource` 结果，并校验 `(Width, Height, Format)` 防止旧句柄 ABA 复用。
 #[derive(Default)]
 pub struct SharedTextureCache {
     entries: HashMap<u64, OpenedSharedTexture>,
@@ -180,14 +183,27 @@ impl SharedTextureCache {
         self.entries.is_empty()
     }
 
-    /// 在目标 `device` 上打开或复用 `shared_handle` 对应的 `ID3D11Texture2D`。
+    /// 在目标 `device` 上打开或复用 `shared_handle` 对应的 `ID3D11Texture2D`，
+    /// 并核验 `(Width, Height, Format)` 与传入表面一致，避免分辨率/格式热切后命中旧句柄 ABA 缓存。
     pub fn open_or_get(
         &mut self,
         device: &ID3D11Device,
         shared_handle: u64,
+        expected_width: u32,
+        expected_height: u32,
+        expected_format: DXGI_FORMAT,
     ) -> Result<OpenedSharedTexture, String> {
+        let even_w = expected_width & !1;
+        let even_h = expected_height & !1;
         if let Some(existing) = self.entries.get(&shared_handle) {
-            return Ok(existing.clone());
+            if existing.width == even_w
+                && existing.height == even_h
+                && existing.format == expected_format
+            {
+                return Ok(existing.clone());
+            }
+            // 旧句柄已被系统复用给新尺寸/格式纹理，立即驱逐后重新打开。
+            self.entries.remove(&shared_handle);
         }
         if self.entries.len() >= MAX_SHARED_CACHE_ENTRIES {
             self.entries.clear();
@@ -201,10 +217,22 @@ impl SharedTextureCache {
                 .map_err(|e| format!("OpenSharedResource 失败：{e}"))?;
         }
         let texture = opened.ok_or_else(|| "OpenSharedResource 返回空纹理".to_owned())?;
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: `texture` 为有效 COM `ID3D11Texture2D`。
+        unsafe { texture.GetDesc(&mut desc) };
+        if desc.Width != even_w || desc.Height != even_h || desc.Format != expected_format {
+            return Err(format!(
+                "共享纹理描述不匹配（期望 {even_w}x{even_h} {expected_format:?}，实际 {}x{} {:?}），回退 BGRA8",
+                desc.Width, desc.Height, desc.Format
+            ));
+        }
         let keyed_mutex: Option<IDXGIKeyedMutex> = texture.cast().ok();
         let entry = OpenedSharedTexture {
             texture,
             keyed_mutex,
+            width: desc.Width,
+            height: desc.Height,
+            format: desc.Format,
         };
         self.entries.insert(shared_handle, entry.clone());
         Ok(entry)
@@ -313,8 +341,24 @@ mod tests {
         }
 
         let mut cache = SharedTextureCache::default();
-        let opened = cache.open_or_get(&dev_b, handle_u64).expect("open shared");
+        let opened = cache
+            .open_or_get(&dev_b, handle_u64, 16, 16, DXGI_FORMAT_B8G8R8A8_UNORM)
+            .expect("open shared");
         assert_eq!(cache.len(), 1);
+        assert_eq!(
+            (opened.width, opened.height, opened.format),
+            (16, 16, DXGI_FORMAT_B8G8R8A8_UNORM)
+        );
+        // 尺寸/格式不一致时必须驱逐旧句柄缓存并拒绝 ABA 错配纹理。
+        assert!(
+            cache
+                .open_or_get(&dev_b, handle_u64, 32, 32, DXGI_FORMAT_B8G8R8A8_UNORM)
+                .is_err()
+        );
+        assert!(cache.is_empty());
+        let opened = cache
+            .open_or_get(&dev_b, handle_u64, 16, 16, DXGI_FORMAT_B8G8R8A8_UNORM)
+            .expect("reopen shared");
         let cons_mutex = opened.keyed_mutex.as_ref().expect("consumer keyed mutex");
         // 未经释放的键 0 必然超时，证明跨设备互斥同步真实生效。
         assert!(KeyedMutexGuard::acquire(cons_mutex, 0, 0, 0).is_err());

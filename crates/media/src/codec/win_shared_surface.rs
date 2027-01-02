@@ -36,6 +36,7 @@ pub const SHARED_MUTEX_PRODUCER_KEY: u64 = 0;
 pub const SHARED_MUTEX_CONSUMER_KEY: u64 = 1;
 
 const HR_WAIT_OBJECT_0: HRESULT = HRESULT(0);
+const HR_WAIT_ABANDONED: HRESULT = HRESULT(0x0000_0080);
 
 /// 直接调用 `IDXGIKeyedMutex::AcquireSync` COM 虚表以保留原始 `HRESULT`。
 ///
@@ -177,8 +178,15 @@ impl SharedD3d11SurfaceExporter {
         let slot = &self.slots[slot_idx];
 
         // 优先无阻塞获取空闲键 `0`；若消费端尚未读完旧帧，尝试以键 `1` 抢占覆写避免解码卡顿。
-        // SAFETY: 仅在原始 `HRESULT` 严格等于 `WAIT_OBJECT_0 (0)` 后构造 RAII 释放守卫。
+        // 注意：遇 `WAIT_ABANDONED (0x80)` 时 Windows 仍将互斥锁授予当前线程，必须立即归还 `PRODUCER_KEY`
+        // 后再返回 `None`，防止该共享环槽位永久死锁。
         let acquired = raw_acquire_sync(&slot.keyed_mutex, SHARED_MUTEX_PRODUCER_KEY, 0);
+        if acquired == HR_WAIT_ABANDONED {
+            unsafe {
+                let _ = slot.keyed_mutex.ReleaseSync(SHARED_MUTEX_PRODUCER_KEY);
+            }
+            return None;
+        }
         let _guard = if acquired == HR_WAIT_OBJECT_0 {
             ProducerKeyedMutexGuard {
                 mutex: &slot.keyed_mutex,
@@ -186,6 +194,12 @@ impl SharedD3d11SurfaceExporter {
             }
         } else {
             let overwrite = raw_acquire_sync(&slot.keyed_mutex, SHARED_MUTEX_CONSUMER_KEY, 0);
+            if overwrite == HR_WAIT_ABANDONED {
+                unsafe {
+                    let _ = slot.keyed_mutex.ReleaseSync(SHARED_MUTEX_PRODUCER_KEY);
+                }
+                return None;
+            }
             if overwrite != HR_WAIT_OBJECT_0 {
                 return None;
             }
