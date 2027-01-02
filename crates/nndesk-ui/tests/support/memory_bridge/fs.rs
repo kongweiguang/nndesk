@@ -25,26 +25,68 @@ fn fs_entry(
     size_bytes: u64,
     modified_unix_secs: i64,
 ) -> RemoteFsEntry {
-    RemoteFsEntry { name: name.to_owned(), path: path.to_owned(), kind, size_bytes, modified_unix_secs }
+    RemoteFsEntry {
+        name: name.to_owned(),
+        path: path.to_owned(),
+        kind,
+        size_bytes,
+        modified_unix_secs,
+    }
 }
 
 /// 构造内存态默认本机文件树（含「此电脑」根盘符与示例目录文件），供无磁盘测试稳定验证。
 pub(super) fn default_local_fs() -> HashMap<String, Vec<RemoteFsEntry>> {
     use RemoteFsEntryKind::{Directory as Dir, Drive, File};
     HashMap::from([
-        (String::new(), vec![
-            fs_entry("本地磁盘 (C:)", r"C:\", Drive, 0, 0),
-            fs_entry("桌面", r"C:\Users\Local\Desktop", Dir, 0, 1_735_000_000),
-            fs_entry("下载", r"C:\Users\Local\Downloads", Dir, 0, 1_735_000_000),
-        ]),
-        (r"C:\".to_owned(), vec![fs_entry("Users", r"C:\Users", Dir, 0, 1_735_000_000)]),
-        (r"C:\Users".to_owned(), vec![fs_entry("Local", r"C:\Users\Local", Dir, 0, 1_735_000_000)]),
-        (r"C:\Users\Local".to_owned(), vec![
-            fs_entry("Desktop", r"C:\Users\Local\Desktop", Dir, 0, 1_735_000_000),
-            fs_entry("Downloads", r"C:\Users\Local\Downloads", Dir, 0, 1_735_000_000),
-        ]),
-        (r"C:\Users\Local\Desktop".to_owned(), vec![fs_entry("release-notes.md", r"C:\Users\Local\Desktop\release-notes.md", File, 4096, 1_735_100_000)]),
-        (r"C:\Users\Local\Downloads".to_owned(), vec![fs_entry("archive.zip", r"C:\Users\Local\Downloads\archive.zip", File, 2_097_152, 1_735_200_000)]),
+        (
+            String::new(),
+            vec![
+                fs_entry("本地磁盘 (C:)", r"C:\", Drive, 0, 0),
+                fs_entry("桌面", r"C:\Users\Local\Desktop", Dir, 0, 1_735_000_000),
+                fs_entry("下载", r"C:\Users\Local\Downloads", Dir, 0, 1_735_000_000),
+            ],
+        ),
+        (
+            r"C:\".to_owned(),
+            vec![fs_entry("Users", r"C:\Users", Dir, 0, 1_735_000_000)],
+        ),
+        (
+            r"C:\Users".to_owned(),
+            vec![fs_entry("Local", r"C:\Users\Local", Dir, 0, 1_735_000_000)],
+        ),
+        (
+            r"C:\Users\Local".to_owned(),
+            vec![
+                fs_entry("Desktop", r"C:\Users\Local\Desktop", Dir, 0, 1_735_000_000),
+                fs_entry(
+                    "Downloads",
+                    r"C:\Users\Local\Downloads",
+                    Dir,
+                    0,
+                    1_735_000_000,
+                ),
+            ],
+        ),
+        (
+            r"C:\Users\Local\Desktop".to_owned(),
+            vec![fs_entry(
+                "release-notes.md",
+                r"C:\Users\Local\Desktop\release-notes.md",
+                File,
+                4096,
+                1_735_100_000,
+            )],
+        ),
+        (
+            r"C:\Users\Local\Downloads".to_owned(),
+            vec![fs_entry(
+                "archive.zip",
+                r"C:\Users\Local\Downloads\archive.zip",
+                File,
+                2_097_152,
+                1_735_200_000,
+            )],
+        ),
     ])
 }
 
@@ -52,15 +94,42 @@ pub(super) fn default_local_fs() -> HashMap<String, Vec<RemoteFsEntry>> {
 pub(super) fn default_remote_fs() -> HashMap<String, Vec<RemoteFsEntry>> {
     use RemoteFsEntryKind::{Directory as Dir, Drive, File};
     HashMap::from([
-        (String::new(), vec![
-            fs_entry("系统盘 (C:)", r"C:\", Drive, 0, 0),
-            fs_entry("工作盘 (D:)", r"D:\", Drive, 0, 0),
-            fs_entry("桌面", r"C:\Users\Remote\Desktop", Dir, 0, 1_735_000_000),
-        ]),
-        (r"C:\".to_owned(), vec![fs_entry("Users", r"C:\Users", Dir, 0, 1_735_000_000)]),
-        (r"D:\".to_owned(), vec![fs_entry("Work", r"D:\Work", Dir, 0, 1_735_000_000)]),
-        (r"D:\Work".to_owned(), vec![fs_entry("report.pdf", r"D:\Work\report.pdf", File, 524_288, 1_735_300_000)]),
-        (r"C:\Users\Remote\Desktop".to_owned(), vec![fs_entry("remote-log.txt", r"C:\Users\Remote\Desktop\remote-log.txt", File, 16_384, 1_735_400_000)]),
+        (
+            String::new(),
+            vec![
+                fs_entry("系统盘 (C:)", r"C:\", Drive, 0, 0),
+                fs_entry("工作盘 (D:)", r"D:\", Drive, 0, 0),
+                fs_entry("桌面", r"C:\Users\Remote\Desktop", Dir, 0, 1_735_000_000),
+            ],
+        ),
+        (
+            r"C:\".to_owned(),
+            vec![fs_entry("Users", r"C:\Users", Dir, 0, 1_735_000_000)],
+        ),
+        (
+            r"D:\".to_owned(),
+            vec![fs_entry("Work", r"D:\Work", Dir, 0, 1_735_000_000)],
+        ),
+        (
+            r"D:\Work".to_owned(),
+            vec![fs_entry(
+                "report.pdf",
+                r"D:\Work\report.pdf",
+                File,
+                524_288,
+                1_735_300_000,
+            )],
+        ),
+        (
+            r"C:\Users\Remote\Desktop".to_owned(),
+            vec![fs_entry(
+                "remote-log.txt",
+                r"C:\Users\Remote\Desktop\remote-log.txt",
+                File,
+                16_384,
+                1_735_400_000,
+            )],
+        ),
     ])
 }
 

@@ -21,9 +21,9 @@ pub use mic_ops::{
 pub(crate) use mic_ops::{
     spawn_mic_passthrough_op, spawn_rebind_virtual_mic_op, spawn_voice_intercom_op,
 };
+pub(crate) use profile_ops::spawn_hot_profile_update_op;
 #[cfg(test)]
 use profile_ops::{apply_hot_profile_update, reconfigure_hot_profile_abr};
-pub(crate) use profile_ops::spawn_hot_profile_update_op;
 #[cfg(test)]
 use rebuild::rebuild_media_runner_with_request;
 pub(crate) use recovery::spawn_primary_encoder_recovery_watcher;

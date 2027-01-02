@@ -14,16 +14,16 @@ pub(crate) use display_ops::{
     spawn_list_display_modes_op, spawn_list_installed_apps_op, spawn_set_display_mode_op,
     spawn_set_display_scale_op,
 };
+use security_ops::spawn_system_ack_op_inner;
 pub(crate) use security_ops::{
     spawn_lock_remote_input_op, spawn_privacy_mode_op, spawn_privacy_screen_op,
     spawn_tracked_lock_remote_input_op, spawn_tracked_privacy_mode_op,
 };
-use security_ops::spawn_system_ack_op_inner;
+use virtual_display_ops::attach_virtual_display_locked;
 pub(crate) use virtual_display_ops::{
     spawn_attach_virtual_display_op, spawn_detach_virtual_display_op, spawn_restore_displays_op,
     spawn_virtual_display_op,
 };
-use virtual_display_ops::attach_virtual_display_locked;
 
 use std::{
     sync::{

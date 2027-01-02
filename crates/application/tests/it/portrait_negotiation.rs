@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use crate::support::MemoryEndpoint;
 use chrono::Utc;
 use nndesk_application::{
     AppError, AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier,
@@ -19,7 +20,6 @@ use nndesk_application::{
     },
 };
 use nndesk_domain::{AccessMode, DeviceOs, EndpointIdentity, StreamProfile, VirtualDisplayMode};
-use crate::support::MemoryEndpoint;
 
 fn capabilities() -> CodecCapabilities {
     let mut caps = CodecCapabilities::baseline();

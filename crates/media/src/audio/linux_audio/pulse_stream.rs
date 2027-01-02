@@ -20,8 +20,8 @@ use nndesk_application::AppError;
 
 use super::pulse_api::{
     PA_CONTEXT_FAILED, PA_CONTEXT_READY, PA_CONTEXT_TERMINATED, PA_SAMPLE_FLOAT32LE,
-    PA_STREAM_FAILED, PA_STREAM_READY, PA_STREAM_TERMINATED, PaBufferAttr, PaContext,
-    PaSampleSpec, PaStream, PaThreadedMainloop, PaThreadedMainloopSignalFn, PulseApi,
+    PA_STREAM_FAILED, PA_STREAM_READY, PA_STREAM_TERMINATED, PaBufferAttr, PaContext, PaSampleSpec,
+    PaStream, PaThreadedMainloop, PaThreadedMainloopSignalFn, PulseApi,
 };
 use crate::audio::{
     OPUS_AUDIO_FRAME_MS, STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE, samples_per_frame,
@@ -38,7 +38,6 @@ fn lock_unpoison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
-
 
 /// 捕获器 Drop 与工作线程共享的 mainloop 唤醒句柄；Mutex 同时保护指针生命周期。
 pub(super) struct PulseWake {

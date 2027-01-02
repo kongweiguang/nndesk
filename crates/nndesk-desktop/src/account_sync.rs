@@ -25,8 +25,8 @@ mod tasks;
 mod trust;
 
 use helpers::account_scope_from_session;
-pub use helpers::resolve_local_self_network_info;
 pub(crate) use helpers::decode_stored_account_session_json;
+pub use helpers::resolve_local_self_network_info;
 pub use relay::extract_startup_custom_relay_hint;
 pub(crate) use trust::strip_dynamic_same_account_trusted_peers;
 

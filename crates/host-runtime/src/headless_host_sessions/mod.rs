@@ -9,10 +9,7 @@ use std::{
 };
 
 use chrono::Utc;
-use nndesk_application::{
-    AppError, ControlMessage, ShutdownDeadline,
-    ports::transport::{PeerTransport, TransportEndpoint},
-};
+use nndesk_application::{ControlMessage, ShutdownDeadline, ports::transport::PeerTransport};
 use nndesk_domain::SessionId;
 use nndesk_media::{
     CaptureFactory, has_audio_capture_endpoint, has_audio_playback_endpoint,

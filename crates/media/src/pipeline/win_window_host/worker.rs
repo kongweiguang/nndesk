@@ -75,7 +75,10 @@ fn replace_encoder(
 }
 
 /// 每个绑定只接受一种物理尺寸，新尺寸经编排器重新分槽后才能进入视频队列。
-pub(super) fn run(spec: &WindowMediaSpec, control: &Control) -> Result<WindowMediaStatus, AppError> {
+pub(super) fn run(
+    spec: &WindowMediaSpec,
+    control: &Control,
+) -> Result<WindowMediaStatus, AppError> {
     let mut picker = WindowEncoderPicker::new(spec);
     let initial = picker.next(&spec.config, true)?;
     let mut encoder = Some(initial.encoder);

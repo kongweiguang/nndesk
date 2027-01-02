@@ -5,13 +5,7 @@
 //! @author kongweiguang
 
 use std::{
-    collections::HashMap,
-    fs,
-    future::poll_fn,
-    os::fd::OwnedFd,
-    pin::Pin,
-    sync::Arc,
-    time::Duration,
+    collections::HashMap, fs, future::poll_fn, os::fd::OwnedFd, pin::Pin, sync::Arc, time::Duration,
 };
 
 use nndesk_application::AppError;

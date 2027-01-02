@@ -71,7 +71,11 @@ impl SubordinateDisplayMap {
 
     /// 先补偿可原地生效的 pending，再按 pending/in-flight 资格完成预算分配；需要重建的流直接保持 paused。
     /// 锁序固定为 `rebalance_lock → inner → budget`；发布完成并释放锁后才启动异步重试。
-    pub(super) fn rebalance_inner(&self, peer: Option<&IrohPeerTransport>, primary_override: Option<u16>) {
+    pub(super) fn rebalance_inner(
+        &self,
+        peer: Option<&IrohPeerTransport>,
+        primary_override: Option<u16>,
+    ) {
         let rebalance_guard = self
             .rebalance_lock
             .lock()

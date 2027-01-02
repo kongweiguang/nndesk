@@ -19,7 +19,10 @@ use crate::pipeline::{
 };
 
 /// 排空全部待处理控制命令；返回 `false` 表示收到 `Stop` 或命中权限拒绝需终止采集循环。
-pub(super) fn drain_mac_commands(ctx: &mut MacCaptureLoopCtx, st: &mut MacCaptureLoopState) -> bool {
+pub(super) fn drain_mac_commands(
+    ctx: &mut MacCaptureLoopCtx,
+    st: &mut MacCaptureLoopState,
+) -> bool {
     while let Ok(cmd) = ctx.cmd_rx.try_recv() {
         match cmd {
             HostPipelineCommand::RequestIdr => {
@@ -43,9 +46,7 @@ pub(super) fn drain_mac_commands(ctx: &mut MacCaptureLoopCtx, st: &mut MacCaptur
                 if let Err(ref err) = reconfigure_result
                     && !matches!(err, AppError::PermissionDenied(_))
                 {
-                    warn!(
-                        "更新 SCK 采集配置瞬态失败，保留已确认形状并继续应用码率与帧率：{err}"
-                    );
+                    warn!("更新 SCK 采集配置瞬态失败，保留已确认形状并继续应用码率与帧率：{err}");
                 }
                 let scaled_output = ctx.capturer.desired_output_size();
                 match plan_mac_reconfigure(
@@ -135,9 +136,9 @@ pub(super) fn drain_mac_commands(ctx: &mut MacCaptureLoopCtx, st: &mut MacCaptur
                 cancelled,
                 expected_recovery_generation,
             } => {
-                if expected_recovery_generation.is_some_and(|expected| {
-                    ctx.counters.runtime_recovery_generation() != expected
-                }) {
+                if expected_recovery_generation
+                    .is_some_and(|expected| ctx.counters.runtime_recovery_generation() != expected)
+                {
                     let _ = reply.try_send((
                         command_id,
                         Err(AppError::Conflict(
@@ -156,11 +157,7 @@ pub(super) fn drain_mac_commands(ctx: &mut MacCaptureLoopCtx, st: &mut MacCaptur
                     deadline,
                     cancelled,
                 };
-                register_pending_display_switch(
-                    &mut st.pending_display_switch,
-                    pending,
-                    result,
-                );
+                register_pending_display_switch(&mut st.pending_display_switch, pending, result);
             }
             HostPipelineCommand::SuspendCaptureLease(ack)
             | HostPipelineCommand::ResumeCaptureLease(ack) => {

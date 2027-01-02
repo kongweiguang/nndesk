@@ -41,8 +41,7 @@ use self::{
     size::SckOutputSize,
 };
 use crate::{
-    capture::sck_cursor_state::SckCursorConfigState,
-    codec::mac_vt_policy::FractionalFramePacer,
+    capture::sck_cursor_state::SckCursorConfigState, codec::mac_vt_policy::FractionalFramePacer,
     frame_pool::FrameBufferPool,
 };
 

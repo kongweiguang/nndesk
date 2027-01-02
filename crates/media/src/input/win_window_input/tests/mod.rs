@@ -6,7 +6,10 @@ use super::*;
 #[test]
 fn lost_focus_and_uac_release_all_edges() {
     let mut engine = WindowInputEngine::with_worker(std::sync::Arc::new(WinSendInputWorker::new()));
-    engine.keys.insert(match resolve_win_key(30, None) { Some(v) => v, None => panic!("valid scancode 30") });
+    engine.keys.insert(match resolve_win_key(30, None) {
+        Some(v) => v,
+        None => panic!("valid scancode 30"),
+    });
     engine.buttons.insert(MouseButton::Left);
     engine.held = Some(HeldInput {
         window_id: 1,
@@ -85,7 +88,10 @@ fn desktop_to_app_transition_releases_held_inputs_or_blocks_switch() {
         window_id: 7,
         generation: 2,
     };
-    let key = match resolve_win_key(30, None) { Some(v) => v, None => panic!("valid scancode 30") };
+    let key = match resolve_win_key(30, None) {
+        Some(v) => v,
+        None => panic!("valid scancode 30"),
+    };
     let mut coord = InputCoordinator {
         owner: desktop.clone(),
         app: WindowInputEngine::default(),
@@ -156,7 +162,10 @@ fn app_window_switch_releases_keys_and_close_preserves_desktop() {
         desktop_held: None,
         epoch: 0,
     };
-    coord.app.keys.insert(match resolve_win_key(30, None) { Some(v) => v, None => panic!("valid scancode 30") });
+    coord.app.keys.insert(match resolve_win_key(30, None) {
+        Some(v) => v,
+        None => panic!("valid scancode 30"),
+    });
     coord.app.buttons.insert(MouseButton::Left);
 
     assert!(
@@ -224,7 +233,10 @@ fn delayed_app_release_all_never_steals_desktop_ownership() {
         window_id: 9,
         generation: 3,
     };
-    let ctrl = match resolve_win_key(0x1d, None) { Some(v) => v, None => panic!("valid scancode 0x1d") };
+    let ctrl = match resolve_win_key(0x1d, None) {
+        Some(v) => v,
+        None => panic!("valid scancode 0x1d"),
+    };
     let mut coord = InputCoordinator {
         owner: desktop.clone(),
         app: WindowInputEngine::default(),
@@ -422,6 +434,5 @@ fn inspection_prefers_security_failures_and_geometry_never_hits_or_releases() {
     );
 }
 
-
-mod release;
 mod fixtures;
+mod release;

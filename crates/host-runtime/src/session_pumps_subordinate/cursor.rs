@@ -4,7 +4,6 @@
 
 use super::*;
 
-
 /// 单会话内按 `display_id` 去重托管的从属副屏 `HostMediaRunner` 映射表与按屏隔离的视频序号分配器。
 #[derive(Clone)]
 pub(crate) struct SubordinateDisplayMap {
@@ -472,5 +471,4 @@ impl SubordinateDisplayMap {
         runner.request_idr();
         true
     }
-
 }

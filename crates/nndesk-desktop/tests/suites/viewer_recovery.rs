@@ -3,7 +3,6 @@
 //! @author kongweiguang
 
 use super::*;
-use std::time::Duration;
 use nndesk_application::{
     ControlMessage, StreamNegotiation,
     ports::{
@@ -11,10 +10,11 @@ use nndesk_application::{
         transport::*,
     },
 };
-use nndesk_protocol::FrameFlags;
 use nndesk_domain::{
     ChromaSubsampling, ColorDepth, SessionGeneration, StreamProfile, VideoCodecKind,
 };
+use nndesk_protocol::FrameFlags;
+use std::time::Duration;
 
 /// 副屏重置必须保留另两条序列及解码门禁，未知来源则全部失效。
 #[test]

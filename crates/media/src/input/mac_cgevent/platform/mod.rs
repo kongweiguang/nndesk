@@ -214,13 +214,8 @@ impl MacCgEventInjector {
         let flags = self.keyboard.mouse_cg_flags();
         let plans = if pressed {
             let observed = self.query_observed_cursor_pos();
-            self.mouse_state.plan_mouse_press(
-                button,
-                target_pos,
-                observed,
-                flags,
-                Instant::now(),
-            )
+            self.mouse_state
+                .plan_mouse_press(button, target_pos, observed, flags, Instant::now())
         } else {
             self.mouse_state
                 .plan_mouse_release(button, target_pos, flags)
@@ -264,9 +259,8 @@ impl MacCgEventInjector {
             y: plan.pos.1,
         };
         // SAFETY: `event_source` 允许为空或有效句柄，返回的事件立即转交 `post_event` 释放。
-        let event = unsafe {
-            cg_event_create_mouse_event(self.event_source, event_type, pt, cg_button)
-        };
+        let event =
+            unsafe { cg_event_create_mouse_event(self.event_source, event_type, pt, cg_button) };
         if event.is_null() {
             return Err(AppError::PermissionDenied(
                 "创建鼠标 CGEvent 失败".to_owned(),
@@ -275,26 +269,14 @@ impl MacCgEventInjector {
         // SAFETY: `event` 非空；所有字段值均由纯状态机生成，投递后由 `post_event` 释放。
         unsafe {
             cg_event_set_integer_value_field(event, K_CG_MOUSE_EVENT_NUMBER, plan.event_number);
-            cg_event_set_integer_value_field(
-                event,
-                K_CG_MOUSE_EVENT_CLICK_STATE,
-                plan.click_state,
-            );
+            cg_event_set_integer_value_field(event, K_CG_MOUSE_EVENT_CLICK_STATE, plan.click_state);
             cg_event_set_double_value_field(event, K_CG_MOUSE_EVENT_PRESSURE, plan.pressure);
             if let Some(number) = plan.button_number {
                 cg_event_set_integer_value_field(event, K_CG_MOUSE_EVENT_BUTTON_NUMBER, number);
             }
             if let Some((dx, dy)) = plan.delta {
-                cg_event_set_integer_value_field(
-                    event,
-                    K_CG_MOUSE_EVENT_DELTA_X,
-                    i64::from(dx),
-                );
-                cg_event_set_integer_value_field(
-                    event,
-                    K_CG_MOUSE_EVENT_DELTA_Y,
-                    i64::from(dy),
-                );
+                cg_event_set_integer_value_field(event, K_CG_MOUSE_EVENT_DELTA_X, i64::from(dx));
+                cg_event_set_integer_value_field(event, K_CG_MOUSE_EVENT_DELTA_Y, i64::from(dy));
             }
         }
         self.post_event(event, plan.flags, true)
@@ -307,9 +289,8 @@ impl MacCgEventInjector {
         }
         let key_down = matches!(plan.kind, MacKeyEventKind::KeyDown);
         // SAFETY: 构造键盘事件并交由 `post_event` 释放；修饰/锁键覆写类型为 `kCGEventFlagsChanged`。
-        let event = unsafe {
-            cg_event_create_keyboard_event(self.event_source, plan.keycode, key_down)
-        };
+        let event =
+            unsafe { cg_event_create_keyboard_event(self.event_source, plan.keycode, key_down) };
         if plan.kind == MacKeyEventKind::FlagsChanged && !event.is_null() {
             unsafe { cg_event_set_type(event, K_CG_EVENT_FLAGS_CHANGED) };
         }
@@ -357,4 +338,3 @@ impl Drop for MacCgEventInjector {
         }
     }
 }
-

@@ -118,7 +118,7 @@ impl ActivationOutcome {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PendingActivation {
+pub(super) struct PendingActivation {
     request_id: u64,
     window_id: u64,
     generation: u64,
@@ -352,10 +352,9 @@ mod occlusion;
 mod system;
 mod topmost;
 
-pub(crate) use executor::{
-    ActivationExecute, ActivationExecutor, ActivationTask, ActivationValidator,
-    MAX_ACTIVATION_TARGETS,
-};
+#[cfg(test)]
+use executor::MAX_ACTIVATION_TARGETS;
+pub(crate) use executor::{ActivationExecutor, ActivationTask, ActivationValidator};
 use occlusion::*;
 use topmost::*;
 

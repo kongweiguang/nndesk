@@ -10,8 +10,8 @@ use std::{
 use nndesk_application::{is_placeholder_device_name, ports::storage::DeviceRepository};
 use nndesk_domain::{AccountScope, Device, DeviceId, DeviceOs, EndpointIdentity};
 
-use super::{AccountDeviceCacheSnapshot, WindowCommand};
 use super::super::DesktopRuntime;
+use super::{AccountDeviceCacheSnapshot, WindowCommand};
 use crate::{shared_peer::current_device_os, viewer_session::LiveViewerSession};
 
 impl DesktopRuntime {

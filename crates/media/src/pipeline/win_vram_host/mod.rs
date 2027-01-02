@@ -28,13 +28,13 @@ use nndesk_application::{
 };
 use tokio::sync::watch;
 
-pub use self::fallback::{build_vram_exact_gdi_with, resolve_vram_runtime_gdi_target};
-#[cfg(test)]
-pub(crate) use self::loop_state::{VramRollbackOutcome, apply_vram_rollback_outcome};
 #[cfg(test)]
 pub(crate) use self::fallback::{
     build_gdi_fallback_for_vram_error, try_degrade_vram_capture_failure,
 };
+pub use self::fallback::{build_vram_exact_gdi_with, resolve_vram_runtime_gdi_target};
+#[cfg(test)]
+pub(crate) use self::loop_state::{VramRollbackOutcome, apply_vram_rollback_outcome};
 use crate::{
     capture::win_dxgi::DxgiScreenCapturer,
     codec::{

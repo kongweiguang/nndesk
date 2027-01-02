@@ -3,10 +3,10 @@
 //! @author kongweiguang
 
 use super::{
-    ActivationExecutor, ActivationHooks, ActivationOutcome, ActivationTask,
-    ActivationValidator, ActivationWindowInstance, OcclusionHit, SampleRect, ThreadInputAttach,
-    TopmostRecoveryCoordinator, TopmostRecoveryOps, ZOrderBackend, ZOrderOutcome,
-    failure_reason, intersect_sample_rect, is_occluded_from_hits, is_verified_owned_transient,
+    ActivationExecutor, ActivationHooks, ActivationOutcome, ActivationTask, ActivationValidator,
+    ActivationWindowInstance, OcclusionHit, SampleRect, ThreadInputAttach,
+    TopmostRecoveryCoordinator, TopmostRecoveryOps, ZOrderBackend, ZOrderOutcome, failure_reason,
+    intersect_sample_rect, is_occluded_from_hits, is_verified_owned_transient,
     occlusion_sample_points, z_order_round_trip,
 };
 use nndesk_application::{ForegroundFacts, is_owned_effective_foreground};
@@ -24,13 +24,12 @@ use windows_sys::Win32::{
         PROCESS_QUERY_LIMITED_INFORMATION,
     },
     UI::WindowsAndMessaging::{
-        BringWindowToTop, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
-        GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowLongW,
-        GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow,
-        IsIconic, IsWindow, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindowAsync,
-        WS_EX_TOPMOST, WindowFromPoint,
+        BringWindowToTop, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
+        GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow, IsIconic,
+        IsWindow, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SetForegroundWindow, SetWindowPos, ShowWindowAsync, WS_EX_TOPMOST, WindowFromPoint,
     },
 };
 
@@ -40,7 +39,12 @@ const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
 #[link(name = "dwmapi")]
 unsafe extern "system" {
     // 读取 DWM 扩展外框，失败时退回普通窗口矩形。
-    pub(super) fn DwmGetWindowAttribute(hwnd: HWND, attribute: u32, value: *mut c_void, len: u32) -> i32;
+    pub(super) fn DwmGetWindowAttribute(
+        hwnd: HWND,
+        attribute: u32,
+        value: *mut c_void,
+        len: u32,
+    ) -> i32;
 }
 
 /// 将已验证的原生句柄转换为 windows-sys 句柄，仅在系统钩子内部使用。
@@ -199,8 +203,7 @@ fn query_window_instance(handle: u64) -> Option<ActivationWindowInstance> {
     let mut kernel = FILETIME::default();
     let mut user = FILETIME::default();
     let ok =
-        unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) }
-            != 0;
+        unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) } != 0;
     unsafe {
         CloseHandle(process);
     }

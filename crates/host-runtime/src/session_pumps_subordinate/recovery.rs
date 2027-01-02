@@ -280,4 +280,3 @@ pub(crate) struct SyncSubordinatesRequest<'a> {
     pub displays: &'a [nndesk_application::DisplayDescriptor],
     pub prefer_hw: bool,
 }
-

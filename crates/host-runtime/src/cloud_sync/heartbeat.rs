@@ -10,8 +10,7 @@ use std::{
 use chrono::Utc;
 use nndesk_application::ports::transport::{RelayPolicy, TransportEndpoint};
 use nndesk_domain::{
-    AccessPolicy,
-    AccessMode, EndpointIdentity, SAME_ACCOUNT_HOST_CONTROLLER_TRUST_LABEL,
+    AccessMode, AccessPolicy, EndpointIdentity, SAME_ACCOUNT_HOST_CONTROLLER_TRUST_LABEL,
     SAME_ACCOUNT_HOST_TRUST_LABEL, TrustRecord, is_dynamic_same_account_trust_label,
 };
 use nndesk_infrastructure::{

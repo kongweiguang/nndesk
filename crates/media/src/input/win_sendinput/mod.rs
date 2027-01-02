@@ -18,8 +18,8 @@ use nndesk_application::{
 use nndesk_domain::SessionId;
 use nndesk_protocol::{KeyState, MouseButton, ReliableInputEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE,
-    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+    INPUT, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK,
+    MOUSEEVENTF_WHEEL,
 };
 
 use crate::input::{
@@ -57,7 +57,6 @@ pub use uipi::{
     UipiTargetProbe, WinProcessPrivilege, check_dual_uipi_targets, current_process_privilege,
     is_dual_uipi_blocked, is_uipi_target_blocked,
 };
-
 
 /// Windows `SendInput` 键鼠注入器（底层绑定 `WinSendInputWorker` 纯净零窗口桌面跟随线程）。
 pub struct WinSendInputInjector {
@@ -225,7 +224,6 @@ impl WinSendInputInjector {
             .dispatch_inputs(build_unicode_input_batch(&plan))
     }
 }
-
 
 impl InputInjector for WinSendInputInjector {
     /// 鼠标先核验设备，再成批投递移动和按键；仅成功投递且通过完整性校验的事件改变账本并标记真实派发。

@@ -10,13 +10,11 @@ use std::time::{Duration, Instant};
 /// `CGEventKeyboardSetUnicodeString` 单次事件安全上限（Apple 官方截断边界为 20 个 `UniChar`）。
 pub const MAX_CGEVENT_UTF16_UNITS: usize = 20;
 
-
 /// 离散滚轮每格对应的 macOS 滚动行数。
 pub const MAC_SCROLL_LINES_PER_NOTCH: i32 = 3;
 
 /// macOS 被控端高精度滚轮余量累加器的空闲重置阈值（超过后清空双轴余量与 Shift 映射态）。
 pub const MAC_WHEEL_RESET_TIMEOUT: Duration = Duration::from_millis(300);
-
 
 /// `CGEventCreateScrollWheelEvent2` 滚动单位。
 #[repr(u32)]
@@ -288,4 +286,3 @@ const fn is_extending_or_modifier(ch: char) -> bool {
             | 0xE0100..=0xE01EF
     )
 }
-

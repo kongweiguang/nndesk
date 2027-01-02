@@ -4,31 +4,27 @@
 use super::*;
 use nndesk_application::{
     DiscoveredWindow as Window, DiscoveredWindowKind as Kind, WindowCaptureTarget,
-    WindowDiscoveryPort, WindowInstanceToken,
-    host::standalone_app::{LaunchBook, LaunchPermit, ReattachContinuity, WindowSession},
+    WindowDiscoveryPort,
+    host::standalone_app::{LaunchBook, LaunchPermit, WindowSession},
 };
 use nndesk_infrastructure::platform::{
     DesktopKind, query_host_session_snapshot, win_window_discovery::WinWindowDiscoveryAdapter,
 };
 use nndesk_media::{
     input::win_window_input::{
-        InputOwner, InputTarget, WindowInputOutcome, WindowInputRebind, claims_input_ownership,
-        held_window_input, inject_window_input, inspect_window_input, rebind_window_input,
-        release_window_input, release_window_input_for_window,
+        InputTarget, claims_input_ownership, held_window_input, inspect_window_input,
+        release_window_input,
     },
     pipeline::win_window_host::{
         MAX_WINDOW_MEDIA_RETRIES, WindowMediaRunner, WindowMediaSpec, WindowMediaStatus as Status,
         window_media_retry_allowed,
     },
 };
-use nndesk_protocol::{
-    AppLaunchStatus as Launch, AppWindowPauseReason as Pause, RemoteAppWindowCommand as Command,
-    RemoteAppWindowState as CatalogState,
-};
+use nndesk_protocol::{AppWindowPauseReason as Pause, RemoteAppWindowState as CatalogState};
 use nndesk_transport::AbrController;
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
-    sync::{Arc, Mutex, OnceLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -37,15 +33,14 @@ pub(super) const SESSION_CLOSE_CONFIRM_GRACE: Duration = Duration::from_millis(7
 /// 待发送控制消息硬上限；目录与同窗暂停通告可合并，只有持续不可写才会触及上限。
 pub(super) const PENDING_CONTROL_LIMIT: usize = 512;
 
-
 #[path = "../standalone_activation/mod.rs"]
 mod activation;
 mod control;
-mod events;
-mod lifecycle;
 #[cfg(test)]
 #[path = "../../tests/suites/standalone_control_queue.rs"]
 mod control_queue_tests;
+mod events;
+mod lifecycle;
 
 #[path = "../standalone_discovery/mod.rs"]
 mod discovery;
@@ -129,7 +124,11 @@ fn pause_is_hard(reason: Pause) -> bool {
 }
 
 /// 预算暂停或旧版恢复在激活前需要立即校准目录，让新流槽与新代次先落地。
-pub(super) fn activation_needs_scan(session: &WindowSession, window: &Window, legacy_rebind: bool) -> bool {
+pub(super) fn activation_needs_scan(
+    session: &WindowSession,
+    window: &Window,
+    legacy_rebind: bool,
+) -> bool {
     legacy_rebind
         || (!window.minimized
             && session
@@ -468,7 +467,10 @@ pub(super) fn activation_catalog_fallback(published: bool, cancelled: bool) -> b
 
 /// 先释放输入持键再执行置顶清理：确保停流、摘窗与退出路径立即松开按住的键位与修饰键，
 /// 避免被窗口置顶恢复或系统调用延迟阻塞。
-pub(super) fn release_input_then_cleanup(release_input: impl FnOnce(), cleanup_topmost: impl FnOnce()) {
+pub(super) fn release_input_then_cleanup(
+    release_input: impl FnOnce(),
+    cleanup_topmost: impl FnOnce(),
+) {
     release_input();
     cleanup_topmost();
 }

@@ -362,7 +362,11 @@ impl HostCloudSyncManager {
     /// 将服务端对本机主机的权威名称应用到本地展示与被控编排器，不触发任何写回。
     /// 设计约束：在状态锁内原子核验会话代次与登录态并更新内存名称，释放全部锁后再回调编排器，
     /// 既关闭账号切换竞态覆盖新账号名称的窗口，也避免持锁回调形成锁序倒置。
-    pub(super) fn apply_pulled_host_name_if_generation(&self, server_name: &str, expected_gen: u64) -> bool {
+    pub(super) fn apply_pulled_host_name_if_generation(
+        &self,
+        server_name: &str,
+        expected_gen: u64,
+    ) -> bool {
         let trimmed = server_name.trim();
         if trimmed.is_empty() || nndesk_application::is_placeholder_device_name(trimmed) {
             return false;

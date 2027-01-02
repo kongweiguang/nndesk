@@ -25,9 +25,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::info;
 
 pub use audio::ViewerAudioCommand;
-pub(crate) use clipboard_writer::{
-    LatestClipboardWriter, barrier_clipboard_before_paste,
-};
+pub(crate) use clipboard_writer::{LatestClipboardWriter, barrier_clipboard_before_paste};
 pub use lifecycle::should_activate_uac_warning_for_rejection;
 use lifecycle::spawn_serialized_voice_capture_start;
 pub(in crate::viewer_pumps) use lifecycle::teardown_viewer_pipelines;

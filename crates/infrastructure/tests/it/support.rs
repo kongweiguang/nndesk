@@ -192,7 +192,9 @@ impl SystemControlBackend for RecordingControlBackend {
         muted: bool,
     ) -> Result<HostAudioMuteBaseline, InfraError> {
         if !self.use_endpoint_baseline {
-            return Ok(HostAudioMuteBaseline::Bool(self.set_host_audio_muted(muted)?));
+            return Ok(HostAudioMuteBaseline::Bool(
+                self.set_host_audio_muted(muted)?,
+            ));
         }
         self.capture_calls.fetch_add(1, Ordering::SeqCst);
         *self.captured_mute.lock().unwrap_or_else(|p| p.into_inner()) = Some(muted);

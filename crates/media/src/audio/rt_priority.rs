@@ -9,7 +9,11 @@
 //!
 //! @author kongweiguang
 
-#[cfg(any(all(windows, feature = "desktop"), target_os = "macos", target_os = "linux"))]
+#[cfg(any(
+    all(windows, feature = "desktop"),
+    target_os = "macos",
+    target_os = "linux"
+))]
 use tracing::debug;
 
 /// 实时音频线程优先级提升结果诊断标签。

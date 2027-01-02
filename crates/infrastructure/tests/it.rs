@@ -6,7 +6,6 @@
 mod ole_async_support;
 
 mod it {
-    mod support;
     mod account_device_sync;
     mod apps_catalog_v2;
     mod audit_hardening_regression;
@@ -40,6 +39,7 @@ mod it {
     mod sqlite_dual_apps;
     mod sqlite_repo;
     mod sqlite_schema_and_migration;
+    mod support;
     mod unit_and_security_regressions;
     mod unsupported_platform_adapter;
     mod updater;

@@ -102,7 +102,11 @@ fn ack_tracker_voice_intercom_mutual_exclusion_timeout_and_reset() {
 
     // 1. 先开启虚拟麦克风并收到成功回执
     let _ = tracker.begin_mic_passthrough_at(true, t0);
-    let mic_ok = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::MicPassthrough, true, None));
+    let mic_ok = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::MicPassthrough,
+        true,
+        None,
+    ));
     assert_eq!(mic_ok.tone, BannerTone::Success);
     assert!(tracker.mic_passthrough_enabled);
     assert!(!tracker.voice_intercom_enabled);
@@ -123,14 +127,22 @@ fn ack_tracker_voice_intercom_mutual_exclusion_timeout_and_reset() {
 
     // 3. 再次开启语音对讲并收到成功回执 -> 语音对讲开启且虚拟麦克风同步互斥关闭
     let _ = tracker.begin_voice_intercom_at(true, t0);
-    let intercom_ok = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::VoiceIntercom, true, None));
+    let intercom_ok = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::VoiceIntercom,
+        true,
+        None,
+    ));
     assert_eq!(intercom_ok.tone, BannerTone::Success);
     assert!(tracker.voice_intercom_enabled);
     assert!(!tracker.mic_passthrough_enabled);
 
     // 4. 再开启虚拟麦克风并收到成功回执 -> 虚拟麦克风开启且语音对讲同步互斥关闭
     let _ = tracker.begin_mic_passthrough_at(true, t0);
-    let mic_again = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::MicPassthrough, true, None));
+    let mic_again = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::MicPassthrough,
+        true,
+        None,
+    ));
     assert_eq!(mic_again.tone, BannerTone::Success);
     assert!(tracker.mic_passthrough_enabled);
     assert!(!tracker.voice_intercom_enabled);
@@ -148,7 +160,11 @@ fn ack_tracker_voice_intercom_mutual_exclusion_timeout_and_reset() {
 
     // 6. 新会话代次重置两个语音开关及挂起态
     let _ = tracker.begin_voice_intercom_at(true, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::VoiceIntercom, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::VoiceIntercom,
+        true,
+        None,
+    ));
     assert!(tracker.voice_intercom_enabled);
     tracker.reset_for_new_session();
     assert!(!tracker.voice_intercom_enabled);
@@ -396,7 +412,11 @@ fn ack_tracker_forces_off_on_unsolicited_runtime_failure_and_ignores_late_succes
 
     // 1. 先正常开启虚拟麦克风
     let _ = tracker.begin_mic_passthrough_at(true, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::MicPassthrough, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::MicPassthrough,
+        true,
+        None,
+    ));
     assert!(tracker.mic_passthrough_enabled);
     assert!(tracker.pending_mic_passthrough.is_none());
 
@@ -411,14 +431,22 @@ fn ack_tracker_forces_off_on_unsolicited_runtime_failure_and_ignores_late_succes
     assert!(runtime_drop.message.contains("本地麦克风设备已断开"));
 
     // 3. 无 pending 时收到后台关麦确认或迟到的成功回执 -> 安全忽略、绝不盲翻转且不弹出多余横幅覆盖红色告警
-    let late_mic_ack = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::MicPassthrough, true, None));
+    let late_mic_ack = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::MicPassthrough,
+        true,
+        None,
+    ));
     assert_eq!(late_mic_ack.tone, BannerTone::Info);
     assert!(late_mic_ack.message.is_empty());
     assert!(!tracker.mic_passthrough_enabled);
 
     // 4. 语音对讲完全对称：先开启，再收到无 pending 故障回执 -> 强制关闭；迟到成功回执不盲翻转
     let _ = tracker.begin_voice_intercom_at(true, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::VoiceIntercom, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::VoiceIntercom,
+        true,
+        None,
+    ));
     assert!(tracker.voice_intercom_enabled);
 
     let intercom_drop = tracker.apply_ack(&SystemControlAck {
@@ -429,7 +457,11 @@ fn ack_tracker_forces_off_on_unsolicited_runtime_failure_and_ignores_late_succes
     assert_eq!(intercom_drop.tone, BannerTone::Error);
     assert!(!tracker.voice_intercom_enabled);
 
-    let late_intercom_ack = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::VoiceIntercom, true, None));
+    let late_intercom_ack = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::VoiceIntercom,
+        true,
+        None,
+    ));
     assert_eq!(late_intercom_ack.tone, BannerTone::Info);
     assert!(late_intercom_ack.message.is_empty());
     assert!(!tracker.voice_intercom_enabled);

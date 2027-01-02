@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use crate::support::MemoryEndpoint;
 use chrono::Utc;
 use nndesk_application::{
     AppError, AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier,
@@ -24,7 +25,6 @@ use nndesk_domain::{
     AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, DeviceOs, EndpointIdentity,
     QualityPreset, StreamProfile, VideoCodecKind,
 };
-use crate::support::MemoryEndpoint;
 
 fn endpoint(name: &str) -> EndpointIdentity {
     EndpointIdentity::parse(format!("nndesk_v3_{name}_0123456789")).expect("valid endpoint")

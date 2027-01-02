@@ -7,7 +7,10 @@ use super::*;
 /// 构造含 Ctrl 和左键的持键账本，释放测试不启动真实输入线程。
 pub(super) fn release_ledger() -> WindowInputEngine {
     let mut engine = WindowInputEngine::with_worker(std::sync::Arc::new(WinSendInputWorker::new()));
-    engine.keys.insert(match resolve_win_key(0x1d, None) { Some(v) => v, None => panic!("valid scancode 0x1d") });
+    engine.keys.insert(match resolve_win_key(0x1d, None) {
+        Some(v) => v,
+        None => panic!("valid scancode 0x1d"),
+    });
     engine.buttons.insert(MouseButton::Left);
     engine.held = Some(HeldInput {
         window_id: 7,
@@ -25,7 +28,6 @@ pub(super) fn release_ledger() -> WindowInputEngine {
     });
     engine
 }
-
 
 /// 三次外框查询的脚本化系统事实，只在第 `failure_at` 次返回几何不可用。
 pub(super) struct ScriptedSystem {

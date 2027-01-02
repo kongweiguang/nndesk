@@ -26,7 +26,6 @@ pub const DEFAULT_MAC_DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(50
 /// 判定连击（双击/三击）允许的最大逻辑点位移半径（5.0 pt）。
 pub const DEFAULT_MAC_DOUBLE_CLICK_RADIUS_PT: f64 = 5.0;
 
-
 /// 单个显示器在 macOS 全局逻辑点（Quartz Points）坐标系中的矩形边界。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MacLogicalDisplayRect {

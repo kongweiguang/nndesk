@@ -13,8 +13,8 @@ use nndesk_application::ports::{
 };
 use tracing::warn;
 
-use super::{PendingSettingsSave, WindowCommand, sync_lan_advertising};
 use super::super::DesktopRuntime;
+use super::{PendingSettingsSave, WindowCommand, sync_lan_advertising};
 
 /// `last_confirmed` 快照登记项：以弱引用绑定缓存实例，运行期销毁后可自动清理而不污染后续运行时。
 struct ConfirmedSettingsEntry {

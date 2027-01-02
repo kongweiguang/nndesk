@@ -39,9 +39,7 @@ use std::{
 };
 
 use nndesk_application::{
-    AppError,
-    ports::media::EncoderConfig,
-    ports::transport::VideoSendBackpressureToken,
+    AppError, ports::media::EncoderConfig, ports::transport::VideoSendBackpressureToken,
 };
 use nndesk_domain::CursorCaptureMode;
 

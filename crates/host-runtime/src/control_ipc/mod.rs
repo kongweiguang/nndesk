@@ -129,7 +129,6 @@ pub async fn run_host_control_pipe_server(
     }
 }
 
-
 /// 执行单条控制面请求，返回响应消息以及是否需要在刷出响应后触发 Worker 优雅重启。
 pub async fn execute_control_request(
     host: &Arc<HeadlessHostRuntime>,

@@ -27,14 +27,14 @@ use nndesk_application::{AppError, ports::system::PlatformInputLockExecutor};
 use nndesk_protocol::AppWindowPauseReason as Pause;
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, SendInput};
 
-pub(crate) use self::encoding::{
-    UIPI_PERMISSION_DENIED_MSG, build_unicode_input_batch, encode_mouse_button_flags,
-    map_normalized_to_screen_pixel, query_virtual_desktop_bounds,
-};
 pub use self::encoding::{
     DesktopSyncThrottle, INPUT_DESKTOP_SYNC_INTERVAL, build_keyboard_input, build_mouse_input,
     run_input_batch_with_desktop_follow, run_input_slice_with_desktop_follow,
     scancode_to_virtual_key,
+};
+pub(crate) use self::encoding::{
+    UIPI_PERMISSION_DENIED_MSG, build_unicode_input_batch, encode_mouse_button_flags,
+    map_normalized_to_screen_pixel, query_virtual_desktop_bounds,
 };
 pub(crate) use crate::input::win_desktop_attach::sync_current_thread_to_input_desktop_with_name;
 pub use crate::input::win_desktop_attach::{

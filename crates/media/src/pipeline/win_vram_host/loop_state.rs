@@ -157,7 +157,8 @@ impl VramLoopState {
 
     /// 进入新采集 epoch 时清空 GPU 静帧并阻塞所有静止补编，直到真实新帧到达。
     pub(crate) fn begin_cursor_epoch(&mut self, cursor_capture_epoch: u64) {
-        self.core.begin_cursor_epoch(cursor_capture_epoch, Instant::now());
+        self.core
+            .begin_cursor_epoch(cursor_capture_epoch, Instant::now());
         self.clear_still_cache();
         self.arm_idr_reencode();
     }

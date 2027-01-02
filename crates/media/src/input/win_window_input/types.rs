@@ -83,7 +83,6 @@ pub fn claims_input_ownership(event: &Event) -> bool {
     }
 }
 
-
 /// 需要执行的目标校验类型。
 #[derive(Clone, Copy)]
 pub(super) enum CheckKind {
@@ -102,7 +101,6 @@ pub struct InputDispatch {
     pub input_epoch: u64,
     pub event: Event,
 }
-
 
 /// 同窗几何/DPI 换代或槽位重绑时传给输入账本的完整改绑描述。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,7 +203,6 @@ impl InputOwner {
         )
     }
 }
-
 
 /// 将 worker 屏障错误转回普通 AppError，保持释放重试路径兼容。
 pub(super) fn outcome_to_app_error(outcome: WindowInputOutcome) -> AppError {

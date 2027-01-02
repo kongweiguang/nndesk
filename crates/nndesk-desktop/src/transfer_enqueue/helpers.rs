@@ -15,8 +15,8 @@ use nndesk_domain::{
 };
 use nndesk_ui::TransferProgressItem;
 
-use super::PreparedWorkQueue;
 use super::super::{RetryTarget, STREAMING_UPLOAD_CHUNK_BYTES, TransferManager};
+use super::PreparedWorkQueue;
 use crate::file_browser_client::{join_remote_path, remote_path_basename};
 
 impl TransferManager {

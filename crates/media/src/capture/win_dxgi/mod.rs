@@ -12,7 +12,9 @@ use std::time::Instant;
 
 use nndesk_application::{
     AppError,
-    ports::media::{CaptureOutcome, CapturedFrame, CursorInfo, DisplayInfo, PixelFormat, ScreenCapturer},
+    ports::media::{
+        CaptureOutcome, CapturedFrame, CursorInfo, DisplayInfo, PixelFormat, ScreenCapturer,
+    },
 };
 use nndesk_domain::CursorCaptureMode;
 use windows::{
@@ -78,7 +80,6 @@ pub struct DxgiScreenCapturer {
 
 // SAFETY: `DxgiScreenCapturer` 仅由单一专用采集 OS 线程独占持有，且底层 D3D11 设备已开启多线程保护。
 unsafe impl Send for DxgiScreenCapturer {}
-
 
 impl DxgiScreenCapturer {
     /// 返回当前真实光标形态；DXGI 视频不烘焙光标，因此只可能为 `Separate` 或 `Excluded`。
@@ -284,7 +285,6 @@ impl DxgiScreenCapturer {
         frame.cursor = self.metadata.take_pending_cursor();
         frame
     }
-
 
     /// 主动释放全部 D3D11 / DXGI 句柄并复位旋转状态，为切换显示器或 `ACCESS_LOST` 重建做好准备。
     pub(super) fn reset_duplication(&mut self) {

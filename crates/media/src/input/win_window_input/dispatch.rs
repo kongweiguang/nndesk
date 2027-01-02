@@ -19,8 +19,8 @@ use super::{
     CheckKind, HeldInput, InputBlockReason, InputDispatch, InputTarget, ResolvedWinKey,
     WinKeyAction, WinSendInputWorker, WindowGuard, WindowInputEngine, WindowInputOutcome,
     absolute_from_pixel, blocked_key, build_mouse_input, build_unicode_input_batch,
-    compute_wheel_mouse_data, encode_mouse_button_flags, held, map_point,
-    plan_unicode_text_inputs, release_validation, resolve_win_key, win_key_action_to_input,
+    compute_wheel_mouse_data, encode_mouse_button_flags, held, map_point, plan_unicode_text_inputs,
+    release_validation, resolve_win_key, win_key_action_to_input,
 };
 
 impl WindowInputEngine {

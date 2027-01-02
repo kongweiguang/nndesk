@@ -5,10 +5,13 @@
 //!
 //! @author kongweiguang
 
-use super::*;
 use self::clipboard_writer::ClipboardWriteOutcome;
+use super::*;
 use async_trait::async_trait;
-use nndesk_application::{AppError, ports::system::{ClipboardPayload, ClipboardPort}};
+use nndesk_application::{
+    AppError,
+    ports::system::{ClipboardPayload, ClipboardPort},
+};
 use nndesk_infrastructure::ClipboardBackend;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;

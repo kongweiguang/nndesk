@@ -23,24 +23,23 @@ use self::{
         AudioBuffer, AudioBufferList, AudioDeviceIoProcId, AudioObjectId, DISPATCH_TIME_NOW,
         DispatchSemaphore, K_AUDIO_OBJECT_UNKNOWN, NSEC_PER_MSEC, OsStatus, ProcessTapApi,
         audio_device_create_io_proc_id, audio_device_destroy_io_proc_id, audio_device_start,
-        audio_device_stop, audio_hardware_destroy_aggregate_device, cf_release,
-        dispatch_release, dispatch_semaphore_create, dispatch_semaphore_signal,
-        dispatch_semaphore_wait, dispatch_time, objc_get_class, query_macos_product_version,
-        resolve_process_tap_api,
+        audio_device_stop, audio_hardware_destroy_aggregate_device, cf_release, dispatch_release,
+        dispatch_semaphore_create, dispatch_semaphore_signal, dispatch_semaphore_wait,
+        dispatch_time, objc_get_class, query_macos_product_version, resolve_process_tap_api,
     },
     setup::{
-        configure_aggregate_device, create_global_stereo_process_tap,
-        create_tap_aggregate_device, query_aggregate_device_format,
+        configure_aggregate_device, create_global_stereo_process_tap, create_tap_aggregate_device,
+        query_aggregate_device_format,
     },
 };
 use super::{
-    LockFreeAudioRingBuffer, MAC_MAX_TAP_CHANNELS, MacAudioBufferDescriptor,
-    MacAudioBufferLayout, SampleClockTimestamp, SpscConsumer, SpscProducer,
-    push_planar_audio_to_ring, supports_coreaudio_process_tap, validate_audio_buffer_list,
+    LockFreeAudioRingBuffer, MAC_MAX_TAP_CHANNELS, MacAudioBufferDescriptor, MacAudioBufferLayout,
+    SampleClockTimestamp, SpscConsumer, SpscProducer, push_planar_audio_to_ring,
+    supports_coreaudio_process_tap, validate_audio_buffer_list,
 };
 use crate::audio::{
-    OPUS_AUDIO_FRAME_MS, OPUS_FRAME_SAMPLES_PER_CHANNEL, OpusAudioEncoder,
-    STREAM_AUDIO_CHANNELS, STREAM_AUDIO_SAMPLE_RATE, StatefulResampler, samples_per_frame,
+    OPUS_AUDIO_FRAME_MS, OPUS_FRAME_SAMPLES_PER_CHANNEL, OpusAudioEncoder, STREAM_AUDIO_CHANNELS,
+    STREAM_AUDIO_SAMPLE_RATE, StatefulResampler, samples_per_frame,
 };
 
 /// 实时 IOProc 回调共享上下文：使用 `UnsafeCell<SpscProducer>` 消除 Stacked/Tree Borrows UB，
@@ -244,10 +243,7 @@ impl MacCoreAudioTapCapturer {
             resampler,
             encoder,
             seq: AtomicU32::new(1),
-            sample_clock: SampleClockTimestamp::new(
-                now_unix_micros(),
-                STREAM_AUDIO_SAMPLE_RATE,
-            ),
+            sample_clock: SampleClockTimestamp::new(now_unix_micros(), STREAM_AUDIO_SAMPLE_RATE),
             discontinuity_events: 0,
             drain_scratch,
             resampled_scratch,
@@ -296,11 +292,9 @@ impl Drop for MacCoreAudioTapCapturer {
     fn drop(&mut self) {
         // 严格按创建逆序销毁，确保 IOProc 完全停止后再释放 `callback_ctx`。
         unsafe {
-            if !self.io_proc_id.is_null() && self.aggregate_device_id != K_AUDIO_OBJECT_UNKNOWN
-            {
+            if !self.io_proc_id.is_null() && self.aggregate_device_id != K_AUDIO_OBJECT_UNKNOWN {
                 let _ = audio_device_stop(self.aggregate_device_id, self.io_proc_id);
-                let _ =
-                    audio_device_destroy_io_proc_id(self.aggregate_device_id, self.io_proc_id);
+                let _ = audio_device_destroy_io_proc_id(self.aggregate_device_id, self.io_proc_id);
                 self.io_proc_id = ptr::null_mut();
             }
             if self.aggregate_device_id != K_AUDIO_OBJECT_UNKNOWN {
@@ -414,8 +408,7 @@ unsafe extern "C" fn coreaudio_tap_io_proc(
                 data_byte_size: 0,
                 is_null: true,
             }; MAC_MAX_TAP_CHANNELS];
-            let mut ptrs: [*const f32; MAC_MAX_TAP_CHANNELS] =
-                [ptr::null(); MAC_MAX_TAP_CHANNELS];
+            let mut ptrs: [*const f32; MAC_MAX_TAP_CHANNELS] = [ptr::null(); MAC_MAX_TAP_CHANNELS];
             let buf_ptr = unsafe {
                 input_data
                     .cast::<u8>()
@@ -442,8 +435,7 @@ unsafe extern "C" fn coreaudio_tap_io_proc(
                     }
                 }
                 Ok(MacAudioBufferLayout::Planar { frames }) => {
-                    let mut planes: [&[f32]; MAC_MAX_TAP_CHANNELS] =
-                        [&[]; MAC_MAX_TAP_CHANNELS];
+                    let mut planes: [&[f32]; MAC_MAX_TAP_CHANNELS] = [&[]; MAC_MAX_TAP_CHANNELS];
                     for idx in 0..num_buffers {
                         // SAFETY: 校验已确认每个平面缓冲均为单声道、非空且帧数一致。
                         planes[idx] = unsafe { std::slice::from_raw_parts(ptrs[idx], frames) };
@@ -472,7 +464,6 @@ unsafe extern "C" fn coreaudio_tap_io_proc(
     }
     0
 }
-
 
 /// 返回当前 UNIX 微秒时间戳。
 fn now_unix_micros() -> u64 {

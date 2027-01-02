@@ -2,8 +2,6 @@
 //!
 //! @author kongweiguang
 
-use std::sync::Arc;
-
 use nndesk_application::{ControlMessage, SessionTopologySyncState};
 use nndesk_media::CaptureFactory;
 use nndesk_protocol::DisplayDescriptor;

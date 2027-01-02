@@ -7,11 +7,11 @@
 
 #[path = "../viewer_pumps_control/mod.rs"]
 mod control;
+mod media_io;
 #[path = "../viewer_pumps_telemetry.rs"]
 mod telemetry;
 #[path = "../viewer_pumps_termination.rs"]
 mod termination;
-mod media_io;
 mod video_loop;
 
 use std::{
@@ -24,8 +24,7 @@ use std::{
 };
 
 use nndesk_application::{
-    AppError, IdrReason, ViewerSessionSnapshot,
-    tools::VirtualClipboardShelf,
+    AppError, IdrReason, ViewerSessionSnapshot, tools::VirtualClipboardShelf,
 };
 use nndesk_domain::AccessMode;
 use nndesk_media::ViewerMediaRunner;

@@ -785,7 +785,11 @@ fn capability_gating_ack_state_machine_local_display_spec_and_permission_banner_
     assert!(fail.message.contains("驱动未安装"));
 
     let _ = tracker.begin_privacy_screen(true);
-    let ok = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::PrivacyScreen, true, None));
+    let ok = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        true,
+        None,
+    ));
     assert!(tracker.privacy_screen_enabled);
     assert_eq!(ok.tone, BannerTone::Success);
 

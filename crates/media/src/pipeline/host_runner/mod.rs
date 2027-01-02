@@ -41,16 +41,20 @@ pub(crate) use self::lease::{
 };
 pub(crate) use self::loop_main::run_host_loop;
 pub use self::runner::HostMediaRunner;
-#[cfg(windows)]
-pub(crate) use self::win_recovery::{
-    MISSING_DISPLAY_TRANSITION_POLL, is_degradable_dxgi_capture_failure,
-    recover_runtime_gdi_with, should_reselect_previous_after_switch_error,
-    should_retry_missing_display_transition,
-};
 #[cfg(all(test, windows))]
 pub(crate) use self::win_recovery::{
     MAX_MISSING_DISPLAY_TRANSITION_RETRIES, MAX_MISSING_DISPLAY_TRANSITION_WINDOW,
 };
+#[cfg(windows)]
+pub(crate) use self::win_recovery::{
+    MISSING_DISPLAY_TRANSITION_POLL, is_degradable_dxgi_capture_failure, recover_runtime_gdi_with,
+    should_reselect_previous_after_switch_error, should_retry_missing_display_transition,
+};
+pub(crate) use crate::pipeline::still_keepalive::{
+    EncoderPipelineShape, pin_reconfigure_to_captured_dimensions, sleep_for_frame_pacing,
+    target_frame_interval,
+};
+pub use crate::pipeline::{HostMediaConfig, HostPipelineCommand, still_keepalive::HostMediaStats};
 use crate::{
     frame_pool::FrameBufferPool,
     pipeline::{
@@ -59,11 +63,6 @@ use crate::{
         host_recovery::HostEncoderFailure,
         still_keepalive::SharedHostCounters,
     },
-};
-pub use crate::pipeline::{HostMediaConfig, HostPipelineCommand, still_keepalive::HostMediaStats};
-pub(crate) use crate::pipeline::still_keepalive::{
-    EncoderPipelineShape, pin_reconfigure_to_captured_dimensions, sleep_for_frame_pacing,
-    target_frame_interval,
 };
 
 /// 进程内单调递增的 runner 实例 ID，热替换后可为切屏重试建立独立预算。

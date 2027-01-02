@@ -5,7 +5,6 @@
 //! @author kongweiguang
 
 #[allow(dead_code)]
-#[allow(dead_code)]
 use std::time::{Duration, Instant};
 
 use chrono::Utc;

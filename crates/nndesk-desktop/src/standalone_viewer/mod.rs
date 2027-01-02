@@ -21,12 +21,12 @@ mod candidate_tests;
 #[path = "../../tests/suites/standalone_viewer_state.rs"]
 mod state_tests;
 
+use self::window_state::{
+    ActivationTransition, WindowState, request_roots, take_unattached_siblings,
+};
 use self::{
     bridge::{Bridge, InputContinuity, Intent, Ticket, wire_input},
     routing::{Binding, Router},
-};
-use self::window_state::{
-    ActivationTransition, WindowState, request_roots, take_unattached_siblings,
 };
 use crate::{
     runtime::{DesktopRuntime, WindowCommand},
@@ -36,9 +36,7 @@ use nndesk_application::{ControlMessage, ports::media::DecodedFrame};
 use nndesk_domain::{DeviceId, QuickLaunchApp, SessionId};
 use nndesk_media::AtomicLatestFrameSlot;
 use nndesk_protocol::{AppLaunchStatus, AppWindowPauseReason};
-use nndesk_ui::{
-    StandaloneAppWindowSnapshot as Snapshot, StandaloneAppWindowStatus as Status,
-};
+use nndesk_ui::{StandaloneAppWindowSnapshot as Snapshot, StandaloneAppWindowStatus as Status};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{

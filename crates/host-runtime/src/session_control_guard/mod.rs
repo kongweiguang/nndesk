@@ -19,7 +19,9 @@ use std::sync::{
 #[cfg(test)]
 use std::time::Duration;
 
-use nndesk_application::{AppError, ControlMessage, StreamNegotiation, ports::system::HostPowerControlPort};
+use nndesk_application::{
+    AppError, ControlMessage, StreamNegotiation, ports::system::HostPowerControlPort,
+};
 use nndesk_domain::{AccessMode, ChromaSubsampling, ColorDepth, VideoCodecKind};
 #[cfg(test)]
 use nndesk_infrastructure::SystemClipboardPort;

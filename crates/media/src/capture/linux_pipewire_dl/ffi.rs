@@ -144,7 +144,8 @@ impl SpaHook {
 pub(super) struct PwStreamEvents {
     pub(super) version: u32,
     pub(super) destroy: Option<unsafe extern "C" fn(*mut c_void)>,
-    pub(super) state_changed: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, *const c_char)>,
+    pub(super) state_changed:
+        Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, *const c_char)>,
     pub(super) control_info: Option<unsafe extern "C" fn(*mut c_void, u32, *const c_void)>,
     pub(super) io_changed: Option<unsafe extern "C" fn(*mut c_void, u32, *mut c_void, u32)>,
     pub(super) param_changed: Option<unsafe extern "C" fn(*mut c_void, u32, *const SpaPod)>,
@@ -200,14 +201,16 @@ pub(super) struct PwBuffer {
 /// 动态解析的 `libpipewire-0.3.so.0` 函数表，进程级缓存以避免重复 `dlopen` 与 `pw_init`。
 pub(super) struct PipeWireApi {
     _lib: Library,
-    pub(super) pw_thread_loop_new: unsafe extern "C" fn(*const c_char, *const c_void) -> *mut PwThreadLoop,
+    pub(super) pw_thread_loop_new:
+        unsafe extern "C" fn(*const c_char, *const c_void) -> *mut PwThreadLoop,
     pub(super) pw_thread_loop_start: unsafe extern "C" fn(*mut PwThreadLoop) -> c_int,
     pub(super) pw_thread_loop_stop: unsafe extern "C" fn(*mut PwThreadLoop),
     pub(super) pw_thread_loop_destroy: unsafe extern "C" fn(*mut PwThreadLoop),
     pub(super) pw_thread_loop_lock: unsafe extern "C" fn(*mut PwThreadLoop),
     pub(super) pw_thread_loop_unlock: unsafe extern "C" fn(*mut PwThreadLoop),
     pub(super) pw_thread_loop_get_loop: unsafe extern "C" fn(*mut PwThreadLoop) -> *mut PwLoop,
-    pub(super) pw_context_new: unsafe extern "C" fn(*mut PwLoop, *mut PwProperties, usize) -> *mut PwContext,
+    pub(super) pw_context_new:
+        unsafe extern "C" fn(*mut PwLoop, *mut PwProperties, usize) -> *mut PwContext,
     pub(super) pw_context_connect_fd:
         unsafe extern "C" fn(*mut PwContext, c_int, *mut PwProperties, usize) -> *mut PwCore,
     pub(super) pw_context_destroy: unsafe extern "C" fn(*mut PwContext),

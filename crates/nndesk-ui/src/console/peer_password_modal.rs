@@ -6,12 +6,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, Context, Role, TestSupportExt as _, Window,
-    assets::IconName,
-    component::input::Input,
-    div,
-    prelude::*,
-    px,
+    AnyElement, Context, Role, TestSupportExt as _, Window, assets::IconName,
+    component::input::Input, div, prelude::*, px,
 };
 use nndesk_domain::DeviceOs;
 

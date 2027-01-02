@@ -29,14 +29,12 @@ use nndesk_domain::CursorCaptureMode;
 use tracing::debug;
 use windows::Win32::Graphics::Gdi::{BitBlt, GetDC, HDC, SRCCOPY};
 
-pub use self::display::{enumerate_gdi_displays, enumerate_real_gdi_displays};
-pub(crate) use self::display::{
-    collect_real_gdi_display_entries, synthetic_primary_gdi_fallback,
-};
 use self::display::{
     PersistentDibSurface, ScreenDcGuard, copy_bgra_opaque_single_pass, query_gdi_device_geometry,
     resolve_available_displays,
 };
+pub(crate) use self::display::{collect_real_gdi_display_entries, synthetic_primary_gdi_fallback};
+pub use self::display::{enumerate_gdi_displays, enumerate_real_gdi_displays};
 use crate::{
     capture::{
         win_desktop_wake::sync_current_thread_to_input_desktop,

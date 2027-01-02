@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use crate::support::MemoryEndpoint;
 use chrono::Utc;
 use nndesk_application::{
     AppError, AudioDeviceBrief, AudioEndpointPort, AuthMethod, CodecCapabilities, ControlMessage,
@@ -25,7 +26,6 @@ use nndesk_domain::{
     AccessMode, AccessPolicy, ChromaSubsampling, ColorDepth, DeviceOs, EndpointIdentity,
     StreamProfile, VideoCodecKind,
 };
-use crate::support::MemoryEndpoint;
 
 #[derive(Default)]
 struct NoopInjector;

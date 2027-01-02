@@ -26,8 +26,8 @@ use nndesk_infrastructure::{
     create_permission_checker,
 };
 use nndesk_media::{
-    CaptureFactory, InputInjectorFactory, has_audio_capture_endpoint,
-    has_audio_playback_endpoint, has_paired_virtual_mic_endpoint,
+    CaptureFactory, InputInjectorFactory, has_audio_capture_endpoint, has_audio_playback_endpoint,
+    has_paired_virtual_mic_endpoint,
 };
 use nndesk_transport::{
     EndpointConfig, IrohTransportEndpoint, LanDiscoveryConfig, MdnsLanDiscovery,
@@ -40,15 +40,11 @@ use tracing::{info, warn};
 use super::{
     HeadlessHostConfig, HeadlessHostRuntime, UNATTENDED_CHALLENGE_SECRET_VAULT_KEY,
     config::{format_peer_ticket_summary, spawn_maintenance_tasks},
-    ensure_physical_input_executor_installed, initialize_lan_advertising,
-    resolve_assist_auth_mode,
+    ensure_physical_input_executor_installed, initialize_lan_advertising, resolve_assist_auth_mode,
 };
 use crate::{
     cloud_sync::HostCloudSyncManager,
-    host_file_security::{
-        detect_has_elevated_input_privilege,
-        detect_is_system_service_process,
-    },
+    host_file_security::{detect_has_elevated_input_privilege, detect_is_system_service_process},
     host_prefs::{HostRuntimePrefs, map_dto_auth_mode},
     session_pumps::{CapturerFactoryFn, InjectorFactoryFn, SessionPumpDeps},
     shared_peer::{

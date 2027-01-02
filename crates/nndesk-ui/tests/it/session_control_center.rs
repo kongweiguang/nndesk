@@ -29,7 +29,11 @@ fn exclusive_virtual_display_ack_does_not_wait_for_topology() {
     let mut tracker = SystemControlAckTracker::default();
     let start = Instant::now();
     tracker.begin_virtual_display_at(start);
-    tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::VirtualDisplay, true, None));
+    tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::VirtualDisplay,
+        true,
+        None,
+    ));
     assert!(!tracker.has_any_pending());
     assert!(
         tracker
@@ -92,7 +96,11 @@ fn ack_tracker_commits_all_extended_control_kinds_and_prevents_in_flight_inversi
         tracker.pending_privacy_screen.map(|op| op.target),
         Some(PrivacyScreenMode::BlackoutCurtain)
     );
-    let ok_curtain = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::PrivacyScreen, true, None));
+    let ok_curtain = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        true,
+        None,
+    ));
     assert_eq!(ok_curtain.tone, BannerTone::Success);
     assert!(tracker.privacy_screen_enabled);
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::BlackoutCurtain);
@@ -111,13 +119,21 @@ fn ack_tracker_commits_all_extended_control_kinds_and_prevents_in_flight_inversi
 
     // 3. MicPassthrough 成功与失败回执
     let _ = tracker.begin_mic_passthrough_at(true, t0);
-    let ok_mic = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::MicPassthrough, true, None));
+    let ok_mic = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::MicPassthrough,
+        true,
+        None,
+    ));
     assert_eq!(ok_mic.tone, BannerTone::Success);
     assert!(tracker.mic_passthrough_enabled);
 
     // 4. HardwareCodec / DisplayMode / DisplayScale / LaunchApp 全部无遗漏处理
     let _ = tracker.begin_hardware_codec_at(false, t0);
-    let ok_hw = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::HardwareCodec, true, None));
+    let ok_hw = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::HardwareCodec,
+        true,
+        None,
+    ));
     assert_eq!(ok_hw.tone, BannerTone::Success);
     assert!(!tracker.hardware_codec_enabled);
 
@@ -139,7 +155,11 @@ fn ack_tracker_commits_all_extended_control_kinds_and_prevents_in_flight_inversi
     assert_eq!(err_scale.tone, BannerTone::Error);
     assert!(tracker.pending_display_scale.is_none());
 
-    let ok_launch = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::LaunchApp, true, None));
+    let ok_launch = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::LaunchApp,
+        true,
+        None,
+    ));
     assert_eq!(ok_launch.tone, BannerTone::Success);
 }
 
@@ -262,15 +282,35 @@ fn ack_tracker_reset_for_new_session_clears_committed_and_pending_states() {
 
     // 先将全部主机作用域开关提交为非默认值，并挂起多个在途请求
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::MonitorPowerOff, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::PrivacyScreen, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        true,
+        None,
+    ));
     let _ = tracker.begin_host_mute_at(true, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::MuteHostAudio, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::MuteHostAudio,
+        true,
+        None,
+    ));
     let _ = tracker.begin_lock_remote_input_at(true, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::LockRemoteInput, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::LockRemoteInput,
+        true,
+        None,
+    ));
     let _ = tracker.begin_mic_passthrough_at(true, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::MicPassthrough, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::MicPassthrough,
+        true,
+        None,
+    ));
     let _ = tracker.begin_hardware_codec_at(false, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::HardwareCodec, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::HardwareCodec,
+        true,
+        None,
+    ));
     tracker.restore_host_audio = false;
 
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::Off, t0);
@@ -457,13 +497,21 @@ fn detach_virtual_display_ack_formats_destroy_message_without_affecting_attach_a
     assert!(!tracker.has_any_pending());
 
     tracker.begin_virtual_display_at(t0);
-    let detach_ok = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::DetachVirtualDisplay, true, None));
+    let detach_ok = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::DetachVirtualDisplay,
+        true,
+        None,
+    ));
     assert_eq!(detach_ok.tone, BannerTone::Success);
     assert_eq!(detach_ok.message, "已单独销毁选中的虚拟显示器");
     assert!(!detach_ok.virtual_display_accepted);
 
     tracker.begin_virtual_display_at(t0);
-    let attach_ok = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::VirtualDisplay, true, None));
+    let attach_ok = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::VirtualDisplay,
+        true,
+        None,
+    ));
     assert_eq!(attach_ok.tone, BannerTone::Success);
     assert_eq!(attach_ok.message, "虚拟显示器已启用");
     assert!(attach_ok.virtual_display_accepted);
@@ -543,7 +591,11 @@ fn rejected_privacy_off_preserves_active_committed_mode() {
     let mut tracker = SystemControlAckTracker::default();
     let t0 = Instant::now();
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::BlackoutCurtain, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::PrivacyScreen, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        true,
+        None,
+    ));
     assert_eq!(tracker.privacy_mode, PrivacyScreenMode::BlackoutCurtain);
 
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::Off, t0);
@@ -574,7 +626,11 @@ fn explicit_privacy_off_is_always_allowed_even_when_tracker_reads_off() {
 
     let t0 = Instant::now();
     let _ = tracker.begin_privacy_mode_at(PrivacyScreenMode::BlackoutCurtain, t0);
-    let _ = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::PrivacyScreen, true, None));
+    let _ = tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::PrivacyScreen,
+        true,
+        None,
+    ));
     assert!(
         tracker.should_send_privacy_mode(PrivacyScreenMode::Off),
         "已开启态切 Off 必须放行"

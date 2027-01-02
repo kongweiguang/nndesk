@@ -219,7 +219,9 @@ impl HostLoopState {
                     .core
                     .still_pacing
                     .next_monotonic_timestamp_us(snapshot.capture_timestamp_us);
-                let _ = self.core.observe_dimensions(snapshot.width, snapshot.height);
+                let _ = self
+                    .core
+                    .observe_dimensions(snapshot.width, snapshot.height);
                 self.encoder.request_keyframe();
                 let disc =
                     self.encode_and_dispatch(&snapshot, false, self.core.cursor_capture_epoch);

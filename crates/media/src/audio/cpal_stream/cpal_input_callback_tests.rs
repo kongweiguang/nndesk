@@ -90,12 +90,18 @@ fn accumulator(
         dst_channels,
         frame_samples,
         "callback-test",
-    ) { Ok(v) => v, Err(err) => panic!("{}: {err}", "valid test capture format") };
+    ) {
+        Ok(v) => v,
+        Err(err) => panic!("{}: {err}", "valid test capture format"),
+    };
     (acc, rx)
 }
 
 fn receive_chunk(rx: &Receiver<RawPcmCaptureChunk>) -> RawPcmCaptureChunk {
-    match rx.recv_timeout(Duration::from_secs(1)) { Ok(v) => v, Err(err) => panic!("{}: {err}", "callback should emit a complete frame") }
+    match rx.recv_timeout(Duration::from_secs(1)) {
+        Ok(v) => v,
+        Err(err) => panic!("{}: {err}", "callback should emit a complete frame"),
+    }
 }
 
 fn assert_samples(actual: &[f32], expected: &[f32]) {
@@ -262,7 +268,10 @@ fn callback_backpressure_and_pool_exhaustion_never_allocate() {
 
     let (tx, rx) = bounded(1);
     let mut full_queue_acc =
-        match StatefulCaptureAccumulator::new(tx, 48_000, 2, 2, 4, "full-queue-test") { Ok(v) => v, Err(err) => panic!("{}: {err}", "valid full-queue test format") };
+        match StatefulCaptureAccumulator::new(tx, 48_000, 2, 2, 4, "full-queue-test") {
+            Ok(v) => v,
+            Err(err) => panic!("{}: {err}", "valid full-queue test format"),
+        };
     let pending_capacity = full_queue_acc.pending.capacity();
     let resampled_capacity = full_queue_acc.resampled_scratch.capacity();
     let trace = CallbackAllocationTrace::start();
@@ -274,7 +283,10 @@ fn callback_backpressure_and_pool_exhaustion_never_allocate() {
 
     let (tx, rx) = bounded(16);
     let mut empty_pool_acc =
-        match StatefulCaptureAccumulator::new(tx, 48_000, 2, 2, 4, "empty-pool-test") { Ok(v) => v, Err(err) => panic!("{}: {err}", "valid empty-pool test format") };
+        match StatefulCaptureAccumulator::new(tx, 48_000, 2, 2, 4, "empty-pool-test") {
+            Ok(v) => v,
+            Err(err) => panic!("{}: {err}", "valid empty-pool test format"),
+        };
     let pending_capacity = empty_pool_acc.pending.capacity();
     let resampled_capacity = empty_pool_acc.resampled_scratch.capacity();
     let trace = CallbackAllocationTrace::start();

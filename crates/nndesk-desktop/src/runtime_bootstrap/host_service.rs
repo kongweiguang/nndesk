@@ -25,8 +25,8 @@ use nndesk_infrastructure::{
 use nndesk_media::CaptureFactory;
 use nndesk_transport::IrohTransportEndpoint;
 
-use super::{load_vault_service_secrets, resolve_startup_assist_auth_mode};
 use super::super::WindowCommand;
+use super::{load_vault_service_secrets, resolve_startup_assist_auth_mode};
 use crate::{
     desktop_prefs::DesktopPrefsManager,
     host_service::{HostRuntimeDeps, HostRuntimeService},

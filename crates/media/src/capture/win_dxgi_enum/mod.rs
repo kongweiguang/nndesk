@@ -20,12 +20,12 @@ use windows::Win32::Graphics::{
     Gdi::HMONITOR,
 };
 
-pub(crate) use self::win32_query::{
-    now_unix_micros, query_os_cursor_snapshot, utf16_null_terminated,
-};
 use self::win32_query::{
     GdiAdapterMeta, collect_ccd_monitor_model_map, collect_gdi_adapter_map,
     inspect_output_virtual_and_label, query_current_display_mode, query_display_scale_percent,
+};
+pub(crate) use self::win32_query::{
+    now_unix_micros, query_os_cursor_snapshot, utf16_null_terminated,
 };
 
 pub use crate::capture::{
@@ -60,7 +60,6 @@ struct RawDxgiOutputEntry {
     device_name_wide: [u16; 32],
     fallback_model_name: Option<String>,
 }
-
 
 /// 枚举当前 Windows 主机拥有真实 DXGI 绑定的活跃显示器（编号已与规范合并拓扑严格对齐）。
 pub fn enumerate_dxgi_displays() -> Result<Vec<DisplayInfo>, AppError> {

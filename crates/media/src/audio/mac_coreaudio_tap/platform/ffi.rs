@@ -28,8 +28,7 @@ const K_AUDIO_OBJECT_SYSTEM_OBJECT: AudioObjectId = 1;
 pub(super) const K_AUDIO_OBJECT_PROPERTY_SCOPE_GLOBAL: u32 = u32::from_be_bytes(*b"glob");
 pub(super) const K_AUDIO_DEVICE_PROPERTY_SCOPE_INPUT: u32 = u32::from_be_bytes(*b"inpt");
 pub(super) const K_AUDIO_OBJECT_PROPERTY_ELEMENT_MAIN: u32 = 0;
-const K_AUDIO_HARDWARE_PROPERTY_TRANSLATE_PID_TO_PROCESS_OBJECT: u32 =
-    u32::from_be_bytes(*b"id2p");
+const K_AUDIO_HARDWARE_PROPERTY_TRANSLATE_PID_TO_PROCESS_OBJECT: u32 = u32::from_be_bytes(*b"id2p");
 pub(super) const K_AUDIO_DEVICE_PROPERTY_NOMINAL_SAMPLE_RATE: u32 = u32::from_be_bytes(*b"nsrt");
 pub(super) const K_AUDIO_DEVICE_PROPERTY_BUFFER_FRAME_SIZE: u32 = u32::from_be_bytes(*b"fsiz");
 pub(super) const K_AUDIO_DEVICE_PROPERTY_STREAM_FORMAT: u32 = u32::from_be_bytes(*b"sfmt");
@@ -85,7 +84,8 @@ pub(super) type AudioDeviceIoProc = unsafe extern "C" fn(
     client_data: *mut c_void,
 ) -> OsStatus;
 
-pub(super) type FnCreateProcessTap = unsafe extern "C" fn(*mut c_void, *mut AudioObjectId) -> OsStatus;
+pub(super) type FnCreateProcessTap =
+    unsafe extern "C" fn(*mut c_void, *mut AudioObjectId) -> OsStatus;
 pub(super) type FnDestroyProcessTap = unsafe extern "C" fn(AudioObjectId) -> OsStatus;
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -171,9 +171,15 @@ unsafe extern "C" {
         io_proc_id: AudioDeviceIoProcId,
     ) -> OsStatus;
     #[link_name = "AudioDeviceStart"]
-    pub(super) fn audio_device_start(device: AudioObjectId, proc_id: AudioDeviceIoProcId) -> OsStatus;
+    pub(super) fn audio_device_start(
+        device: AudioObjectId,
+        proc_id: AudioDeviceIoProcId,
+    ) -> OsStatus;
     #[link_name = "AudioDeviceStop"]
-    pub(super) fn audio_device_stop(device: AudioObjectId, proc_id: AudioDeviceIoProcId) -> OsStatus;
+    pub(super) fn audio_device_stop(
+        device: AudioObjectId,
+        proc_id: AudioDeviceIoProcId,
+    ) -> OsStatus;
 }
 
 #[link(name = "objc")]
@@ -211,7 +217,6 @@ pub(super) struct ProcessTapApi {
     pub(super) create: FnCreateProcessTap,
     pub(super) destroy: FnDestroyProcessTap,
 }
-
 
 /// 通过 `sysctlbyname("kern.osproductversion")` 纯 C 读取当前 macOS 版本号，避开 ObjC 结构体返回值 ABI 差异。
 pub(super) fn query_macos_product_version() -> Option<(u32, u32)> {

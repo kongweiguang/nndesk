@@ -14,7 +14,9 @@ use crate::{AppError, ports::system::HostPowerControlPort};
 use super::{
     credential::{SecurityCommandCredential, SecurityCommandTicket},
     ownership::clear_security_resource_ownership,
-    registry::{ExecutionScopeGuard, mark_compensation_recovery, revoke_security_commands_for_owner},
+    registry::{
+        ExecutionScopeGuard, mark_compensation_recovery, revoke_security_commands_for_owner,
+    },
 };
 
 /// 补偿执行结果：跳过表示已被更新代次接管，必须保留新代次状态。

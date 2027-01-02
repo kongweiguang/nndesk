@@ -105,7 +105,6 @@ impl MacModifierTracker {
     }
 }
 
-
 /// 在保留全部高位 device-independent 掩码基础上，精准写入左右 `NX_DEVICE_*` 设备相关位；
 /// 若某修饰键仅在 `fallback_flags` 中置位且物理左右位均未按下，则兜底补左侧位。
 ///
@@ -404,4 +403,3 @@ const fn is_mac_numpad_or_arrow_keycode(kc: u16) -> bool {
             | 0x7B..=0x7E
     )
 }
-

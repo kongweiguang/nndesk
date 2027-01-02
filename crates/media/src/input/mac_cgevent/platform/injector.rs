@@ -93,8 +93,7 @@ impl InputInjector for MacCgEventInjector {
                 };
                 let mut flags = self.keyboard.mouse_cg_flags();
                 if action.clear_shift_flag {
-                    flags &=
-                        !(CG_EVENT_FLAG_SHIFT | NX_DEVICE_LSHIFT_MASK | NX_DEVICE_RSHIFT_MASK);
+                    flags &= !(CG_EVENT_FLAG_SHIFT | NX_DEVICE_LSHIFT_MASK | NX_DEVICE_RSHIFT_MASK);
                 }
                 self.post_event(ev, flags, true)
             }

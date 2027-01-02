@@ -467,4 +467,3 @@ impl InputInjector for WaylandPortalInjector {
         self.refresh_displays(displays);
     }
 }
-

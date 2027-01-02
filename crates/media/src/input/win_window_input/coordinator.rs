@@ -330,14 +330,18 @@ impl DesktopInputGuard {
 }
 
 /// 桌面注入操作进入当前归属；释放失败时拒绝注入并保留原归属等待重试。
-pub(in crate::input) fn enter_desktop_input(owner: &InputOwner) -> Result<DesktopInputGuard, AppError> {
+pub(in crate::input) fn enter_desktop_input(
+    owner: &InputOwner,
+) -> Result<DesktopInputGuard, AppError> {
     let mut inner = coordinator();
     let reset = inner.transition_locked(owner)?;
     Ok(DesktopInputGuard { inner, reset })
 }
 
 /// 仅在调用方已是当前归属时取得释放守卫，避免非前台桌面断开时抢走 RemoteApp 输入。
-pub(in crate::input) fn enter_desktop_input_if_owner(owner: &InputOwner) -> Option<DesktopInputGuard> {
+pub(in crate::input) fn enter_desktop_input_if_owner(
+    owner: &InputOwner,
+) -> Option<DesktopInputGuard> {
     let inner = coordinator();
     (inner.owner == *owner).then_some(DesktopInputGuard {
         inner,
@@ -434,7 +438,6 @@ pub fn inspect_window_input(
     }
     inner.app.inspect(target)
 }
-
 
 /// 同窗几何/DPI 换代或槽位重绑时改绑持键绑定，HWND 身份变化或非当前归属时返回否由宿主释放。
 pub fn rebind_window_input(session_id: SessionId, rebind: WindowInputRebind) -> bool {

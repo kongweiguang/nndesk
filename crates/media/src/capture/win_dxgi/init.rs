@@ -31,7 +31,9 @@ use crate::{
             startup_capture_retry_budget, sync_current_thread_to_input_desktop,
             wake_windows_display,
         },
-        win_dxgi_bridge::{CrossAdapterTextureBridge, StagingTextureCache, duplicate_output_prefer_v5},
+        win_dxgi_bridge::{
+            CrossAdapterTextureBridge, StagingTextureCache, duplicate_output_prefer_v5,
+        },
         win_dxgi_enum::{
             collect_canonical_windows_displays, collect_output_bindings, utf16_null_terminated,
         },
@@ -216,8 +218,6 @@ impl DxgiScreenCapturer {
         capturer.init_duplication_for_detailed(target_id, false, None)?;
         Ok(capturer)
     }
-
-
 
     /// 同步当前采集线程至最新活动输入桌面并重建 `IDXGIOutputDuplication`，保留底层可恢复错误判定。
     ///

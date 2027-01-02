@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use crate::support::MemoryEndpoint;
 use chrono::Utc;
 use nndesk_application::ports::{
     media::{
@@ -31,7 +32,6 @@ use nndesk_protocol::{
     CursorBitmap, CursorPresentationUpdate, CursorShapeUpdate, CursorStateUpdate,
     CursorStreamScope, ReliableInputEvent,
 };
-use crate::support::MemoryEndpoint;
 
 type SharedControlLog = Arc<Mutex<Vec<ControlMessage>>>;
 type ProfileSession = (

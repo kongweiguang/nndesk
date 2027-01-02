@@ -3,6 +3,7 @@
 //! @author kongweiguang
 use std::{sync::Arc, time::Duration};
 
+use crate::support::{MemoryBulkStream, MemoryEndpoint};
 use chrono::{Duration as ChronoDuration, Utc};
 use nndesk_application::{
     AppError, AuthMethod, BulkFrame, ClipboardPayload, CodecCapabilities, ControlMessage,
@@ -19,7 +20,6 @@ use nndesk_domain::{
     PortProtocol, StreamProfile, TransferId, TransferState,
 };
 use nndesk_protocol::{FileTransferFrame, PortForwardFrame, bulk::compute_blake3};
-use crate::support::{MemoryBulkStream, MemoryEndpoint};
 use uuid::Uuid;
 
 struct NoopInjector;

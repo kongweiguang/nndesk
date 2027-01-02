@@ -637,7 +637,11 @@ fn virtual_display_slot_reconciliation_prevents_optimistic_loss() {
     assert_eq!(slots.get(&100), Some(&0));
     let mut tracker = SystemControlAckTracker::default();
     tracker.begin_virtual_display_at(Instant::now());
-    tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::DetachVirtualDisplay, false, None));
+    tracker.apply_ack(&crate::support::fixtures::ack(
+        SystemControlKind::DetachVirtualDisplay,
+        false,
+        None,
+    ));
     reconcile_virtual_display_slots(&[phys.clone(), v0], &mut slots, &mut pending);
     assert_eq!(slots.get(&100), Some(&0));
 
@@ -658,8 +662,10 @@ fn uipi_banner_state_matrix_keeps_un_dismissed_banner_sticky_and_resets_after_di
     let passive_recovery = uipi_ack(true, None);
     let whitespace_recovery = uipi_ack(true, Some("   "));
     let non_passive_recovery = uipi_ack(true, Some("被控端已运行于系统服务高权限模式"));
-    let service_enabled = crate::support::fixtures::ack(SystemControlKind::EnableHostService, true, None);
-    let service_takeover = crate::support::fixtures::ack(SystemControlKind::HostServiceTakeover, true, None);
+    let service_enabled =
+        crate::support::fixtures::ack(SystemControlKind::EnableHostService, true, None);
+    let service_takeover =
+        crate::support::fixtures::ack(SystemControlKind::HostServiceTakeover, true, None);
     let service_rejected = SystemControlAck {
         action: SystemControlKind::EnableHostService,
         accepted: false,

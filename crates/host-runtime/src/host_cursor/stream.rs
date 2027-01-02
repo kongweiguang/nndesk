@@ -6,8 +6,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use nndesk_application::{
-    CursorBackendCapabilities, CursorCaptureMode, CursorMode, CursorObservation,
-    CursorStreamScope, HostCursorCoordinator,
+    CursorBackendCapabilities, CursorCaptureMode, CursorMode, CursorObservation, CursorStreamScope,
+    HostCursorCoordinator,
 };
 use nndesk_media::{CursorBoundaryFeed, CursorCaptureBoundary, CursorMailbox, HostMediaRunner};
 use nndesk_protocol::CursorBitmap;

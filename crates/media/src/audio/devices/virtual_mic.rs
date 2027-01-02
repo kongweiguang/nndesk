@@ -460,4 +460,3 @@ pub fn is_virtual_speaker_endpoint_name(name: &str) -> bool {
         .iter()
         .any(|pattern| lower.contains(pattern))
 }
-

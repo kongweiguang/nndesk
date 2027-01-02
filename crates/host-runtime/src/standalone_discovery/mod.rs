@@ -4,8 +4,7 @@
 use super::*;
 use nndesk_application::ports::system::stable_app_id;
 use nndesk_infrastructure::platform::win_apps::{
-    running::normalize_win_path,
-    standalone_target_path,
+    running::normalize_win_path, standalone_target_path,
 };
 
 const NOTEPAD_PACKAGE: &str = "Microsoft.WindowsNotepad_8wekyb3d8bbwe";
@@ -153,7 +152,10 @@ pub(super) mod state;
 mod tests;
 
 /// 只沿归属边向下扩展已授权根节点，避免重连时包含祖先或同级窗口。
-pub(super) fn selected_descendants(roots: &HashSet<u64>, edges: &[(u64, Option<u64>)]) -> HashSet<u64> {
+pub(super) fn selected_descendants(
+    roots: &HashSet<u64>,
+    edges: &[(u64, Option<u64>)],
+) -> HashSet<u64> {
     let mut selected = roots.clone();
     loop {
         let before = selected.len();
@@ -200,7 +202,6 @@ pub(super) fn decide_missing_window(
         MissingWindowDecision::Remove
     }
 }
-
 
 /// 同 PID 不等于同进程，窗口令牌必须对应已验证的创建时间。
 pub(super) fn identity_matches(expected: Option<&u64>, actual: u64) -> bool {

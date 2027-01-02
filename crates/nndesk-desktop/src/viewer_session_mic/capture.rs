@@ -14,8 +14,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use super::runtime_mic_disconnect_actions;
 use super::super::LiveViewerSession;
+use super::runtime_mic_disconnect_actions;
 
 impl LiveViewerSession {
     /// 在被控端确认开启虚拟麦克风或语音对讲后，确保本机带 WebRTC AEC3 参考流的真 Opus 麦克风采集与 Plane 1 推流处于运行态。
@@ -265,11 +265,8 @@ impl LiveViewerSession {
             SystemControlKind::VoiceIntercom => ControlMessage::SetVoiceIntercom { enabled: false },
             _ => ControlMessage::SetMicPassthrough { enabled: false },
         };
-        let _ = tokio::time::timeout(
-            Duration::from_secs(2),
-            transport.send_control(&close_msg),
-        )
-        .await;
+        let _ =
+            tokio::time::timeout(Duration::from_secs(2), transport.send_control(&close_msg)).await;
     }
 }
 

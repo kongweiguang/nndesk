@@ -21,13 +21,12 @@ use super::ffi::{
     K_AUDIO_DEVICE_PROPERTY_STREAM_FORMAT, K_AUDIO_OBJECT_PROPERTY_ELEMENT_MAIN,
     K_AUDIO_OBJECT_PROPERTY_SCOPE_GLOBAL, K_AUDIO_OBJECT_UNKNOWN, K_CF_ALLOCATOR_DEFAULT,
     K_CF_BOOLEAN_TRUE, K_CF_STRING_ENCODING_UTF8, K_CF_TYPE_ARRAY_CALL_BACKS,
-    K_CF_TYPE_DICTIONARY_KEY_CALL_BACKS, K_CF_TYPE_DICTIONARY_VALUE_CALL_BACKS,
-    ProcessTapApi, TAP_INSTANCE_SEQ, audio_hardware_create_aggregate_device,
-    audio_object_get_property_data, audio_object_set_property_data, cf_array_create,
-    cf_dictionary_create_mutable, cf_dictionary_set_value, cf_release,
-    cf_string_create_with_c_string, lookup_current_process_audio_object,
-    objc_autorelease_pool_pop, objc_autorelease_pool_push, objc_get_class, objc_msg_send,
-    sel_register_name,
+    K_CF_TYPE_DICTIONARY_KEY_CALL_BACKS, K_CF_TYPE_DICTIONARY_VALUE_CALL_BACKS, ProcessTapApi,
+    TAP_INSTANCE_SEQ, audio_hardware_create_aggregate_device, audio_object_get_property_data,
+    audio_object_set_property_data, cf_array_create, cf_dictionary_create_mutable,
+    cf_dictionary_set_value, cf_release, cf_string_create_with_c_string,
+    lookup_current_process_audio_object, objc_autorelease_pool_pop, objc_autorelease_pool_push,
+    objc_get_class, objc_msg_send, sel_register_name,
 };
 use crate::audio::{
     STREAM_AUDIO_SAMPLE_RATE,
@@ -55,8 +54,7 @@ unsafe fn create_global_stereo_process_tap_inner(
     // SAFETY: 所有 selector 签名均仅涉及指针与标量整数参数/返回值，在 arm64 与 x86_64 上均统一走 `objc_msgSend`。
     unsafe {
         type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
-        type Msg1Ptr =
-            unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
+        type Msg1Ptr = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
         type Msg1U32 = unsafe extern "C" fn(*mut c_void, *mut c_void, u32) -> *mut c_void;
         type Msg1VoidPtr = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
         type Msg1Bool = unsafe extern "C" fn(*mut c_void, *mut c_void, u8);
@@ -233,10 +231,8 @@ pub(super) fn create_tap_aggregate_device(tap_uid: CfStringRef) -> Result<AudioO
         cf_dictionary_set_value(agg_props, k_private, K_CF_BOOLEAN_TRUE);
 
         let mut device_id: AudioObjectId = K_AUDIO_OBJECT_UNKNOWN;
-        let status = audio_hardware_create_aggregate_device(
-            agg_props as CfDictionaryRef,
-            &mut device_id,
-        );
+        let status =
+            audio_hardware_create_aggregate_device(agg_props as CfDictionaryRef, &mut device_id);
 
         cf_release(tap_list);
         cf_release(sub_tap as CfTypeRef);
@@ -311,7 +307,9 @@ pub(super) fn configure_aggregate_device(device_id: AudioObjectId) {
 
 /// 读取并严格校验聚合设备输入 `AudioStreamBasicDescription`（`'sfmt'`）：
 /// 必须为小端 Float32 LinearPCM、采样率与声道数合法且帧布局一致，非法格式直接报错拒绝启用。
-pub(super) fn query_aggregate_device_format(device_id: AudioObjectId) -> Result<(u32, usize), AppError> {
+pub(super) fn query_aggregate_device_format(
+    device_id: AudioObjectId,
+) -> Result<(u32, usize), AppError> {
     let fmt_addr = AudioObjectPropertyAddress {
         selector: K_AUDIO_DEVICE_PROPERTY_STREAM_FORMAT,
         scope: K_AUDIO_DEVICE_PROPERTY_SCOPE_INPUT,

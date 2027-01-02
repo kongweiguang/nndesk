@@ -207,7 +207,10 @@ impl TopmostRecoveryCoordinator {
     }
 
     /// 会话/窗口清理入口：通过 `WindowInstanceToken` 验证身份并主动尝试清理或淘汰失效记录。
-    pub(super) fn cleanup_window_token(&self, token: &nndesk_application::WindowInstanceToken) -> bool {
+    pub(super) fn cleanup_window_token(
+        &self,
+        token: &nndesk_application::WindowInstanceToken,
+    ) -> bool {
         if let Some(instance) = ActivationWindowInstance::from_token(token) {
             return self.confirm_cleanup(instance);
         }

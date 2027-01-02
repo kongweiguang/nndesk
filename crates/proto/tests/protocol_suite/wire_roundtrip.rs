@@ -15,8 +15,8 @@ use nndesk_proto::{
     MAX_VIDEO_PAYLOAD_BYTES, ModifierFlags, MouseButton, NormalizedCoord, PROTOCOL_ALPN,
     PROTOCOL_VERSION, PortForwardFrame, ProtocolError, ReliableInputEvent, RemotePowerAction,
     RemoteTerminalFrame, StreamNegotiation, SystemControlKind, VIDEO_FRAME_HEADER_SIZE,
-    VideoFrameHeader, WireVideoCodec, compute_frame_delay_ms, protocol::bulk::compute_blake3,
-    decode_bulk_frame, decode_control_frame, encode_bulk_frame, encode_control_frame,
+    VideoFrameHeader, WireVideoCodec, compute_frame_delay_ms, decode_bulk_frame,
+    decode_control_frame, encode_bulk_frame, encode_control_frame, protocol::bulk::compute_blake3,
     try_decode_control_frame,
 };
 use uuid::Uuid;

@@ -1,7 +1,8 @@
 //! 应用编辑等待必须与真实写入结果保持一致。
 //! @author kongweiguang
 
-#[path = "../../src/ui_bridge_app_edit_wait.rs"]
+#[allow(clippy::module_inception)]
+#[path = "../../src/ui_bridge/account_apps/app_edit_wait.rs"]
 mod app_edit_wait;
 
 use std::{

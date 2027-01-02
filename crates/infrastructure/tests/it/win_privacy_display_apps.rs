@@ -17,11 +17,10 @@ use nndesk_application::ports::system::{
 };
 use nndesk_domain::PrivacyScreenMode;
 use nndesk_infrastructure::{
-    DisplayModeCandidate, DisplayRestoreTracker, MAX_DISCOVERED_APPS,
-    SystemControlAdapter, compute_relative_dpi_scale,
-    discover_apps_from_dirs, filter_and_sort_display_modes, infer_app_icon_key,
-    linux_host_capabilities, mac_host_capabilities, select_closest_physical_mode,
-    validate_launch_path, windows_host_capabilities,
+    DisplayModeCandidate, DisplayRestoreTracker, MAX_DISCOVERED_APPS, SystemControlAdapter,
+    compute_relative_dpi_scale, discover_apps_from_dirs, filter_and_sort_display_modes,
+    infer_app_icon_key, linux_host_capabilities, mac_host_capabilities,
+    select_closest_physical_mode, validate_launch_path, windows_host_capabilities,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

@@ -11,8 +11,6 @@ pub(crate) mod media_ops;
 #[path = "host_proactive_push.rs"]
 mod proactive_push;
 
-#[cfg(test)]
-pub(crate) use dispatch::{ExplicitSwitchArgs, run_locked_explicit_display_switch};
 pub(crate) use dispatch::{
     TrackedSystemAckRequest, enqueue_system_control_ack, send_system_control_ack,
     send_system_control_ack_tracked,

@@ -26,7 +26,10 @@ use crate::capture::linux_session::{
 static REQUEST_TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// 按 XDG Portal 规范由当前 D-Bus 唯一名和 `handle_token` 预测 `Request` 对象路径。
-pub(super) fn build_predicted_request_path(conn: &Connection, handle_token: &str) -> Result<String, AppError> {
+pub(super) fn build_predicted_request_path(
+    conn: &Connection,
+    handle_token: &str,
+) -> Result<String, AppError> {
     let unique = conn
         .unique_name()
         .ok_or_else(|| AppError::Media("D-Bus 连接尚未分配 unique_name".to_owned()))?;
@@ -43,7 +46,9 @@ pub(super) fn next_unique_token(prefix: &str) -> String {
 }
 
 /// 从 `Start` 响应字典解析 `streams: a(ua{sv})` 并按显示器坐标 `(pos_x, pos_y)` 稳定排序。
-pub(super) fn parse_portal_streams(results: &HashMap<String, OwnedValue>) -> Vec<WaylandPortalStreamInfo> {
+pub(super) fn parse_portal_streams(
+    results: &HashMap<String, OwnedValue>,
+) -> Vec<WaylandPortalStreamInfo> {
     let Some(raw_streams) = results.get("streams") else {
         return Vec::new();
     };
@@ -148,7 +153,10 @@ pub(super) fn load_restore_token_from_disk(path: &std::path::Path) -> Option<Str
 }
 
 /// 将新 `restore_token` 以 `0o600` 最小权限持久化到磁盘。
-pub(super) fn save_restore_token_to_disk(path: &std::path::Path, token: &str) -> std::io::Result<()> {
+pub(super) fn save_restore_token_to_disk(
+    path: &std::path::Path,
+    token: &str,
+) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     if let Some(parent) = path.parent() {
@@ -160,7 +168,10 @@ pub(super) fn save_restore_token_to_disk(path: &std::path::Path, token: &str) ->
 }
 
 /// 按显示器 ID 选择目标 PipeWire 流索引，未命中时回退第 0 个流。
-pub(super) fn select_stream_index(streams: &[WaylandPortalStreamInfo], display_id: Option<u16>) -> usize {
+pub(super) fn select_stream_index(
+    streams: &[WaylandPortalStreamInfo],
+    display_id: Option<u16>,
+) -> usize {
     if let Some(id) = display_id
         && let Some(idx) = streams.iter().position(|s| s.display_id == id)
     {

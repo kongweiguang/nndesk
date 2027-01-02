@@ -14,7 +14,9 @@ use nndesk_protocol::DisplayDescriptor;
 use nndesk_transport::{AbrController, IrohPeerTransport, RelayCapPolicy};
 use tokio_util::sync::CancellationToken;
 
-use crate::{host_ext_handlers::WebRtcSessionSlot, session_pumps::subordinate::SubordinateDisplayMap};
+use crate::{
+    host_ext_handlers::WebRtcSessionSlot, session_pumps::subordinate::SubordinateDisplayMap,
+};
 
 /// 将协议层 `DisplayDescriptor` 还原为注入器所需的 `DisplayInfo` 快照，供多会话同步输入边界。
 pub(super) fn descriptors_to_display_infos(descriptors: &[DisplayDescriptor]) -> Vec<DisplayInfo> {

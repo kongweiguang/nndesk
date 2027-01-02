@@ -192,8 +192,7 @@ pub(super) fn set_mac_system_caps_lock(enabled: bool) {
             &mut connect,
         );
         if open_rc == 0 {
-            let set_rc =
-                io_hid_set_modifier_lock_state(connect, K_IO_HID_CAPS_LOCK_STATE, enabled);
+            let set_rc = io_hid_set_modifier_lock_state(connect, K_IO_HID_CAPS_LOCK_STATE, enabled);
             if set_rc != 0 {
                 tracing::warn!(
                     rc = set_rc,
@@ -213,15 +212,12 @@ pub(super) fn set_mac_system_caps_lock(enabled: bool) {
     }
 }
 
-
 /// 将纯计划映射为 CoreGraphics 事件类型和创建事件所需的物理按钮。
 pub(super) fn mouse_event_type(plan: &MouseEventPlan) -> (u32, u32) {
     let cg_button = match plan.button {
         MouseButton::Left => K_CG_MOUSE_BUTTON_LEFT,
         MouseButton::Right => K_CG_MOUSE_BUTTON_RIGHT,
-        MouseButton::Middle | MouseButton::Back | MouseButton::Forward => {
-            K_CG_MOUSE_BUTTON_CENTER
-        }
+        MouseButton::Middle | MouseButton::Back | MouseButton::Forward => K_CG_MOUSE_BUTTON_CENTER,
     };
     let event_type = match plan.kind {
         MouseEventKind::Moved => K_CG_EVENT_MOUSE_MOVED,

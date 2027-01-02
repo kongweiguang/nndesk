@@ -18,9 +18,7 @@ use tokio::sync::watch;
 use super::fixtures::{NoopEncoder, RecordingCapturer, make_loop_state, make_pending};
 use crate::pipeline::{
     cursor_mailbox::{CursorMailbox, CursorModeControl},
-    host_runner::{
-        HostLoopContext, loop_state::PendingSwitchRollbackCapturer, run_host_loop,
-    },
+    host_runner::{HostLoopContext, loop_state::PendingSwitchRollbackCapturer, run_host_loop},
     should_accept_confirmed_display_frame,
     still_keepalive::SharedHostCounters,
 };

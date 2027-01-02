@@ -9,8 +9,8 @@ use std::{
 };
 
 use nndesk_infrastructure::{
-    HostAudioMuteBaseline, InfraError, SystemControlAdapter,
-    apply_host_mute_endpoints, dedup_host_audio_endpoints,
+    HostAudioMuteBaseline, InfraError, SystemControlAdapter, apply_host_mute_endpoints,
+    dedup_host_audio_endpoints,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

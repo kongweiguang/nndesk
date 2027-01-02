@@ -8,13 +8,6 @@
 #[path = "host_pumps_aux.rs"]
 mod aux;
 
-#[cfg(test)]
-pub(crate) use aux::{
-    AbrExhaustedSettlement, AbrSwitchConfirmArgs, RuntimeDisplayRecoveryReconcileArgs,
-    apply_abr_exhausted_settlement, run_locked_abr_display_switch_confirm,
-    run_locked_abr_display_switch_confirmed, run_locked_abr_display_switch_exhausted,
-    run_locked_runtime_display_recovery_reconcile,
-};
 pub(super) use aux::{
     AbrLoopArgs, ClipboardTxArgs, DatagramRxArgs, spawn_abr_loop_task, spawn_audio_tx_task,
     spawn_clipboard_tx_task, spawn_cursor_publisher, spawn_datagram_rx_task,

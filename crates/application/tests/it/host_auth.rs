@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use crate::support::{MemoryBulkStream, MemoryEndpoint};
 use chrono::{Duration as ChronoDuration, Utc};
 use nndesk_application::{
     AppError, AuthMethod, CodecCapabilities, ControlMessage, DefaultHostAuthVerifier,
@@ -24,7 +25,6 @@ use nndesk_domain::{
     DomainErrorCode, EndpointIdentity, PortForwardDirection, PortMappingRule, PortProtocol,
     StreamProfile, TransferState,
 };
-use crate::support::{MemoryBulkStream, MemoryEndpoint};
 use uuid::Uuid;
 
 fn peer_id(tag: &str) -> EndpointIdentity {

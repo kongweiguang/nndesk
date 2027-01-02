@@ -14,8 +14,8 @@ use nndesk_protocol::AppLaunchStatus as Launch;
 
 use super::super::HostSessionRecord;
 use super::{
-    Message, SESSION_CLOSE_CONFIRM_GRACE, Session, activation, desktop,
-    release_input_then_cleanup, viewport,
+    Message, SESSION_CLOSE_CONFIRM_GRACE, Session, activation, desktop, release_input_then_cleanup,
+    viewport,
 };
 
 const RESUME_MEMORY_LIMIT: usize = 256;
@@ -32,7 +32,11 @@ fn resume_key(record: &HostSessionRecord, app: &str) -> String {
 
 /// 记住已验证附着的窗口令牌：同一应用可能同时控制多个顶层窗口，全部留存才能在一扇关闭后
 /// 继续保留其余幸存窗口，而不是退回选窗。
-pub(super) fn remember_resume_window(record: &HostSessionRecord, app: &str, token: WindowInstanceToken) {
+pub(super) fn remember_resume_window(
+    record: &HostSessionRecord,
+    app: &str,
+    token: WindowInstanceToken,
+) {
     let memory = RESUME_MEMORY.get_or_init(|| Mutex::new(VecDeque::new()));
     let key = resume_key(record, app);
     let mut entries = memory.lock().unwrap_or_else(|error| error.into_inner());
@@ -44,7 +48,10 @@ pub(super) fn remember_resume_window(record: &HostSessionRecord, app: &str, toke
 }
 
 /// 返回该应用全部记忆令牌（最近附着优先），供重连时恢复所有仍幸存且已验证的窗口。
-pub(super) fn lookup_resume_windows(record: &HostSessionRecord, app: &str) -> Vec<WindowInstanceToken> {
+pub(super) fn lookup_resume_windows(
+    record: &HostSessionRecord,
+    app: &str,
+) -> Vec<WindowInstanceToken> {
     let memory = RESUME_MEMORY.get_or_init(|| Mutex::new(VecDeque::new()));
     let key = resume_key(record, app);
     memory

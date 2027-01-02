@@ -176,7 +176,10 @@ impl SubordinateDisplayMap {
 
     /// 三路重建唯一的候选提交入口，按 runner、配置和任务所有权三元组返回明确结果。
     /// 提交成功先串行 rebalance 再放行注册屏障；过期候选先销毁再按代次核对是否恢复旧副屏租约。
-    pub(super) async fn submit_candidate(&self, submission: CandidateSubmission) -> CandidateCommitOutcome {
+    pub(super) async fn submit_candidate(
+        &self,
+        submission: CandidateSubmission,
+    ) -> CandidateCommitOutcome {
         let CandidateSubmission {
             display_id,
             expected_runner_generation,

@@ -20,12 +20,11 @@ use std::{
 use nndesk_domain::SessionId;
 use nndesk_media::{AtomicLatestFrameSlot, frame_pool::DecodedSurface};
 
+type SurfaceSlotMap = HashMap<(SessionId, u16), Arc<AtomicLatestFrameSlot<DecodedSurface>>>;
+
 /// 全局按 `(SessionId, display_id)` 隔离的零拷贝解码表面帧槽注册表。
-fn surface_slot_registry()
--> &'static Mutex<HashMap<(SessionId, u16), Arc<AtomicLatestFrameSlot<DecodedSurface>>>> {
-    static REGISTRY: OnceLock<
-        Mutex<HashMap<(SessionId, u16), Arc<AtomicLatestFrameSlot<DecodedSurface>>>>,
-    > = OnceLock::new();
+fn surface_slot_registry() -> &'static Mutex<SurfaceSlotMap> {
+    static REGISTRY: OnceLock<Mutex<SurfaceSlotMap>> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -85,18 +84,16 @@ pub(crate) enum SurfaceDispatchOutcome {
     /// 已通过原生 GPU 零拷贝表面完成上屏，UI 仅需在镂空态或分辨率变化时刷新外壳。
     PresentedNative {
         frame_seq: u64,
-        #[allow(dead_code)]
         resolution: (u32, u32),
-        #[allow(dead_code)]
         state_changed: bool,
     },
+    /// macOS 零拷贝 `CVPixelBuffer` 交由 `RemoteSessionView::push_mac_pixel_buffer` 直通 Metal。
+    #[cfg(target_os = "macos")]
+    PresentedMac(nndesk_media::frame_pool::MacPixelBufferSurface),
     /// 需回退至既有 `DecodedFrame` BGRA8 `RenderImage` 路径（OpenH264 / 跨设备纹理 / 无头 / 截屏）。
     FallbackCpu(nndesk_application::ports::media::DecodedFrame),
     /// 原生表面拒绝当前帧且未携带 CPU 像素缓冲（如跨设备 GPU 纹理），等待下一帧或软解降级。
-    SkippedNative {
-        #[allow(dead_code)]
-        state_changed: bool,
-    },
+    SkippedNative { state_changed: bool },
 }
 
 impl WindowNativeSurfaceState {
@@ -156,16 +153,9 @@ impl WindowNativeSurfaceState {
             }
             #[cfg(target_os = "macos")]
             DecodedSurface::GpuMac(mac) => {
-                let res = (mac.width, mac.height);
-                let state_changed = !self.native_active || self.last_resolution != res;
                 self.native_active = true;
-                self.last_resolution = res;
-                // 待 `RemoteSessionView::push_mac_pixel_buffer` 转发方法合入后直接送入 Metal `paint_surface`。
-                SurfaceDispatchOutcome::PresentedNative {
-                    frame_seq: mac.frame_seq,
-                    resolution: res,
-                    state_changed,
-                }
+                self.last_resolution = (mac.width, mac.height);
+                SurfaceDispatchOutcome::PresentedMac(mac)
             }
             #[cfg(windows)]
             DecodedSurface::GpuWin(win) => {

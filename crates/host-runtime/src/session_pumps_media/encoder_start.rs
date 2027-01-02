@@ -5,8 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use nndesk_application::{
-    AppError, CodecCapabilities, StreamNegotiation,
-    ports::media::EncoderConfig,
+    AppError, CodecCapabilities, StreamNegotiation, ports::media::EncoderConfig,
     resolve_h264_profile_hint,
 };
 use nndesk_domain::{StreamProfile, TransportPathKind, VideoCodecKind};
@@ -16,7 +15,9 @@ use nndesk_media::{
 use nndesk_transport::{AbrConfig, AbrController, IrohPeerTransport};
 
 use super::vram;
-use crate::{host_net_diag::default_platform_capture_backend_label, session_pumps::SessionPumpDeps};
+use crate::{
+    host_net_diag::default_platform_capture_backend_label, session_pumps::SessionPumpDeps,
+};
 
 /// 构造绑定到指定显示槽位的 Wave B 静止无损补帧链路健康探测钩子。
 pub(crate) fn build_still_refinement_link_probe(

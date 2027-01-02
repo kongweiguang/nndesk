@@ -14,12 +14,11 @@ use nndesk_application::ports::audio::AudioEndpointPort;
 use nndesk_domain::{AudioDeviceBrief, PrivacyScreenMode};
 use nndesk_infrastructure::{
     AudioEndpointBackend, CaptureEndpointInfo, DefaultCaptureSnapshot, InfraError,
-    LLKHF_INJECTED_FLAG, PhysicalEmergencyHotkeyTracker, SystemControlAdapter,
-    VK_LCONTROL_CODE, VK_LMENU_CODE, VK_P_CODE, VirtualAudioFamily,
-    WindowsAudioEndpointManager, audio_endpoint_state_path, classify_virtual_audio_family,
-    classify_virtual_microphone_rank, deduplicate_audio_device_briefs,
-    enumerate_paired_virtual_mic_devices, resolve_paired_virtual_mic_devices,
-    select_best_virtual_microphone,
+    LLKHF_INJECTED_FLAG, PhysicalEmergencyHotkeyTracker, SystemControlAdapter, VK_LCONTROL_CODE,
+    VK_LMENU_CODE, VK_P_CODE, VirtualAudioFamily, WindowsAudioEndpointManager,
+    audio_endpoint_state_path, classify_virtual_audio_family, classify_virtual_microphone_rank,
+    deduplicate_audio_device_briefs, enumerate_paired_virtual_mic_devices,
+    resolve_paired_virtual_mic_devices, select_best_virtual_microphone,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

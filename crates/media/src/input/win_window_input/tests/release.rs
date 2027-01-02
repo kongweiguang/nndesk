@@ -8,7 +8,10 @@ use super::{fixtures::*, *};
 #[test]
 fn held_drag_rebinds_only_for_same_window_identity_and_binding() {
     let mut engine = WindowInputEngine::default();
-    let key = match resolve_win_key(30, None) { Some(v) => v, None => panic!("valid scancode 30") };
+    let key = match resolve_win_key(30, None) {
+        Some(v) => v,
+        None => panic!("valid scancode 30"),
+    };
     engine.keys.insert(key);
     engine.buttons.insert(MouseButton::Left);
     engine.held = Some(HeldInput {
@@ -43,7 +46,13 @@ fn held_drag_rebinds_only_for_same_window_identity_and_binding() {
     assert!(!engine.rebind_binding(rebind(1001, 8)));
     assert!(engine.rebind_binding(rebind(1001, 9)));
     assert_eq!(engine.held_target(), Some((7, 4, 5)));
-    assert_eq!(match engine.held { Some(h) => h.handle, None => panic!("expected held") }, 1001);
+    assert_eq!(
+        match engine.held {
+            Some(h) => h.handle,
+            None => panic!("expected held"),
+        },
+        1001
+    );
     assert!(engine.keys.contains(&key) && engine.buttons.contains(&MouseButton::Left));
 }
 
@@ -108,7 +117,10 @@ fn coordinator_rebind_preserves_held_input_without_transition_release() {
 #[test]
 fn failed_release_preserves_ledger_until_retry_succeeds() {
     let mut engine = WindowInputEngine::default();
-    engine.keys.insert(match resolve_win_key(30, None) { Some(v) => v, None => panic!("valid scancode 30") });
+    engine.keys.insert(match resolve_win_key(30, None) {
+        Some(v) => v,
+        None => panic!("valid scancode 30"),
+    });
     engine.buttons.insert(MouseButton::Left);
     assert!(
         engine
@@ -127,7 +139,6 @@ fn failed_release_preserves_ledger_until_retry_succeeds() {
     assert!(engine.keys.is_empty() && engine.buttons.is_empty());
     assert!(!engine.retry);
 }
-
 
 /// 首次、二次和 worker 最终校验的几何变化都不得丢释放；瞬时失败必须补偿到账本归零。
 #[test]
@@ -170,7 +181,6 @@ fn geometry_changed_at_every_release_check_still_releases_and_zeroes_ledger() {
     }
 }
 
-
 /// 键盘和鼠标释放必须实际经过初始、二次及 worker 三个检查点，失败后确定性补偿到账本归零。
 #[test]
 fn send_checkpoints_preserve_releases_coordinates_and_compensation() {
@@ -191,9 +201,15 @@ fn send_checkpoints_preserve_releases_coordinates_and_compensation() {
             let system = Arc::new(ScriptedSystem::new(rect, failure_at));
             let desktop = system.desktop;
             let expected_mouse = if mouse && failure_at < 3 {
-                match absolute_from_pixel((120, 240), desktop) { Some(v) => v, None => panic!("valid pixel") }
+                match absolute_from_pixel((120, 240), desktop) {
+                    Some(v) => v,
+                    None => panic!("valid pixel"),
+                }
             } else {
-                match map_point(rect, pos, desktop) { Some((_, abs)) => abs, None => panic!("valid map_point") }
+                match map_point(rect, pos, desktop) {
+                    Some((_, abs)) => abs,
+                    None => panic!("valid map_point"),
+                }
             };
             let event = if mouse {
                 Event::Button {

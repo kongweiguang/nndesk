@@ -48,10 +48,14 @@ fn capslock_release_emits_only_keyup_and_retains_ledger_on_failure() {
     assert_eq!(caps_rows[0].2, NNDESK_INJECTED_EXTRA_INFO);
 
     let mut retried_batch = Vec::new();
-    assert!(release(&mut keys, &mut buttons, |batch| {
-        retried_batch = batch;
-        Ok(())
-    }).is_ok(), "失败保留账本后重试应成功");
+    assert!(
+        release(&mut keys, &mut buttons, |batch| {
+            retried_batch = batch;
+            Ok(())
+        })
+        .is_ok(),
+        "失败保留账本后重试应成功"
+    );
     assert!(keys.is_empty() && buttons.is_empty());
     let retried_rows = decode_keyboard_batch(&retried_batch);
     assert_eq!(retried_rows.len(), ALL_MODIFIER_KEYS.len() + 1);
@@ -81,9 +85,12 @@ fn failed_edges_and_release_batch_remain_retryable() {
     assert!(commit(&mut buttons, button, false, failed()).is_err());
     assert!(release(&mut keys, &mut buttons, |_| failed()).is_err());
     assert!(keys.contains(&key) && buttons.contains(&button));
-    assert!(release(&mut keys, &mut buttons, |batch| {
-        assert_eq!(batch.len(), ALL_MODIFIER_KEYS.len() + 2);
-        Ok(())
-    }).is_ok());
+    assert!(
+        release(&mut keys, &mut buttons, |batch| {
+            assert_eq!(batch.len(), ALL_MODIFIER_KEYS.len() + 2);
+            Ok(())
+        })
+        .is_ok()
+    );
     assert!(keys.is_empty() && buttons.is_empty());
 }

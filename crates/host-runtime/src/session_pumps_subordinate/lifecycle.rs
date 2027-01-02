@@ -486,4 +486,3 @@ pub(super) async fn stop_entry(mut entry: SubordinateEntry, deadline: ShutdownDe
         handle.abort();
     }
 }
-

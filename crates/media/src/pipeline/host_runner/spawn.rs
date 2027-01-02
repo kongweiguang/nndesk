@@ -27,7 +27,8 @@ use crate::{
     pipeline::{
         HighResTimerGuard,
         cursor_mailbox::{CursorMailbox, CursorModeControl},
-        elevate_current_thread_priority, host_recovery::HostEncoderFailure,
+        elevate_current_thread_priority,
+        host_recovery::HostEncoderFailure,
         still_keepalive::SharedHostCounters,
     },
 };

@@ -14,8 +14,8 @@ use super::{
     loop_state::HostLoopState, pin_reconfigure_to_captured_dimensions, target_frame_interval,
 };
 use crate::pipeline::{
-    PendingDisplaySwitch, cancel_pending_display_switch,
-    cursor_mailbox::apply_cursor_capture_mode, register_pending_display_switch,
+    PendingDisplaySwitch, cancel_pending_display_switch, cursor_mailbox::apply_cursor_capture_mode,
+    register_pending_display_switch,
 };
 
 impl HostLoopState {

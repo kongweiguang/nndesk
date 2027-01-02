@@ -10,12 +10,11 @@
 //!
 //! @author kongweiguang
 
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::atomic::Ordering;
 
 use nndesk_infrastructure::{HostHardwareCodecDto, HostHardwareCodecModeDto};
 use nndesk_media::{
     CodecProbeReport, HardwareCodecGuardState, IsolatedCodecProbeOutcome,
-    is_hardware_codec_disabled_by_cli, is_hardware_codec_disabled_by_env,
     platform_supports_hardware_codecs,
 };
 
@@ -273,11 +272,9 @@ pub(super) fn converge_software_runtime(host: &HeadlessHostRuntime) {
 }
 
 mod reprobe;
+pub(crate) use reprobe::{apply_hardware_codec_preference, reprobe_hardware_codecs_and_refresh};
 pub use reprobe::{
     apply_hardware_codec_reprobe_report, apply_hardware_codec_reprobe_report_for_platform,
-};
-pub(crate) use reprobe::{
-    apply_hardware_codec_preference, reprobe_hardware_codecs_and_refresh,
 };
 
 #[cfg(test)]

@@ -9,17 +9,16 @@ use nndesk_application::AppError;
 use nndesk_domain::CursorCaptureMode;
 use tracing::warn;
 
+use super::{capturer_display_confirmed, loop_state::HostLoopState};
 #[cfg(windows)]
 use super::{
     is_degradable_dxgi_capture_failure, loop_state::PendingSwitchRollbackCapturer,
     should_reselect_previous_after_switch_error,
 };
-use super::{capturer_display_confirmed, loop_state::HostLoopState};
 #[cfg(windows)]
 use crate::frame_pool::FrameBufferPool;
 use crate::pipeline::{
-    PendingDisplaySwitch, is_pending_display_switch_expired,
-    should_accept_confirmed_display_frame,
+    PendingDisplaySwitch, is_pending_display_switch_expired, should_accept_confirmed_display_frame,
 };
 
 impl HostLoopState {

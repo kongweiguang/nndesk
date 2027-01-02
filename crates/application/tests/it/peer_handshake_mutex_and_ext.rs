@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::support::{MemoryEndpoint, MemoryPeerTransport};
 use chrono::Utc;
 use nndesk_application::{
     AppError, AuthMethod, BulkChannelKind, CodecCapabilities, ControlMessage,
@@ -27,7 +28,6 @@ use nndesk_application::{
 };
 use nndesk_domain::{AccessMode, AccessPolicy, DeviceOs, EndpointIdentity, StreamProfile};
 use nndesk_protocol::{DatagramPacket, VideoFrameHeader};
-use crate::support::{MemoryEndpoint, MemoryPeerTransport};
 
 fn endpoint_id(tag: &str) -> EndpointIdentity {
     EndpointIdentity::parse(format!("nndesk_mutex_{tag}_0123456789")).expect("valid endpoint")

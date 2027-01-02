@@ -25,10 +25,7 @@ use windows::{
     core::Interface,
 };
 
-use super::{
-    DxgiScreenCapturer,
-    identity::query_display_rotation,
-};
+use super::{DxgiScreenCapturer, identity::query_display_rotation};
 use crate::capture::{
     hdr_policy::should_mark_hdr_tonemap_unavailable,
     rotation::{DisplayRotation, rotate_bgra_cpu, rotated_dimensions},
@@ -66,7 +63,6 @@ pub(super) enum AcquiredStep<T> {
 
 /// 连续 `AccessLost` / 桌面切换期间触发显示器唤醒脉冲的最小冷却间隔，防高频重复注入。
 const RUNTIME_WAKE_COOLDOWN: Duration = Duration::from_secs(1);
-
 
 impl DxgiScreenCapturer {
     /// 公共抓取调度：获取桌面帧、提取光标与 upright 脏区，并在需要时执行 GPU 旋转。

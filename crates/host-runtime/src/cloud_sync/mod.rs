@@ -20,10 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nndesk_application::{
-    HostSessionOrchestrator,
-    ports::storage::SecretVault,
-};
+use nndesk_application::{HostSessionOrchestrator, ports::storage::SecretVault};
 use nndesk_domain::{AccessPolicy, EndpointIdentity};
 use nndesk_infrastructure::{EncryptedSecretVault, cloud::server_client::ServerApiClient};
 use nndesk_transport::{IrohTransportEndpoint, RelayPolicy};
@@ -31,7 +28,6 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::shared_peer::resolve_effective_device_name;
-
 
 /// 与桌面端共用的加密 Vault 账号会话存储键名，确保身份移交后可直接恢复登录态。
 pub const HOST_ACCOUNT_SESSION_VAULT_KEY: &str = "nndesk/account/session/v1";
@@ -398,7 +394,6 @@ impl HostCloudSyncManager {
             .map_err(|err| format!("清除服务 Vault 云端会话失败：{err}"))?;
         policy_res
     }
-
 }
 
 /// 逐字段比对云端账号会话是否完全一致，用于避免未变更会话触发冗余注册与中继重绑。

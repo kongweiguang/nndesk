@@ -14,7 +14,6 @@ use super::ffi::{
     SPA_VIDEO_FORMAT_BGRX, SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_RGBX, SpaPod,
 };
 
-
 /// 解析后的 SPA Raw Video 格式摘要。
 pub(super) struct ParsedSpaVideoFormat {
     pub(super) format: u32,
@@ -182,7 +181,11 @@ impl SpaPodBuilder {
 }
 
 /// 构造 `SPA_PARAM_EnumFormat` 视频协商 POD，优先请求 `BGRA`/`BGRx` 并兼容 `RGBA`/`RGBx`。
-pub(super) fn build_enum_video_format_pod(preferred_w: u32, preferred_h: u32, target_fps: u32) -> Vec<u64> {
+pub(super) fn build_enum_video_format_pod(
+    preferred_w: u32,
+    preferred_h: u32,
+    target_fps: u32,
+) -> Vec<u64> {
     let mut b = SpaPodBuilder::new(512);
     let obj = b.begin_object(SPA_TYPE_OBJECT_FORMAT, SPA_PARAM_ENUM_FORMAT);
     b.add_prop_id(SPA_FORMAT_MEDIA_TYPE, SPA_MEDIA_TYPE_VIDEO);

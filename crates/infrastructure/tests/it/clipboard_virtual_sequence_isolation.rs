@@ -2,11 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    error::Error,
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{error::Error, path::PathBuf, sync::Arc};
 
 use super::support::DelegatingClipboardBackend;
 use nndesk_application::ports::system::{ClipboardPayload, ClipboardPort};
@@ -77,7 +73,9 @@ async fn read_without_dedup_still_honors_per_port_and_backend_virtual_guards() -
     assert_eq!(mem_port.peek_last_polled_sequence(), Some(PER_PORT_SEQ));
 
     // 2. 后端显式覆盖 `is_own_virtual_sequence(seq)` 时，`read()` 未经 `note_external_clipboard_write` 也必须拦截。
-    let own_backend = Arc::new(DelegatingClipboardBackend::with_own_virtual_seq(BACKEND_OWN_SEQ));
+    let own_backend = Arc::new(DelegatingClipboardBackend::with_own_virtual_seq(
+        BACKEND_OWN_SEQ,
+    ));
     let own_port =
         SystemClipboardPort::with_backend(Arc::clone(&own_backend) as Arc<dyn ClipboardBackend>);
     own_backend.inner.simulate_change_sequence(BACKEND_OWN_SEQ);

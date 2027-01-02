@@ -14,9 +14,9 @@ use nndesk_application::{
 use nndesk_infrastructure::{
     DataDirLayout, EncryptedSecretVault, HOST_INSTALL_SERVICE_ARG, HOST_SETUP_STEAM_AUDIO_ARG,
     HOST_SETUP_VDD_ARG, HOST_UNINSTALL_SERVICE_ARG, InfraError, LocalSealedKeyFileProvider,
-    WindowsServiceConfig, find_bundled_vdd_dir, install_or_update_windows_service, setup_bundled_vdd_driver,
-    setup_steam_virtual_audio, uninstall_managed_vdd_driver, uninstall_windows_service,
-    write_elevated_op_diagnostic,
+    WindowsServiceConfig, find_bundled_vdd_dir, install_or_update_windows_service,
+    setup_bundled_vdd_driver, setup_steam_virtual_audio, uninstall_managed_vdd_driver,
+    uninstall_windows_service, write_elevated_op_diagnostic,
 };
 use tracing::{info, warn};
 

@@ -466,7 +466,6 @@ impl LiveViewerSession {
             w.notify_one();
         }
     }
-
 }
 
 /// 从 GPUI `RenderImage` 按需导出 `DecodedFrame` 像素快照。

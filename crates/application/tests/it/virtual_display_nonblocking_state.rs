@@ -3,7 +3,6 @@
 //! @author kongweiguang
 
 #[allow(dead_code)]
-#[allow(dead_code)]
 use std::{
     sync::{
         Arc, Condvar, Mutex,

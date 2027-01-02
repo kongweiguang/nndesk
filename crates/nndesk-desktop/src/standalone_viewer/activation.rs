@@ -100,7 +100,12 @@ impl Actor {
     }
 
     /// 仅清除与指定目标和代次完全一致的待确认激活，供暂停或聚焦确认使用。
-    pub(super) fn clear_pending_target(&mut self, shell: SessionId, window_id: u64, generation: u64) {
+    pub(super) fn clear_pending_target(
+        &mut self,
+        shell: SessionId,
+        window_id: u64,
+        generation: u64,
+    ) {
         if self.pending_activation.is_some_and(|pending| {
             pending.shell == shell
                 && pending.window_id == window_id

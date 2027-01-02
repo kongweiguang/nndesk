@@ -9,7 +9,12 @@ mod pump;
 #[path = "windowing_sessions/transfer.rs"]
 mod transfer;
 
-use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui_kit::{
     App, AppContext as _, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowOptions,
@@ -20,14 +25,7 @@ use nndesk_domain::{DeviceId, SessionId};
 use nndesk_ui::RemoteSessionView;
 use tracing::warn;
 
-pub(super) use transfer::{
-    format_file_transfer_window_title, format_session_window_title,
-    open_or_focus_file_transfer_window, refresh_all_session_titles_and_notify,
-    refresh_all_transfer_windows,
-};
-use super::{
-    SESSION_HEIGHT, SESSION_MIN_HEIGHT, SESSION_MIN_WIDTH, SESSION_WIDTH, WindowRegistry,
-};
+use super::{SESSION_HEIGHT, SESSION_MIN_HEIGHT, SESSION_MIN_WIDTH, SESSION_WIDTH, WindowRegistry};
 use crate::{
     desktop_prefs::DesktopPrefsManager,
     runtime::DesktopRuntime,
@@ -37,6 +35,11 @@ use crate::{
     },
     viewer_session::LiveViewerSession,
     win_window_ops::{SessionWindowTarget, is_session_window_in_mini_mode},
+};
+pub(super) use transfer::{
+    format_file_transfer_window_title, format_session_window_title,
+    open_or_focus_file_transfer_window, refresh_all_session_titles_and_notify,
+    refresh_all_transfer_windows,
 };
 
 /// 会话窗口尺寸幂等落盘参数包，消除长位置参数列表。

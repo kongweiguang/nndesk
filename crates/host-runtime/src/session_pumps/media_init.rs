@@ -12,7 +12,9 @@ use nndesk_application::{
     },
 };
 use nndesk_domain::{AccessMode, PrivacyScreenMode};
-use nndesk_media::{FrameBufferPool, HostEncoderRecoveryReceiver, HostMediaConfig, HostMediaRunner};
+use nndesk_media::{
+    FrameBufferPool, HostEncoderRecoveryReceiver, HostMediaConfig, HostMediaRunner,
+};
 use nndesk_transport::IrohPeerTransport;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;

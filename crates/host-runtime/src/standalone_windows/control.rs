@@ -426,5 +426,4 @@ impl Session {
             activation::cancel_activation(current.request_id);
         }
     }
-
 }

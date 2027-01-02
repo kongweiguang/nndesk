@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use crate::support::MemoryEndpoint;
 use nndesk_application::{
     AppError, ApplicationTaskExecutor, ShutdownDeadline, TokioTaskExecutor,
     ViewerSessionOrchestrator,
@@ -17,7 +18,6 @@ use nndesk_domain::{
     AccessMode, DomainErrorCode, EndpointIdentity, SessionGeneration, StreamProfile,
     TelemetrySnapshot, TransportPathKind,
 };
-use crate::support::MemoryEndpoint;
 
 /// 用同一份快照模拟新旧格式，保证缺少诊断时只清空该字段，保留已观测的路径。
 #[test]

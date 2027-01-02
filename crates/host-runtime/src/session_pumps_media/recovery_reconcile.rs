@@ -4,7 +4,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use nndesk_application::{HostSessionOrchestrator, SessionTopologySyncState, ports::media::InputInjector};
+use nndesk_application::{
+    HostSessionOrchestrator, SessionTopologySyncState, ports::media::InputInjector,
+};
 use nndesk_domain::SessionId;
 use nndesk_media::HostMediaRunner;
 use nndesk_transport::IrohPeerTransport;

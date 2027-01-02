@@ -114,7 +114,10 @@ pub(crate) fn spawn_hot_profile_update_op(
 }
 
 /// 连接配置仅保存总量，由同步路径统一下发单屏参数。
-pub(super) async fn apply_hot_profile_update(ctx: &Arc<ControlContext>, update: &HostProfileUpdate) {
+pub(super) async fn apply_hot_profile_update(
+    ctx: &Arc<ControlContext>,
+    update: &HostProfileUpdate,
+) {
     let profile = &update.tx.candidate_profile;
     let cursor_change_requested = ctx
         .subordinate_runners

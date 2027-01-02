@@ -132,7 +132,6 @@ async fn restore_vault_secret(vault: &EncryptedSecretVault, key: &str, prev: Opt
     }
 }
 
-
 /// 按 `Vault 凭据 -> host_runtime_prefs.json -> settings.toml` 顺序落盘，任一步失败即逆序尽力回滚。
 pub(super) async fn persist_patch_files(
     host: &HeadlessHostRuntime,
@@ -265,7 +264,7 @@ pub(super) async fn persist_patch_files(
     let settings = if settings_dirty {
         match host
             .settings_store
-            .save_if_revision_matches(&candidate_settings, expected_rev)
+            .save_if_revision_matches(candidate_settings, expected_rev)
             .await
         {
             Ok(saved) => saved,

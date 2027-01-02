@@ -51,14 +51,15 @@ pub(super) struct PaBufferAttr {
 }
 
 pub(super) type PaThreadedMainloopNewFn = unsafe extern "C" fn() -> *mut PaThreadedMainloop;
-pub(super) type PaThreadedMainloopGetApiFn = unsafe extern "C" fn(*mut PaThreadedMainloop) -> *mut c_void;
+pub(super) type PaThreadedMainloopGetApiFn =
+    unsafe extern "C" fn(*mut PaThreadedMainloop) -> *mut c_void;
 pub(super) type PaThreadedMainloopStartFn = unsafe extern "C" fn(*mut PaThreadedMainloop) -> c_int;
 pub(super) type PaThreadedMainloopStopFn = unsafe extern "C" fn(*mut PaThreadedMainloop);
 pub(super) type PaThreadedMainloopFreeFn = unsafe extern "C" fn(*mut PaThreadedMainloop);
 pub(super) type PaThreadedMainloopLockFn = unsafe extern "C" fn(*mut PaThreadedMainloop);
 pub(super) type PaThreadedMainloopUnlockFn = unsafe extern "C" fn(*mut PaThreadedMainloop);
 pub(super) type PaThreadedMainloopWaitFn = unsafe extern "C" fn(*mut PaThreadedMainloop);
-pub(super) pub(super) type PaThreadedMainloopSignalFn = unsafe extern "C" fn(*mut PaThreadedMainloop, c_int);
+pub(super) type PaThreadedMainloopSignalFn = unsafe extern "C" fn(*mut PaThreadedMainloop, c_int);
 pub(super) type PaContextNewFn = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut PaContext;
 pub(super) type PaContextConnectFn =
     unsafe extern "C" fn(*mut PaContext, *const c_char, c_int, *const c_void) -> c_int;
@@ -80,7 +81,8 @@ pub(super) type PaStreamSetReadCallbackFn =
     unsafe extern "C" fn(*mut PaStream, Option<PaStreamReadCallbackFn>, *mut c_void);
 pub(super) type PaStreamSetStateCallbackFn =
     unsafe extern "C" fn(*mut PaStream, Option<PaStreamStateCallbackFn>, *mut c_void);
-pub(super) type PaStreamPeekFn = unsafe extern "C" fn(*mut PaStream, *mut *const c_void, *mut usize) -> c_int;
+pub(super) type PaStreamPeekFn =
+    unsafe extern "C" fn(*mut PaStream, *mut *const c_void, *mut usize) -> c_int;
 pub(super) type PaStreamDropFn = unsafe extern "C" fn(*mut PaStream) -> c_int;
 pub(super) type PaStreamDisconnectFn = unsafe extern "C" fn(*mut PaStream) -> c_int;
 pub(super) type PaStreamUnrefFn = unsafe extern "C" fn(*mut PaStream);

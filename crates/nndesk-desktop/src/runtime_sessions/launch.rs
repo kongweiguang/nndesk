@@ -19,11 +19,11 @@ use nndesk_domain::QuickLaunchApp;
 use nndesk_ui::SessionLaunchRequest;
 use tracing::warn;
 
-use super::OrchestratorEndpointBridge;
 use super::super::{
     DesktopRuntime, VIEWER_CONNECT_TIMEOUT, WindowCommand, primary_local_display_spec,
     resolve_launch_auth_strategy,
 };
+use super::OrchestratorEndpointBridge;
 use crate::{
     shared_peer::current_device_os,
     viewer_session::{LiveViewerSession, ViewerSessionInit},

@@ -19,12 +19,11 @@ use std::{
 
 use nndesk_application::ports::system::{ClipboardPayload, ClipboardPort, MobileViewportFitParams};
 use nndesk_infrastructure::{
-    ActiveConsoleUserDirs, ClipboardLoopSuppressor, ClipboardReadDecision,
-    ConsoleIdentityProbe, DisconnectOutcome, FileAccessOperation, FileSessionTrust,
-    HostFileAccessGuard, HostFileAccessPolicy, HostViewportFitController, InfraError, OwnerKind,
-    SystemClipboardPort, VirtualFileDescriptor, VirtualFileDragOutcome, WindowFitBackend,
-    WindowRect, WindowState, canonical_clipboard_digest, is_path_within_root,
-    spawn_virtual_file_drag_with_runner,
+    ActiveConsoleUserDirs, ClipboardLoopSuppressor, ClipboardReadDecision, ConsoleIdentityProbe,
+    DisconnectOutcome, FileAccessOperation, FileSessionTrust, HostFileAccessGuard,
+    HostFileAccessPolicy, HostViewportFitController, InfraError, OwnerKind, SystemClipboardPort,
+    VirtualFileDescriptor, VirtualFileDragOutcome, WindowFitBackend, WindowRect, WindowState,
+    canonical_clipboard_digest, is_path_within_root, spawn_virtual_file_drag_with_runner,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -32,7 +31,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 /// P1-3 回归：`OleSetClipboard` 挂载非文本虚拟文件不清空 32 条防回环指纹池，且 `peek_change_sequence` 零副作用。
 #[tokio::test]
 async fn p1_3_non_text_clipboard_preserves_ring_pool_and_peek_is_read_only() -> TestResult {
-    let backend = Arc::new(super::support::DelegatingClipboardBackend::with_non_payload_format(false));
+    let backend =
+        Arc::new(super::support::DelegatingClipboardBackend::with_non_payload_format(false));
     backend.inner.simulate_change_sequence(1);
     let port = SystemClipboardPort::with_backend(backend.clone());
 

@@ -4,7 +4,10 @@
 
 use std::{sync::atomic::Ordering, time::Instant};
 
-use nndesk_application::{AppError, ports::media::{EncoderConfig, ScreenCapturer}};
+use nndesk_application::{
+    AppError,
+    ports::media::{EncoderConfig, ScreenCapturer},
+};
 use nndesk_domain::CursorCaptureMode;
 use tracing::warn;
 
@@ -24,9 +27,7 @@ use crate::{
             HostMediaCore, LosslessStillDispatchInput, UnchangedEncodeAction,
             dispatch_lossless_still_packet, synthesize_initial_bgra_snapshot,
         },
-        still_refinement::{
-            encode_frame_to_lossless_still_png, should_bypass_still_refinement,
-        },
+        still_refinement::{encode_frame_to_lossless_still_png, should_bypass_still_refinement},
     },
 };
 
@@ -77,7 +78,8 @@ impl MacCaptureLoopState {
         ctx: &MacCaptureLoopCtx,
         cursor_capture_epoch: u64,
     ) {
-        self.core.begin_cursor_epoch(cursor_capture_epoch, Instant::now());
+        self.core
+            .begin_cursor_epoch(cursor_capture_epoch, Instant::now());
         self.still_cache = None;
         ctx.counters.in_keepalive.store(false, Ordering::Release);
         ctx.mailbox.clear_pending_and_reset();

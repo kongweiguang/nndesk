@@ -8,8 +8,8 @@ use nndesk_application::{
     AssistAuthMode,
     ports::{
         storage::{
-            MAX_CUSTOM_RELAY_CAP_BITRATE_KBPS, MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS,
-            SecretVault, SettingsStore,
+            MAX_CUSTOM_RELAY_CAP_BITRATE_KBPS, MIN_CUSTOM_RELAY_CAP_BITRATE_KBPS, SecretVault,
+            SettingsStore,
         },
         transport::TransportEndpoint,
     },
@@ -20,8 +20,8 @@ use tracing::warn;
 use super::{
     codec,
     config_persist::{
-        DecodedSecretPatch, DecodedSessionPatch, PersistPatchRequest,
-        decode_account_session_patch, decode_unattended_secret_patch, persist_patch_files,
+        DecodedSecretPatch, DecodedSessionPatch, PersistPatchRequest, decode_account_session_patch,
+        decode_unattended_secret_patch, persist_patch_files,
     },
     revision,
 };
@@ -42,7 +42,6 @@ pub(super) async fn apply_config_patch(
     let _tx_guard = host.config_tx_lock.lock().await;
     apply_config_patch_inner(host, patch).await
 }
-
 
 /// 在持有 `config_tx_lock` 的事务边界内校验并应用配置补丁：
 /// 先完成全量输入校验与备份读取，再按 `Vault 凭据 -> host_runtime_prefs.json -> settings.toml`
@@ -261,7 +260,6 @@ async fn apply_config_patch_inner(
             .as_ref()
             .is_some_and(|mgr| mgr.has_session())
             || prev_session_vault.is_some());
-
 
     // 3. 按 `Vault 凭据 -> host_runtime_prefs.json -> settings.toml` 顺序落盘，任一步失败即逆序尽力回滚。
     let (settings, relay_policy_changed) = persist_patch_files(

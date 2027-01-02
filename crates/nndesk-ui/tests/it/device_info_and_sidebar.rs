@@ -50,7 +50,11 @@ fn sample_info_item(
 
 /// 构造包含单台可操作远端设备的桥接夹具（复用 `support::fixtures`）。
 fn make_bridge_with_device() -> (InMemoryUiBridge, Device) {
-    crate::support::fixtures::make_bridge_with_device("nnd1localwave03", "办公主机", "nnd1remote003")
+    crate::support::fixtures::make_bridge_with_device(
+        "nnd1localwave03",
+        "办公主机",
+        "nnd1remote003",
+    )
 }
 
 #[test]

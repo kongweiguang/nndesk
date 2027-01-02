@@ -31,14 +31,13 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
-pub use self::display_shm::{convert_xfixes_argb_to_shape, enumerate_x11_displays};
 use self::display_shm::{
     X11ShmSegment, copy_x11_zpixmap_to_bgra, enumerate_displays_on_connection, now_unix_micros,
     select_display_index,
 };
+pub use self::display_shm::{convert_xfixes_argb_to_shape, enumerate_x11_displays};
 use crate::{
-    capture::cursor::merge_cursor_info_updates,
-    frame_pool::FrameBufferPool,
+    capture::cursor::merge_cursor_info_updates, frame_pool::FrameBufferPool,
     input::CursorStateTracker,
 };
 

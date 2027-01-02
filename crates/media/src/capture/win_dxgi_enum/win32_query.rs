@@ -43,7 +43,6 @@ pub(crate) struct OsCursorSnapshot {
     pub screen_y: i32,
 }
 
-
 /// GDI 显示适配器元数据（以小写 `DeviceName` 建索引，供 DXGI 输出交叉核验虚拟屏标记）。
 pub(super) struct GdiAdapterMeta {
     device_string: String,
@@ -252,7 +251,11 @@ pub(super) fn query_current_display_mode(device_name: &[u16]) -> Option<CurrentD
 
 /// 查询指定显示器的实际缩放百分比（`100..=300` 并吸附至标准档位）：
 /// 优先使用 `GetDpiForMonitor(MDT_EFFECTIVE_DPI)`，并在 DPI 虚拟化进程下结合物理/逻辑宽度比值兜底。
-pub(super) fn query_display_scale_percent(monitor: HMONITOR, physical_width: u32, logical_width: u32) -> u16 {
+pub(super) fn query_display_scale_percent(
+    monitor: HMONITOR,
+    physical_width: u32,
+    logical_width: u32,
+) -> u16 {
     let dpi_scale = if !monitor.0.is_null() {
         let mut dpi_x = 0u32;
         let mut dpi_y = 0u32;

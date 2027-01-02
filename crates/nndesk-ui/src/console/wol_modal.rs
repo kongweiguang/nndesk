@@ -217,7 +217,9 @@ pub(crate) fn render_wol_modal_card(
                             },
                             None,
                             busy,
-                            cx.listener(move |view, _, _, cx| view.submit_wol_config(target_id, cx)),
+                            cx.listener(move |view, _, _, cx| {
+                                view.submit_wol_config(target_id, cx)
+                            }),
                         )),
                 ),
         )

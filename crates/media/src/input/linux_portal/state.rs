@@ -93,7 +93,6 @@ impl PortalModifierState {
     }
 }
 
-
 /// 通过 `wl-copy`（Wayland 优先）或 `xclip` 将文本写入剪贴板，供 `Shift+Insert` 原子粘贴。
 pub(super) fn write_wayland_clipboard_text(text: &str) -> bool {
     let candidates: &[(&str, &[&str])] = &[

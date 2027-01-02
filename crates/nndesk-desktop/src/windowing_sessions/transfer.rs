@@ -2,17 +2,17 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    sync::Arc,
-};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions, component::TitleBar, px, size,
 };
 use nndesk_domain::{DeviceId, SessionId};
 use nndesk_ui::{ActiveThemePreferences, FileTransferView, RemoteSessionView, i18n::tf};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 use tracing::warn;
 
 use super::super::{
@@ -257,7 +257,10 @@ pub(in crate::windowing) fn refresh_all_session_titles_and_notify(
 }
 
 /// 增量刷新全部已打开的文件传输独立窗口队列进度。
-pub(in crate::windowing) fn refresh_all_transfer_windows(registry: &Rc<RefCell<WindowRegistry>>, cx: &mut App) {
+pub(in crate::windowing) fn refresh_all_transfer_windows(
+    registry: &Rc<RefCell<WindowRegistry>>,
+    cx: &mut App,
+) {
     let entries: Vec<(DeviceId, AnyWindowHandle, WeakEntity<FileTransferView>)> = registry
         .borrow()
         .file_transfer_windows
@@ -282,4 +285,3 @@ pub(in crate::windowing) fn refresh_all_transfer_windows(registry: &Rc<RefCell<W
         }
     }
 }
-

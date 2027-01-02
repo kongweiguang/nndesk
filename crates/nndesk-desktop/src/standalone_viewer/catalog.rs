@@ -103,7 +103,11 @@ impl Actor {
     }
 
     /// 目录是全量快照，换代先禁输入并撤销旧帧，再等待新绑定。
-    pub(super) fn catalog(&mut self, list: Vec<RemoteAppWindowDescriptor>, video: &mut video::Video) {
+    pub(super) fn catalog(
+        &mut self,
+        list: Vec<RemoteAppWindowDescriptor>,
+        video: &mut video::Video,
+    ) {
         self.catalog_with(list, |window_id| video.unbind(window_id));
     }
 

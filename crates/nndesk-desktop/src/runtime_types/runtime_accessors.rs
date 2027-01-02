@@ -12,8 +12,8 @@ use nndesk_application::ports::{
 use nndesk_domain::{DeviceId, EndpointIdentity};
 use nndesk_ui::UiAppBridge;
 
-use super::WindowCommand;
 use super::super::DesktopRuntime;
+use super::WindowCommand;
 use crate::ui_bridge::DesktopUiBridge;
 
 impl DesktopRuntime {

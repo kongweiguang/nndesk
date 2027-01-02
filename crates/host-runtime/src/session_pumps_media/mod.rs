@@ -20,24 +20,24 @@ use std::sync::Mutex;
 use tokio::sync::Notify;
 
 pub(super) use abr_loop::spawn_abr_task;
+pub(super) use abr_types::{AbrTaskArgs, TopologyDriftSync};
 #[cfg(test)]
 pub(in crate::session_pumps) use abr_types::{
     DisplaySwitchAction, MAX_DISPLAY_SWITCH_RETRIES, display_switch_action,
     effective_primary_display_id, settle_display_switch, sync_runner_switch_state,
 };
-pub(super) use abr_types::{AbrTaskArgs, TopologyDriftSync};
+pub(super) use audio_tx::spawn_audio_tx_task;
 #[cfg(test)]
 use audio_tx::{HeadlessAudioFrameQueue, observe_output_device};
-pub(super) use audio_tx::spawn_audio_tx_task;
 #[cfg(test)]
 use bridge::run_headless_primary_video_bridge_loop;
 pub(super) use bridge::spawn_cursor_publisher;
 pub(crate) use bridge::spawn_runner_bridges;
-pub use encoder_start::{build_negotiated_abr_controller, build_negotiated_stream_profile};
 pub(crate) use encoder_start::{
     StartedHostMedia, build_still_refinement_link_probe, prepare_host_media_encoder,
     spawn_prepared_host_media_runner, start_host_media_runner_with_meta,
 };
+pub use encoder_start::{build_negotiated_abr_controller, build_negotiated_stream_profile};
 #[cfg(test)]
 pub(crate) use recovery_reconcile::{
     PendingRecoveryNegotiation, RuntimeDisplayRecoveryReconcileArgs,
@@ -51,11 +51,11 @@ pub(crate) use switch_confirm::{
 };
 
 #[cfg(test)]
-#[path = "../../tests/units/headless_video_bridge.rs"]
-mod headless_video_bridge_tests;
-#[cfg(test)]
 #[path = "../../tests/suites/audio_device_change.rs"]
 mod audio_device_change;
 #[cfg(test)]
 #[path = "../../tests/suites/audio_frame_queue.rs"]
 mod audio_frame_queue;
+#[cfg(test)]
+#[path = "../../tests/units/headless_video_bridge.rs"]
+mod headless_video_bridge_tests;

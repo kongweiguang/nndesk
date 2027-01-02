@@ -11,12 +11,12 @@ use std::{
 use nndesk_application::{AppError, ports::media::CaptureOutcome};
 use tracing::error;
 
-#[cfg(windows)]
-use super::{MISSING_DISPLAY_TRANSITION_POLL, should_retry_missing_display_transition};
 use super::{
     HostBudgetGate, HostLoopContext, LeaseWaitOutcome, loop_state::HostLoopState,
     sleep_for_frame_pacing, wait_while_lease_suspended,
 };
+#[cfg(windows)]
+use super::{MISSING_DISPLAY_TRANSITION_POLL, should_retry_missing_display_transition};
 use crate::{
     input::CursorStateTracker,
     pipeline::{

@@ -34,9 +34,7 @@ use nndesk_application::{
         system::ClipboardPort,
     },
 };
-use nndesk_domain::{
-    DeviceId, QuickLaunchApp, SessionGeneration, StreamProfile,
-};
+use nndesk_domain::{DeviceId, QuickLaunchApp, SessionGeneration, StreamProfile};
 use nndesk_infrastructure::{SystemClipboardPort, VirtualFileDragHandle};
 use nndesk_media::{AtomicLatestFrameSlot, audio::AudioRenderReferenceTap};
 use nndesk_protocol::OfferedRemoteFile;
@@ -60,12 +58,12 @@ pub use mic::{
     RUNTIME_MIC_DISCONNECTED_DETAIL, runtime_mic_disconnect_actions, should_keep_local_mic_capture,
 };
 pub use pipelines::ActiveViewerPipelines;
+pub(crate) use types::MAX_PENDING_CONTROL_ACKS;
 pub(crate) use types::{
     CursorModeReconciliationState, CursorModeRequestFloor, HostMuteTracker,
     LastReconciledCursorPresentation, OPTIMISTIC_PROFILE_GUARD_WINDOW, ObservedDisplayBinding,
     SharedIrohTransportSlot,
 };
-pub(crate) use types::MAX_PENDING_CONTROL_ACKS;
 pub use types::{
     DesiredProfilePersistHook, MacKeyMappingReader, PeerAddressRefresher, RemoteHostNameHook,
     TransportReadyHook, ViewerSessionInit,

@@ -13,10 +13,10 @@ use nndesk_protocol::CursorBitmap;
 use tokio::sync::Notify;
 
 pub(crate) use self::mode::{CursorModeControl, apply_cursor_capture_mode};
+use crate::input::CursorStateTracker;
 pub use crate::pipeline::cursor_boundary_feed::{
     CursorBoundaryFeed, CursorBoundaryFeedSender, CursorCaptureBoundary,
 };
-use crate::input::CursorStateTracker;
 
 /// 邮箱内互斥保护的最新状态；位图只在尚未交付时附着到增量，避免位置更新重复传输像素。
 #[derive(Debug, Default)]

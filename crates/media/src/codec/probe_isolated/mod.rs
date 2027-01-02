@@ -16,6 +16,14 @@
 mod policy;
 mod subprocess;
 
+#[cfg(not(windows))]
+use self::policy::evaluate_policy_short_circuit;
+pub use self::policy::try_short_circuit_isolated_probe_for_platform;
+use self::policy::{
+    evaluate_policy_short_circuit_for_platform, finish_outcome, finish_successful_outcome,
+    guard_state_from_report,
+};
+use self::subprocess::{SubprocessProbeFailure, run_probe_subprocess};
 use std::{
     env,
     io::{self, Write},
@@ -23,14 +31,6 @@ use std::{
     process::ExitCode,
     time::Duration,
 };
-#[cfg(not(windows))]
-use self::policy::evaluate_policy_short_circuit;
-use self::policy::{
-    evaluate_policy_short_circuit_for_platform, finish_outcome, finish_successful_outcome,
-    guard_state_from_report,
-};
-pub use self::policy::try_short_circuit_isolated_probe_for_platform;
-use self::subprocess::{SubprocessProbeFailure, run_probe_subprocess};
 
 use tracing::{info, warn};
 

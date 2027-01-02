@@ -50,7 +50,6 @@ impl WindowInputEngine {
     }
 }
 
-
 impl WindowInputEngine {
     /// 从独立快照批次释放旧归属持键，部分投递后仍可幂等重试。
     pub(super) fn release_snapshot(
@@ -344,5 +343,4 @@ impl WindowInputEngine {
         }
         outcome
     }
-
 }

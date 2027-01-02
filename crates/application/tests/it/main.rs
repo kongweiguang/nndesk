@@ -1,10 +1,10 @@
-﻿//! `nndesk-application` 缁熶竴闆嗘垚娴嬭瘯鍏ュ彛锛圥7锛?4 涓嫭绔嬫祴璇曚簩杩涘埗鏀舵暃涓?1 涓級銆?//!
+//! `nndesk-application` 缁熶竴闆嗘垚娴嬭瘯鍏ュ彛锛圥7锛?4 涓嫭绔嬫祴璇曚簩杩涘埗鏀舵暃涓?1 涓級銆?//!
 //! @author kongweiguang
 
-#[path = "../support/mod.rs"]
-mod support;
 #[path = "../support/reconnect_harness.rs"]
 mod reconnect_harness;
+#[path = "../support/mod.rs"]
+mod support;
 
 mod cursor_negotiation;
 mod file_transfer_edges;

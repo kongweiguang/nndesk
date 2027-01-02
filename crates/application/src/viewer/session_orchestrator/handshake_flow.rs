@@ -20,7 +20,9 @@ use crate::{
 
 use super::{
     ViewerSessionOrchestrator,
-    types::{ViewerConnectOptions, ViewerConnectRequest, ViewerRuntimeState, ViewerSessionSnapshot},
+    types::{
+        ViewerConnectOptions, ViewerConnectRequest, ViewerRuntimeState, ViewerSessionSnapshot,
+    },
 };
 
 impl ViewerSessionOrchestrator {

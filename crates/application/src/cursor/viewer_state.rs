@@ -5,9 +5,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use nndesk_domain::{
-    CursorCaptureMode, CursorFallbackReason, CursorMode, CursorPresentation,
-};
+use nndesk_domain::{CursorCaptureMode, CursorFallbackReason, CursorMode, CursorPresentation};
 use nndesk_protocol::{CursorBitmap, CursorPresentationUpdate, CursorStreamScope};
 
 /// 查看方形状缓存上限；超过时优先淘汰非当前形状，防止长期会话内存无界增长。

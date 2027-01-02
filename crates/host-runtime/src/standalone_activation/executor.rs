@@ -270,7 +270,11 @@ impl ActivationExecutor {
     }
 
     /// 执行单个任务并在结果落盘前标记 worker 空闲，允许满槽提交立即回收旧槽位。
-    pub(super) fn process_task(shared: &ExecutorShared, task: ActivationTask, pending: &AtomicUsize) {
+    pub(super) fn process_task(
+        shared: &ExecutorShared,
+        task: ActivationTask,
+        pending: &AtomicUsize,
+    ) {
         let request_id = task.request.request_id;
         let deadline = task.deadline;
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -291,7 +295,10 @@ impl ActivationExecutor {
     }
 
     /// 执行前后都检查身份与截止时间，过期成功不得冒充当前请求结果。
-    pub(super) fn execute_task(shared: &ExecutorShared, task: &ActivationTask) -> ActivationOutcome {
+    pub(super) fn execute_task(
+        shared: &ExecutorShared,
+        task: &ActivationTask,
+    ) -> ActivationOutcome {
         if !task.valid(Instant::now()) {
             return ActivationOutcome::failed(Pause::FocusLost);
         }

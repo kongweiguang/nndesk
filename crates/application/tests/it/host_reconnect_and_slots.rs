@@ -71,7 +71,8 @@ use crate::{
 #[tokio::test]
 async fn legacy_endpoint_does_not_downgrade_app_dials() {
     let target = endpoint_id("legacy_target");
-    let (client, _server) = crate::support::MemoryEndpoint::pair(endpoint_id("viewer"), target.clone());
+    let (client, _server) =
+        crate::support::MemoryEndpoint::pair(endpoint_id("viewer"), target.clone());
     let result = client
         .connect_with_purpose(
             PeerAddress::from_endpoint(target),

@@ -17,7 +17,9 @@ use nndesk_protocol::{
 };
 use windows::Win32::{
     Foundation::{HWND, POINT},
-    UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetForegroundWindow, IsIconic, WindowFromPoint},
+    UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetForegroundWindow, IsIconic, WindowFromPoint,
+    },
 };
 
 use super::{
@@ -47,7 +49,10 @@ pub fn map_point(
 }
 
 /// 将已可信的物理像素转换为虚拟桌面绝对坐标，供几何降级时的配对鼠标释放复用。
-pub(super) fn absolute_from_pixel(pixel: (i32, i32), desktop: VirtualDesktopBounds) -> Option<(i32, i32)> {
+pub(super) fn absolute_from_pixel(
+    pixel: (i32, i32),
+    desktop: VirtualDesktopBounds,
+) -> Option<(i32, i32)> {
     let axis = |screen: i32, origin: i32, size: u32| {
         let offset = i64::from(screen) - i64::from(origin);
         (size > 0 && size <= 65536 && (0..i64::from(size)).contains(&offset))
@@ -73,7 +78,6 @@ pub fn blocked_key(key: ResolvedWinKey, mods: Mods) -> bool {
             && matches!(code, 0x01 | 0x53)
             && (code == 1 || mods.contains(Mods::ALT)))
 }
-
 
 /// 将原生句柄数值转换为 Windows HWND，仅在系统适配层使用。
 pub(super) fn raw_hwnd(handle: u64) -> HWND {
@@ -272,14 +276,16 @@ impl InputTarget {
 }
 
 /// 几何与缓存外框不一致只归类为需要重新发现，不能误报遮挡或暂停视频。
-pub(super) fn classify_geometry(actual: Option<Rect>, expected: Rect) -> Result<(), WindowInputOutcome> {
+pub(super) fn classify_geometry(
+    actual: Option<Rect>,
+    expected: Rect,
+) -> Result<(), WindowInputOutcome> {
     if actual == Some(expected) {
         Ok(())
     } else {
         Err(WindowInputOutcome::GeometryChanged)
     }
 }
-
 
 impl InputTarget {
     /// 按事件类型运行对应校验并返回实际目标像素。

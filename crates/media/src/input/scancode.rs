@@ -158,4 +158,3 @@ pub const fn hid_usage_to_ps2_scancode(usage: u16) -> Option<HardwareScancode> {
     };
     Some(HardwareScancode { code, extended })
 }
-
