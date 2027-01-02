@@ -176,6 +176,8 @@ impl PlayerPacketProducer {
             (*rt.slots[w & PLAYER_RING_MASK].get()).write(frame, arrived_us, generation);
         }
         rt.write_pos.store(w.wrapping_add(1), Ordering::Release);
+        // Dekker 屏障：防止 StoreLoad 重排导致生产者看不到 `worker_parked == true` 而漏唤醒。
+        std::sync::atomic::fence(Ordering::SeqCst);
         rt.wake_worker();
     }
 }
@@ -213,10 +215,10 @@ impl PlayerRuntime {
         let _ = self.worker_thread.set(handle);
     }
 
-    /// 仅在消费者确已挂起时执行 `unpark()`，稳态活跃期零系统调用。
+    /// 仅在消费者确已挂起时执行 `unpark()`，稳态活跃期零系统调用（`SeqCst` 配合 Dekker 握手）。
     #[inline]
     pub(super) fn wake_worker(&self) {
-        if self.worker_parked.swap(false, Ordering::AcqRel)
+        if self.worker_parked.swap(false, Ordering::SeqCst)
             && let Some(t) = self.worker_thread.get()
         {
             t.unpark();
@@ -308,9 +310,10 @@ pub(super) fn run_playback_worker(runtime: Arc<PlayerRuntime>, mut pipeline: Pla
             || runtime.playback.ring().available_read() > 0;
         let current_w = runtime.write_pos.load(Ordering::Acquire);
         if current_w == r && !runtime.stop.load(Ordering::Acquire) {
-            runtime.worker_parked.store(true, Ordering::Release);
-            // 二次检查消除 lost-wakeup 窗口。
-            if runtime.write_pos.load(Ordering::Acquire) == r && !runtime.stop.load(Ordering::Acquire)
+            runtime.worker_parked.store(true, Ordering::SeqCst);
+            // Dekker 屏障：确保挂起标记对生产者可见后再复核 `write_pos` 与 `stop`。
+            std::sync::atomic::fence(Ordering::SeqCst);
+            if runtime.write_pos.load(Ordering::SeqCst) == r && !runtime.stop.load(Ordering::Acquire)
             {
                 let timeout = if active {
                     Duration::from_millis(2)

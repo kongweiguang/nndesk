@@ -96,10 +96,12 @@ pub fn elevate_audio_rt_thread() -> AudioRtGuard {
     }
 }
 
-/// Windows 平台优先申请 MMCSS `"Pro Audio"`，不可用时回退 `THREAD_PRIORITY_TIME_CRITICAL`。
+/// Windows 平台优先申请 MMCSS `"Pro Audio"`（进程级 `OnceLock` 缓存 `avrt.dll` 防止引用计数泄漏），
+/// 不可用时回退 `THREAD_PRIORITY_TIME_CRITICAL`。
 #[cfg(windows)]
 fn elevate_windows_mmcss_pro_audio() -> AudioRtGuard {
     use core::ffi::{c_char, c_void};
+    use std::sync::OnceLock;
     use windows::{
         Win32::System::Threading::{
             GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
@@ -116,25 +118,42 @@ fn elevate_windows_mmcss_pro_audio() -> AudioRtGuard {
     type AvSetFn = unsafe extern "system" fn(*const u16, *mut u32) -> *mut c_void;
     type AvRevertFn = unsafe extern "system" fn(*mut c_void) -> i32;
 
-    // SAFETY: `avrt.dll` 为 Windows Vista+ 标准系统组件；不释放模块句柄以防 `Drop` 调用 `revert_fn` 时悬垂。
-    unsafe {
+    #[derive(Clone, Copy)]
+    struct AvrtApi {
+        set_fn: AvSetFn,
+        revert_fn: AvRevertFn,
+    }
+
+    // 进程级单次解析缓存 `avrt.dll`，彻底消除每次启流/热切换重复 `LoadLibraryA` 泄漏模块引用计数。
+    static AVRT_API: OnceLock<Option<AvrtApi>> = OnceLock::new();
+    let api = *AVRT_API.get_or_init(|| unsafe {
         let avrt = LoadLibraryA(c"avrt.dll".as_ptr());
-        if !avrt.is_null() {
-            let set_sym = GetProcAddress(avrt, c"AvSetMmThreadCharacteristicsW".as_ptr());
-            let rev_sym = GetProcAddress(avrt, c"AvRevertMmThreadCharacteristics".as_ptr());
-            if !set_sym.is_null() && !rev_sym.is_null() {
-                let set_fn: AvSetFn = core::mem::transmute(set_sym);
-                let revert_fn: AvRevertFn = core::mem::transmute(rev_sym);
-                let mut task_index = 0u32;
-                let handle = set_fn(w!("Pro Audio").as_ptr(), &mut task_index);
-                if !handle.is_null() {
-                    debug!(task_index, "已提升音频线程为 Windows MMCSS Pro Audio");
-                    return AudioRtGuard {
-                        level: AudioRtPriorityLevel::WindowsMmcssProAudio,
-                        mmcss_handle: handle,
-                        revert_fn: Some(revert_fn),
-                    };
-                }
+        if avrt.is_null() {
+            return None;
+        }
+        let set_sym = GetProcAddress(avrt, c"AvSetMmThreadCharacteristicsW".as_ptr());
+        let rev_sym = GetProcAddress(avrt, c"AvRevertMmThreadCharacteristics".as_ptr());
+        if set_sym.is_null() || rev_sym.is_null() {
+            return None;
+        }
+        Some(AvrtApi {
+            set_fn: core::mem::transmute::<*const c_void, AvSetFn>(set_sym),
+            revert_fn: core::mem::transmute::<*const c_void, AvRevertFn>(rev_sym),
+        })
+    });
+
+    // SAFETY: `api` 中的函数指针由常驻 `avrt.dll` 解析，在进程生命周期内始终有效。
+    unsafe {
+        if let Some(avrt) = api {
+            let mut task_index = 0u32;
+            let handle = (avrt.set_fn)(w!("Pro Audio").as_ptr(), &mut task_index);
+            if !handle.is_null() {
+                debug!(task_index, "已提升音频线程为 Windows MMCSS Pro Audio");
+                return AudioRtGuard {
+                    level: AudioRtPriorityLevel::WindowsMmcssProAudio,
+                    mmcss_handle: handle,
+                    revert_fn: Some(avrt.revert_fn),
+                };
             }
         }
         if SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL).is_ok() {
@@ -165,6 +184,8 @@ fn elevate_macos_time_constraint() -> AudioRtGuard {
 
     unsafe extern "C" {
         fn mach_thread_self() -> u32;
+        fn mach_task_self() -> u32;
+        fn mach_port_deallocate(task: u32, name: u32) -> i32;
         fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
         fn thread_policy_set(
             thread: u32,
@@ -174,7 +195,7 @@ fn elevate_macos_time_constraint() -> AudioRtGuard {
         ) -> i32;
     }
 
-    // SAFETY: 仅调整当前线程 Mach 调度策略，结构体布局与 Darwin `<mach/thread_policy.h>` 精确一致。
+    // SAFETY: 仅调整当前线程 Mach 调度策略，且配对调用 `mach_port_deallocate` 防止泄漏 send right。
     unsafe {
         let mut info = MachTimebaseInfo { numer: 1, denom: 1 };
         if mach_timebase_info(&mut info) != 0 || info.numer == 0 || info.denom == 0 {
@@ -190,12 +211,14 @@ fn elevate_macos_time_constraint() -> AudioRtGuard {
             constraint: ns_to_abs(5_000_000),   // 5ms 最晚截止约束
             preemptible: 1,
         };
+        let thread = mach_thread_self();
         let rc = thread_policy_set(
-            mach_thread_self(),
+            thread,
             THREAD_TIME_CONSTRAINT_POLICY,
             &policy,
             THREAD_TIME_CONSTRAINT_POLICY_COUNT,
         );
+        let _ = mach_port_deallocate(mach_task_self(), thread);
         if rc == 0 {
             debug!("已提升音频线程为 macOS Mach THREAD_TIME_CONSTRAINT_POLICY");
             return AudioRtGuard::plain(AudioRtPriorityLevel::MacTimeConstraint);

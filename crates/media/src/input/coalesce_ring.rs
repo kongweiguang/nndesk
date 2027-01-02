@@ -164,6 +164,8 @@ impl CoalescingInputProducer {
             *inner.slots[w & INPUT_COALESCE_RING_MASK].get() = event;
         }
         inner.write_pos.store(w.wrapping_add(1), Ordering::Release);
+        // Dekker 屏障：防止 StoreLoad 重排导致生产者漏看 `consumer_parked == true`。
+        std::sync::atomic::fence(Ordering::SeqCst);
         self.wake_if_parked();
         true
     }
@@ -178,10 +180,10 @@ impl CoalescingInputProducer {
         self.inner.dropped_count.load(Ordering::Relaxed)
     }
 
-    /// 仅在消费者确已挂起时执行 `unpark()`。
+    /// 仅在消费者确已挂起时执行 `unpark()`（`SeqCst` 配合 Dekker 握手防漏唤醒）。
     #[inline]
     fn wake_if_parked(&self) {
-        if self.inner.consumer_parked.swap(false, Ordering::AcqRel)
+        if self.inner.consumer_parked.swap(false, Ordering::SeqCst)
             && let Some(t) = self.inner.consumer_thread.get()
         {
             t.unpark();
@@ -235,8 +237,9 @@ impl CoalescingInputConsumer {
         if inner.write_pos.load(Ordering::Acquire) != r {
             return;
         }
-        inner.consumer_parked.store(true, Ordering::Release);
-        if inner.write_pos.load(Ordering::Acquire) == r {
+        inner.consumer_parked.store(true, Ordering::SeqCst);
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if inner.write_pos.load(Ordering::SeqCst) == r {
             thread::park_timeout(timeout);
         }
         inner.consumer_parked.store(false, Ordering::Release);

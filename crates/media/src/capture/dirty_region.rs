@@ -345,6 +345,9 @@ pub fn frames_visually_identical_fast(prev: &CapturedFrame, curr: &CapturedFrame
             let uv_span = (x0 + bw).div_ceil(2).saturating_sub(uv_x0);
             let uv_y0 = y0 / 2;
             let uv_y1 = y1.div_ceil(2);
+            let Some(v_off) = y_len.checked_add(uv_len) else {
+                return false;
+            };
             plane_region_identical(&prev.data, w, &curr.data, w, x0, bw, y0, y1)
                 && plane_region_identical(
                     prev.data.get(y_len..).unwrap_or(&[]),
@@ -357,9 +360,9 @@ pub fn frames_visually_identical_fast(prev: &CapturedFrame, curr: &CapturedFrame
                     uv_y1,
                 )
                 && plane_region_identical(
-                    prev.data.get(y_len + uv_len..).unwrap_or(&[]),
+                    prev.data.get(v_off..).unwrap_or(&[]),
                     uv_w,
-                    curr.data.get(y_len + uv_len..).unwrap_or(&[]),
+                    curr.data.get(v_off..).unwrap_or(&[]),
                     uv_w,
                     uv_x0,
                     uv_span,

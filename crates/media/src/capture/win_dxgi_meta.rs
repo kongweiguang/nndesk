@@ -264,10 +264,7 @@ impl DxgiMetadataExtractor {
         rotation: DisplayRotation,
     ) -> DirtyRegion {
         let total_meta = info.TotalMetadataBufferSize as usize;
-        let mut region = DirtyRegion {
-            has_metadata: total_meta > 0,
-            ..DirtyRegion::default()
-        };
+        let mut region = DirtyRegion::default();
         if total_meta == 0 {
             return region;
         }
@@ -286,7 +283,8 @@ impl DxgiMetadataExtractor {
                 &mut required_bytes,
             )
         };
-        if dirty_res.is_ok() && required_bytes > 0 {
+        let dirty_ok = dirty_res.is_ok();
+        if dirty_ok && required_bytes > 0 {
             let count = (required_bytes as usize) / rect_size;
             for r in &self.dirty_rect_buf[..count.min(self.dirty_rect_buf.len())] {
                 if let Some(rect) = clip_and_rotate_rect(*r, width, height, rotation) {
@@ -302,7 +300,7 @@ impl DxgiMetadataExtractor {
         }
         let mut move_bytes = 0u32;
         let move_buf_bytes = (self.move_rect_buf.len() * move_size) as u32;
-        // SAFETY: 仅在 `AcquireNextFrame` 持有帧期间查询移动矩形，失败不阻断脏区。
+        // SAFETY: 仅在 `AcquireNextFrame` 持有帧期间查询移动矩形，失败时置 `has_metadata = false` 防止误判净帧。
         let move_res = unsafe {
             duplication.GetFrameMoveRects(
                 move_buf_bytes,
@@ -310,7 +308,8 @@ impl DxgiMetadataExtractor {
                 &mut move_bytes,
             )
         };
-        if move_res.is_ok() && move_bytes > 0 {
+        let moves_ok = move_res.is_ok();
+        if moves_ok && move_bytes > 0 {
             let count = (move_bytes as usize) / move_size;
             for mv in &self.move_rect_buf[..count.min(self.move_rect_buf.len())] {
                 if let Some(rect) = clip_and_rotate_rect(mv.DestinationRect, width, height, rotation)
@@ -319,6 +318,8 @@ impl DxgiMetadataExtractor {
                 }
             }
         }
+        // 仅当两项查询均成功时才标记元数据权威，避免 `DXGI_ERROR_MORE_DATA` 等失败导致误丢运动帧。
+        region.has_metadata = dirty_ok && moves_ok;
         region
     }
 
