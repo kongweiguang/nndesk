@@ -2685,7 +2685,3 @@ async fn stop_entry(mut entry: SubordinateEntry, deadline: ShutdownDeadline) {
         handle.abort();
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/units/subordinate_wave5.rs"]
-mod subordinate_wave5_tests;

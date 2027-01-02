@@ -8,7 +8,7 @@
 pub(crate) mod terminal_stream;
 
 use std::{
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -38,14 +38,7 @@ use crate::{
     port_forward_runtime::handle_host_port_forward_stream,
 };
 
-const MAX_SAFE_FILENAME_LEN: usize = 255;
-/// 流式文件接收写盘与增量 BLAKE3 校验的分块上限（64 KiB）。
-pub const STREAMING_FILE_CHUNK_BYTES: usize = 64 * 1024;
-
-const WINDOWS_RESERVED_STEMS: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
+pub use nndesk_host_runtime::bulk_handler::{STREAMING_FILE_CHUNK_BYTES, sanitize_safe_file_name};
 
 /// 动态解析接收文件目录的回调类型。
 pub type DownloadDirResolver = Arc<dyn Fn() -> PathBuf + Send + Sync>;
@@ -66,55 +59,6 @@ pub struct BulkRxConfig {
     pub granted_mode: AccessMode,
     pub peer_supports_resolved_path: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     pub cancel: CancellationToken,
-}
-
-/// 校验远端传入的文件名仅包含单一普通文件名组件，杜绝路径穿越、Windows 盘符前缀与 NTFS ADS 冒号注入。
-pub fn sanitize_safe_file_name(file_name: &str) -> Result<String, AppError> {
-    if file_name.is_empty()
-        || file_name.len() > MAX_SAFE_FILENAME_LEN
-        || file_name.trim().is_empty()
-        || file_name == "."
-        || file_name == ".."
-    {
-        return Err(AppError::PermissionDenied(
-            "非法或空文件名被拒绝".to_owned(),
-        ));
-    }
-    if file_name.ends_with(' ') || file_name.ends_with('.') {
-        return Err(AppError::PermissionDenied(format!(
-            "文件名不得以空格或点号结尾：{file_name}"
-        )));
-    }
-    if file_name.chars().any(|ch| {
-        ch.is_control() || matches!(ch, ':' | '<' | '>' | '"' | '/' | '\\' | '|' | '?' | '*')
-    }) {
-        return Err(AppError::PermissionDenied(format!(
-            "文件名包含非法或平台保留字符：{file_name}"
-        )));
-    }
-
-    let mut components = Path::new(file_name).components();
-    match (components.next(), components.next()) {
-        (Some(Component::Normal(normal)), None) if normal.to_str() == Some(file_name) => {}
-        _ => {
-            return Err(AppError::PermissionDenied(format!(
-                "文件名必须为单一普通路径组件：{file_name}"
-            )));
-        }
-    }
-
-    let stem = file_name
-        .split('.')
-        .next()
-        .unwrap_or(file_name)
-        .to_ascii_uppercase();
-    if WINDOWS_RESERVED_STEMS.contains(&stem.as_str()) {
-        return Err(AppError::PermissionDenied(format!(
-            "文件名命中系统保留设备名：{file_name}"
-        )));
-    }
-
-    Ok(file_name.to_owned())
 }
 
 /// 生成单会话 Plane 3 批量子流接收任务。

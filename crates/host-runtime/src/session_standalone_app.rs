@@ -16,7 +16,7 @@ use std::sync::{
 use tokio_util::sync::CancellationToken;
 
 #[cfg(windows)]
-#[path = "standalone_windows.rs"]
+#[path = "standalone_windows/mod.rs"]
 mod windows;
 
 pub struct Start {

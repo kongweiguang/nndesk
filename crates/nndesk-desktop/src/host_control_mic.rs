@@ -6,21 +6,19 @@
 //!
 //! @author kongweiguang
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 
-use nndesk_application::{
-    AppError, AudioEndpointPort, SystemControlKind, ports::media::AudioPlayer,
-};
+use nndesk_application::{AppError, SystemControlKind};
 use nndesk_media::{
-    CpalAudioPlayer, PairedVirtualMicRoute, classify_virtual_audio_family,
-    enumerate_audio_output_devices, probe_paired_virtual_mic,
+    CpalAudioPlayer, classify_virtual_audio_family, enumerate_audio_output_devices,
+    probe_paired_virtual_mic,
 };
-use tokio::sync::Mutex as AsyncMutex;
-use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
+
+pub use nndesk_host_runtime::session_media_reconfig::{
+    cleanup_voice_state_on_disconnect, format_voice_intercom_opened_detail,
+    open_paired_virtual_mic_with,
+};
 
 use crate::{
     host_control::{ControlRxContext, send_system_control_ack},
@@ -30,95 +28,6 @@ use crate::{
 /// 被控端缺少成对虚拟声卡时回传主控端的权威引导文案（严禁静默降级物理音箱公放）。
 pub(crate) const MISSING_PAIRED_VIRTUAL_MIC_DETAIL: &str =
     "被控端未配置成对虚拟声卡（可在被控端「设置 → 驱动」启用 Steam 虚拟声卡或安装 VB-Cable）";
-
-/// 会话断开后的反向语音串行清理核心：
-/// 1. 第一时间取消会话令牌，阻断任何刚完成阻塞打开的语音异步任务写回状态；
-/// 2. 获取 `voice_op_lock`，等待在途的虚拟麦/语音对讲/热切换操作完全退出；
-/// 3. 在持锁保护下清零双路语音状态、释放播放器并幂等调用 `restore_original_default_mic()`，根治默认麦残留竞态。
-pub async fn cleanup_voice_state_on_disconnect(
-    cancel: &CancellationToken,
-    voice_op_lock: &AsyncMutex<()>,
-    mic_passthrough_enabled: &AtomicBool,
-    voice_intercom_enabled: &AtomicBool,
-    mic_player: &Mutex<Option<Box<dyn AudioPlayer>>>,
-    audio_endpoint: Option<&Arc<dyn AudioEndpointPort>>,
-) {
-    cancel.cancel();
-    let _voice_guard = voice_op_lock.lock().await;
-    mic_passthrough_enabled.store(false, Ordering::SeqCst);
-    voice_intercom_enabled.store(false, Ordering::SeqCst);
-    *mic_player.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    if let Some(ep) = audio_endpoint {
-        let _ = ep.restore_original_default_mic();
-    }
-}
-
-/// 纯函数：构造开启扬声器语音对讲后的成功回执文案。
-///
-/// 设计原因：当被控端已静音或系统默认输出恰好指向虚拟声卡时，及时给出清晰提醒，
-/// 避免用户误以为语音对讲失效，同时不破坏正常外放流程。
-pub fn format_voice_intercom_opened_detail(
-    host_audio_muted: bool,
-    default_output_virtual_name: Option<&str>,
-) -> String {
-    let virtual_hint = default_output_virtual_name
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    match (host_audio_muted, virtual_hint) {
-        (true, Some(name)) => format!(
-            "语音对讲已开启（提示：当前被控端已静音，如需对方听见请先取消被控静音；且默认输出设备为虚拟声卡「{name}」）"
-        ),
-        (true, None) => {
-            "语音对讲已开启（提示：当前被控端已静音，如需对方听见请先取消被控静音）".to_owned()
-        }
-        (false, Some(name)) => format!(
-            "已开启被控端扬声器语音对讲（提示：当前系统默认输出为虚拟声卡「{name}」，若无外放声请检查系统默认扬声器）"
-        ),
-        (false, None) => "已开启被控端扬声器语音对讲".to_owned(),
-    }
-}
-
-/// 通过可注入探针与播放器工厂打开严格同家族成对虚拟麦克风通道。
-///
-/// 设计原因：将成对虚拟声卡校验、缺虚拟声卡拒绝（不公放）与 `capture_device_id` 默认麦切换抽离为纯可测逻辑，
-/// 与 `nndesk-host` 保持严格对称，避免渲染与录音端分属不同虚拟声卡导致哑麦。
-pub fn open_paired_virtual_mic_with<P, FProbe, FPlayer>(
-    preferred_input: Option<&str>,
-    audio_ep: Option<&Arc<dyn AudioEndpointPort>>,
-    probe: FProbe,
-    open_player: FPlayer,
-) -> Result<Option<(P, String)>, AppError>
-where
-    P: AudioPlayer,
-    FProbe: FnOnce(Option<&str>) -> Option<PairedVirtualMicRoute>,
-    FPlayer: FnOnce(&str) -> Result<P, AppError>,
-{
-    let Some(route) = probe(preferred_input) else {
-        return Ok(None);
-    };
-    let player = open_player(&route.render_device_name)?;
-    let mut detail = format!(
-        "虚拟麦克风已激活（{}）：{}",
-        route.family.display_name(),
-        route.capture_device_name
-    );
-    if let Some(ep) = audio_ep {
-        match ep.activate_virtual_mic_as_default(Some(route.capture_device_id.as_str())) {
-            Ok(Some(switched)) => {
-                detail = format!(
-                    "已自动切换系统默认麦克风至虚拟声卡（{}）：{}",
-                    route.family.display_name(),
-                    switched.name
-                );
-            }
-            Ok(None) => {}
-            Err(err) => {
-                warn!("自动切换默认录音端点至成对虚拟麦克风失败：{err}");
-            }
-        }
-    }
-    Ok(Some((player, detail)))
-}
 
 /// 异步派发 `SetMicPassthrough`：互斥关闭语音对讲，仅在存在同家族成对虚拟声卡时启用直通，绝不静默降级公放。
 pub(crate) fn spawn_mic_passthrough_op(ctx: Arc<ControlRxContext>, enabled: bool) {

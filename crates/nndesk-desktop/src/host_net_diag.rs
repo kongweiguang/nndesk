@@ -10,7 +10,6 @@
 //! @author kongweiguang
 
 use std::{
-    path::PathBuf,
     sync::{
         Arc, OnceLock, RwLock,
         atomic::{AtomicBool, Ordering},
@@ -21,7 +20,6 @@ use std::{
 use chrono::Local;
 use nndesk_application::ports::transport::PeerTransport;
 use nndesk_domain::{NatTopologyKind, PeerNetEnvSnapshot};
-use nndesk_infrastructure::HostFileAccessGuard;
 use nndesk_media::CaptureBackendKind;
 use nndesk_protocol::ControlMessage;
 use nndesk_transport::{
@@ -29,6 +27,13 @@ use nndesk_transport::{
     detect_local_network_env, probe_stun_topology,
 };
 use nndesk_ui::LocalNetProbeSnapshot;
+
+pub use nndesk_host_runtime::host_net_diag::{
+    LegacyClipboardFilesOutcome, PreparedLegacyClipboardFiles, PreparedLegacyClipboardFilesOutcome,
+    collect_offered_clipboard_files, collect_offered_clipboard_files_since,
+    default_platform_capture_backend_label, prepare_offered_clipboard_files_since,
+    should_skip_pre_paste_for_offered_files,
+};
 
 use crate::host_ext_handlers::WebRtcSessionSlot;
 
@@ -113,29 +118,6 @@ fn env_cache() -> &'static RwLock<CachedEnvSlot> {
 /// 将 `nndesk-media` 的屏幕采集后端枚举映射为面向协议与诊断面板的精简短标签。
 pub const fn capture_backend_short_label(kind: CaptureBackendKind) -> &'static str {
     kind.short_label()
-}
-
-/// 返回当前宿主操作系统默认采用的屏幕采集后端短标签。
-pub fn default_platform_capture_backend_label() -> &'static str {
-    #[cfg(windows)]
-    {
-        "DXGI"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "SCK"
-    }
-    #[cfg(target_os = "linux")]
-    {
-        match nndesk_media::capture::linux_session::detect_current_linux_display_backend() {
-            Ok(nndesk_media::capture::linux_session::LinuxDisplayBackend::Wayland) => "PipeWire",
-            _ => "X11",
-        }
-    }
-    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-    {
-        "Stub"
-    }
 }
 
 /// 主控端握手期能力决定软暂停是否走原地预览恢复，避免支持新版的主控端被误判为旧版而重建流。
@@ -355,180 +337,4 @@ pub fn should_skip_poll_for_same_seq(
     last_polled_seq: Option<u64>,
 ) -> bool {
     matches!(seq_before, Some(seq) if seq != 0 && last_polled_seq == Some(seq))
-}
-
-/// 判断当前剪贴板序列号是否命中已成功供给文件的批次；命中时跳过粘贴前抢同步，避免同序列混合文本撤回对端挂载。
-pub fn should_skip_pre_paste_for_offered_files(
-    current_seq: Option<u64>,
-    last_offered_file_seq: u64,
-) -> bool {
-    matches!(current_seq, Some(seq) if seq != 0 && last_offered_file_seq == seq)
-}
-
-/// 旧版 `FEAT_REMOTE_FILE_OFFER` 剪贴板文件采集结果。
-#[derive(Debug, PartialEq, Eq)]
-pub enum LegacyClipboardFilesOutcome {
-    /// 成功采集并登记白名单的顶层普通文件列表。
-    Offered(Vec<nndesk_protocol::OfferedRemoteFile>),
-    /// 剪贴板仍持有同一批文件或处于回声/隐私/虚源跳过态，调用方不得落入文本/图像轮询。
-    UnchangedActive,
-    /// 当前剪贴板不含可供给的顶层普通文件（或已全部被安全策略过滤）。
-    Empty,
-    /// 读取失败（例如剪贴板瞬时占用），调用方不得推进游标并应下一拍重试。
-    RetryLater,
-}
-
-/// 锁外准备完成的旧版剪贴板普通文件清单；尚未写入 `HostFileAccessGuard` 白名单。
-#[derive(Debug)]
-pub struct PreparedLegacyClipboardFiles {
-    prepared_paths: Vec<PathBuf>,
-    files: Vec<nndesk_protocol::OfferedRemoteFile>,
-}
-
-impl PreparedLegacyClipboardFiles {
-    /// 返回即将下发给对端的顶层普通文件元数据列表。
-    pub fn files(&self) -> &[nndesk_protocol::OfferedRemoteFile] {
-        &self.files
-    }
-
-    /// 返回待在短临界区内写入白名单的已规范化文件路径。
-    pub fn prepared_paths(&self) -> &[PathBuf] {
-        &self.prepared_paths
-    }
-
-    /// 消费自身取出待发送的旧版文件列表。
-    pub fn into_files(self) -> Vec<nndesk_protocol::OfferedRemoteFile> {
-        self.files
-    }
-
-    /// 仅在状态复核通过后执行纯内存白名单原子提交。
-    pub fn commit_whitelist(&self, file_guard: Option<&HostFileAccessGuard>) {
-        let _ = self.commit_whitelist_with_rollback(file_guard);
-    }
-
-    /// 执行纯内存白名单提交并返回修订号绑定的回滚令牌，供发送前漂移或发送失败时精确撤销候选。
-    pub fn commit_whitelist_with_rollback(
-        &self,
-        file_guard: Option<&HostFileAccessGuard>,
-    ) -> Option<nndesk_infrastructure::ClipboardOfferRollback> {
-        file_guard.and_then(|guard| {
-            guard.commit_clipboard_offered_files_with_rollback(&self.prepared_paths)
-        })
-    }
-}
-
-/// 两阶段旧版剪贴板文件采集准备结果，使调用方能把慢 I/O 与 `ClipGate` 提交锁完全解耦。
-#[derive(Debug)]
-pub enum PreparedLegacyClipboardFilesOutcome {
-    /// 至少存在一个通过安全校验的顶层普通文件，等待短临界区提交白名单后发送。
-    Prepared(PreparedLegacyClipboardFiles),
-    /// 读到了剪贴板文件列表，但全部被安全策略过滤或非普通文件；提交阶段应清空旧白名单且不得退回文本通道。
-    AllFiltered,
-    /// 剪贴板仍持有同一批文件或处于回声/隐私/虚源跳过态；调用方必须跳过文本/图像轮询并保留当前状态。
-    UnchangedActive,
-    /// 当前剪贴板不含文件列表。
-    Empty,
-    /// 读取失败，调用方应保持旧游标并在下一拍重试。
-    RetryLater,
-}
-
-/// 在锁外完成旧版 `FEAT_REMOTE_FILE_OFFER` 剪贴板文件读取、规范化、黑名单过滤与元数据收集（不修改白名单）。
-pub fn prepare_offered_clipboard_files_since(
-    clipboard: &nndesk_infrastructure::SystemClipboardPort,
-    cursor: &mut nndesk_infrastructure::ClipboardFilesCursor,
-    file_guard: Option<&HostFileAccessGuard>,
-) -> PreparedLegacyClipboardFilesOutcome {
-    let prev_cursor = *cursor;
-    let raw_paths: Vec<PathBuf> = match clipboard.poll_changed_files_state_since(cursor) {
-        Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(paths)) if !paths.is_empty() => {
-            paths.into_iter().take(64).collect()
-        }
-        Ok(nndesk_infrastructure::ClipboardFilesPoll::UnchangedActive) => {
-            return PreparedLegacyClipboardFilesOutcome::UnchangedActive;
-        }
-        Ok(nndesk_infrastructure::ClipboardFilesPoll::Changed(_))
-        | Ok(nndesk_infrastructure::ClipboardFilesPoll::Absent) => {
-            return PreparedLegacyClipboardFilesOutcome::Empty;
-        }
-        Err(err) => {
-            *cursor = prev_cursor;
-            tracing::warn!(%err, "桌面被控端读取旧版剪贴板文件列表失败，等待下一拍重试");
-            return PreparedLegacyClipboardFilesOutcome::RetryLater;
-        }
-    };
-    let candidate_paths = match file_guard {
-        Some(guard) => guard.prepare_clipboard_offered_files(&raw_paths),
-        None => raw_paths,
-    };
-    let mut accepted_paths = Vec::new();
-    let mut offered = Vec::new();
-    for path in candidate_paths {
-        let Some(name) = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-        else {
-            continue;
-        };
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        offered.push(nndesk_protocol::OfferedRemoteFile {
-            file_name: name.to_owned(),
-            remote_path: path.to_string_lossy().into_owned(),
-            size_bytes: meta.len(),
-        });
-        accepted_paths.push(path);
-    }
-    if offered.is_empty() {
-        PreparedLegacyClipboardFilesOutcome::AllFiltered
-    } else {
-        PreparedLegacyClipboardFilesOutcome::Prepared(PreparedLegacyClipboardFiles {
-            prepared_paths: accepted_paths,
-            files: offered,
-        })
-    }
-}
-
-/// 使用外部独立游标增量提取可供主控端按需拉取的普通文件列表（上限 64 个），返回四态结果并同步维护白名单。
-pub fn collect_offered_clipboard_files_since(
-    clipboard: &nndesk_infrastructure::SystemClipboardPort,
-    cursor: &mut nndesk_infrastructure::ClipboardFilesCursor,
-    file_guard: Option<&HostFileAccessGuard>,
-) -> LegacyClipboardFilesOutcome {
-    match prepare_offered_clipboard_files_since(clipboard, cursor, file_guard) {
-        PreparedLegacyClipboardFilesOutcome::Prepared(prepared) => {
-            prepared.commit_whitelist(file_guard);
-            LegacyClipboardFilesOutcome::Offered(prepared.into_files())
-        }
-        PreparedLegacyClipboardFilesOutcome::AllFiltered => {
-            if let Some(guard) = file_guard {
-                guard.commit_clipboard_offered_files(&[]);
-            }
-            LegacyClipboardFilesOutcome::Empty
-        }
-        PreparedLegacyClipboardFilesOutcome::UnchangedActive => {
-            LegacyClipboardFilesOutcome::UnchangedActive
-        }
-        PreparedLegacyClipboardFilesOutcome::Empty => LegacyClipboardFilesOutcome::Empty,
-        PreparedLegacyClipboardFilesOutcome::RetryLater => LegacyClipboardFilesOutcome::RetryLater,
-    }
-}
-
-/// 从被控端系统剪贴板增量提取普通文件列表（兼容旧签名：以临时游标薄包装 `collect_offered_clipboard_files_since`）。
-pub fn collect_offered_clipboard_files(
-    clipboard: &nndesk_infrastructure::SystemClipboardPort,
-    file_guard: Option<&HostFileAccessGuard>,
-) -> Option<Vec<nndesk_protocol::OfferedRemoteFile>> {
-    let mut cursor = nndesk_infrastructure::ClipboardFilesCursor::default();
-    match collect_offered_clipboard_files_since(clipboard, &mut cursor, file_guard) {
-        LegacyClipboardFilesOutcome::Offered(files) => Some(files),
-        LegacyClipboardFilesOutcome::UnchangedActive
-        | LegacyClipboardFilesOutcome::Empty
-        | LegacyClipboardFilesOutcome::RetryLater => None,
-    }
 }
