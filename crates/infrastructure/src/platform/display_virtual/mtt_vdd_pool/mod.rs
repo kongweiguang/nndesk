@@ -245,18 +245,14 @@ impl MttVddPool {
             .and_then(|inner| inner.pending_recovery.clone())
     }
 
-    /// 进程内操作闸门，冲突时显式返回 I/O 失败。
+    /// 进程内操作闸门（无中毒恐慌恢复，避免单次异常永久阻断后续生命周期操作）。
     pub(super) fn lock_operation_gate(&self) -> Result<MutexGuard<'_, ()>, MttVddOpError> {
-        self.op_gate
-            .lock()
-            .map_err(|_| MttVddOpError::IoFailure("MttVDD 生命周期操作锁已中毒".to_owned()))
+        Ok(crate::platform::lock_unpoisoned(&self.op_gate))
     }
 
-    /// 短临界区内部状态锁。
+    /// 短临界区内部状态锁（无中毒恐慌恢复）。
     pub(super) fn lock_inner(&self) -> Result<MutexGuard<'_, PoolInner>, MttVddOpError> {
-        self.inner
-            .lock()
-            .map_err(|_| MttVddOpError::IoFailure("MttVDD 池状态锁已中毒".to_owned()))
+        Ok(crate::platform::lock_unpoisoned(&self.inner))
     }
 
     /// 进入独占事务：先取操作闸门，再复用已有活动租约或获取独占活动租约。

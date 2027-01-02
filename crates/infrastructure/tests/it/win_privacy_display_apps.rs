@@ -2,11 +2,12 @@
 //!
 //! @author kongweiguang
 
+use super::support::RecordingControlBackend;
 use std::{
     error::Error,
     fs,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -16,8 +17,8 @@ use nndesk_application::ports::system::{
 };
 use nndesk_domain::PrivacyScreenMode;
 use nndesk_infrastructure::{
-    DisplayModeCandidate, DisplayRestoreTracker, InfraError, MAX_DISCOVERED_APPS,
-    SystemControlAdapter, SystemControlBackend, compute_relative_dpi_scale,
+    DisplayModeCandidate, DisplayRestoreTracker, MAX_DISCOVERED_APPS,
+    SystemControlAdapter, compute_relative_dpi_scale,
     discover_apps_from_dirs, filter_and_sort_display_modes, infer_app_icon_key,
     linux_host_capabilities, mac_host_capabilities, select_closest_physical_mode,
     validate_launch_path, windows_host_capabilities,
@@ -25,91 +26,14 @@ use nndesk_infrastructure::{
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// 记录精细 `PrivacyScreenMode` 与宿主机静音状态转换的零副作用模拟后端。
-#[derive(Default)]
-struct ModeRecordingBackend {
-    privacy_modes: Mutex<Vec<PrivacyScreenMode>>,
-    mute_calls: Mutex<Vec<bool>>,
-    host_muted: AtomicBool,
-}
-
-impl ModeRecordingBackend {
-    fn privacy_history(&self) -> Result<Vec<PrivacyScreenMode>, Box<dyn Error>> {
-        let guard = self.privacy_modes.lock().map_err(|_| "lock poisoned")?;
-        Ok(guard.clone())
-    }
-
-    fn mute_history(&self) -> Result<Vec<bool>, Box<dyn Error>> {
-        let guard = self.mute_calls.lock().map_err(|_| "lock poisoned")?;
-        Ok(guard.clone())
-    }
-}
-
-impl SystemControlBackend for ModeRecordingBackend {
-    fn lock_screen(&self) -> Result<(), InfraError> {
-        Ok(())
-    }
-
-    fn sign_out(&self) -> Result<(), InfraError> {
-        Ok(())
-    }
-
-    fn send_ctrl_alt_del(&self) -> Result<(), InfraError> {
-        Ok(())
-    }
-
-    fn restart(&self) -> Result<(), InfraError> {
-        Ok(())
-    }
-
-    fn shutdown(&self) -> Result<(), InfraError> {
-        Ok(())
-    }
-
-    fn set_remote_input_locked(&self, _locked: bool) -> Result<(), InfraError> {
-        Ok(())
-    }
-
-    fn set_privacy_screen(&self, enabled: bool) -> Result<(), InfraError> {
-        let mode = if enabled {
-            PrivacyScreenMode::BlackoutCurtain
-        } else {
-            PrivacyScreenMode::Off
-        };
-        self.set_privacy_mode(mode)
-    }
-
-    fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), InfraError> {
-        let mut guard = self
-            .privacy_modes
-            .lock()
-            .map_err(|_| InfraError::SystemControl {
-                action: "privacy_screen",
-                reason: "mock lock poisoned".to_owned(),
-            })?;
-        guard.push(mode);
-        Ok(())
-    }
-
-    fn set_host_audio_muted(&self, muted: bool) -> Result<bool, InfraError> {
-        let prev = self.host_muted.swap(muted, Ordering::SeqCst);
-        let mut guard = self
-            .mute_calls
-            .lock()
-            .map_err(|_| InfraError::SystemControl {
-                action: "host_audio_mute",
-                reason: "mock lock poisoned".to_owned(),
-            })?;
-        guard.push(muted);
-        Ok(prev)
-    }
-}
-
 /// 验证 `PrivacyScreenMode` 精细切换：`set_privacy_screen(true)` 默认委托 `BlackoutCurtain`，
 /// `MonitorPowerOff` 精确透传，且守卫退出时自动归位 `Off`。
 #[test]
 fn privacy_screen_mode_transitions_and_default_blackout_curtain_delegation() -> TestResult {
-    let backend = Arc::new(ModeRecordingBackend::default());
+    let backend = Arc::new(RecordingControlBackend {
+        record_privacy_mode: true,
+        ..Default::default()
+    });
     let adapter = SystemControlAdapter::with_backend(backend.clone());
     let port: Arc<dyn HostPowerControlPort> = Arc::new(adapter.clone());
 
@@ -134,7 +58,7 @@ fn privacy_screen_mode_transitions_and_default_blackout_curtain_delegation() -> 
     assert_eq!(adapter.privacy_screen_mode(), PrivacyScreenMode::Off);
     assert!(!adapter.is_privacy_screen_enabled());
     assert_eq!(
-        backend.privacy_history()?,
+        backend.privacy_history(),
         vec![
             PrivacyScreenMode::BlackoutCurtain,
             PrivacyScreenMode::MonitorPowerOff,
@@ -150,7 +74,7 @@ fn privacy_screen_mode_transitions_and_default_blackout_curtain_delegation() -> 
 #[test]
 fn restore_host_audio_state_preserves_pre_session_muted_host() -> TestResult {
     // 场景 A：会前宿主机本就静音（true）
-    let premuted_backend = Arc::new(ModeRecordingBackend {
+    let premuted_backend = Arc::new(RecordingControlBackend {
         host_muted: AtomicBool::new(true),
         ..Default::default()
     });
@@ -162,14 +86,14 @@ fn restore_host_audio_state_preserves_pre_session_muted_host() -> TestResult {
     premuted_port.restore_host_audio_state()?;
     assert!(premuted_backend.host_muted.load(Ordering::SeqCst));
     assert_eq!(premuted_adapter.original_host_audio_muted(), None);
-    assert_eq!(premuted_backend.mute_history()?, vec![true, true]);
+    assert_eq!(premuted_backend.mute_history(), vec![true, true]);
 
     // 二次调用保持幂等，不再写入后端。
     premuted_port.restore_host_audio_state()?;
-    assert_eq!(premuted_backend.mute_history()?.len(), 2);
+    assert_eq!(premuted_backend.mute_history().len(), 2);
 
     // 场景 B：会前宿主机未静音（false）
-    let unmuted_backend = Arc::new(ModeRecordingBackend::default());
+    let unmuted_backend = Arc::new(RecordingControlBackend::default());
     let unmuted_adapter = SystemControlAdapter::with_backend(unmuted_backend.clone());
     let unmuted_port: Arc<dyn HostPowerControlPort> = Arc::new(unmuted_adapter.clone());
 
@@ -180,10 +104,10 @@ fn restore_host_audio_state_preserves_pre_session_muted_host() -> TestResult {
     unmuted_port.restore_host_audio_state()?;
     assert!(!unmuted_backend.host_muted.load(Ordering::SeqCst));
     assert_eq!(unmuted_adapter.original_host_audio_muted(), None);
-    assert_eq!(unmuted_backend.mute_history()?, vec![true, false]);
+    assert_eq!(unmuted_backend.mute_history(), vec![true, false]);
 
     // 场景 C：会话从未动过静音，restore_host_audio_state 严格不触碰后端。
-    let untouched_backend = Arc::new(ModeRecordingBackend {
+    let untouched_backend = Arc::new(RecordingControlBackend {
         host_muted: AtomicBool::new(true),
         ..Default::default()
     });
@@ -191,7 +115,7 @@ fn restore_host_audio_state_preserves_pre_session_muted_host() -> TestResult {
         SystemControlAdapter::with_backend(untouched_backend.clone()),
     );
     untouched_port.restore_host_audio_state()?;
-    assert!(untouched_backend.mute_history()?.is_empty());
+    assert!(untouched_backend.mute_history().is_empty());
     assert!(untouched_backend.host_muted.load(Ordering::SeqCst));
     Ok(())
 }

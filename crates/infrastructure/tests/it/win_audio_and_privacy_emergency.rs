@@ -8,12 +8,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use super::support::RecordingControlBackend;
+
 use nndesk_application::ports::audio::AudioEndpointPort;
 use nndesk_domain::{AudioDeviceBrief, PrivacyScreenMode};
 use nndesk_infrastructure::{
     AudioEndpointBackend, CaptureEndpointInfo, DefaultCaptureSnapshot, InfraError,
     LLKHF_INJECTED_FLAG, PhysicalEmergencyHotkeyTracker, SystemControlAdapter,
-    SystemControlBackend, VK_LCONTROL_CODE, VK_LMENU_CODE, VK_P_CODE, VirtualAudioFamily,
+    VK_LCONTROL_CODE, VK_LMENU_CODE, VK_P_CODE, VirtualAudioFamily,
     WindowsAudioEndpointManager, audio_endpoint_state_path, classify_virtual_audio_family,
     classify_virtual_microphone_rank, deduplicate_audio_device_briefs,
     enumerate_paired_virtual_mic_devices, resolve_paired_virtual_mic_devices,
@@ -21,49 +23,6 @@ use nndesk_infrastructure::{
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
-
-/// 观测型系统控制后端：精确记录调用顺序，验证紧急退出时 `lock_screen` 严格早于关闭防窥幕。
-#[derive(Default)]
-struct OrderRecordingControlBackend {
-    ops: Mutex<Vec<String>>,
-}
-
-impl SystemControlBackend for OrderRecordingControlBackend {
-    fn lock_screen(&self) -> Result<(), InfraError> {
-        self.ops.lock().unwrap().push("lock_screen".to_owned());
-        Ok(())
-    }
-    fn sign_out(&self) -> Result<(), InfraError> {
-        Ok(())
-    }
-    fn send_ctrl_alt_del(&self) -> Result<(), InfraError> {
-        Ok(())
-    }
-    fn restart(&self) -> Result<(), InfraError> {
-        Ok(())
-    }
-    fn shutdown(&self) -> Result<(), InfraError> {
-        Ok(())
-    }
-    fn set_remote_input_locked(&self, locked: bool) -> Result<(), InfraError> {
-        self.ops
-            .lock()
-            .unwrap()
-            .push(format!("input_locked:{locked}"));
-        Ok(())
-    }
-    fn set_privacy_screen(&self, enabled: bool) -> Result<(), InfraError> {
-        self.ops.lock().unwrap().push(format!("privacy:{enabled}"));
-        Ok(())
-    }
-    fn set_privacy_mode(&self, mode: PrivacyScreenMode) -> Result<(), InfraError> {
-        self.ops
-            .lock()
-            .unwrap()
-            .push(format!("privacy_mode:{mode:?}"));
-        Ok(())
-    }
-}
 
 /// 验证物理热键状态机免疫远端 `SendInput`（`LLKHF_INJECTED`），仅响应真实物理 `Ctrl+Alt+P`，
 /// 且紧急退出严格按「先 `LockWorkStation` -> 解锁键鼠 -> 撤除防窥保护幕」顺序执行。
@@ -85,7 +44,10 @@ fn physical_ctrl_alt_p_ignores_injected_input_and_locks_before_removing_curtain(
     assert!(tracker.on_key_event(VK_P_CODE, true, 0));
 
     // 3. 验证紧急退出执行顺序：先锁屏，再解锁输入，最后撤下防窥黑幕
-    let backend = Arc::new(OrderRecordingControlBackend::default());
+    let backend = Arc::new(RecordingControlBackend {
+        record_privacy_mode: true,
+        ..Default::default()
+    });
     let adapter = SystemControlAdapter::with_backend(backend.clone());
     adapter.set_privacy_mode(PrivacyScreenMode::MonitorPowerOff)?;
     adapter.set_remote_input_locked(true)?;
@@ -94,9 +56,8 @@ fn physical_ctrl_alt_p_ignores_injected_input_and_locks_before_removing_curtain(
     assert_eq!(adapter.privacy_screen_mode(), PrivacyScreenMode::Off);
     assert!(!adapter.is_remote_input_locked());
 
-    let recorded = backend.ops.lock().unwrap().clone();
     assert_eq!(
-        recorded,
+        backend.snapshot(),
         vec![
             "privacy_mode:MonitorPowerOff",
             "input_locked:true",

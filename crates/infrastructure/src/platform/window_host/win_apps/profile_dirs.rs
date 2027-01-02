@@ -264,9 +264,7 @@ fn read_windows_profile_list_sids() -> Vec<(String, PathBuf)> {
         }
     }
 
-    fn to_wide_null(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    }
+    use crate::platform::to_wide_null;
 
     let subkey_w = to_wide_null(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList");
     let mut root_key = HKEY::default();

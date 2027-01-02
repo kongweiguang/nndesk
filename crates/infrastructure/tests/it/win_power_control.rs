@@ -4,11 +4,12 @@
 //!
 //! @author kongweiguang
 
+use super::support::RecordingControlBackend;
 use std::{
     error::Error,
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -16,115 +17,16 @@ use std::{
 use nndesk_application::{AppError, RemotePowerAction, ports::system::HostPowerControlPort};
 use nndesk_domain::PrivacyScreenMode;
 use nndesk_infrastructure::{
-    InfraError, SystemControlAdapter, SystemControlBackend, build_windows_autostart_command,
+    InfraError, SystemControlAdapter, build_windows_autostart_command,
     evaluate_windows_permissions, windows_host_capabilities,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// 零副作用观测型系统控制后端，用于精确断言调用序列与故障透传而不影响宿主机。
-#[derive(Default)]
-struct RecordingSystemControlBackend {
-    events: Mutex<Vec<String>>,
-    host_muted: AtomicBool,
-    fail_lock_input_enable: bool,
-    fail_lock_input_disable: bool,
-    fail_send_sas: bool,
-    fail_shutdown: bool,
-    fail_host_audio_mute: bool,
-    reported_effective_mode: Option<PrivacyScreenMode>,
-}
-
-impl RecordingSystemControlBackend {
-    fn record(&self, event: impl Into<String>) -> Result<(), InfraError> {
-        let mut guard = self.events.lock().map_err(|_| InfraError::SystemControl {
-            action: "mock_lock",
-            reason: "测试记录锁已中毒".to_owned(),
-        })?;
-        guard.push(event.into());
-        Ok(())
-    }
-
-    fn snapshot(&self) -> Result<Vec<String>, Box<dyn Error>> {
-        let guard = self.events.lock().map_err(|_| "mock lock poisoned")?;
-        Ok(guard.clone())
-    }
-}
-
-impl SystemControlBackend for RecordingSystemControlBackend {
-    fn lock_screen(&self) -> Result<(), InfraError> {
-        self.record("lock_screen")
-    }
-
-    fn sign_out(&self) -> Result<(), InfraError> {
-        self.record("sign_out")
-    }
-
-    fn send_ctrl_alt_del(&self) -> Result<(), InfraError> {
-        if self.fail_send_sas {
-            return Err(InfraError::PermissionDenied {
-                action: "send_ctrl_alt_del",
-                reason: "模拟非系统服务上下文缺少 SendSAS 权限".to_owned(),
-            });
-        }
-        self.record("send_ctrl_alt_del")
-    }
-
-    fn restart(&self) -> Result<(), InfraError> {
-        self.record("restart")
-    }
-
-    fn shutdown(&self) -> Result<(), InfraError> {
-        if self.fail_shutdown {
-            return Err(InfraError::PermissionDenied {
-                action: "shutdown",
-                reason: "模拟缺少 SeShutdownPrivilege".to_owned(),
-            });
-        }
-        self.record("shutdown")
-    }
-
-    fn set_remote_input_locked(&self, locked: bool) -> Result<(), InfraError> {
-        if locked && self.fail_lock_input_enable {
-            return Err(InfraError::PermissionDenied {
-                action: "lock_remote_input",
-                reason: "模拟 BlockInput 拒绝访问".to_owned(),
-            });
-        }
-        if !locked && self.fail_lock_input_disable {
-            return Err(InfraError::SystemControl {
-                action: "lock_remote_input",
-                reason: "模拟解除输入锁失败".to_owned(),
-            });
-        }
-        self.record(format!("input_locked:{locked}"))
-    }
-
-    fn set_privacy_screen(&self, enabled: bool) -> Result<(), InfraError> {
-        self.record(format!("privacy_screen:{enabled}"))
-    }
-
-    fn effective_privacy_mode(&self, state_mode: PrivacyScreenMode) -> PrivacyScreenMode {
-        self.reported_effective_mode.unwrap_or(state_mode)
-    }
-
-    fn set_host_audio_muted(&self, muted: bool) -> Result<bool, InfraError> {
-        if self.fail_host_audio_mute {
-            return Err(InfraError::Unsupported {
-                feature: "host_audio_mute",
-                reason: "模拟平台不支持扬声器静音控制".to_owned(),
-            });
-        }
-        let previous = self.host_muted.swap(muted, Ordering::SeqCst);
-        self.record(format!("host_audio_muted:{muted}"))?;
-        Ok(previous)
-    }
-}
-
 /// 验证 5 种 `RemotePowerAction` 全部精准派发至后端，且权限不足错误被如实转换为 `AppError::PermissionDenied`。
 #[test]
 fn system_control_dispatches_all_power_actions_and_propagates_errors() -> TestResult {
-    let backend = Arc::new(RecordingSystemControlBackend::default());
+    let backend = Arc::new(RecordingControlBackend::default());
     let adapter = SystemControlAdapter::with_backend(backend.clone());
 
     adapter.execute_power_action(RemotePowerAction::LockScreen)?;
@@ -134,7 +36,7 @@ fn system_control_dispatches_all_power_actions_and_propagates_errors() -> TestRe
     adapter.execute_power_action(RemotePowerAction::Shutdown)?;
 
     assert_eq!(
-        backend.snapshot()?,
+        backend.snapshot(),
         vec![
             "lock_screen",
             "sign_out",
@@ -145,7 +47,7 @@ fn system_control_dispatches_all_power_actions_and_propagates_errors() -> TestRe
     );
 
     // 验证权限不足时严禁假成功，必须透传强类型权限拒绝错误。
-    let denied_backend = Arc::new(RecordingSystemControlBackend {
+    let denied_backend = Arc::new(RecordingControlBackend {
         fail_send_sas: true,
         fail_shutdown: true,
         ..Default::default()
@@ -174,7 +76,7 @@ fn system_control_dispatches_all_power_actions_and_propagates_errors() -> TestRe
 /// 真熄屏回退必须如实上报后端实际生效模式，绝不把请求目标伪报为已关物理屏。
 #[test]
 fn fallback_privacy_mode_reports_actual_effective_mode_not_requested_target() -> TestResult {
-    let backend = Arc::new(RecordingSystemControlBackend {
+    let backend = Arc::new(RecordingControlBackend {
         reported_effective_mode: Some(PrivacyScreenMode::BlackoutCurtain),
         ..Default::default()
     });
@@ -196,7 +98,7 @@ fn fallback_privacy_mode_reports_actual_effective_mode_not_requested_target() ->
 /// 验证 `InputLockGuard` 在作用域结束时自动调用 `BlockInput(FALSE)` 解锁，且显式 `release()` 不重复解锁。
 #[test]
 fn input_lock_guard_auto_unlocks_on_drop_and_explicit_release() -> TestResult {
-    let backend = Arc::new(RecordingSystemControlBackend::default());
+    let backend = Arc::new(RecordingControlBackend::default());
     let adapter = SystemControlAdapter::with_backend(backend.clone());
 
     {
@@ -205,7 +107,7 @@ fn input_lock_guard_auto_unlocks_on_drop_and_explicit_release() -> TestResult {
     }
     assert!(!adapter.is_remote_input_locked());
     assert_eq!(
-        backend.snapshot()?,
+        backend.snapshot(),
         vec!["input_locked:true", "input_locked:false"]
     );
 
@@ -214,7 +116,7 @@ fn input_lock_guard_auto_unlocks_on_drop_and_explicit_release() -> TestResult {
     guard.release()?;
     assert!(!adapter.is_remote_input_locked());
     assert_eq!(
-        backend.snapshot()?,
+        backend.snapshot(),
         vec![
             "input_locked:true",
             "input_locked:false",
@@ -224,7 +126,7 @@ fn input_lock_guard_auto_unlocks_on_drop_and_explicit_release() -> TestResult {
     );
 
     // 加锁失败时不能标记已锁定，也不应创建守卫。
-    let failing = Arc::new(RecordingSystemControlBackend {
+    let failing = Arc::new(RecordingControlBackend {
         fail_lock_input_enable: true,
         ..Default::default()
     });
@@ -237,7 +139,7 @@ fn input_lock_guard_auto_unlocks_on_drop_and_explicit_release() -> TestResult {
 /// 验证 `SessionSystemControlGuard` 退出时同时解除输入锁定与隐私黑屏、严格幂等，且单项失败不阻断其余恢复。
 #[test]
 fn session_control_guard_restores_input_lock_and_privacy_screen_resiliently() -> TestResult {
-    let backend = Arc::new(RecordingSystemControlBackend::default());
+    let backend = Arc::new(RecordingControlBackend::default());
     let adapter = SystemControlAdapter::with_backend(backend.clone());
 
     {
@@ -251,7 +153,7 @@ fn session_control_guard_restores_input_lock_and_privacy_screen_resiliently() ->
     assert!(!adapter.is_remote_input_locked());
     assert!(!adapter.is_privacy_screen_enabled());
     assert_eq!(
-        backend.snapshot()?,
+        backend.snapshot(),
         vec![
             "input_locked:true",
             "privacy_screen:true",
@@ -262,10 +164,10 @@ fn session_control_guard_restores_input_lock_and_privacy_screen_resiliently() ->
 
     // 再次恢复严格幂等，不重复触发底层调用。
     adapter.restore_safe_defaults()?;
-    assert_eq!(backend.snapshot()?.len(), 4);
+    assert_eq!(backend.snapshot().len(), 4);
 
     // 即使解锁键鼠失败，仍必须继续唤醒隐私黑屏，防止物理屏永久黑屏。
-    let partial_backend = Arc::new(RecordingSystemControlBackend {
+    let partial_backend = Arc::new(RecordingControlBackend {
         fail_lock_input_disable: true,
         ..Default::default()
     });
@@ -279,7 +181,7 @@ fn session_control_guard_restores_input_lock_and_privacy_screen_resiliently() ->
     assert!(matches!(AppError::from(err), AppError::Internal(_)));
     assert!(!partial_adapter.is_privacy_screen_enabled());
     assert_eq!(
-        partial_backend.snapshot()?,
+        partial_backend.snapshot(),
         vec![
             "input_locked:true",
             "privacy_screen:true",
@@ -292,7 +194,7 @@ fn session_control_guard_restores_input_lock_and_privacy_screen_resiliently() ->
 /// 验证宿主机扬声器静音首次开启记住原态、重复调用幂等、手动关闭后恢复并清空接管状态。
 #[test]
 fn host_audio_mute_remembers_original_is_idempotent_and_unmutes_cleanly() -> TestResult {
-    let backend = Arc::new(RecordingSystemControlBackend::default());
+    let backend = Arc::new(RecordingControlBackend::default());
     let adapter = SystemControlAdapter::with_backend(backend.clone());
 
     // 首次开启静音：记住原本未静音（false）。
@@ -304,7 +206,7 @@ fn host_audio_mute_remembers_original_is_idempotent_and_unmutes_cleanly() -> Tes
     // 重复开启静音必须严格幂等：不触发多余后端调用，且绝不覆写已记录的原始状态。
     assert!(adapter.set_host_audio_muted(true)?);
     assert_eq!(adapter.original_host_audio_muted(), Some(false));
-    assert_eq!(backend.snapshot()?, vec!["host_audio_muted:true"]);
+    assert_eq!(backend.snapshot(), vec!["host_audio_muted:true"]);
 
     // 手动关闭静音：取消宿主机静音并清空原态记录。
     assert!(adapter.set_host_audio_muted(false)?);
@@ -315,12 +217,12 @@ fn host_audio_mute_remembers_original_is_idempotent_and_unmutes_cleanly() -> Tes
     // 重复关闭静音保持幂等，不触发多余底层调用。
     assert!(!adapter.set_host_audio_muted(false)?);
     assert_eq!(
-        backend.snapshot()?,
+        backend.snapshot(),
         vec!["host_audio_muted:true", "host_audio_muted:false"]
     );
 
     // 后端不支持时必须如实透传 `Unsupported` 错误且不脏写状态。
-    let unsupported_backend = Arc::new(RecordingSystemControlBackend {
+    let unsupported_backend = Arc::new(RecordingControlBackend {
         fail_host_audio_mute: true,
         ..Default::default()
     });
@@ -339,7 +241,7 @@ fn host_audio_mute_remembers_original_is_idempotent_and_unmutes_cleanly() -> Tes
 #[test]
 fn host_audio_mute_drop_guard_restores_original_state_on_exit() -> TestResult {
     // 场景 1：连接前宿主机未静音（false），会话开启静音后直接断开 -> 自动解除静音，绝不永久静音。
-    let unmuted_backend = Arc::new(RecordingSystemControlBackend::default());
+    let unmuted_backend = Arc::new(RecordingControlBackend::default());
     let unmuted_adapter = SystemControlAdapter::with_backend(unmuted_backend.clone());
     {
         let _guard = unmuted_adapter.session_guard();
@@ -351,15 +253,15 @@ fn host_audio_mute_drop_guard_restores_original_state_on_exit() -> TestResult {
     assert!(!unmuted_adapter.is_host_audio_muted());
     assert_eq!(unmuted_adapter.original_host_audio_muted(), None);
     assert_eq!(
-        unmuted_backend.snapshot()?,
+        unmuted_backend.snapshot(),
         vec!["host_audio_muted:true", "host_audio_muted:false"]
     );
     // 二次恢复严格幂等。
     unmuted_adapter.restore_safe_defaults()?;
-    assert_eq!(unmuted_backend.snapshot()?.len(), 2);
+    assert_eq!(unmuted_backend.snapshot().len(), 2);
 
     // 场景 2：连接前宿主机本就静音（true），会话接管后即使中途取消静音，退出时仍自动恢复原静音态（true）。
-    let premuted_backend = Arc::new(RecordingSystemControlBackend {
+    let premuted_backend = Arc::new(RecordingControlBackend {
         host_muted: AtomicBool::new(true),
         ..Default::default()
     });
@@ -375,7 +277,7 @@ fn host_audio_mute_drop_guard_restores_original_state_on_exit() -> TestResult {
     assert!(!premuted_adapter.is_host_audio_muted());
     assert_eq!(premuted_adapter.original_host_audio_muted(), None);
     assert_eq!(
-        premuted_backend.snapshot()?,
+        premuted_backend.snapshot(),
         vec![
             "host_audio_muted:true",
             "host_audio_muted:false",
@@ -388,7 +290,7 @@ fn host_audio_mute_drop_guard_restores_original_state_on_exit() -> TestResult {
 /// 验证即使其他安全项恢复失败，`restore_safe_defaults()` 仍强制还原宿主机原始静音态。
 #[test]
 fn restore_safe_defaults_still_restores_host_audio_mute_on_partial_failure() -> TestResult {
-    let backend = Arc::new(RecordingSystemControlBackend {
+    let backend = Arc::new(RecordingControlBackend {
         fail_lock_input_disable: true,
         ..Default::default()
     });
@@ -444,7 +346,7 @@ fn windows_ports_capabilities_and_mock_dispatch() -> TestResult {
         "\"C:\\Program Files\\NNDesk\\nndesk-desktop.exe\" --minimized --profile \"my work\""
     );
 
-    let backend = Arc::new(RecordingSystemControlBackend::default());
+    let backend = Arc::new(RecordingControlBackend::default());
     let port: Arc<dyn HostPowerControlPort> =
         Arc::new(SystemControlAdapter::with_backend(backend.clone()));
     port.execute_power_action(RemotePowerAction::LockScreen)?;
@@ -452,7 +354,7 @@ fn windows_ports_capabilities_and_mock_dispatch() -> TestResult {
     port.set_input_locked(true)?;
     port.set_host_audio_muted(true)?;
     assert_eq!(
-        backend.snapshot()?,
+        backend.snapshot(),
         vec![
             "lock_screen",
             "privacy_screen:true",

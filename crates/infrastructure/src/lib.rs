@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "cloud-client")]
 pub mod cloud;
 pub mod error;
 pub mod paths;

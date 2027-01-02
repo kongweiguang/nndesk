@@ -91,32 +91,19 @@ impl IddDriverController {
 
     /// 获取控制器状态互斥锁；锁中毒时返回明确诊断错误（不可伪装成驱动缺失触发回退）。
     fn lock_state_diag(&self) -> Result<MutexGuard<'_, ControllerInner>, VirtualDisplayDiagnostic> {
-        self.state.lock().map_err(|_| VirtualDisplayDiagnostic {
-            kind: VirtualDisplayDiagKind::DriverFailed,
-            message: "IddCx 驱动控制器状态锁已中毒".to_owned(),
-            user_action_hint: "请重启被控端服务后重试".to_owned(),
-        })
+        Ok(crate::platform::lock_unpoisoned(&self.state))
     }
 
     /// 获取控制器写操作闸门（不持有状态锁，允许查询在 PnP/CCD 长等待期间正常返回）。
     fn lock_mutation_gate(&self) -> Result<MutexGuard<'_, ()>, VirtualDisplayDiagnostic> {
-        self.mutation_gate
-            .lock()
-            .map_err(|_| VirtualDisplayDiagnostic {
-                kind: VirtualDisplayDiagKind::DriverFailed,
-                message: "IddCx 驱动控制器操作锁已中毒".to_owned(),
-                user_action_hint: "请重启被控端服务后重试".to_owned(),
-            })
+        Ok(crate::platform::lock_unpoisoned(&self.mutation_gate))
     }
 
     /// 取出并清空最近一次 PnP 重启产生的旧输出名重排映射，供端口同步持久化句柄。
     pub fn take_device_rebindings(&self) -> Result<Vec<(String, String)>, InfraError> {
-        self.state
-            .lock()
-            .map(|mut guard| std::mem::take(&mut guard.device_rebindings))
-            .map_err(|_| InfraError::VirtualDisplay {
-                reason: "IddCx 驱动控制器状态锁已中毒".to_owned(),
-            })
+        Ok(std::mem::take(
+            &mut crate::platform::lock_unpoisoned(&self.state).device_rebindings,
+        ))
     }
 
     /// 查询指定槽位/设备是否由 MttVDD 池事务接管 CCD 分离（避免调用方重复分离）。

@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -19,7 +19,7 @@ use std::{
 
 use nndesk_application::ports::system::{ClipboardPayload, ClipboardPort, MobileViewportFitParams};
 use nndesk_infrastructure::{
-    ActiveConsoleUserDirs, ClipboardBackend, ClipboardLoopSuppressor, ClipboardReadDecision,
+    ActiveConsoleUserDirs, ClipboardLoopSuppressor, ClipboardReadDecision,
     ConsoleIdentityProbe, DisconnectOutcome, FileAccessOperation, FileSessionTrust,
     HostFileAccessGuard, HostFileAccessPolicy, HostViewportFitController, InfraError, OwnerKind,
     SystemClipboardPort, VirtualFileDescriptor, VirtualFileDragOutcome, WindowFitBackend,
@@ -29,64 +29,11 @@ use nndesk_infrastructure::{
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// 可模拟 `OleSetClipboard` 非文本占位的带序号内存剪贴板后端。
-struct NonPayloadClipboardBackend {
-    seq: AtomicU64,
-    payload: Mutex<Option<ClipboardPayload>>,
-    has_non_payload: AtomicBool,
-}
-
-impl NonPayloadClipboardBackend {
-    fn new() -> Self {
-        Self {
-            seq: AtomicU64::new(1),
-            payload: Mutex::new(None),
-            has_non_payload: AtomicBool::new(false),
-        }
-    }
-
-    fn simulate_ole_virtual_file_place(&self) -> u64 {
-        *self.payload.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        self.has_non_payload.store(true, Ordering::SeqCst);
-        self.seq.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
-    fn simulate_local_payload(&self, payload: ClipboardPayload) {
-        self.has_non_payload.store(false, Ordering::SeqCst);
-        *self.payload.lock().unwrap_or_else(|p| p.into_inner()) = Some(payload);
-        self.seq.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-impl ClipboardBackend for NonPayloadClipboardBackend {
-    fn read_raw(&self) -> Result<Option<ClipboardPayload>, InfraError> {
-        Ok(self
-            .payload
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone())
-    }
-
-    fn write_raw(&self, payload: &ClipboardPayload) -> Result<(), InfraError> {
-        self.has_non_payload.store(false, Ordering::SeqCst);
-        *self.payload.lock().unwrap_or_else(|p| p.into_inner()) = Some(payload.clone());
-        self.seq.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-
-    fn change_sequence(&self) -> Option<u64> {
-        Some(self.seq.load(Ordering::SeqCst))
-    }
-
-    fn has_non_empty_non_payload_format(&self) -> bool {
-        self.has_non_payload.load(Ordering::SeqCst)
-    }
-}
-
 /// P1-3 回归：`OleSetClipboard` 挂载非文本虚拟文件不清空 32 条防回环指纹池，且 `peek_change_sequence` 零副作用。
 #[tokio::test]
 async fn p1_3_non_text_clipboard_preserves_ring_pool_and_peek_is_read_only() -> TestResult {
-    let backend = Arc::new(NonPayloadClipboardBackend::new());
+    let backend = Arc::new(super::support::DelegatingClipboardBackend::with_non_payload_format(false));
+    backend.inner.simulate_change_sequence(1);
     let port = SystemClipboardPort::with_backend(backend.clone());
 
     let remote_a = ClipboardPayload::Text("remote-echo-a".to_owned());
@@ -95,7 +42,10 @@ async fn p1_3_non_text_clipboard_preserves_ring_pool_and_peek_is_read_only() -> 
     assert_eq!(port.peek_last_polled_sequence(), seq_after_write);
 
     // 1. 模拟 OleSetClipboard 挂载虚拟文件（无文本/图片，但非空格式存在），序号递增。
-    let seq_after_ole = backend.simulate_ole_virtual_file_place();
+    let seq_after_ole = seq_after_write.unwrap_or(1) + 1;
+    let _ = backend.inner.simulate_local_copy(None);
+    backend.non_payload_format.store(true, Ordering::SeqCst);
+    backend.inner.simulate_change_sequence(seq_after_ole);
     assert_eq!(port.peek_change_sequence(), Some(seq_after_ole));
     // 只读窥探绝不修改后台轮询游标。
     assert_eq!(port.peek_last_polled_sequence(), seq_after_write);
@@ -108,12 +58,17 @@ async fn p1_3_non_text_clipboard_preserves_ring_pool_and_peek_is_read_only() -> 
     );
 
     // 3. 显式 note_external_clipboard_write 推进游标且保留防回环池。
-    let seq_after_ole_2 = backend.simulate_ole_virtual_file_place();
+    let seq_after_ole_2 = seq_after_ole + 1;
+    let _ = backend.inner.simulate_local_copy(None);
+    backend.non_payload_format.store(true, Ordering::SeqCst);
+    backend.inner.simulate_change_sequence(seq_after_ole_2);
     port.note_external_clipboard_write(Some(seq_after_ole_2));
     assert_eq!(port.peek_last_polled_sequence(), Some(seq_after_ole_2));
 
     // 4. 若随后系统回弹原远端文本 A，仍被 32 条防回环池静默抑制。
-    backend.simulate_local_payload(remote_a);
+    backend.non_payload_format.store(false, Ordering::SeqCst);
+    let _ = backend.inner.simulate_local_copy(Some(remote_a));
+    backend.inner.simulate_change_sequence(seq_after_ole_2 + 1);
     assert_eq!(port.poll_changed().await?, None);
 
     // 纯逻辑层也验证：超过 1000ms 后调用 on_non_payload_format 仍保留环形池历史条目。
