@@ -24,4 +24,4 @@ uuid.workspace = true
 uuid = { version = "1", features = ["v4", "serde", "js"] }
 
 [dev-dependencies]
-nndesk-testkit = { path = "../testkit", version = "0.1.62" }
+nndesk-testkit = { path = "../testkit", version = "0.2.0" }

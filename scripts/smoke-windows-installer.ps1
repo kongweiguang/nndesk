@@ -149,7 +149,7 @@ try {
     }
 
     $executable = Join-Path $installDir 'nnDesk.exe'
-    foreach ($relative in @('nnDesk.exe', 'nndesk-host.exe', 'LICENSE.txt', 'README.md', 'unins000.exe')) {
+    foreach ($relative in @('nnDesk.exe', 'nndesk-host.exe', 'nndesk-update-helper.exe', 'LICENSE.txt', 'README.md', 'unins000.exe')) {
         $path = Join-Path $installDir $relative
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
             throw "Installed payload is missing: $relative"
@@ -195,7 +195,7 @@ try {
             -ManagedVddMarkerPath $managedVddMarkerPath -HadManagedVddMarker $hadManagedVddMarker `
             -Phase 'reinstall' -ExpectBundledVdd:$ExpectBundledVdd
     }
-    foreach ($relative in @('nnDesk.exe', 'nndesk-host.exe', 'LICENSE.txt', 'README.md')) {
+    foreach ($relative in @('nnDesk.exe', 'nndesk-host.exe', 'nndesk-update-helper.exe', 'LICENSE.txt', 'README.md')) {
         $path = Join-Path $installDir $relative
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
             throw "Reinstall removed the payload: $relative"

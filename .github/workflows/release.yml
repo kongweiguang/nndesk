@@ -241,7 +241,7 @@ jobs:
       - name: Build release binaries
         shell: bash
         run: |
-          cargo build --locked --release --target "${{ matrix.target }}" -p nndesk-desktop -p nndesk-host
+          cargo build --locked --release --target "${{ matrix.target }}" -p nndesk-desktop -p nndesk-host -p nndesk-update-helper
 
       - name: Package and smoke-test Windows Inno Setup installer
         if: matrix.platform == 'windows-x86_64'
