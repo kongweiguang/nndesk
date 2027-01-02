@@ -71,6 +71,7 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
         // P1：记录上次已应用的 chrome 修订号与会话代次，稳态视频帧到达时跳过快照克隆与整树 `cx.notify()`。
         let mut last_synced_chrome_revision = 0u64;
         let mut last_synced_generation: Option<nndesk_proto::SessionGeneration> = None;
+        let mut last_primary_surface_display_id: Option<u16> = None;
         let mut native_surface = crate::windowing::surface::WindowNativeSurfaceState::default();
         loop {
             let notified = ui_wakeup.notified();
@@ -80,8 +81,20 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
             let surface_display_id = secondary_display_id
                 .or_else(|| session_for_pump.orchestrator.snapshot().active_display_id)
                 .unwrap_or(0);
+            // P1-G：主窗口切换显示器时立即清空旧显示器表面槽与保留帧，避免跨屏串帧或旧截屏。
+            if secondary_display_id.is_none() {
+                if let Some(prev) = last_primary_surface_display_id
+                    && prev != surface_display_id
+                {
+                    crate::windowing::surface::remove_surface_slot(session_id, None);
+                    session_for_pump.clear_retained_surface(None);
+                    let _ = native_surface.hide_native();
+                }
+                last_primary_surface_display_id = Some(surface_display_id);
+            }
             let mut native_presented_seq: Option<u64> = None;
             let mut native_surface_transition: Option<(bool, (u32, u32), u64)> = None;
+            let mut defer_hide_native_after_cpu_upload = false;
             #[cfg(target_os = "macos")]
             let mut pending_mac_surface: Option<
                 nndesk_media::frame_pool::MacPixelBufferSurface,
@@ -101,6 +114,7 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                     ) {
                         crate::windowing::surface::SurfaceDispatchOutcome::FallbackCpu(frame) => {
                             if was_native_active {
+                                defer_hide_native_after_cpu_upload = true;
                                 native_surface_transition = Some((false, (0, 0), frame.frame_seq));
                             }
                             if secondary_display_id.is_none() && frame.width > 0 && frame.height > 0
@@ -118,8 +132,13 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                             frame_seq,
                             resolution,
                             state_changed,
+                            #[cfg(target_os = "windows")]
+                            surface,
                         } => {
                             native_presented_seq = Some(frame_seq);
+                            #[cfg(target_os = "windows")]
+                            session_for_pump
+                                .record_presented_win_surface(secondary_display_id, surface);
                             if secondary_display_id.is_none()
                                 && resolution.0 > 0
                                 && resolution.1 > 0
@@ -139,6 +158,8 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                         #[cfg(target_os = "macos")]
                         crate::windowing::surface::SurfaceDispatchOutcome::PresentedMac(mac) => {
                             native_presented_seq = Some(mac.frame_seq);
+                            session_for_pump
+                                .record_presented_mac_surface(secondary_display_id, mac.clone());
                             if secondary_display_id.is_none() && mac.width > 0 && mac.height > 0 {
                                 session_for_pump
                                     .actual_width
@@ -153,6 +174,12 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                         crate::windowing::surface::SurfaceDispatchOutcome::SkippedNative {
                             state_changed,
                         } => {
+                            if native_surface.record_skipped_native() {
+                                crate::windowing::surface::disable_surface_slot(
+                                    session_id,
+                                    secondary_display_id,
+                                );
+                            }
                             if state_changed {
                                 native_surface_transition = Some((false, (0, 0), 0));
                             }
@@ -165,7 +192,9 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                     None => session_for_pump.take_latest_decoded_frame_for_render(),
                 },
             };
-            if let Some((active, resolution, seq)) = native_surface_transition {
+            if !defer_hide_native_after_cpu_upload
+                && let Some((active, resolution, seq)) = native_surface_transition
+            {
                 let _ = weak_view.update(app, |view, cx| {
                     view.set_native_surface_active(active, resolution, seq, cx);
                 });
@@ -259,6 +288,7 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
             };
             let uac_warning = session_for_pump.uac_warning();
             let session_for_img = Arc::clone(&session_for_pump);
+            let hide_native_after_update = Cell::new(false);
             let alive = weak_view
                 .update(app, |view, cx| {
                     // 必须先应用快照再推入新解码帧：进入新流 `Streaming` 时快照会清空旧代残帧，
@@ -274,10 +304,18 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                     if let Some(frame) = latest_frame {
                         let presented_seq = frame.frame_seq;
                         if let Some(rendered_img) = view.push_decoded_frame_owned(frame, cx) {
+                            // P1-G：仅在 `RenderImage` 上传回调完成后才切离原生硬件视频层，避免 `LOSSLESS_STILL` 黑屏闪断。
+                            if defer_hide_native_after_cpu_upload {
+                                hide_native_after_update.set(true);
+                                view.set_native_surface_active(false, (0, 0), presented_seq, cx);
+                            }
                             match secondary_display_id {
                                 Some(did) => {
-                                    session_for_img
-                                        .record_rendered_image_for_display(did, rendered_img);
+                                    session_for_img.record_rendered_image_with_seq(
+                                        Some(did),
+                                        presented_seq,
+                                        rendered_img,
+                                    );
                                     // 帧真正上屏后通知协调器提交到期的光标呈现迁移。
                                     if session_for_img
                                         .record_frame_presented_for_display(did, presented_seq)
@@ -286,7 +324,11 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                                     }
                                 }
                                 None => {
-                                    session_for_img.record_rendered_image(rendered_img);
+                                    session_for_img.record_rendered_image_with_seq(
+                                        None,
+                                        presented_seq,
+                                        rendered_img,
+                                    );
                                     let active_id =
                                         session_for_img.snapshot().active_display_id.unwrap_or(0);
                                     if session_for_img.record_frame_presented_for_display(
@@ -316,6 +358,9 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
                     }
                 })
                 .is_ok();
+            if hide_native_after_update.get() {
+                let _ = native_surface.hide_native();
+            }
             if !alive {
                 closed_for_pump.set(true);
                 let _ = native_surface.hide_native();

@@ -17,7 +17,10 @@ pub use chrome::{hide_console_window_to_tray, restore_console_window_from_tray};
 #[cfg(windows)]
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// 迷你窗逻辑尺寸（96 DPI 基准，与 `windowing` 中 `SESSION_MIN_WIDTH` / `SESSION_MIN_HEIGHT` 对齐）。
@@ -125,6 +128,37 @@ static SAVED_MINI_RECTS: OnceLock<Mutex<HashMap<WindowRectKey, SavedWindowRect>>
 #[cfg(windows)]
 fn saved_mini_rects() -> &'static Mutex<HashMap<WindowRectKey, SavedWindowRect>> {
     SAVED_MINI_RECTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 按窗口键维护迷你窗切换代次令牌（P3-8），防止快速连续切换时旧异步线程覆盖新状态。
+#[cfg(windows)]
+static MINI_MODE_GENERATIONS: OnceLock<Mutex<HashMap<WindowRectKey, std::sync::Arc<AtomicU64>>>> =
+    OnceLock::new();
+
+#[cfg(windows)]
+fn mini_mode_generations() -> &'static Mutex<HashMap<WindowRectKey, std::sync::Arc<AtomicU64>>> {
+    MINI_MODE_GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(windows)]
+fn next_mini_mode_generation(key: WindowRectKey) -> u64 {
+    let slot = mini_mode_generations()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(key)
+        .or_insert_with(|| std::sync::Arc::new(AtomicU64::new(0)))
+        .clone();
+    slot.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+#[cfg(windows)]
+fn is_latest_mini_mode_generation(key: WindowRectKey, token: u64) -> bool {
+    let slot = mini_mode_generations()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&key)
+        .cloned();
+    slot.is_some_and(|s| s.load(Ordering::Acquire) == token)
 }
 
 /// 设置精确绑定的远程会话窗口是否置顶（`HWND_TOPMOST` / `HWND_NOTOPMOST`）。
@@ -273,13 +307,20 @@ pub fn set_session_window_mini_mode(
     if crate::session_bridge::is_real_gui_thread() {
         let raw_hwnd = hwnd as isize;
         let raw_after = insert_after as isize;
+        let gen_token = next_mini_mode_generation(key);
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(8));
+            if !is_latest_mini_mode_generation(key, gen_token) {
+                return;
+            }
             let h = raw_hwnd as windows_sys::Win32::Foundation::HWND;
             let after = raw_after as windows_sys::Win32::Foundation::HWND;
             // SAFETY: 先校验窗口存活；从非拥有线程配 `SWP_ASYNCWINDOWPOS` 投递尺寸变更，确保在 GPUI 输入回调退出后处理 `WM_SIZE`。
             unsafe {
                 if IsWindow(h) == 0 {
+                    return;
+                }
+                if !is_latest_mini_mode_generation(key, gen_token) {
                     return;
                 }
                 if enabled && IsZoomed(h) != 0 {
@@ -291,7 +332,8 @@ pub fn set_session_window_mini_mode(
         return Ok(());
     }
 
-    // SAFETY: 非 GUI 线程直接同步调整窗口尺寸与置顶层级。
+    // 非 GUI 线程直接同步调整窗口尺寸与置顶层级，并先递增代次使更早的异步任务自动作废。
+    let _ = next_mini_mode_generation(key);
     let ok = unsafe {
         if enabled && IsZoomed(hwnd) != 0 {
             let _ = ShowWindowAsync(hwnd, SW_RESTORE);
@@ -334,8 +376,14 @@ pub fn is_session_window_in_mini_mode(
 /// 窗口销毁时清理对应会话窗口缓存的迷你窗矩形，防止长生命周期进程残留无用条目。
 pub fn clear_saved_mini_window_rect(target: &SessionWindowTarget) {
     #[cfg(windows)]
-    if let Ok(mut guard) = saved_mini_rects().lock() {
-        guard.remove(&(target.session_id, target.secondary_display_id));
+    {
+        let key = (target.session_id, target.secondary_display_id);
+        if let Ok(mut guard) = saved_mini_rects().lock() {
+            guard.remove(&key);
+        }
+        if let Ok(mut guard) = mini_mode_generations().lock() {
+            guard.remove(&key);
+        }
     }
     #[cfg(target_os = "macos")]
     crate::mac_window_ops::clear_saved_mini_rect(target.session_id, target.secondary_display_id);

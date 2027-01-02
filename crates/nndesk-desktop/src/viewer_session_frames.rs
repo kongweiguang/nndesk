@@ -16,6 +16,9 @@ use tokio::sync::Notify;
 
 #[path = "viewer_session_frames/acks.rs"]
 mod acks;
+#[path = "viewer_session_frames/surface.rs"]
+mod surface;
+pub(crate) use surface::RetainedSurfaceStore;
 
 use super::LiveViewerSession;
 
@@ -333,10 +336,7 @@ impl LiveViewerSession {
 
     /// 记录主画布最近一次渲染的 `Arc<RenderImage>` 句柄（按需截屏零拷贝读取）。
     pub fn record_rendered_image(&self, image: Arc<gpui::RenderImage>) {
-        *self
-            .last_rendered_image
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = Some(image);
+        self.record_rendered_image_with_seq(None, 0, image);
     }
 
     /// 记录指定副屏画布最近一次渲染的 `Arc<RenderImage>` 句柄。
@@ -345,10 +345,7 @@ impl LiveViewerSession {
         display_id: u16,
         image: Arc<gpui::RenderImage>,
     ) {
-        self.per_display_rendered_images
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(display_id, image);
+        self.record_rendered_image_with_seq(Some(display_id), 0, image);
     }
 
     /// 非阻塞拉取主窗口最新一帧已解码画面并缓存末帧副本（供无窗口测试使用）。
@@ -359,25 +356,6 @@ impl LiveViewerSession {
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(frame.clone());
         Some(frame)
-    }
-
-    /// 返回主窗口或指定副屏最近一帧画面快照（用于控制中心“截屏”导出真实 PNG）。
-    pub fn last_frame_snapshot_for(
-        &self,
-        secondary_display_id: Option<u16>,
-    ) -> Option<DecodedFrame> {
-        if let Some(display_id) = secondary_display_id {
-            let image_opt = self
-                .per_display_rendered_images
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .get(&display_id)
-                .cloned();
-            if let Some(frame) = image_opt.and_then(|img| decode_render_image_to_frame(&img)) {
-                return Some(frame);
-            }
-        }
-        self.last_frame_snapshot()
     }
 
     /// 返回主窗口最近一帧画面快照。

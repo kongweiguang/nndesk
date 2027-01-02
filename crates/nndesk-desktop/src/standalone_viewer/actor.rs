@@ -30,16 +30,48 @@ impl Actor {
                 connect_profile,
             );
             tokio::pin!(connecting);
-            let connected = loop {
-                tokio::select! {
-                    _ = self.cancel.cancelled() => break 'connections,
-                    result = &mut connecting => break Some(result),
-                    intent = self.receiver.recv() => match intent {
-                        Some(Intent::Launch(app)) => { self.add(app); },
-                        Some(Intent::Relaunch(shell)) => { self.prepare_retry(shell); },
-                        Some(Intent::Detach(shell) | Intent::Cancel(shell)) => { self.retire_pending_for_shell(shell); self.router.remove(shell); self.windows.remove(&shell); let _ = self.runtime.window_command_sender().send(WindowCommand::Standalone(Box::new(StandaloneCommand::Close { shell_id: shell }))); if !self.has_active_shells() { break None; } },
-                        None => break 'connections,
-                        _ => {},
+            let connected = {
+                let input_hub = Arc::clone(&self.input_hub);
+                loop {
+                    for urgent in input_hub.drain_urgent() {
+                        match urgent {
+                            Intent::Relaunch(shell) => {
+                                self.prepare_retry(shell);
+                            }
+                            Intent::Detach(shell) | Intent::Cancel(shell) => {
+                                input_hub.remove_shell(shell);
+                                self.retire_pending_for_shell(shell);
+                                self.router.remove(shell);
+                                self.windows.remove(&shell);
+                                let _ = self.runtime.window_command_sender().send(
+                                    WindowCommand::Standalone(Box::new(StandaloneCommand::Close {
+                                        shell_id: shell,
+                                    })),
+                                );
+                                if !self.has_active_shells() {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !self.has_active_shells() {
+                        break None;
+                    }
+                    let hub_notified = input_hub.notified();
+                    tokio::pin!(hub_notified);
+                    hub_notified.as_mut().enable();
+                    tokio::select! {
+                        _ = self.cancel.cancelled() => break 'connections,
+                        _ = &mut hub_notified => continue,
+                        result = &mut connecting => break Some(result),
+                        intent = self.receiver.recv() => match intent {
+                            Some(Intent::Launch(app)) => { self.add(app); },
+                            Some(Intent::Relaunch(shell)) => { self.prepare_retry(shell); },
+                            Some(Intent::Detach(shell) | Intent::Cancel(shell)) => { input_hub.remove_shell(shell); self.retire_pending_for_shell(shell); self.router.remove(shell); self.windows.remove(&shell); let _ = self.runtime.window_command_sender().send(WindowCommand::Standalone(Box::new(StandaloneCommand::Close { shell_id: shell }))); if !self.has_active_shells() { break None; } },
+                            None => break 'connections,
+                            _ => {},
+                        }
                     }
                 }
             };
@@ -139,7 +171,23 @@ impl Actor {
             }
             let mut retry = failure;
             let mut revoked = false;
+            let input_hub = Arc::clone(&self.input_hub);
             loop {
+                if failure {
+                    break;
+                }
+                // 先于普通输入/控制消费紧急兜底队列（Close/Cancel > ReleaseAll 锁存 > 生命周期命令），
+                // 确保队满高压下关闭必达、按键必释放、绝不复活已关闭窗口。
+                for urgent in input_hub.drain_urgent() {
+                    if !self
+                        .intent(urgent, &transport, &mut clipboard, &mut video)
+                        .await
+                    {
+                        retry = self.has_active_shells();
+                        failure = true;
+                        break;
+                    }
+                }
                 if failure {
                     break;
                 }
@@ -147,8 +195,30 @@ impl Actor {
                     .pending_activation
                     .as_ref()
                     .map(|pending| pending.deadline);
+                let hub_notified = input_hub.notified();
+                tokio::pin!(hub_notified);
+                hub_notified.as_mut().enable();
                 tokio::select! {
+                    biased;
                     _ = self.cancel.cancelled() => break,
+                    _ = &mut hub_notified => {
+                        for urgent in input_hub.drain_urgent() {
+                            if !self.intent(urgent, &transport, &mut clipboard, &mut video).await {
+                                retry = self.has_active_shells();
+                                failure = true;
+                                break;
+                            }
+                        }
+                        if !failure {
+                            for coalesced in input_hub.drain_coalesced() {
+                                if !self.intent(coalesced, &transport, &mut clipboard, &mut video).await {
+                                    retry = self.has_active_shells();
+                                    failure = true;
+                                    break;
+                                }
+                            }
+                        }
+                    },
                     _ = async move {
                         match activation_deadline {
                             Some(deadline) => {

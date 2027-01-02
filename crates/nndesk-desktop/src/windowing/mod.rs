@@ -12,7 +12,7 @@ mod macos_menu;
 mod registry;
 #[path = "../windowing_sessions.rs"]
 mod sessions;
-#[path = "../windowing_standalone.rs"]
+#[path = "../windowing_standalone/mod.rs"]
 mod standalone;
 #[path = "../windowing_surface.rs"]
 mod surface;

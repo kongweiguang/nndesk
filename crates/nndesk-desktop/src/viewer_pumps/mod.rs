@@ -126,10 +126,35 @@ pub(crate) async fn start_viewer_pipelines(
             .await?;
     bind_decoder_idr_callback(&runner, &idr_dispatcher, None);
     let hw_decoder = Arc::new(AtomicBool::new(is_hw_decoder));
+    let runner_arc = Arc::new(Mutex::new(Some(runner)));
     if LiveViewerSession::should_enable_zero_copy_surface_slot() {
-        session.bind_latest_surface_slot(runner.latest_surface_slot());
-    } else {
-        session.bind_latest_slot(runner.latest_frame_slot());
+        let surface_slot = runner_arc
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .map(ViewerMediaRunner::latest_surface_slot);
+        if let Some(slot) = surface_slot {
+            let weak_runner = Arc::downgrade(&runner_arc);
+            let weak_session = Arc::downgrade(session);
+            let disable_cb = Arc::new(move || {
+                if let Some(r_arc) = weak_runner.upgrade()
+                    && let Some(r) = r_arc.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
+                {
+                    r.disable_surface_slot();
+                    if let Some(sess) = weak_session.upgrade() {
+                        sess.bind_latest_slot(r.latest_frame_slot());
+                    }
+                }
+            });
+            session.bind_latest_surface_slot_with_fallback(slot, Some(disable_cb));
+        }
+    } else if let Some(frame_slot) = runner_arc
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .map(ViewerMediaRunner::latest_frame_slot)
+    {
+        session.bind_latest_slot(frame_slot);
     }
 
     session.audio_enabled.store(
@@ -150,7 +175,6 @@ pub(crate) async fn start_viewer_pipelines(
         .active_display_id
         .or_else(|| snapshot.negotiated.as_ref().map(|neg| neg.display_id))
         .unwrap_or(0);
-    let runner_arc = Arc::new(Mutex::new(Some(runner)));
     let secondary_decoders: Arc<Mutex<HashMap<u16, ViewerMediaRunner>>> =
         Arc::new(Mutex::new(HashMap::new()));
     let active_negotiated = Arc::new(Mutex::new(negotiated));

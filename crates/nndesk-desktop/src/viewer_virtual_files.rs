@@ -13,7 +13,7 @@
 
 #[path = "viewer_virtual_files_pull.rs"]
 mod pull;
-#[path = "viewer_virtual_files_sta.rs"]
+#[path = "viewer_virtual_files_sta/mod.rs"]
 mod sta_worker;
 
 pub use sta_worker::build_virtual_descriptors;

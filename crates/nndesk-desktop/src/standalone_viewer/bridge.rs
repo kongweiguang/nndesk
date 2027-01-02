@@ -1,11 +1,12 @@
 //! 窗口回调只投递用户意图，由单写者校验连接和窗口代次。
 //! @author kongweiguang
 
+use super::input_hub::{CloseKind, CoalescedWheel, StandaloneInputHub, is_release_input};
 use nndesk_proto::RemoteAppWindowCommand;
 use nndesk_proto::{QuickLaunchApp, SessionId};
 use nndesk_ui::{AppWindowInputEvent, AppWindowQualityPreset, StandaloneAppWindowBridge};
 use std::sync::Arc;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::{Sender, error::TrySendError};
 
 /// 输入所有权身份独立于视频 Ticket；普通 Catalog→Bound 重绑期间可以没有新 Ticket。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,13 +49,15 @@ pub(crate) enum Intent {
 pub(crate) struct Bridge {
     pub shell_id: SessionId,
     pub sender: Sender<Intent>,
+    pub input_hub: Arc<StandaloneInputHub>,
     pub ticket: Option<Ticket>,
     pub continuity: Option<InputContinuity>,
     pub candidate_request: Option<u64>,
 }
 
 impl Bridge {
-    /// 回调只持有发送端，窗口关闭不会延长设备连接的生命周期。
+    /// 回调只持有发送端（兼容无合并中心的单元测试构造入口）。
+    #[cfg(test)]
     pub fn new(
         shell_id: SessionId,
         ticket: Option<Ticket>,
@@ -62,16 +65,36 @@ impl Bridge {
         candidate_request: Option<u64>,
         sender: Sender<Intent>,
     ) -> Arc<Self> {
+        Self::with_input_hub(
+            shell_id,
+            ticket,
+            continuity,
+            candidate_request,
+            sender,
+            Arc::new(StandaloneInputHub::default()),
+        )
+    }
+
+    /// 绑定共享高频输入合并槽与严格有界生命周期兜底队列。
+    pub fn with_input_hub(
+        shell_id: SessionId,
+        ticket: Option<Ticket>,
+        continuity: Option<InputContinuity>,
+        candidate_request: Option<u64>,
+        sender: Sender<Intent>,
+        input_hub: Arc<StandaloneInputHub>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             shell_id,
             ticket,
             continuity,
             candidate_request,
             sender,
+            input_hub,
         })
     }
 
-    /// 为同一存活窗口更新票据/连续性/候选请求。
+    /// 为同一存活窗口更新票据/连续性/候选请求，保留共享合并中心。
     pub fn rebind(
         &self,
         ticket: Option<Ticket>,
@@ -84,33 +107,77 @@ impl Bridge {
             continuity,
             candidate_request,
             sender: self.sender.clone(),
+            input_hub: Arc::clone(&self.input_hub),
         })
     }
 }
 
 impl StandaloneAppWindowBridge for Bridge {
-    /// 可靠输入保持原始事件顺序，真实绑定由消费端在发送前重新检查。
-    /// 粘贴触发键在此标记，由串行写者在发送 `AppWindowInput(V Pressed)` 前先完成抢同步。
+    /// 高频 `Pointer`/`Wheel` 走按壳合并最新槽隔离可靠通道；
+    /// 释放类输入遇队满时原子锁存 `release_all_needed`，确保远端按键永不卡死。
     fn send_input(&self, event: AppWindowInputEvent) {
-        let _ = self.sender.try_send(Intent::Input {
-            shell: self.shell_id,
-            ticket: self.ticket,
-            continuity: self.continuity,
-            pre_paste: is_paste_input(&event),
-            event,
-        });
+        match event {
+            AppWindowInputEvent::Pointer { pos } => {
+                self.input_hub
+                    .push_pointer(self.shell_id, self.ticket, self.continuity, pos);
+                return;
+            }
+            AppWindowInputEvent::Wheel {
+                pos,
+                delta_x,
+                delta_y,
+                high_resolution,
+            } => {
+                self.input_hub.push_wheel(
+                    self.shell_id,
+                    CoalescedWheel {
+                        ticket: self.ticket,
+                        continuity: self.continuity,
+                        pos,
+                        delta_x,
+                        delta_y,
+                        high_resolution,
+                    },
+                );
+                return;
+            }
+            _ => {}
+        }
+        let is_release = is_release_input(&event);
+        let pre_paste = is_paste_input(&event);
+        if matches!(
+            self.sender.try_send(Intent::Input {
+                shell: self.shell_id,
+                ticket: self.ticket,
+                continuity: self.continuity,
+                pre_paste,
+                event,
+            }),
+            Err(TrySendError::Full(_))
+        ) && is_release
+        {
+            self.input_hub
+                .latch_release_all(self.shell_id, self.ticket, self.continuity);
+        }
     }
-    /// 预览和最终提交沿同一队列，最终尺寸不能被合并丢失。
+    /// 预览尺寸允许在拥塞时丢弃；最终提交（`commit: true`）遇队满自动转入按壳有界保底队列。
     fn request_resize(&self, width: u32, height: u32, commit: bool) {
-        let _ = self.sender.try_send(Intent::Command(
-            self.shell_id,
-            self.ticket,
-            RemoteAppWindowCommand::Resize {
-                width,
-                height,
-                commit,
-            },
-        ));
+        if matches!(
+            self.sender.try_send(Intent::Command(
+                self.shell_id,
+                self.ticket,
+                RemoteAppWindowCommand::Resize {
+                    width,
+                    height,
+                    commit,
+                },
+            )),
+            Err(TrySendError::Full(_))
+        ) && commit
+        {
+            self.input_hub
+                .enqueue_committed_resize(self.shell_id, self.ticket, width, height);
+        }
     }
     /// 焦点请求在宿主验证窗口归属后才允许激活。
     fn request_focus(&self) {
@@ -150,29 +217,57 @@ impl StandaloneAppWindowBridge for Bridge {
     fn set_clipboard_enabled(&self, enabled: bool) {
         let _ = self.sender.try_send(Intent::Clipboard(enabled));
     }
-    /// 用户显式重试也通过单写者串行，避免并发拨号。
+    /// 用户显式重试也通过单写者串行，主队列满时转入按壳有界生命周期队列确保必达。
     fn reconnect(&self) {
-        let _ = self.sender.try_send(Intent::Reconnect(self.shell_id));
+        if matches!(
+            self.sender.try_send(Intent::Reconnect(self.shell_id)),
+            Err(TrySendError::Full(_))
+        ) {
+            self.input_hub.enqueue_reconnect(self.shell_id);
+        }
     }
-    /// 明确的重新打开操作允许按普通启动流程执行。
+    /// 明确的重新打开操作允许按普通启动流程执行，遇队满转入生命周期兜底队列。
     fn relaunch(&self) {
-        let _ = self.sender.try_send(Intent::Relaunch(self.shell_id));
+        if matches!(
+            self.sender.try_send(Intent::Relaunch(self.shell_id)),
+            Err(TrySendError::Full(_))
+        ) {
+            self.input_hub.enqueue_relaunch(self.shell_id);
+        }
     }
-    /// 候选编号只在本次连接有效，消息消费者还需检查当前请求。
+    /// 候选编号只在本次连接有效，主队列满时转入兜底队列确保用户选窗不丢失。
     fn select_candidate(&self, window_id: u64) {
-        let _ = self.sender.try_send(Intent::Select(
-            self.shell_id,
-            self.candidate_request,
-            window_id,
-        ));
+        if matches!(
+            self.sender.try_send(Intent::Select(
+                self.shell_id,
+                self.candidate_request,
+                window_id,
+            )),
+            Err(TrySendError::Full(_))
+        ) {
+            self.input_hub
+                .enqueue_select(self.shell_id, self.candidate_request, window_id);
+        }
     }
-    /// 取消只撤销请求，不能终止远端已经创建的进程。
+    /// 取消只撤销请求，不能终止远端已经创建的进程；遇队满必达关闭兜底队列防止泄漏。
     fn cancel_launch(&self) {
-        let _ = self.sender.try_send(Intent::Cancel(self.shell_id));
+        if matches!(
+            self.sender.try_send(Intent::Cancel(self.shell_id)),
+            Err(TrySendError::Full(_))
+        ) {
+            self.input_hub
+                .enqueue_close(self.shell_id, CloseKind::Cancel);
+        }
     }
-    /// 用户关闭只解绑窗口，并在最后一个壳释放时回收连接。
+    /// 用户关闭只解绑窗口，并在最后一个壳释放时回收连接；遇队满必达关闭兜底队列。
     fn detach_and_close(&self) {
-        let _ = self.sender.try_send(Intent::Detach(self.shell_id));
+        if matches!(
+            self.sender.try_send(Intent::Detach(self.shell_id)),
+            Err(TrySendError::Full(_))
+        ) {
+            self.input_hub
+                .enqueue_close(self.shell_id, CloseKind::Detach);
+        }
     }
     /// 返回 GUI 线程正在派发的键盘消息的物理键位。
     fn physical_key_hid(&self) -> Option<u16> {

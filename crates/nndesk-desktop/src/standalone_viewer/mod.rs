@@ -7,6 +7,7 @@ mod bridge;
 mod catalog;
 mod clipboard;
 mod connection;
+mod input_hub;
 mod intent;
 mod policy;
 mod routing;
@@ -76,6 +77,7 @@ struct Actor {
     sender: Sender<Intent>,
     accepting: Arc<AtomicBool>,
     receiver: Receiver<Intent>,
+    input_hub: Arc<input_hub::StandaloneInputHub>,
     router: Router,
     windows: BTreeMap<SessionId, WindowState>,
     requests: HashMap<u64, SessionId>,
@@ -124,6 +126,7 @@ impl Session {
             sender,
             accepting,
             receiver,
+            input_hub: Arc::new(input_hub::StandaloneInputHub::default()),
             router: Router::default(),
             windows: BTreeMap::new(),
             requests: HashMap::new(),
@@ -193,6 +196,7 @@ impl Actor {
                     self.publish(shell);
                 }
                 Intent::Cancel(shell) | Intent::Detach(shell) => {
+                    self.input_hub.remove_shell(shell);
                     self.retire_pending_for_shell(shell);
                     self.router.remove(shell);
                     self.windows.remove(&shell);
@@ -312,7 +316,14 @@ impl Actor {
                 request_reattach: false,
                 candidate_request: None,
                 candidates: Vec::new(),
-                bridge: Bridge::new(shell, None, None, None, self.sender.clone()),
+                bridge: Bridge::with_input_hub(
+                    shell,
+                    None,
+                    None,
+                    None,
+                    self.sender.clone(),
+                    Arc::clone(&self.input_hub),
+                ),
             },
         );
         self.publish(shell);
