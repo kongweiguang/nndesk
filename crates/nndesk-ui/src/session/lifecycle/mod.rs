@@ -4,7 +4,6 @@
 //!
 //! @author kongweiguang
 
-#[path = "lifecycle_snapshot_eq.rs"]
 mod snapshot_eq;
 
 use std::{sync::Arc, time::Instant};
@@ -89,6 +88,46 @@ impl RemoteSessionView {
         self.clear_waiting_frame_overlay_state();
         self.restore_capture_after_waiting_overlay_hidden();
         cx.notify();
+    }
+
+    /// 推送 macOS/iOS 零拷贝 `CVPixelBuffer` 表面至画布缓存并撤除等待首帧遮罩，
+    /// 供 `nndesk-desktop` 在 P1 零拷贝管线中直通 `window.paint_surface`。
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn push_mac_pixel_buffer(
+        &mut self,
+        pixel_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+        width: u32,
+        height: u32,
+        frame_seq: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.frame_store
+            .push_mac_pixel_buffer(pixel_buffer, width, height, frame_seq);
+        self.clear_waiting_frame_overlay_state();
+        self.restore_capture_after_waiting_overlay_hidden();
+        cx.notify();
+    }
+
+    /// 切换原生 DirectComposition 硬件视频透明镂空态：仅在激活态或分辨率发生实质变化时触发 UI 重绘，
+    /// 避免稳态独立交换链翻转导致 GPUI 控件树无效重排（保持 0 Hz UI 重绘）。
+    pub fn set_native_surface_active(
+        &mut self,
+        active: bool,
+        resolution: (u32, u32),
+        frame_seq: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let was_active = self.frame_store.is_native_surface_active();
+        let prev_res = self.frame_store.resolution();
+        self.frame_store
+            .set_native_surface_active(active, resolution, frame_seq);
+        if active && !was_active {
+            self.clear_waiting_frame_overlay_state();
+            self.restore_capture_after_waiting_overlay_hidden();
+        }
+        if was_active != active || (active && prev_res != resolution) {
+            cx.notify();
+        }
     }
 
     /// 首帧到达撤除等待覆盖层后立即按统一捕获策略恢复键盘捕获态，

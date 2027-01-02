@@ -17,7 +17,6 @@ use nndesk_ui::{AccountSessionSnapshot, ServerProbeResult, SessionLaunchRequest,
 use tracing::warn;
 use uuid::Uuid;
 
-#[path = "ui_bridge_app_edit_wait.rs"]
 mod app_edit_wait;
 
 use super::{DesktopUiBridge, await_off_gui, devices::resolve_device_for_action};

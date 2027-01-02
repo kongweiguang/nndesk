@@ -4,9 +4,7 @@
 //!
 //! @author kongweiguang
 
-#[path = "actions_hw_codec.rs"]
 mod hw_codec;
-#[path = "actions_sync_error.rs"]
 mod sync_error;
 
 use std::sync::Arc;

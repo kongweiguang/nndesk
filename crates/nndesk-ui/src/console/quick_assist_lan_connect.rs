@@ -8,11 +8,7 @@ use gpui_kit::{
     AnyElement, Context, Entity, Focusable as _, FontWeight, Role, Subscription,
     TestSupportExt as _, Window,
     assets::IconName,
-    component::{
-        Sizable as _,
-        button::{Button, ButtonVariants as _},
-        input::{Input, InputEvent, InputState},
-    },
+    component::input::{Input, InputEvent, InputState},
     div,
     prelude::*,
     px,
@@ -329,23 +325,26 @@ pub(super) fn render_lan_connect_modal(
                 .justify_end()
                 .gap(px(8.0))
                 .pt(px(4.0))
-                .child(
-                    Button::new("modal-lan-connect-cancel")
-                        .small()
-                        .label(crate::i18n::t("console.lan_connect.cancel"))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.close_modal_and_clear_lan_credential(window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("modal-lan-connect-submit")
-                        .primary()
-                        .small()
-                        .label(crate::i18n::t("console.lan_connect.submit"))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            submit_lan_connection(view, window, cx);
-                        })),
-                ),
+                .child(crate::theme::action_button(
+                    "modal-lan-connect-cancel",
+                    crate::theme::ActionButtonVariant::Secondary,
+                    crate::i18n::t("console.lan_connect.cancel"),
+                    None,
+                    false,
+                    cx.listener(|view, _, window, cx| {
+                        view.close_modal_and_clear_lan_credential(window, cx);
+                    }),
+                ))
+                .child(crate::theme::action_button(
+                    "modal-lan-connect-submit",
+                    crate::theme::ActionButtonVariant::Primary,
+                    crate::i18n::t("console.lan_connect.submit"),
+                    None,
+                    false,
+                    cx.listener(|view, _, window, cx| {
+                        submit_lan_connection(view, window, cx);
+                    }),
+                )),
         )
         .into_any_element()
 }

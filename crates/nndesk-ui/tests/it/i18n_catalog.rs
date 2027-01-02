@@ -9,7 +9,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
 
 use nndesk_application::ports::storage::LanguagePreference;
@@ -22,9 +21,7 @@ use nndesk_ui::{
     },
 };
 
-static LOCALE_TEST_LOCK: Mutex<()> = Mutex::new(());
-
-/// 持有全局测试锁并在退出作用域时恢复所有全局语言状态的 RAII 守卫。
+/// 持有全局共享语言测试锁并在退出作用域时恢复所有全局语言状态的 RAII 守卫。
 struct LocaleGuard {
     _lock: std::sync::MutexGuard<'static, ()>,
     prev_active: Locale,
@@ -34,9 +31,7 @@ struct LocaleGuard {
 
 impl LocaleGuard {
     fn lock() -> Self {
-        let lock = LOCALE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let lock = crate::support::fixtures::lock_global_locale();
         Self {
             _lock: lock,
             prev_active: current_locale(),

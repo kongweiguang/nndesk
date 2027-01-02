@@ -9,9 +9,7 @@
 //!
 //! @author kongweiguang
 
-#[path = "link_diagnostics_panel_build.rs"]
 mod build;
-#[path = "link_diagnostics_view.rs"]
 mod view;
 
 use std::time::Duration;

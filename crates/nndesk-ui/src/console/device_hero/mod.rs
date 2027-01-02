@@ -13,7 +13,6 @@ use gpui_kit::{
 };
 use nndesk_domain::{Device, StreamProfile};
 
-#[path = "device_hero_preview.rs"]
 mod preview;
 use preview::render_device_command_card;
 

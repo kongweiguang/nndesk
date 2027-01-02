@@ -318,11 +318,7 @@ fn uipi_elevation_bridge_default_and_active_vs_passive_ack_feedback_work() {
     assert_eq!(active_ok.message, "被控端已运行于系统服务高权限模式");
 
     let active_cancel = tracker.apply_input_elevation_ack(
-        &SystemControlAck {
-            action: SystemControlKind::EnableHostService,
-            accepted: false,
-            detail: None,
-        },
+        &crate::support::fixtures::ack(SystemControlKind::EnableHostService, false, None),
         true,
     );
     assert_eq!(active_cancel.tone, BannerTone::Error);
@@ -641,11 +637,7 @@ fn virtual_display_slot_reconciliation_prevents_optimistic_loss() {
     assert_eq!(slots.get(&100), Some(&0));
     let mut tracker = SystemControlAckTracker::default();
     tracker.begin_virtual_display_at(Instant::now());
-    tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::DetachVirtualDisplay,
-        accepted: false,
-        detail: None,
-    });
+    tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::DetachVirtualDisplay, false, None));
     reconcile_virtual_display_slots(&[phys.clone(), v0], &mut slots, &mut pending);
     assert_eq!(slots.get(&100), Some(&0));
 
@@ -666,26 +658,14 @@ fn uipi_banner_state_matrix_keeps_un_dismissed_banner_sticky_and_resets_after_di
     let passive_recovery = uipi_ack(true, None);
     let whitespace_recovery = uipi_ack(true, Some("   "));
     let non_passive_recovery = uipi_ack(true, Some("被控端已运行于系统服务高权限模式"));
-    let service_enabled = SystemControlAck {
-        action: SystemControlKind::EnableHostService,
-        accepted: true,
-        detail: None,
-    };
-    let service_takeover = SystemControlAck {
-        action: SystemControlKind::HostServiceTakeover,
-        accepted: true,
-        detail: None,
-    };
+    let service_enabled = crate::support::fixtures::ack(SystemControlKind::EnableHostService, true, None);
+    let service_takeover = crate::support::fixtures::ack(SystemControlKind::HostServiceTakeover, true, None);
     let service_rejected = SystemControlAck {
         action: SystemControlKind::EnableHostService,
         accepted: false,
         detail: Some("用户取消".to_owned()),
     };
-    let unrelated = SystemControlAck {
-        action: SystemControlKind::MuteHostAudio,
-        accepted: true,
-        detail: None,
-    };
+    let unrelated = crate::support::fixtures::ack(SystemControlKind::MuteHostAudio, true, None);
 
     // 1. 被动阻断激活横幅；无关与非阻断拒绝不改变状态
     assert!(banner.apply_ack(&block));

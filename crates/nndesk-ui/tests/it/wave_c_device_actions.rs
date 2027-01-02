@@ -14,24 +14,22 @@ use chrono::Utc;
 use gpui_kit::{AppContext as _, test::TestWindowExt};
 use nndesk_application::ports::storage::AppSettings;
 use nndesk_domain::{
-    Device, DeviceInfoItem, DeviceInfoKind, DeviceOs, EndpointIdentity, MacAddress, WakeOnLanConfig,
+    Device, DeviceInfoItem, DeviceInfoKind, EndpointIdentity, MacAddress, WakeOnLanConfig,
 };
 use nndesk_ui::{MainConsoleView, UiAppBridge};
 
 #[path = "../suites/device_action_session_regressions.rs"]
 mod device_action_session_regressions;
 
-/// 构造单台离线远端设备夹具。
+/// 构造单台离线远端设备夹具（复用 `support::fixtures`）。
 fn make_device(name: &str, endpoint: &str) -> Device {
-    let peer = EndpointIdentity::parse(endpoint).expect("valid remote endpoint");
-    Device::new(name, peer, DeviceOs::Windows, Utc::now()).expect("valid device")
+    crate::support::fixtures::make_device(name, endpoint)
 }
 
 /// 构造带指定设置与单台设备的桥接夹具。
 fn make_bridge_with_device(device: Device, settings: AppSettings) -> Arc<InMemoryUiBridge> {
-    let local = EndpointIdentity::parse("nnd1localwavec0").expect("valid local endpoint");
     Arc::new(InMemoryUiBridge::new(
-        local,
+        crate::support::fixtures::ep("nnd1localwavec0"),
         vec![device],
         Vec::new(),
         settings,
@@ -489,12 +487,12 @@ fn delete_confirmation_copy_states_durable_unbinding_semantics() {
     assert!(!account.contains("sync_summary.contains(\"本机已解绑\")"));
     assert!(account.contains("account.local_host_unbound"));
     assert!(account.contains("view.refresh_snapshots(cx);"));
-    let actions = include_str!("../../src/console/actions_settings.rs");
+    let actions = include_str!("../../src/console/actions_settings/mod.rs");
     assert!(actions.contains("bridge.rename_local_device(next_name)"));
     assert!(actions.contains("background_executor()"));
     for source in [
         include_str!("../../src/console/device_detail.rs"),
-        include_str!("../../src/console/device_hero_preview.rs"),
+        include_str!("../../src/console/device_hero/preview.rs"),
     ] {
         assert!(
             !source.contains("view.bridge.wake_device("),

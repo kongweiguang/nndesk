@@ -18,7 +18,6 @@ use gpui_kit::{
 };
 use nndesk_domain::TransferState;
 
-#[path = "file_drawer_card.rs"]
 mod card;
 use card::render_transfer_card;
 

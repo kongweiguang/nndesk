@@ -39,11 +39,7 @@ use nndesk_ui::{
 
 /// 构造指定修饰键与键名的测试按键事件。
 fn make_keystroke(key: &str, modifiers: Modifiers) -> Keystroke {
-    Keystroke {
-        modifiers,
-        key: key.to_owned(),
-        key_char: None,
-    }
+    crate::support::fixtures::keystroke(key, modifiers)
 }
 
 #[test]
@@ -789,11 +785,7 @@ fn capability_gating_ack_state_machine_local_display_spec_and_permission_banner_
     assert!(fail.message.contains("驱动未安装"));
 
     let _ = tracker.begin_privacy_screen(true);
-    let ok = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::PrivacyScreen,
-        accepted: true,
-        detail: None,
-    });
+    let ok = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::PrivacyScreen, true, None));
     assert!(tracker.privacy_screen_enabled);
     assert_eq!(ok.tone, BannerTone::Success);
 

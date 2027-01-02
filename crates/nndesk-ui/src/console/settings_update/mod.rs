@@ -5,7 +5,6 @@
 //!
 //! @author kongweiguang
 
-#[path = "settings_update_progress.rs"]
 mod progress;
 
 use gpui_kit::{

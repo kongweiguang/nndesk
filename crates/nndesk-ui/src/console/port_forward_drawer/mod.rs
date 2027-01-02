@@ -29,7 +29,6 @@ use crate::{
     },
 };
 
-#[path = "port_forward_submit.rs"]
 mod submit;
 use submit::render_rule_card;
 pub(crate) use submit::submit_add_port_forward;

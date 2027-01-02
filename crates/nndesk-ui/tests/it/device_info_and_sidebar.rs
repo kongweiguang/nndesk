@@ -12,7 +12,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use gpui_kit::{AppContext as _, MouseButton, point, px};
 use nndesk_application::ports::storage::AppSettings;
-use nndesk_domain::{Device, DeviceInfoItem, DeviceInfoKind, DeviceOs, EndpointIdentity};
+use nndesk_domain::{Device, DeviceInfoItem, DeviceInfoKind, EndpointIdentity};
 use nndesk_ui::{
     ConsoleNav, MainConsoleView, UiAppBridge,
     console::{
@@ -48,19 +48,9 @@ fn sample_info_item(
     }
 }
 
-/// 构造包含单台可操作远端设备的桥接夹具。
+/// 构造包含单台可操作远端设备的桥接夹具（复用 `support::fixtures`）。
 fn make_bridge_with_device() -> (InMemoryUiBridge, Device) {
-    let local = EndpointIdentity::parse("nnd1localwave03").expect("valid local endpoint");
-    let peer = EndpointIdentity::parse("nnd1remote003").expect("valid remote endpoint");
-    let device =
-        Device::new("办公主机", peer, DeviceOs::Windows, Utc::now()).expect("valid device");
-    let bridge = InMemoryUiBridge::new(
-        local,
-        vec![device.clone()],
-        Vec::new(),
-        AppSettings::default(),
-    );
-    (bridge, device)
+    crate::support::fixtures::make_bridge_with_device("nnd1localwave03", "办公主机", "nnd1remote003")
 }
 
 #[test]
@@ -208,9 +198,9 @@ fn extract_button_new_id_prefixes(source: &str) -> Vec<String> {
 
 #[test]
 fn device_info_view_source_contract_is_strictly_read_only() {
-    let view_source = include_str!("../../src/console/device_info_view.rs");
+    let view_source = include_str!("../../src/console/device_info_view/mod.rs");
     let addrs_source = include_str!("../../src/console/device_info_addrs.rs");
-    let header_source = include_str!("../../src/console/device_info_header.rs");
+    let header_source = include_str!("../../src/console/device_info_view/header.rs");
     let combined = format!("{view_source}\n{addrs_source}\n{header_source}");
     assert!(view_source.contains("DEVICE_INFO_READ_ONLY_NOTICE"));
     assert!(view_source.contains("device-info-copy-endpoint"));
@@ -698,6 +688,7 @@ fn device_info_value_slots_share_vertical_alignment_spine(cx: &mut gpui_kit::Tes
 /// 在真实 GPUI 窗口中验证多直连地址折叠/展开切换以及全部只读复制按钮的剪贴板闭环。
 #[gpui_kit::test]
 fn device_info_direct_addrs_toggle_and_copy_buttons_round_trip(cx: &mut gpui_kit::TestAppContext) {
+    let _locale_guard = crate::support::fixtures::lock_global_locale();
     use gpui_kit::test::TestWindowExt;
 
     cx.update(gpui_kit::init);

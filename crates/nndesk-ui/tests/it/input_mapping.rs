@@ -376,11 +376,7 @@ fn input_elevation_required_ack_is_silent_in_tracker() {
         detail: Some("SendInput 被系统 UIPI 拦截".to_owned()),
     });
     assert!(blocked.message.is_empty());
-    let recovered = tracker.apply_ack(&SystemControlAck {
-        action: SystemControlKind::InputElevationRequired,
-        accepted: true,
-        detail: None,
-    });
+    let recovered = tracker.apply_ack(&crate::support::fixtures::ack(SystemControlKind::InputElevationRequired, true, None));
     assert!(recovered.message.is_empty());
 }
 

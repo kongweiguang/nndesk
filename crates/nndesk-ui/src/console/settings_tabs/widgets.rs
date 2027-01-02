@@ -47,7 +47,7 @@ pub(crate) fn setting_status_indicator(
         .into_any_element()
 }
 
-/// 渲染设置项双列行，支持传入自定义富文本或带状态图标的副标题元素。
+/// 渲染设置项双列行（左侧主标题与自定义描述 + 右侧控件）。
 pub(crate) fn setting_row_with_desc(
     title: impl Into<SharedString>,
     desc: AnyElement,
@@ -63,9 +63,7 @@ pub(crate) fn setting_row_with_desc(
         .gap_x(px(16.0))
         .gap_y(px(8.0))
         .pb(if show_divider { px(12.0) } else { px(0.0) })
-        .when(show_divider, |row| {
-            row.border_b_1().border_color(theme.border)
-        })
+        .when(show_divider, |r| r.border_b_1().border_color(theme.border))
         .child(
             div()
                 .flex()
@@ -86,7 +84,7 @@ pub(crate) fn setting_row_with_desc(
         .into_any_element()
 }
 
-/// 渲染标准设置项双列行（左侧主副标题 + 右侧控件）。
+/// 渲染标准设置项双列行，直接委派给共享原语 [`crate::theme::setting_row_shell`]。
 pub(crate) fn setting_row(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
@@ -94,12 +92,14 @@ pub(crate) fn setting_row(
     theme: ThemeTokens,
     control: AnyElement,
 ) -> AnyElement {
-    let desc = div()
-        .text_size(theme.text_xs)
-        .text_color(theme.muted)
-        .child(description.into())
-        .into_any_element();
-    setting_row_with_desc(title, desc, border_bottom, theme, control)
+    crate::theme::setting_row_shell(
+        theme,
+        title,
+        Some(description.into()),
+        control,
+        border_bottom,
+    )
+    .into_any_element()
 }
 
 /// 渲染支持禁用态的分段选择胶囊按钮，遵循桌面端默认指针、按压反馈与令牌高度。

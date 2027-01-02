@@ -4,9 +4,7 @@
 //!
 //! @author kongweiguang
 
-#[path = "network_stats_model.rs"]
 pub(super) mod model;
-#[path = "network_upgrade_row.rs"]
 mod upgrade_row;
 
 pub use super::network_popover_model::{NetworkPopoverInput, NetworkPopoverModel};

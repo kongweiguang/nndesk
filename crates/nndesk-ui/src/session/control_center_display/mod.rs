@@ -3,7 +3,6 @@
 //!
 //! @author kongweiguang
 
-#[path = "control_center_display_window.rs"]
 mod window_cards;
 
 use gpui_kit::{

@@ -171,7 +171,7 @@ pub(super) fn render_ready_to_install_body(
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_color(theme.success)
+                                .text_color(theme.success_text)
                                 .child(Icon::new(IconName::Shield).size(px(14.0))),
                         )
                         .child(

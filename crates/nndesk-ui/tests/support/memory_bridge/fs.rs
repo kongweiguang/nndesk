@@ -17,167 +17,51 @@ use nndesk_ui::bridge::{
     FsDirectoryListing, RemoteFsEntry, RemoteFsEntryKind, TransferProgressItem,
 };
 
+/// 紧凑构造虚拟文件系统条目，消除表驱动初始化中的重复字段样板。
+fn fs_entry(
+    name: &str,
+    path: &str,
+    kind: RemoteFsEntryKind,
+    size_bytes: u64,
+    modified_unix_secs: i64,
+) -> RemoteFsEntry {
+    RemoteFsEntry { name: name.to_owned(), path: path.to_owned(), kind, size_bytes, modified_unix_secs }
+}
+
 /// 构造内存态默认本机文件树（含「此电脑」根盘符与示例目录文件），供无磁盘测试稳定验证。
 pub(super) fn default_local_fs() -> HashMap<String, Vec<RemoteFsEntry>> {
-    let mut map = HashMap::new();
-    map.insert(
-        String::new(),
-        vec![
-            RemoteFsEntry {
-                name: "本地磁盘 (C:)".to_owned(),
-                path: r"C:\".to_owned(),
-                kind: RemoteFsEntryKind::Drive,
-                size_bytes: 0,
-                modified_unix_secs: 0,
-            },
-            RemoteFsEntry {
-                name: "桌面".to_owned(),
-                path: r"C:\Users\Local\Desktop".to_owned(),
-                kind: RemoteFsEntryKind::Directory,
-                size_bytes: 0,
-                modified_unix_secs: 1_735_000_000,
-            },
-            RemoteFsEntry {
-                name: "下载".to_owned(),
-                path: r"C:\Users\Local\Downloads".to_owned(),
-                kind: RemoteFsEntryKind::Directory,
-                size_bytes: 0,
-                modified_unix_secs: 1_735_000_000,
-            },
-        ],
-    );
-    map.insert(
-        r"C:\".to_owned(),
-        vec![RemoteFsEntry {
-            name: "Users".to_owned(),
-            path: r"C:\Users".to_owned(),
-            kind: RemoteFsEntryKind::Directory,
-            size_bytes: 0,
-            modified_unix_secs: 1_735_000_000,
-        }],
-    );
-    map.insert(
-        r"C:\Users".to_owned(),
-        vec![RemoteFsEntry {
-            name: "Local".to_owned(),
-            path: r"C:\Users\Local".to_owned(),
-            kind: RemoteFsEntryKind::Directory,
-            size_bytes: 0,
-            modified_unix_secs: 1_735_000_000,
-        }],
-    );
-    map.insert(
-        r"C:\Users\Local".to_owned(),
-        vec![
-            RemoteFsEntry {
-                name: "Desktop".to_owned(),
-                path: r"C:\Users\Local\Desktop".to_owned(),
-                kind: RemoteFsEntryKind::Directory,
-                size_bytes: 0,
-                modified_unix_secs: 1_735_000_000,
-            },
-            RemoteFsEntry {
-                name: "Downloads".to_owned(),
-                path: r"C:\Users\Local\Downloads".to_owned(),
-                kind: RemoteFsEntryKind::Directory,
-                size_bytes: 0,
-                modified_unix_secs: 1_735_000_000,
-            },
-        ],
-    );
-    map.insert(
-        r"C:\Users\Local\Desktop".to_owned(),
-        vec![RemoteFsEntry {
-            name: "release-notes.md".to_owned(),
-            path: r"C:\Users\Local\Desktop\release-notes.md".to_owned(),
-            kind: RemoteFsEntryKind::File,
-            size_bytes: 4096,
-            modified_unix_secs: 1_735_100_000,
-        }],
-    );
-    map.insert(
-        r"C:\Users\Local\Downloads".to_owned(),
-        vec![RemoteFsEntry {
-            name: "archive.zip".to_owned(),
-            path: r"C:\Users\Local\Downloads\archive.zip".to_owned(),
-            kind: RemoteFsEntryKind::File,
-            size_bytes: 2_097_152,
-            modified_unix_secs: 1_735_200_000,
-        }],
-    );
-    map
+    use RemoteFsEntryKind::{Directory as Dir, Drive, File};
+    HashMap::from([
+        (String::new(), vec![
+            fs_entry("本地磁盘 (C:)", r"C:\", Drive, 0, 0),
+            fs_entry("桌面", r"C:\Users\Local\Desktop", Dir, 0, 1_735_000_000),
+            fs_entry("下载", r"C:\Users\Local\Downloads", Dir, 0, 1_735_000_000),
+        ]),
+        (r"C:\".to_owned(), vec![fs_entry("Users", r"C:\Users", Dir, 0, 1_735_000_000)]),
+        (r"C:\Users".to_owned(), vec![fs_entry("Local", r"C:\Users\Local", Dir, 0, 1_735_000_000)]),
+        (r"C:\Users\Local".to_owned(), vec![
+            fs_entry("Desktop", r"C:\Users\Local\Desktop", Dir, 0, 1_735_000_000),
+            fs_entry("Downloads", r"C:\Users\Local\Downloads", Dir, 0, 1_735_000_000),
+        ]),
+        (r"C:\Users\Local\Desktop".to_owned(), vec![fs_entry("release-notes.md", r"C:\Users\Local\Desktop\release-notes.md", File, 4096, 1_735_100_000)]),
+        (r"C:\Users\Local\Downloads".to_owned(), vec![fs_entry("archive.zip", r"C:\Users\Local\Downloads\archive.zip", File, 2_097_152, 1_735_200_000)]),
+    ])
 }
 
 /// 构造内存态默认远端文件树，供双栏文件传输浏览器与单测校验跨端列目录与新建文件夹闭环。
 pub(super) fn default_remote_fs() -> HashMap<String, Vec<RemoteFsEntry>> {
-    let mut map = HashMap::new();
-    map.insert(
-        String::new(),
-        vec![
-            RemoteFsEntry {
-                name: "系统盘 (C:)".to_owned(),
-                path: r"C:\".to_owned(),
-                kind: RemoteFsEntryKind::Drive,
-                size_bytes: 0,
-                modified_unix_secs: 0,
-            },
-            RemoteFsEntry {
-                name: "工作盘 (D:)".to_owned(),
-                path: r"D:\".to_owned(),
-                kind: RemoteFsEntryKind::Drive,
-                size_bytes: 0,
-                modified_unix_secs: 0,
-            },
-            RemoteFsEntry {
-                name: "桌面".to_owned(),
-                path: r"C:\Users\Remote\Desktop".to_owned(),
-                kind: RemoteFsEntryKind::Directory,
-                size_bytes: 0,
-                modified_unix_secs: 1_735_000_000,
-            },
-        ],
-    );
-    map.insert(
-        r"C:\".to_owned(),
-        vec![RemoteFsEntry {
-            name: "Users".to_owned(),
-            path: r"C:\Users".to_owned(),
-            kind: RemoteFsEntryKind::Directory,
-            size_bytes: 0,
-            modified_unix_secs: 1_735_000_000,
-        }],
-    );
-    map.insert(
-        r"D:\".to_owned(),
-        vec![RemoteFsEntry {
-            name: "Work".to_owned(),
-            path: r"D:\Work".to_owned(),
-            kind: RemoteFsEntryKind::Directory,
-            size_bytes: 0,
-            modified_unix_secs: 1_735_000_000,
-        }],
-    );
-    map.insert(
-        r"D:\Work".to_owned(),
-        vec![RemoteFsEntry {
-            name: "report.pdf".to_owned(),
-            path: r"D:\Work\report.pdf".to_owned(),
-            kind: RemoteFsEntryKind::File,
-            size_bytes: 524_288,
-            modified_unix_secs: 1_735_300_000,
-        }],
-    );
-    map.insert(
-        r"C:\Users\Remote\Desktop".to_owned(),
-        vec![RemoteFsEntry {
-            name: "remote-log.txt".to_owned(),
-            path: r"C:\Users\Remote\Desktop\remote-log.txt".to_owned(),
-            kind: RemoteFsEntryKind::File,
-            size_bytes: 16_384,
-            modified_unix_secs: 1_735_400_000,
-        }],
-    );
-    map
+    use RemoteFsEntryKind::{Directory as Dir, Drive, File};
+    HashMap::from([
+        (String::new(), vec![
+            fs_entry("系统盘 (C:)", r"C:\", Drive, 0, 0),
+            fs_entry("工作盘 (D:)", r"D:\", Drive, 0, 0),
+            fs_entry("桌面", r"C:\Users\Remote\Desktop", Dir, 0, 1_735_000_000),
+        ]),
+        (r"C:\".to_owned(), vec![fs_entry("Users", r"C:\Users", Dir, 0, 1_735_000_000)]),
+        (r"D:\".to_owned(), vec![fs_entry("Work", r"D:\Work", Dir, 0, 1_735_000_000)]),
+        (r"D:\Work".to_owned(), vec![fs_entry("report.pdf", r"D:\Work\report.pdf", File, 524_288, 1_735_300_000)]),
+        (r"C:\Users\Remote\Desktop".to_owned(), vec![fs_entry("remote-log.txt", r"C:\Users\Remote\Desktop\remote-log.txt", File, 16_384, 1_735_400_000)]),
+    ])
 }
 
 /// 读取内存文件树指定路径的目录快照并自动推导父目录路径。

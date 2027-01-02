@@ -246,97 +246,87 @@ impl InMemoryUiBridge {
     pub fn last_copied(&self) -> Option<String> {
         self.state.lock().ok().and_then(|g| g.last_copied.clone())
     }
+}
 
-    /// 读取已经发起的全部远程会话请求记录。
-    pub fn launched_sessions(&self) -> Vec<SessionLaunchRequest> {
-        self.state
-            .lock()
-            .map(|g| g.launched_sessions.clone())
-            .unwrap_or_default()
-    }
-
-    /// 注入下一次保存设置时的错误原因，用于验证设置页异常提示与草稿保留。
-    pub fn inject_settings_save_error(&self, message: Option<String>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.fail_next_settings_save = message;
+/// 以声明式宏收拢 `InMemoryUiBridge` 的测试状态注入与读取方法，消除十余段重复加锁样板。
+macro_rules! bridge_state_accessors {
+    (
+        setters: { $( $(#[$sm:meta])* $sfn:ident ($sfield:ident : $sty:ty) ; )* }
+        getters: { $( $(#[$gm:meta])* $gfn:ident ($gfield:ident) -> $gty:ty ; )* }
+    ) => {
+        impl InMemoryUiBridge {
+            $(
+                $(#[$sm])*
+                pub fn $sfn(&self, value: $sty) {
+                    if let Ok(mut guard) = self.state.lock() {
+                        guard.$sfield = value;
+                    }
+                }
+            )*
+            $(
+                $(#[$gm])*
+                pub fn $gfn(&self) -> $gty {
+                    self.read_or_default(|g| g.$gfield.clone())
+                }
+            )*
         }
-    }
+    };
+}
 
-    /// 注入下一次写入剪贴板的错误原因，验证复制失败时不会伪造「已复制」状态。
-    pub fn inject_copy_to_clipboard_error(&self, message: Option<String>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.fail_next_copy_to_clipboard = message;
-        }
+bridge_state_accessors! {
+    setters: {
+        /// 注入下一次保存设置时的错误原因，用于验证设置页异常提示与草稿保留。
+        inject_settings_save_error(fail_next_settings_save: Option<String>);
+        /// 注入下一次写入剪贴板的错误原因，验证复制失败时不会伪造「已复制」状态。
+        inject_copy_to_clipboard_error(fail_next_copy_to_clipboard: Option<String>);
+        /// 设置侧栏「更多」只读设备信息快照，供测试验证折叠分组与只读详情页。
+        set_more_devices(more_devices: Vec<DeviceInfoItem>);
+        /// 注入下一次设备重命名的服务端错误，验证失败时保留模态与用户输入。
+        inject_rename_device_error(fail_next_rename_device: Option<String>);
+        /// 注入下一次删除设备的服务端错误，验证失败时不会提前移除本地设备。
+        inject_remove_device_error(fail_next_remove_device: Option<String>);
+        /// 注入下一次重新绑定本机的服务端错误，验证账号页真实失败提示。
+        inject_rebind_local_host_error(fail_next_rebind_local_host: Option<String>);
+        /// 注入下一次发送 WoL 魔术包的后端错误，验证异步动作诚实回显而非提前成功。
+        inject_wake_device_error(fail_next_wake_device: Option<String>);
+        /// 注入下一次配置/清除 WoL 的服务端错误，验证弹层保留草稿与内联错误。
+        inject_configure_wol_error(fail_next_configure_wol: Option<String>);
+        /// 设置退出登录时是否同步清空设备与「更多」快照，模拟账号设备随会话退出的真实投影。
+        set_logout_clears_devices(logout_clears_devices: bool);
+        /// 覆盖内存桥接返回的远端已安装应用列表，供测试验证快速启动应用挑选与空态提示。
+        set_remote_installed_apps(remote_installed_apps: Vec<InstalledAppDescriptor>);
+        /// 注入模拟的当前入站被控会话列表，供测试验证「本机被控中」展开/折叠与踢出闭环。
+        set_incoming_controllers(incoming_controllers: Vec<IncomingControllerSession>);
+        /// 注入本机虚拟外设驱动快照，供测试验证设置页「虚拟外设与驱动」状态展示与动作触发闭环。
+        set_peripheral_driver_snapshot(peripheral_drivers: PeripheralDriverSnapshot);
+        /// 注入应用内签名自更新状态快照，供测试验证顶栏按需更新图标、非阻塞浮层与「关于」页交互闭环。
+        set_update_status(update_status: nndesk_ui::bridge::UpdateStatusSnapshot);
     }
-
-    /// 设置侧栏「更多」只读设备信息快照，供测试验证折叠分组与只读详情页。
-    pub fn set_more_devices(&self, items: Vec<DeviceInfoItem>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.more_devices = items;
-        }
+    getters: {
+        /// 读取已经发起的全部远程会话请求记录。
+        launched_sessions(launched_sessions) -> Vec<SessionLaunchRequest>;
+        /// 返回重新绑定本机的累计调用次数，供回归测试确认按钮真实触发桥接能力。
+        rebind_local_host_calls(rebind_local_host_calls) -> usize;
+        /// 返回 WoL 魔术包发送的累计桥接调用次数。
+        wake_device_calls(wake_device_calls) -> usize;
+        /// 返回 WoL 配置提交的累计桥接调用次数。
+        configure_wol_calls(configure_wol_calls) -> usize;
+        /// 读取测试期间经 `launch_quick_app` 触发的全部快速启动调用记录。
+        launched_quick_apps(launched_quick_apps) -> Vec<(DeviceId, QuickLaunchApp)>;
+        /// 返回测试期间通过 `open_external_driver_url` 请求打开的全部外部驱动 URL 记录。
+        opened_driver_urls(opened_driver_urls) -> Vec<String>;
+        /// 返回测试期间请求打开官方 GitHub Releases 页面的累计次数。
+        opened_releases_count(opened_releases_count) -> usize;
+        /// 返回测试期间触发“重启并安装更新”的累计次数。
+        install_restart_count(install_restart_count) -> usize;
     }
+}
 
-    /// 注入下一次设备重命名的服务端错误，验证失败时保留模态与用户输入。
-    pub fn inject_rename_device_error(&self, message: Option<String>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.fail_next_rename_device = message;
-        }
-    }
-
-    /// 注入下一次删除设备的服务端错误，验证失败时不会提前移除本地设备。
-    pub fn inject_remove_device_error(&self, message: Option<String>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.fail_next_remove_device = message;
-        }
-    }
-
-    /// 注入下一次重新绑定本机的服务端错误，验证账号页真实失败提示。
-    pub fn inject_rebind_local_host_error(&self, message: Option<String>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.fail_next_rebind_local_host = message;
-        }
-    }
-
+impl InMemoryUiBridge {
     /// 设置当前账号同步摘要，例如模拟本机已从账号解绑后的状态提示。
     pub fn set_account_sync_summary(&self, summary: impl Into<String>) {
         if let Ok(mut guard) = self.state.lock() {
             guard.account.sync_summary = summary.into();
-        }
-    }
-
-    /// 返回重新绑定本机的累计调用次数，供回归测试确认按钮真实触发桥接能力。
-    pub fn rebind_local_host_calls(&self) -> usize {
-        self.read_or_default(|g| g.rebind_local_host_calls)
-    }
-
-    /// 注入下一次发送 WoL 魔术包的后端错误，验证异步动作诚实回显而非提前成功。
-    pub fn inject_wake_device_error(&self, message: Option<String>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.fail_next_wake_device = message;
-        }
-    }
-
-    /// 返回 WoL 魔术包发送的累计桥接调用次数。
-    pub fn wake_device_calls(&self) -> usize {
-        self.read_or_default(|g| g.wake_device_calls)
-    }
-
-    /// 注入下一次配置/清除 WoL 的服务端错误，验证弹层保留草稿与内联错误。
-    pub fn inject_configure_wol_error(&self, message: Option<String>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.fail_next_configure_wol = message;
-        }
-    }
-
-    /// 返回 WoL 配置提交的累计桥接调用次数。
-    pub fn configure_wol_calls(&self) -> usize {
-        self.read_or_default(|g| g.configure_wol_calls)
-    }
-
-    /// 设置退出登录时是否同步清空设备与「更多」快照，模拟账号设备随会话退出的真实投影。
-    pub fn set_logout_clears_devices(&self, enabled: bool) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.logout_clears_devices = enabled;
         }
     }
 
@@ -345,60 +335,6 @@ impl InMemoryUiBridge {
         if let Ok(mut guard) = self.state.lock() {
             guard.account.local_host_unbound = unbound;
         }
-    }
-
-    /// 覆盖内存桥接返回的远端已安装应用列表，供测试验证快速启动应用挑选与空态提示。
-    pub fn set_remote_installed_apps(&self, apps: Vec<InstalledAppDescriptor>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.remote_installed_apps = apps;
-        }
-    }
-
-    /// 注入模拟的当前入站被控会话列表，供测试验证「本机被控中」展开/折叠与踢出闭环。
-    pub fn set_incoming_controllers(&self, controllers: Vec<IncomingControllerSession>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.incoming_controllers = controllers;
-        }
-    }
-
-    /// 读取测试期间经 `launch_quick_app` 触发的全部快速启动调用记录。
-    pub fn launched_quick_apps(&self) -> Vec<(DeviceId, QuickLaunchApp)> {
-        self.state
-            .lock()
-            .map(|g| g.launched_quick_apps.clone())
-            .unwrap_or_default()
-    }
-
-    /// 注入本机虚拟外设驱动快照，供测试验证设置页「虚拟外设与驱动」状态展示与动作触发闭环。
-    pub fn set_peripheral_driver_snapshot(&self, snapshot: PeripheralDriverSnapshot) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.peripheral_drivers = snapshot;
-        }
-    }
-
-    /// 返回测试期间通过 `open_external_driver_url` 请求打开的全部外部驱动 URL 记录。
-    pub fn opened_driver_urls(&self) -> Vec<String> {
-        self.state
-            .lock()
-            .map(|g| g.opened_driver_urls.clone())
-            .unwrap_or_default()
-    }
-
-    /// 注入应用内签名自更新状态快照，供测试验证顶栏按需更新图标、非阻塞浮层与「关于」页交互闭环。
-    pub fn set_update_status(&self, status: nndesk_ui::bridge::UpdateStatusSnapshot) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.update_status = status;
-        }
-    }
-
-    /// 返回测试期间请求打开官方 GitHub Releases 页面的累计次数。
-    pub fn opened_releases_count(&self) -> usize {
-        self.read_or_default(|g| g.opened_releases_count)
-    }
-
-    /// 返回测试期间触发“重启并安装更新”的累计次数。
-    pub fn install_restart_count(&self) -> usize {
-        self.read_or_default(|g| g.install_restart_count)
     }
 
     /// 将指定内存传输任务推进到 `InProgress` 并写入已传字节与吞吐率。

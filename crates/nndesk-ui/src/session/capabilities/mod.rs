@@ -4,7 +4,6 @@
 //!
 //! @author kongweiguang
 
-#[path = "permissions.rs"]
 mod permissions;
 
 use permissions::format_missing_permission_hint;

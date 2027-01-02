@@ -8,7 +8,6 @@ use gpui_kit::{
 };
 use nndesk_domain::{ChromaSubsampling, ColorDepth, VideoCodecKind};
 
-#[path = "quality_model.rs"]
 pub(super) mod model;
 pub use crate::session::quality_gates::{
     chroma_444_pill_disabled_reason, hdr10_switch_disabled, hdr10_switch_disabled_reason,

@@ -5,31 +5,18 @@
 //!
 //! @author kongweiguang
 
-#[path = "ui_bridge_account_apps.rs"]
 mod account_apps;
-#[path = "ui_bridge_device_ops.rs"]
 mod device_ops;
-#[path = "ui_bridge_devices.rs"]
 mod devices;
-#[path = "ui_bridge_drivers.rs"]
 mod drivers;
-#[path = "ui_bridge_files_ports.rs"]
 mod files_ports;
-#[path = "ui_bridge_incoming.rs"]
 mod incoming;
-#[path = "ui_bridge_ports.rs"]
 mod ports;
-#[path = "ui_bridge_service.rs"]
 mod service;
-#[path = "ui_bridge_service_ops.rs"]
 mod service_ops;
-#[path = "ui_bridge_service_status.rs"]
 mod service_status;
-#[path = "ui_bridge_settings.rs"]
 mod settings;
-#[path = "ui_bridge_unattended.rs"]
 mod unattended;
-#[path = "ui_bridge_unattended_tx.rs"]
 mod unattended_tx;
 
 use std::sync::Arc;
