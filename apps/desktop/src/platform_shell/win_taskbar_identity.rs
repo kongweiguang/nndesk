@@ -10,9 +10,9 @@
 //!
 //! @author kongweiguang
 
-use kong_desktop_platform::{
-    is_valid_app_user_model_id, set_windows_app_user_model_id, set_windows_hwnd_app_user_model_id,
-};
+#[cfg(windows)]
+use kong_desktop_platform::set_windows_hwnd_app_user_model_id;
+use kong_desktop_platform::{is_valid_app_user_model_id, set_windows_app_user_model_id};
 use nndesk_proto::SessionId;
 
 use crate::win_window_ops::SessionWindowTarget;

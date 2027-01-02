@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use super::{RawMouseDeltaCallback, emit_split_raw_delta};
+use super::win_cursor_lock::{RawMouseDeltaCallback, emit_split_raw_delta};
 
 const GENERIC_EVENT: c_int = 35;
 const XI_ALL_MASTER_DEVICES: c_int = 1;

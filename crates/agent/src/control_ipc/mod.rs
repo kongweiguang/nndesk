@@ -21,13 +21,11 @@ pub use snapshot::build_snapshot;
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::Ordering},
-    time::Duration,
 };
 
 use nndesk_core::{AppError, ports::storage::SecretVault};
 use nndesk_platform::{HOST_CONTROL_PIPE_NAME, HostServiceRequest, HostServiceResponse};
 use tokio_util::sync::CancellationToken;
-use tracing::warn;
 
 use self::{
     config_patch::apply_config_patch,
@@ -56,11 +54,13 @@ pub async fn run_host_control_pipe_server(
 ) -> Result<(), AppError> {
     #[cfg(windows)]
     {
+        use std::time::Duration;
+
         use nndesk_platform::{
             create_host_control_pipe_server, read_host_ipc_frame, verify_host_control_pipe_client,
             write_host_ipc_frame,
         };
-        use tracing::{debug, info};
+        use tracing::{debug, info, warn};
 
         let mut next_server = create_host_control_pipe_server(pipe_name, true)?;
         info!(%pipe_name, "系统服务控制面命名管道已就绪");

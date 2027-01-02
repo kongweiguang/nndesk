@@ -186,7 +186,7 @@ impl MacSckScreenCapturer {
     }
 
     /// 构造尚未启动底层 `SCStream` 的 `MacSckScreenCapturer` 初始状态。
-    fn build_unstarted(spec: SckInitSpec) -> Self {
+    pub(super) fn build_unstarted(spec: SckInitSpec) -> Self {
         let SckInitSpec {
             pool,
             selected_display_id,
@@ -219,7 +219,7 @@ impl MacSckScreenCapturer {
     }
 
     /// 计算传给底层 `SCStreamConfiguration` 的请求宽高（启用 Metal 面积平均缩小时传 `0` 采集原生全尺寸）。
-    fn sck_stream_target_dimensions(&self) -> (u32, u32) {
+    pub(super) fn sck_stream_target_dimensions(&self) -> (u32, u32) {
         if self.preferred_fourcc == K_CV_PIXEL_FORMAT_TYPE_420V && self.metal_scaler.is_some() {
             (0, 0)
         } else {
@@ -228,7 +228,10 @@ impl MacSckScreenCapturer {
     }
 
     /// 销毁既有流并为指定 `CGDirectDisplayID` 启动新 `SCStream`（自动恢复实例级排除窗口列表）。
-    fn start_stream_for_cg_display(&mut self, cg_display_id: u32) -> Result<(), AppError> {
+    pub(super) fn start_stream_for_cg_display(
+        &mut self,
+        cg_display_id: u32,
+    ) -> Result<(), AppError> {
         let committed_mode = self.cursor_capture_mode();
         self.stop_stream();
         let (sck_w, sck_h) = self.sck_stream_target_dimensions();
@@ -376,7 +379,7 @@ impl MacSckScreenCapturer {
     }
 
     /// 停止并销毁底层 `SCStream` 桥接句柄。
-    fn stop_stream(&mut self) {
+    pub(super) fn stop_stream(&mut self) {
         if !self.handle.is_null() {
             // SAFETY: `self.handle` 由本实例独占持有。
             unsafe { nndesk_sck_destroy(self.handle) };

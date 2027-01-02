@@ -8,10 +8,9 @@
 use std::time::Duration;
 
 use crate::host_media::fakes::{IdleCapturer, StubVideoEncoder};
-use nndesk_core::{
-    AppError, ShutdownDeadline,
-    ports::media::{CaptureOutcome, DisplayInfo, ScreenCapturer},
-};
+#[cfg(windows)]
+use nndesk_core::ports::media::{CaptureOutcome, DisplayInfo, ScreenCapturer};
+use nndesk_core::{AppError, ShutdownDeadline};
 use nndesk_media::{
     CaptureBackendKind, HostMediaConfig, HostMediaRunner, is_dxgi_capture_unsupported_error,
     should_fallback_windows_dxgi_to_gdi,

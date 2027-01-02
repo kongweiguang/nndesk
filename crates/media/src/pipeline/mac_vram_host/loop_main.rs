@@ -12,7 +12,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender};
-use nndesk_core::ports::media::{CursorInfo, EncodedFrame, EncoderConfig};
+use nndesk_core::ports::media::{CursorInfo, EncodedFrame, EncoderConfig, ScreenCapturer};
 use nndesk_proto::VideoCodecKind;
 use tokio::sync::watch;
 use tracing::error;

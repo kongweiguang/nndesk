@@ -33,13 +33,14 @@ use audio_tx::{HeadlessAudioFrameQueue, observe_output_device};
 use bridge::run_headless_primary_video_bridge_loop;
 pub(super) use bridge::spawn_cursor_publisher;
 pub(crate) use bridge::spawn_runner_bridges;
-pub(crate) use encoder_start::{
-    StartedHostMedia, prepare_host_media_encoder, spawn_prepared_host_media_runner,
-    start_host_media_runner_with_meta,
-};
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use encoder_start::StartedHostMedia;
 pub use encoder_start::{
     build_negotiated_abr_controller, build_negotiated_stream_profile,
     build_still_refinement_link_probe,
+};
+pub(crate) use encoder_start::{
+    prepare_host_media_encoder, spawn_prepared_host_media_runner, start_host_media_runner_with_meta,
 };
 #[cfg(test)]
 pub(crate) use recovery_reconcile::{

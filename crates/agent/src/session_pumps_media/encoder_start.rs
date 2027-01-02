@@ -14,6 +14,7 @@ use nndesk_media::{
 use nndesk_net::{AbrConfig, AbrController, IrohPeerTransport};
 use nndesk_proto::{StreamProfile, TransportPathKind, VideoCodecKind};
 
+#[cfg(any(windows, target_os = "macos"))]
 use super::vram;
 use crate::{
     host_net_diag::default_platform_capture_backend_label, session_pumps::SessionPumpDeps,

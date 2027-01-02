@@ -133,12 +133,15 @@ pub(crate) enum ScreenshotSurfaceSnapshot {
 impl ScreenshotSurfaceSnapshot {
     /// 执行按需同步 BGRA8 回读；正常渲染热路径绝不调用。
     pub(crate) fn readback_bgra(&self) -> Option<DecodedFrame> {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         match self {
             #[cfg(target_os = "macos")]
             Self::Mac(mac) => readback_mac_pixel_buffer_bgra(mac),
             #[cfg(target_os = "windows")]
             Self::Win(win) => crate::win_video_surface::readback_d3d11_surface_bgra(win).ok(),
         }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        match *self {}
     }
 }
 

@@ -48,6 +48,8 @@ pub(super) fn spawn_session_window_pump(args: SessionPumpArgs, cx: &mut App) {
         reg_for_cleanup,
         rt_for_pump,
     } = args;
+    #[cfg(not(target_os = "windows"))]
+    let _ = &win_target;
     let weak_view = entity.downgrade();
     let session_for_pump = Arc::clone(&session);
     let ui_wakeup = match secondary_display_id {

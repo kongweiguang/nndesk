@@ -22,7 +22,7 @@ use std::{
 use crossbeam_channel::bounded;
 use nndesk_core::{
     AppError,
-    ports::media::{CursorInfo, EncodedFrame, EncoderConfig, H264ProfileHint, ScreenCapturer},
+    ports::media::{CursorInfo, EncodedFrame, EncoderConfig, H264ProfileHint},
 };
 use nndesk_proto::{ChromaSubsampling, VideoCodecKind};
 use tokio::sync::watch;
