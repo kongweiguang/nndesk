@@ -6,10 +6,12 @@
 //! @author kongweiguang
 
 use super::*;
+use self::clipboard_writer::ClipboardWriteOutcome;
 use async_trait::async_trait;
-use nndesk_application::{AppError, ports::system::ClipboardPayload};
+use nndesk_application::{AppError, ports::system::{ClipboardPayload, ClipboardPort}};
 use nndesk_infrastructure::ClipboardBackend;
 use std::sync::atomic::AtomicUsize;
+use std::time::Duration;
 
 /// 可配置写入行为（成功/失败/极慢）的剪贴板桩。
 struct ScriptedClipboard {

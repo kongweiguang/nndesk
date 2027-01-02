@@ -17,7 +17,7 @@ nndesk-domain.workspace = true
 nndesk-protocol.workspace = true
 nndesk-application.workspace = true
 nndesk-transport.workspace = true
-nndesk-infrastructure.workspace = true
+nndesk-infrastructure = { workspace = true, default-features = false }
 bytes.workspace = true
 chrono.workspace = true
 serde.workspace = true

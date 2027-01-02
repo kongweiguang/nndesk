@@ -1,0 +1,65 @@
+﻿//! `nndesk-desktop` 涓绘帶绔?瀹㈡埛绔粺涓€闆嗘垚娴嬭瘯鍏ュ彛锛圥7锛?7 涓潪瀹夸富娴嬭瘯浜岃繘鍒舵敹鏁涗负 1 涓級銆?//!
+//! @author kongweiguang
+
+#[path = "../common/mod.rs"]
+mod common;
+
+mod account_session_generation_and_nat_hints;
+mod app_edit_wait;
+mod bidir_virtual_clip_wiring;
+mod capslock_capture;
+mod cli_launch_mode;
+mod clipboard_sync_regression;
+mod config_root_file_guard;
+mod custom_relay_cap_settings;
+mod desktop_device_hygiene;
+mod desktop_parity_closure;
+mod device_naming_and_drop_target;
+mod diagnostics_virtual_display_error;
+mod driver_prefs_persistence;
+mod e2e_loopback;
+mod hardware_codec_status;
+mod hw_encoder_capability_gate;
+mod lan_advertising_policy;
+mod lan_latency_and_uipi;
+mod local_self_network_info;
+mod m1_m2_desktop_closure;
+mod m1_m4_transfer_and_routing;
+mod mobile_controller_trust_and_tools;
+mod mouse_coalescer_and_display_fallback;
+mod p2p_oob_upgrade_closure;
+mod peer_credentials_vault;
+#[cfg(windows)]
+mod physical_input_recovery_push;
+mod plane0_nonblocking_isolation;
+mod privacy_screen_ack_roundtrip;
+mod server_authoritative_sync;
+mod server_sync_and_port_forward;
+mod session_device_prefs_tests;
+mod session_window_bounds;
+#[allow(clippy::await_holding_lock)]
+mod settings_save_serialization;
+mod single_instance;
+mod standalone_viewer_policy;
+mod standalone_viewer_routing;
+mod unattended_password_transaction;
+mod unified_keyboard_capture;
+mod update_manager_lifecycle;
+mod viewer_and_bridge_lifecycle;
+mod viewer_clock_sync;
+mod viewer_cursor_lifecycle;
+mod viewer_force_relay_fallback;
+mod viewer_snapshot_ordering;
+mod viewer_virtual_files_cancel_race;
+mod viewer_wire_seq_isolation;
+mod voice_and_driver_bridge;
+mod wave2_audit_closure;
+mod wave2a_cross_platform_wiring;
+mod wave3_production_fixes;
+mod wave3b_viewer_and_transfer;
+mod wave6b_closure;
+mod wave7b_wiring;
+mod wave8b_relay_qad_and_auto_switch;
+#[cfg(windows)]
+mod win_key_message;
+mod win_taskbar_identity;

@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+use nndesk_protocol::FrameFlags;
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},

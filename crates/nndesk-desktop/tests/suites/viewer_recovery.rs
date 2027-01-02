@@ -3,13 +3,15 @@
 //! @author kongweiguang
 
 use super::*;
+use std::time::Duration;
 use nndesk_application::{
     ControlMessage, StreamNegotiation,
     ports::{
-        media::{DecodedFrame, PixelFormat, VideoDecoder},
+        media::{DecodedFrame, EncodedFrame, PixelFormat, VideoDecoder},
         transport::*,
     },
 };
+use nndesk_protocol::FrameFlags;
 use nndesk_domain::{
     ChromaSubsampling, ColorDepth, SessionGeneration, StreamProfile, VideoCodecKind,
 };
